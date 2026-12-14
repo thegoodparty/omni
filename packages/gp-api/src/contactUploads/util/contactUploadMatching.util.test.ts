@@ -181,6 +181,20 @@ describe('addressParts', () => {
     expect(addressParts('123 Oak Ave #12').streetNameKey).toBe('oak')
   })
 
+  // `streetKey` is the import's key and an import compares it by prefix
+  // (`street_key LIKE concat(i.street_key, '%')`), so a `#` must not change its
+  // reach. These are the values it keyed before the strict name key existed:
+  // cutting the hash for streetKey too would turn '4' into null (never agrees)
+  // and 'oak2' into 'oak' (newly agrees with every Oak street at house 123).
+  it.each([
+    ['123 Main St #4', 'main'],
+    ['123 #4 Main', '4'],
+    ['123 Oak#2', 'oak2'],
+    ['123 Oak Ave #12', 'oak'],
+  ])('keeps the import street key for %s as %s', (line, expected) => {
+    expect(addressParts(line).streetKey).toBe(expected)
+  })
+
   // A bare number at the end is a highway, not a unit.
   it('keeps a highway number in the name', () => {
     expect(addressParts('123 Highway 9').streetNameKey).toBe('highway9')

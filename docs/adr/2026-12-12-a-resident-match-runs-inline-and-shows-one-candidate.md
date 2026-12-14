@@ -22,16 +22,23 @@ A resident's address is matched against the voter file **inline, in the
 request**, through the same statement and scoring the Import contacts job uses
 (`buildContactUploadMatchSql` via `VoterQueryService.matchContactUploadRows`,
 one row per call). The result is **at most one candidate**, shown on one screen
-and answered there, and the recorded answer is `User.residentPersonId`.
-Confirmation is disabled by `2026-12-13-confirm-needs-a-second-channel` until a
-verified second channel exists; only the "that's not me" answer writes today.
+and answered there. `User.residentPersonId` is the column the answer belongs in
+and **this route writes nothing to it**: it stays null on every ending, because
+its only trustworthy writer is a corroborated confirm, which
+`2026-12-13-confirm-needs-a-second-channel` disables until a verified second
+channel exists.
 
 Three outcomes are visible to the resident: `verified` (name plus one hard
 identifier, unique candidate), `needs_confirmation` (a single candidate worth
-showing: a name alone, a nickname, or a prefix), and `new` (nobody to show,
-which mints a uuid v7). **Rejecting mints too** — the resident never answers
-twice. `outcome: 'unavailable'` is the fourth answer: nothing was written, and
-the resident continues to the shell with the step retryable.
+showing: a name alone, a nickname, or a prefix), and `new` (nobody to show, and
+nothing written). **Rejecting answers `new` and writes nothing too.** A reject is
+derived from the same typed fields as the offer, so it is not evidence either: a
+typo, a maiden name, a recent move or a street the matcher does not know would
+otherwise stamp a random id — indistinguishable from a real answer — on a column
+that is write-once, `@unique` and global, closing matching for every office. Null
+keeps a later visit a fresh attempt, which is the right behaviour while nothing
+consumes the id. `outcome: 'unavailable'` is the fourth answer: nothing was
+written, and the resident continues to the shell with the step retryable.
 
 Two asymmetries in the import statement are fixed for this path only, behind
 `strictAddress`: the house number is normalized symmetrically (letter suffix
@@ -59,7 +66,7 @@ cold warehouse resume eats 10-20s of it, so the read gets
 `RESIDENT_MATCH_TIMEOUT_MS` (15s default) and every failure — no district, no
 warehouse, over budget — ends in `unavailable` rather than an error, with
 nothing written. Onboarding is not a place to hold someone on a 502, and it is
-not a place to stamp a made-up identity either: minting on a failed district
+not a place to stamp a made-up identity either: a write on a failed district
 read would be permanent, because the column is write-once and global.
 
 Only a candidate that outscores every other can be verified. A tie is shown so
@@ -76,8 +83,9 @@ flow does not.
 
 `residentPersonId` is on `User`, not on a per-office row, because it is one
 identity: the same human is the same voter in every district. A resident who
-joins a second office is therefore never asked again — the match answers
-`settled`.
+joins a second office is therefore never asked again once the column is
+recorded — the match answers `settled`. Today nothing records it, so the step
+still asks on every visit.
 
 ## Alternatives rejected
 

@@ -193,7 +193,8 @@ export default function ResidentMatchStep({
             resident, so a "yes" would let anyone claim a stranger's voter
             record permanently. The caption above says so in one line, rather
             than leaving a button that quietly does nothing. "That's not me"
-            still works and still tells us who they are. */}
+            still works, and records nothing either: the answer rests on the
+            same typed fields. */}
         {confirmable && (
           <Button
             type="button"

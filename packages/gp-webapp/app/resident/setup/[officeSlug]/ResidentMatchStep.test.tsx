@@ -89,7 +89,7 @@ describe('ResidentMatchStep', () => {
         status: 200,
         data: {
           outcome: 'new',
-          residentPersonId: '0c0c0c0c-0000-4000-8000-00000000000c',
+          residentPersonId: null,
           candidate: null,
           match: null,
           confirmable: false,
@@ -108,9 +108,9 @@ describe('ResidentMatchStep', () => {
 
   // A resident who has already answered, for this office or another one, has
   // no question here: `residentPersonId` is one column on the user. Neither
-  // does one nobody was found for: `new` was minted and recorded before the
-  // response was sent. `unavailable` is retryable later. None of the three
-  // holds the resident on a step with nothing to decide.
+  // does one nobody was found for: `new` has no question left. `unavailable` is
+  // retryable later. None of the three holds the resident on a step with
+  // nothing to decide.
   it.each(['settled', 'unavailable', 'new'] as const)(
     'sends a %s answer straight to the shell',
     async (outcome) => {
@@ -118,8 +118,7 @@ describe('ResidentMatchStep', () => {
         status: 200,
         data: {
           outcome,
-          residentPersonId:
-            outcome === 'new' ? '0c0c0c0c-0000-4000-8000-00000000000c' : null,
+          residentPersonId: null,
           candidate: null,
           match: null,
           confirmable: false,

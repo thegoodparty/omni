@@ -9,7 +9,10 @@ export const RESIDENT_MATCH_OUTCOMES = [
   // One candidate worth showing, weaker than a verified match (a name alone,
   // a nickname, or a prefix). The resident still answers.
   'needs_confirmation',
-  // Nobody to show. A new person id was minted and written.
+  // Nobody to show, or the resident said the candidate is not them. Nothing is
+  // written: the match input is the resident's own typed name and address, so a
+  // "nobody" recorded against the write-once `residentPersonId` would be
+  // indistinguishable from a real answer. A later visit runs the match again.
   'new',
   // The voter file could not be read in time. Nothing was written; the
   // resident continues and the step is retryable.
@@ -58,16 +61,18 @@ export const ResidentMatchFactsSchema = z.object({
 })
 export type ResidentMatchFacts = z.infer<typeof ResidentMatchFactsSchema>
 
-// `confirm` hands back the person the previous answer showed. `reject` says
-// the candidate is somebody else, which mints a new person like no candidate
-// does.
+// `confirm` hands back the person the previous answer showed. `reject` says the
+// candidate is somebody else, which is the same `new` answer as nobody being a
+// candidate and, like it, writes nothing.
 export const RESIDENT_MATCH_DECISIONS = ['confirm', 'reject'] as const
 export const ResidentMatchDecisionSchema = z.enum(RESIDENT_MATCH_DECISIONS)
 export type ResidentMatchDecision = z.infer<typeof ResidentMatchDecisionSchema>
 
-// One route serves both halves: with no decision it runs the match and, when
-// nobody is a candidate, mints and records a new person; with a decision it
-// records the resident's answer.
+// One route serves both halves: with no decision it runs the match; with a
+// decision it answers the candidate shown. Nothing on this route writes
+// `residentPersonId` yet — the confirm that would is disabled until a second
+// channel can corroborate the answer (ADR
+// `2026-12-13-confirm-needs-a-second-channel`).
 //
 // The request carries no person id. `confirm` names nothing because confirming
 // is refused on `decision` alone — it needs a second channel the resident
@@ -82,7 +87,8 @@ export type ResidentMatchRequest = z.infer<typeof ResidentMatchRequestSchema>
 export const ResidentMatchResponseSchema = z.object({
   outcome: ResidentMatchOutcomeSchema,
   // The civics Person this account is as a resident, once one is recorded.
-  // Null while a candidate is still waiting for the resident's answer.
+  // Null on every response this route produces today: the id is written only by
+  // a corroborated confirm, which is disabled.
   residentPersonId: z.string().nullable(),
   candidate: ResidentMatchCandidateSchema.nullable(),
   match: ResidentMatchFactsSchema.nullable(),

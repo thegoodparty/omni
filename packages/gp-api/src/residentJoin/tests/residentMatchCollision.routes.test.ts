@@ -1,5 +1,4 @@
 import { randomUUID } from 'crypto'
-import { v7 as uuidv7 } from 'uuid'
 import { useTestService } from '@/test-service'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
@@ -7,13 +6,7 @@ import {
   OrganizationRole,
 } from '../../generated/prisma'
 import { FeaturesService } from '@/features/services/features.service'
-
-// A file of its own, not a `describe` in `residentMatch.routes.test.ts`, so the
-// `uuid` mock does not move that whole suite into `fresh-modules` (see
-// `docs/writing-tests.md` § Module mocks). Only the one path that reaches
-// `record()`'s unique-constraint catch reads the mock, and the mint is a uuid
-// v7, so a mock is the only way in without a second live request.
-vi.mock('uuid', { spy: true })
+import { VoterQueryService } from '@/peopleDb/services/voterQuery.service'
 
 const service = useTestService()
 
@@ -75,21 +68,43 @@ const residentPersonId = async () => {
   return row.residentPersonId
 }
 
-describe('POST /v1/resident-join/match, when the minted person is taken', () => {
-  it('records nothing when the person it minted is already another account’s', async () => {
-    const slug = await asResident()
-    await service.prisma.user.update({
-      where: { id: service.user.id },
-      data: { firstName: 'Jane', lastName: 'Doe' },
-    })
-    await service.client.put('/v1/resident-join/profile', {
-      officeSlug: slug,
-      addressLine1: '123 Oak St',
-      city: 'Grand Rapids',
-      state: 'MI',
-      zip: '49503',
-      consentVersion: 'v1',
-    })
+const match = (officeSlug: string, body = {}) =>
+  service.client.post(
+    '/v1/resident-join/match',
+    { officeSlug, ...body },
+    { validateStatus: () => true },
+  )
+
+// A resident of an office with nobody to show, with the voter file mocked out
+// so only the write path is under test.
+const asUnmatchedResident = async () => {
+  const slug = await asResident()
+  await service.prisma.user.update({
+    where: { id: service.user.id },
+    data: { firstName: 'Jane', lastName: 'Doe' },
+  })
+  await service.client.put('/v1/resident-join/profile', {
+    officeSlug: slug,
+    addressLine1: '123 Oak St',
+    city: 'Grand Rapids',
+    state: 'MI',
+    zip: '49503',
+    consentVersion: 'v1',
+  })
+  const read = vi
+    .spyOn(service.app.get(VoterQueryService), 'matchContactUploadRows')
+    .mockResolvedValue([])
+  onTestFinished(() => read.mockRestore())
+  return slug
+}
+
+// `User.residentPersonId` is `@unique`, so a second account holding the same
+// person is a write Postgres refuses. Nothing on this route writes the column
+// today, which is what keeps that refusal out of reach: the test pins the
+// absence of the write rather than the error it would raise.
+describe('POST /v1/resident-join/match, when the person is already another account’s', () => {
+  it('never tries to write a person another account already holds', async () => {
+    const slug = await asUnmatchedResident()
     await service.prisma.user.create({
       data: {
         clerkId: `user_${randomUUID()}`,
@@ -97,22 +112,37 @@ describe('POST /v1/resident-join/match, when the minted person is taken', () => 
         residentPersonId: PERSON_A,
       },
     })
-    const mint = vi.mocked(uuidv7).mockReturnValue(PERSON_A as never)
-    onTestFinished(() => mint.mockRestore())
+    const write = vi.spyOn(service.prisma.user, 'updateMany')
+    onTestFinished(() => write.mockRestore())
 
-    const res = await service.client.post(
-      '/v1/resident-join/match',
-      { officeSlug: slug, decision: 'reject' },
-      { validateStatus: () => true },
-    )
+    const res = await match(slug)
 
     expect(res.data).toEqual({
-      outcome: 'unavailable',
+      outcome: 'new',
       residentPersonId: null,
       candidate: null,
       match: null,
       confirmable: false,
     })
+    expect(write).not.toHaveBeenCalled()
+    expect(await residentPersonId()).toBeNull()
+  })
+
+  it('never tries to write one on a reject either', async () => {
+    const slug = await asUnmatchedResident()
+    const write = vi.spyOn(service.prisma.user, 'updateMany')
+    onTestFinished(() => write.mockRestore())
+
+    const res = await match(slug, { decision: 'reject' })
+
+    expect(res.data).toEqual({
+      outcome: 'new',
+      residentPersonId: null,
+      candidate: null,
+      match: null,
+      confirmable: false,
+    })
+    expect(write).not.toHaveBeenCalled()
     expect(await residentPersonId()).toBeNull()
   })
 })

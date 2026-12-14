@@ -141,7 +141,8 @@ const streetTokens = (line: string): string[] =>
 // - `streetKey` is the first street token only, which is what an import
 //   compares by prefix: "Oak St" and "Oak Street" agree, and a leading
 //   direction is skipped because L2 keeps it out of
-//   `Residence_Addresses_StreetName`.
+//   `Residence_Addresses_StreetName`. It is built from the address as it
+//   arrives, `#` included, so an import's reach is exactly what it was.
 // - `streetNameKey` is the whole name with ONE trailing designator or
 //   direction dropped, for an exact comparison: a first token alone cannot tell
 //   "Oak St" from "Oakwood Ave". Exactly one, not a run of them, because
@@ -167,16 +168,17 @@ export const addressParts = (
   // here and `123125` in houseKey, and `123.5 Oak` is `123` here, so reading
   // this off houseKey would change an existing import's address agreement.
   const house = /^\d+/.exec(match[1])?.[0] ?? null
-  // A `#` is an unambiguous unit separator, so it is cut before tokenizing:
-  // `123 Main St #4` keys as 'main', while `123 Highway 9` keeps its 9, which a
-  // bare trailing digit could not tell apart.
-  const tokens = streetTokens(match[2].split('#')[0] ?? '')
-  const [first, second] = tokens
+  const [first, second] = streetTokens(match[2])
   const streetKey =
     first !== undefined && STREET_DIRECTIONS.has(first) && second
       ? second
       : (first ?? null)
-
+  // A `#` is an unambiguous unit separator, so the strict name key cuts it
+  // off: `123 Main St #4` keys as 'main', while `123 Highway 9` keeps its 9,
+  // which a bare trailing digit could not tell apart. `streetKey` above is
+  // built from the UNCUT tokens, because an import compares it by prefix and
+  // its reach must not change for an address that happens to carry a `#`.
+  const tokens = streetTokens(match[2].split('#')[0] ?? '')
   const unitAt = tokens.findIndex((token) => UNIT_MARKERS.has(token))
   const street = unitAt >= 0 ? tokens.slice(0, unitAt) : [...tokens]
   // L2 keeps the pre-direction, the designator and any post-direction out of

@@ -9,7 +9,7 @@ answers one onboarding step. Two resources, one module:
 | `POST /v1/resident-join`        | session | an `OrganizationMembership` (`resident` only)                                |
 | `GET /v1/resident-join/profile` | session | nothing                                                                      |
 | `PUT /v1/resident-join/profile` | session | the caller's one `ResidentProfile` row, and this office's membership consent |
-| `POST /v1/resident-join/match`  | session | `User.residentPersonId`, on one of the three endings                         |
+| `POST /v1/resident-join/match`  | session | nothing (the confirm path will write `User.residentPersonId`)                |
 
 - **One gate for all five endpoints.** `resolveJoinableOffice` is the whole
   predicate: an `eo-` org with an `ElectedOffice`, whose `ManagedCivicPanel` the
@@ -27,14 +27,15 @@ answers one onboarding step. Two resources, one module:
   `assertResident` plus a non-null `consentAcceptedAt` on the same membership,
   refused with a 400. The UI already forces address and consent before the
   match, but a route reachable directly must not depend on the UI: a resident
-  who agreed to office A holds a row on office B too, and the match writes the
-  one global `residentPersonId`. The profile read does NOT gate on consent — it
-  is what tells the page whether consent is still owed.
+  who agreed to office A holds a row on office B too, and the column the answer
+  belongs in is the one global `residentPersonId`. The profile read does NOT gate
+  on consent — it is what tells the page whether consent is still owed.
 - **The lookup is cached per slug for 60s** (`resolveJoinableOfficeCached`), so a
   repeat view of a shared link costs no metered Amplitude call. `POST` and
   `PUT` deliberately read uncached: they authorise a real row and must see a
   panel the moment it closes. `GET profile` uses the cache, because a read
-  authorises nothing. The match reads uncached too: it writes `residentPersonId`.
+  authorises nothing. The match reads uncached too: it is an answer, not a read
+  of one.
 - **`POST` is idempotent and additive.** An owner or an existing member of any
   role gets that role back and no row is touched. Nothing here writes any role
   but `resident`.
@@ -63,9 +64,20 @@ new Date()` server-side, on the caller's membership for that office. A
   civics Person this account is as a RESIDENT, matched against the voter file by
   the match step. One column for both would let a match overwrite an identity
   the data team owns. It is `@unique`: one Person is one account, and it is on
-  `User`, so it is one identity across every office the resident joined. A
-  resident who matched once reads `settled` for a second office and is never
+  `User`, so it is one identity across every office the resident joined. Once an
+  id is recorded, a later visit reads `settled` for every office and is never
   asked again.
+- **Nothing on the match route writes `residentPersonId` yet, and that is the
+  point.** The column's only trustworthy writer is a corroborated confirm, which
+  is off (below), and every other ending — `new` because nobody was found, `new`
+  because the resident said "that's not me", and `verified`/`needs_confirmation`
+  before an answer is given — is derived from fields the resident typed. The
+  column is write-once, `@unique` and global, so a write there from typed fields
+  would stamp a random id indistinguishable from a real answer (a typo, a maiden
+  name, a recent move, a street the matcher does not know) and close matching for
+  every office forever. Leaving it null means a later visit runs the match again,
+  which is correct while nothing consumes the id. Do not re-add a mint to make
+  the step feel settled.
 - **The match runs inline and shows at most one candidate** (`ResidentMatchService`).
   It sends one row through the contact-import engine (`VoterQueryService.matchContactUploadRows`
   with `buildContactUploadMatchSql`), so the scoring is the import's and is not
@@ -73,9 +85,8 @@ new Date()` server-side, on the caller's membership for that office. A
   `ContactUpload`, and one resident must not mint one. `verified` is a name plus
   one hard identifier that outscores every other candidate;
   `needs_confirmation` is a single candidate worth showing (a name alone, a
-  nickname or a prefix); `new` is nobody to show, and mints a uuid v7. Only
-  `reject` writes today, and it mints, so the resident never has to answer
-  twice.
+  nickname or a prefix); `new` is nobody to show (or "that's not me"), and writes
+  nothing.
 - **Confirming is off until a second channel can corroborate it.**
   `decision: 'confirm'` is refused with a 400 and `confirmable` is always
   `false`. Every field the gate could check is typed by the resident (their own
@@ -89,7 +100,9 @@ new Date()` server-side, on the caller's membership for that office. A
 'oak%'`), which agrees 'Oak St' with 'Oakwood Ave'. The resident path compares
   the whole house number (letter suffix included) and the whole street name
   exactly. `addressParts` returns both key shapes; only the resident path reads
-  the strict pair, so existing imports match exactly as they did.
+  the strict pair, so existing imports match exactly as they did — `streetKey` is
+  still built from the UNCUT address tokens, `#` included, because an import
+  compares it by prefix and its reach must not change.
 - **The name gate is the import's, kept.** Last name equal and first name
   near-exact, then phone or address. Address and phone agreeing under a
   different surname is a co-resident, not the same person, so there is no
@@ -100,11 +113,10 @@ new Date()` server-side, on the caller's membership for that office. A
 'unavailable'` with nothing written, and the resident continues to the shell
   with the step retryable. A `resolveEligibleDistrict` failure (an office still
   being set up, or a transient org/dataset read) is `unavailable` too, never
-  `new`: minting there would stamp a made-up identity on the account, and since
-  `residentPersonId` is write-once and global that resident would never be
-  matched against any office's voter file again. A candidate the statement
-  found but the `findPeople` read-back could not name is the same answer, for
-  the same reason: a half-finished read is not "nobody".
+  `new`: it is a read we could not finish, so the resident continues and the step
+  stays retryable. A candidate the statement found but the `findPeople` read-back
+  could not name is the same answer, for the same reason: a half-finished read is
+  not "nobody".
 - **A tie is not a match.** The import engine requires the top candidate to
   outscore every other, and resident path needs that more: binding the wrong
   half of a Sr/Jr pair to a write-once `@unique` column locks the right one out.
@@ -132,8 +144,8 @@ new Date()` server-side, on the caller's membership for that office. A
   A verified second channel is what would let the card show more. ADR
   `2026-12-13-confirm-needs-a-second-channel`.
 - **A name-only candidate is shown, and so is every candidate, without a
-  confirm.** `isWorthShowing` decides what is offered (`reject` mints and always
-  works); nothing is confirmable, for the reason above.
+  confirm.** `isWorthShowing` decides what is offered (`reject` always works and
+  writes nothing); nothing is confirmable, for the reason above.
 - **The budget reaches the warehouse.** Both reads (the match statement and the
   `findPeople` read-back) receive the caller's signal, and the match's own
   budget races the read and aborts it when the resident's 15s runs out. How

@@ -17,8 +17,10 @@ superseded_by:
 
 `POST /v1/resident-join/match` refuses `decision: 'confirm'` with a 400, and
 `ResidentMatchResponse.confirmable` is always `false`. The route stays, the
-contract shape stays, and `reject` still works and still mints. Only the write
-that would bind a pre-existing voter id is refused.
+contract shape stays, and `reject` still works — but it writes nothing either.
+No ending of this route writes `User.residentPersonId` today: the column exists
+for the confirm path, and confirm is off, so the id stays null until a second
+channel can corroborate the answer.
 
 The read is closed as well, because refusing the write while still answering
 the question would leave the same lookup one request away. The candidate this
@@ -56,6 +58,13 @@ registered at that address, how old they are, and an id they could carry into
 another endpoint — at no cost, with no corroboration, and repeatably as they
 vary the input. That is a voter-file lookup wearing an onboarding step, and a
 refused confirm does not stop it.
+
+The same reasoning covers the answers that do not claim anybody. "Nobody in the
+file" and "that's not me" are derived from the same typed fields, and writing
+either would stamp a random id on a write-once, `@unique`, global column that is
+indistinguishable from a real match — a typo, a maiden name or a recent move
+would end that resident's matching for every office. So those answers write
+nothing too, which keeps the next visit a fresh attempt.
 
 A wrong claim that is permanent and unrecoverable is worse than a button that is
 not there. The step's whole value is that a resident tells us who they are; a

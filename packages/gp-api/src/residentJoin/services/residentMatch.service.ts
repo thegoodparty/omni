@@ -1,12 +1,10 @@
 import { BadRequestException, Injectable } from '@nestjs/common'
-import { v7 as uuidv7 } from 'uuid'
 import type {
   ResidentMatchCandidate,
   ResidentMatchFacts,
   ResidentMatchResponse,
 } from '@goodparty_org/contracts'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
-import { isUniqueConstraintError } from '@/prisma/util/prismaErrors.util'
 import { ContactsService } from '@/contacts/services/contacts.service'
 import { VoterQueryService } from '@/peopleDb/services/voterQuery.service'
 import type {
@@ -35,6 +33,18 @@ const matchBudgetMs = (): number =>
 
 const UNAVAILABLE: ResidentMatchResponse = {
   outcome: 'unavailable',
+  residentPersonId: null,
+  candidate: null,
+  match: null,
+  confirmable: false,
+}
+
+// Nobody to show, and nothing written. `residentPersonId` stays null so a later
+// visit re-runs the match: the column is write-once, global and `@unique`, and
+// the input behind a "nobody" is the resident's own typed name and address, so
+// a mint here would stamp a random id this account can never undo.
+const NEW: ResidentMatchResponse = {
+  outcome: 'new',
   residentPersonId: null,
   candidate: null,
   match: null,
@@ -99,6 +109,11 @@ const matchRowOf = (
 //
 // Nothing here writes `contact_upload_match`: that table needs a parent
 // ContactUpload, and one resident must not mint one.
+//
+// Nothing here writes `User.residentPersonId` either. The column exists for the
+// confirm path, and confirm is off until a second channel can corroborate the
+// answer (ADR `2026-12-13-confirm-needs-a-second-channel`), so no answer this
+// route takes is trustworthy enough to bind it.
 @Injectable()
 export class ResidentMatchService extends createPrismaBase(MODELS.User) {
   constructor(
@@ -109,6 +124,15 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
     super()
   }
   // With no decision: run the match. With one: record the resident's answer.
+  //
+  // `reject` and "nobody to show" both answer `new` and write nothing. A reject
+  // is derived from the same typed fields as the rest of the match, so trusting
+  // it to bind a write-once, global, `@unique` column is the mistake the
+  // confirm gate exists to refuse: a typo, a maiden name, a recent move or a
+  // street the matcher does not know would permanently mark this account as
+  // "nobody in the file", indistinguishable from a real answer, and end its
+  // matching for every office. Leaving the column null keeps a later visit
+  // retryable, which is the correct behaviour while nothing consumes the id.
   async match(
     officeSlug: string,
     user: User,
@@ -145,30 +169,29 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
       // constraint and is told `unavailable` with no way back. A claim nobody
       // can undo is worse than a button that is not there, so the route stays
       // in place (the later PR is additive) and refuses. `reject` still works
-      // and still mints. A verified phone or code — the corroboration this
-      // needs — is the follow-up that turns this back on; see the ADR
+      // and writes nothing either. A verified phone or code — the corroboration
+      // this needs — is the follow-up that turns this back on; see the ADR
       // `2026-12-13-confirm-needs-a-second-channel`.
       throw new BadRequestException(
         'Confirming needs a second way to verify it is you, which we do not collect yet',
       )
     }
     // The resident knows who they are and the candidate is not them, which is
-    // the same answer as nobody being a candidate: their own record.
-    if (decision === 'reject') return this.record(user, uuidv7(), 'new')
+    // the same answer as nobody being a candidate: their own record, still
+    // unwritten. Typed fields cannot bind it for the reason above.
+    if (decision === 'reject') return NEW
 
     return this.runMatch(organization, user)
   }
 
-  // What the resident is looking at, given their address and name. `mint` is
-  // the answer for nobody to show, decided by the caller so a confirm can
-  // compare against the same candidate without minting a second person.
+  // What the resident is looking at, given their address and name.
   private async runMatch(
     organization: Organization,
     user: User,
   ): Promise<ResidentMatchResponse> {
     const offered = await this.offerTo(organization, user)
     if (!offered) return UNAVAILABLE
-    if (!offered.candidate) return this.record(user, uuidv7(), 'new')
+    if (!offered.candidate) return NEW
     return offered.response
   }
 
@@ -187,12 +210,10 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
     if (!profile) throw new BadRequestException('Answer the address step first')
     // No name to gate on means the engine cannot score the resident at all (it
     // joins on the last name first), so this is an incomplete input, not
-    // "nobody matches". It must not mint: `residentPersonId` is write-once and
-    // global, and a provider-created account can reach this step with an empty
+    // "nobody matches". It is `unavailable`, which writes nothing and stays
+    // retryable: a provider-created account can reach this step with an empty
     // name (`Session.guard.ts` creates one from `firstName ?? ''`, and this
-    // flow has no name field), so a mint here would stamp a random id on the
-    // account and end its matching for every office forever. `null` is
-    // `unavailable`, which writes nothing and stays retryable.
+    // flow has no name field).
     if (!user.firstName || !user.lastName) {
       this.logger.warn(
         { userId: user.id },
@@ -214,20 +235,10 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
     // `offeredCandidates` has already dropped everybody not worth showing: a
     // first name one edit away with nothing else to corroborate it is a coin
     // flip between two people, and several people sharing the name with
-    // nothing agreeing is no single person to recognise. Both mint rather than
-    // ask. A surviving candidate with no read-back person is the same answer.
-    if (!top || !shown) {
-      return {
-        candidate: null,
-        response: {
-          outcome: 'new',
-          residentPersonId: null,
-          candidate: null,
-          match: null,
-          confirmable: false,
-        },
-      }
-    }
+    // nothing agreeing is no single person to recognise. Both answer `new`
+    // rather than ask. A surviving candidate with no read-back person is the
+    // same answer, and none of them writes anything.
+    if (!top || !shown) return { candidate: null, response: NEW }
 
     // A tie is not a match. The import engine requires the top candidate to
     // outscore every other, and the resident path needs that more than the
@@ -327,13 +338,11 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
   }
 
   // A district that cannot be resolved is `null`, which the caller turns into
-  // `unavailable` with nothing written. It is NOT "nobody to show": minting a
-  // new person here would stamp a made-up identity on the account, and because
-  // `residentPersonId` is write-once and global, that resident would never be
-  // matched against any office's voter file again. `resolveEligibleDistrict`
-  // does more than look for a district (org reads, an eligibility assertion, a
-  // dataset flag), so a transient failure lands here too and must stay
-  // retryable.
+  // `unavailable` with nothing written. It is NOT "nobody to show": a
+  // `resolveEligibleDistrict` failure does more than look for a district (org
+  // reads, an eligibility assertion, a dataset flag), so a transient failure
+  // lands here too and the step must stay retryable. `null` writes nothing, so
+  // there is no identity to undo.
   private async readWithinDistrict(
     organization: Organization,
     row: ContactUploadMatchInputRow,
@@ -383,9 +392,8 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
     )
     const [person] = people
     // The statement found somebody worth showing and the read-back could not
-    // name them. That is an incomplete read, not "nobody": minting here would
-    // stamp a permanent identity on an answer the resident never got to see, so
-    // it stays retryable and writes nothing.
+    // name them. That is an incomplete read, not "nobody": the resident never
+    // got to see an answer, so it stays retryable and writes nothing.
     if (!person) {
       this.logger.warn(
         { organizationSlug: organization.slug },
@@ -409,63 +417,12 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
       ]),
     }
   }
-
-  // Null when the person is already another account's, which reads to the
-  // resident the same as an unfinished match: nothing recorded, and they can
-  // come back. The collision is logged without the id, which belongs to
-  // somebody else.
-  //
-  // Written only while the column is still null, so two overlapping answers
-  // cannot overwrite each other: a double-clicked reject would otherwise mint
-  // two people and hand back an id that is no longer the stored one, and a
-  // confirm racing a reject would leave whichever landed last. The loser of
-  // that race reads back the winner's answer, which is what the resident ends
-  // up seeing either way.
-  private async record(
-    user: User,
-    personId: string,
-    outcome: 'settled' | 'new',
-  ): Promise<ResidentMatchResponse> {
-    try {
-      const { count } = await this.client.user.updateMany({
-        where: { id: user.id, residentPersonId: null },
-        data: { residentPersonId: personId },
-      })
-      if (count === 0) {
-        const current = await this.client.user.findUnique({
-          where: { id: user.id },
-          select: { residentPersonId: true },
-        })
-        return {
-          outcome: 'settled',
-          residentPersonId: current?.residentPersonId ?? null,
-          candidate: null,
-          match: null,
-          confirmable: false,
-        }
-      }
-    } catch (err) {
-      if (!isUniqueConstraintError(err)) throw err
-      this.logger.warn(
-        { userId: user.id },
-        'resident match person is already another account; nothing recorded',
-      )
-      return UNAVAILABLE
-    }
-    return {
-      outcome,
-      residentPersonId: personId,
-      candidate: null,
-      match: null,
-      confirmable: false,
-    }
-  }
 }
 
 // A candidate the resident is shown at all. A first name one edit away from
 // theirs with nothing else to corroborate it is a coin flip between two
 // people, and several people sharing the name with none of them agreeing is no
-// single person to recognise, so both mint instead of asking.
+// single person to recognise, so both answer `new` instead of asking.
 const isWorthShowing = (candidate: ContactUploadMatchCandidateRow): boolean => {
   if (candidate.phoneAgrees || candidate.addressAgrees) return true
   return candidate.firstNameMatch !== 'typo' && candidate.candidateCount === 1
@@ -485,8 +442,8 @@ const isVerified = (candidate: ContactUploadMatchCandidateRow): boolean =>
 // before ranking what is shown and confirmed is what keeps a stronger
 // candidate the resident flow refuses to ask about from vetoing one it would:
 // an exact name-only namesake outranks the resident's own address match when
-// that name is one edit away, and minting instead would throw away the only
-// candidate with a hard identifier agreeing.
+// that name is one edit away, and answering `new` instead would throw away the
+// only candidate with a hard identifier agreeing.
 const offeredCandidates = (
   candidates: ContactUploadMatchCandidateRow[],
 ): Array<{ candidate: ContactUploadMatchCandidateRow; score: number }> =>

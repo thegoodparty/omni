@@ -1124,10 +1124,11 @@ export type APIEndpoints = {
     Response: ResidentProfileUpsertResponse
   }
 
-  // The match step behind the address. No `decision` runs the match and, when
-  // nobody is a candidate, records a new person; `confirm`/`reject` record the
-  // resident's answer. `unavailable` is the retryable answer when the voter
-  // file could not be read, and writes nothing.
+  // The match step behind the address. No `decision` runs the match;
+  // `confirm`/`reject` answer the candidate shown. Nothing is written today:
+  // the confirm that would record an identity is disabled until a second
+  // channel can corroborate it. `unavailable` is the retryable answer when the
+  // voter file could not be read.
   'POST /v1/resident-join/match': {
     Request: ResidentMatchRequest
     Response: ResidentMatchResponse

@@ -6,7 +6,6 @@ import {
   OrganizationRole,
 } from '../../generated/prisma'
 import { FeaturesService } from '@/features/services/features.service'
-import { ResidentJoinService } from '../services/residentJoin.service'
 import { VoterQueryService } from '@/peopleDb/services/voterQuery.service'
 import type {
   ContactUploadMatchCandidateRow,
@@ -195,7 +194,7 @@ describe('POST /v1/resident-join/match', () => {
     expect(await residentPersonId()).toBeNull()
   })
 
-  it('asks about a weaker candidate rather than minting a second person', async () => {
+  it('asks about a weaker candidate rather than deciding nobody', async () => {
     const slug = await asResident()
     await nameCaller('Jane', 'Doe')
     await writeAddress(slug)
@@ -219,7 +218,7 @@ describe('POST /v1/resident-join/match', () => {
     expect(await residentPersonId()).toBeNull()
   })
 
-  it('never offers a typo with nothing else agreeing, and mints instead', async () => {
+  it('never offers a typo with nothing else agreeing, and answers new', async () => {
     const slug = await asResident()
     await nameCaller('Joan', 'Doe')
     await writeAddress(slug)
@@ -233,15 +232,23 @@ describe('POST /v1/resident-join/match', () => {
 
     const res = await match(slug)
 
-    expect(res.data).toMatchObject({
+    expect(res.data).toEqual({
       outcome: 'new',
+      residentPersonId: null,
       candidate: null,
       match: null,
+      confirmable: false,
     })
-    expect(await residentPersonId()).toBe(res.data.residentPersonId)
+    expect(await residentPersonId()).toBeNull()
   })
 
-  it('mints a new person when the district has nobody with the name', async () => {
+  // Nobody to show writes NOTHING. `residentPersonId` is write-once, `@unique`
+  // and global, and the input behind a "nobody" is the resident's own typed
+  // name and address: a typo, a maiden name, a recent move or a street the
+  // matcher does not know would otherwise stamp an id indistinguishable from a
+  // real answer and close matching for every office. Null keeps the next visit
+  // a fresh attempt, which is right while confirm is off and nothing reads it.
+  it('writes nothing when the district has nobody with the name', async () => {
     const slug = await asResident()
     await nameCaller('Jane', 'Doe')
     await writeAddress(slug)
@@ -249,15 +256,42 @@ describe('POST /v1/resident-join/match', () => {
 
     const res = await match(slug)
 
-    expect(res.data).toMatchObject({
+    expect(res.data).toEqual({
       outcome: 'new',
+      residentPersonId: null,
       candidate: null,
       match: null,
+      confirmable: false,
     })
-    expect(res.data.residentPersonId).toMatch(
-      /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+    expect(await residentPersonId()).toBeNull()
+  })
+
+  // The column is still null after a "nobody", so the step asks again rather
+  // than short-circuiting to `settled`: a resident who fixes their address or
+  // name later gets a real match instead of being told they already answered.
+  it('re-runs the match on a second visit after a nobody, instead of settling', async () => {
+    const slug = await asResident()
+    await nameCaller('Jane', 'Doe')
+    await writeAddress(slug)
+    mockCandidates([])
+    const first = await match(slug)
+    expect(first.data.outcome).toBe('new')
+
+    mockCandidates([candidate(PERSON_A)])
+    mockPeople([{ id: PERSON_A, firstName: 'Jane', lastName: 'Doe' }])
+    const read = vi.spyOn(
+      service.app.get(VoterQueryService),
+      'matchContactUploadRows',
     )
-    expect(await residentPersonId()).toBe(res.data.residentPersonId)
+
+    const second = await match(slug)
+
+    expect(second.data).toMatchObject({
+      outcome: 'verified',
+      candidate: { firstName: 'Jane' },
+    })
+    expect(read).toHaveBeenCalled()
+    expect(await residentPersonId()).toBeNull()
   })
 
   // Confirming is OFF until a second channel can corroborate the answer: every
@@ -265,7 +299,7 @@ describe('POST /v1/resident-join/match', () => {
   // a write-once `@unique` column on it would let anyone claim a stranger's
   // voter record permanently, and the real voter would be locked out with no
   // way back. The route refuses instead of binding, and says why.
-  it('refuses a confirm, writes nothing, and still mints on a reject', async () => {
+  it('refuses a confirm and writes nothing, and writes nothing on a reject either', async () => {
     const slug = await asResident()
     await nameCaller('Jane', 'Doe')
     await writeAddress(slug)
@@ -288,12 +322,19 @@ describe('POST /v1/resident-join/match', () => {
     )
     expect(await residentPersonId()).toBeNull()
 
-    // "That's not me" still works, and still mints.
+    // "That's not me" still works, and still writes nothing: the answer is
+    // typed-field-derived like the rest of the match, so it cannot bind the
+    // column either.
     const rejected = await match(slug, { decision: 'reject' })
 
-    expect(rejected.data).toMatchObject({ outcome: 'new', candidate: null })
-    expect(rejected.data.residentPersonId).not.toBe(PERSON_A)
-    expect(await residentPersonId()).toBe(rejected.data.residentPersonId)
+    expect(rejected.data).toEqual({
+      outcome: 'new',
+      residentPersonId: null,
+      candidate: null,
+      match: null,
+      confirmable: false,
+    })
+    expect(await residentPersonId()).toBeNull()
   })
 
   // Every candidate is unclaimable, not only the weak ones, because the gate
@@ -506,7 +547,11 @@ describe('POST /v1/resident-join/match', () => {
     expect(JSON.stringify(res.data)).not.toContain(PERSON_A)
   })
 
-  it('mints a new person when the resident says the candidate is not them', async () => {
+  // A reject is the resident saying the offered candidate is not them. It
+  // answers `new` and writes nothing: the answer rests on the same typed fields
+  // as the offer, so binding a write-once column on it is what the confirm gate
+  // refuses, one step further along.
+  it('writes nothing when the resident says the candidate is not them', async () => {
     const slug = await asResident()
     await nameCaller('Jane', 'Doe')
     await writeAddress(slug)
@@ -515,33 +560,60 @@ describe('POST /v1/resident-join/match', () => {
 
     const res = await match(slug, { decision: 'reject' })
 
-    expect(res.data).toMatchObject({ outcome: 'new', candidate: null })
-    expect(res.data.residentPersonId).not.toBe(PERSON_A)
-    expect(await residentPersonId()).toBe(res.data.residentPersonId)
+    expect(res.data).toEqual({
+      outcome: 'new',
+      residentPersonId: null,
+      candidate: null,
+      match: null,
+      confirmable: false,
+    })
+    expect(await residentPersonId()).toBeNull()
   })
 
-  // An answered resident is not asked again, whichever answer they gave. A
-  // reject mints, so it is the only answer that ends the step, and a later
-  // visit reads back what was recorded rather than re-running the match.
-  it('answers with what it recorded on a later visit instead of matching again', async () => {
+  // A reject writes nothing, so it does not end the step: a later visit runs
+  // the match again. Reaching `settled` takes a recorded id, and nothing on this
+  // route writes one yet.
+  it('re-runs the match on a later visit after a reject, instead of settling', async () => {
     const slug = await asResident()
     await nameCaller('Jane', 'Doe')
     await writeAddress(slug)
-    mockCandidates([candidate(PERSON_A)])
-    mockPeople([{ id: PERSON_A, firstName: 'Jane', lastName: 'Doe' }])
-    await match(slug)
-    const rejected = await match(slug, { decision: 'reject' })
-    // An answered resident short-circuits before any warehouse read, so a
-    // clear spy still sees nothing after this call.
-    const read = vi
-      .spyOn(service.app.get(VoterQueryService), 'matchContactUploadRows')
-      .mockClear()
+    await matchWithCandidate(slug)
+    await match(slug, { decision: 'reject' })
+
+    const second = await matchWithCandidate(slug)
+
+    expect(second).toMatchObject({
+      outcome: 'verified',
+      candidate: { firstName: 'Jane' },
+    })
+    expect(await residentPersonId()).toBeNull()
+  })
+
+  // An id somebody else recorded still ends the step, whichever route wrote it
+  // (the confirm path will, once a second channel can corroborate it): a later
+  // visit reads back what was recorded rather than re-running the match.
+  it('answers with a recorded id on a later visit instead of matching again', async () => {
+    const slug = await asResident()
+    await nameCaller('Jane', 'Doe')
+    await writeAddress(slug)
+    const recorded = '0c0c0c0c-0000-4000-8000-00000000000c'
+    await service.prisma.user.update({
+      where: { id: service.user.id },
+      data: { residentPersonId: recorded },
+    })
+    // A resident with an id short-circuits before any warehouse read, so a spy
+    // that is never armed stays uncalled.
+    const read = vi.spyOn(
+      service.app.get(VoterQueryService),
+      'matchContactUploadRows',
+    )
+    onTestFinished(() => read.mockRestore())
 
     const res = await match(slug)
 
     expect(res.data).toEqual({
       outcome: 'settled',
-      residentPersonId: rejected.data.residentPersonId,
+      residentPersonId: recorded,
       candidate: null,
       match: null,
       confirmable: false,
@@ -587,9 +659,8 @@ describe('POST /v1/resident-join/match', () => {
   })
 
   // The statement found somebody worth showing and the read-back of that
-  // person came back empty. That is a half-finished read, not "nobody":
-  // minting would stamp a permanent identity on a screen the resident never
-  // saw, so it stays retryable and writes nothing.
+  // person came back empty. That is a half-finished read, not "nobody": the
+  // resident never saw an answer, so it stays retryable and writes nothing.
   it('writes nothing when the candidate it found cannot be read back', async () => {
     const slug = await asResident()
     await nameCaller('Jane', 'Doe')
@@ -613,8 +684,8 @@ describe('POST /v1/resident-join/match', () => {
   // A stronger candidate the resident flow will not ask about must not veto
   // the one it would: an exact name-only namesake (30) outranks the resident's
   // own address match (25), and the namesake is not offerable when several
-  // people share the name. Taking the top row alone minted and threw that
-  // address match away.
+  // people share the name. Taking the top row alone answered `new` and threw
+  // that address match away.
   it('asks about a corroborated candidate a stronger name-only one outranked', async () => {
     const slug = await asResident()
     await nameCaller('Joan', 'Doe')
@@ -690,12 +761,9 @@ describe('POST /v1/resident-join/match', () => {
   })
 
   // An office that has not resolved a district yet is a state the resident
-  // cannot fix, so it is "nobody to show", not the 400 the contacts routes
-  // answer with.
-  // A district that cannot be resolved writes NOTHING. Minting here would
-  // stamp a made-up identity on the account, and because `residentPersonId` is
-  // write-once and global, that resident would never be matched against any
-  // office's voter file again. `unavailable` keeps the step retryable.
+  // cannot fix, so it is `unavailable`, not the 400 the contacts routes answer
+  // with. A district that cannot be resolved writes NOTHING: it is a read we
+  // could not finish, so the step stays retryable.
   it('writes nothing when the office has no district', async () => {
     const slug = await asResident()
     await service.prisma.organization.update({
@@ -799,8 +867,7 @@ describe('POST /v1/resident-join/match', () => {
   // A provider-created account can reach this step with no name (`firstName ??
   // ''`), and this flow has no name field. A missing name means the engine
   // cannot score the resident, which is an incomplete input, not "nobody
-  // matches": minting would stamp a random id on a write-once, global column
-  // and end this account's matching for every office forever.
+  // matches": it is `unavailable`, which writes nothing and stays retryable.
   it('writes nothing when the resident has no name to match on', async () => {
     const slug = await asResident()
     await nameCaller('', '')
@@ -862,40 +929,5 @@ describe('POST /v1/resident-join/match', () => {
       ],
       expect.objectContaining({ strictAddress: true }),
     )
-  })
-
-  // The null guard in `record()` is what stops a second answer overwriting the
-  // first. The competing write has to land AFTER this request loaded the user
-  // or the request short-circuits and the guard never runs, so the overlap is
-  // forced: the consent gate writes the column while this request is between
-  // its own read and its write.
-  it('answers with the recorded answer when a second write wins the race', async () => {
-    const slug = await asResident()
-    await nameCaller('Jane', 'Doe')
-    await writeAddress(slug)
-    const other = '0c0c0c0c-0000-4000-8000-00000000000c'
-    const join = service.app.get(ResidentJoinService)
-    const real = join.assertConsented.bind(join)
-    const gate = vi
-      .spyOn(join, 'assertConsented')
-      .mockImplementation(async (officeSlug, user) => {
-        await service.prisma.user.update({
-          where: { id: user.id },
-          data: { residentPersonId: other },
-        })
-        return real(officeSlug, user)
-      })
-    onTestFinished(() => gate.mockRestore())
-
-    const res = await match(slug, { decision: 'reject' })
-
-    expect(res.data).toEqual({
-      outcome: 'settled',
-      residentPersonId: other,
-      candidate: null,
-      match: null,
-      confirmable: false,
-    })
-    expect(await residentPersonId()).toBe(other)
   })
 })
