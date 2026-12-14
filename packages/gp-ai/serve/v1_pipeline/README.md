@@ -187,7 +187,7 @@ To re-run one by hand, POST this body to `/serve/messages/process`:
 
 The trigger Lambda hands these to the task as `SOURCE_TYPE`, `SOURCE_ID` and `PUBLISH_TOP_N`. When a POST body leaves one out, the pipeline uses `poll`, an empty id, and `sqs_events.publish_top_n` (3).
 
-The CSV has the columns `respondent_id,message_text,sent_at`, every field quoted. `respondent_id` is a memo id. It sits where a poll's phone number sits through consolidation, clustering and merging, read as text and never normalized.
+The CSV has the columns `respondent_id,message_text,sent_at,question`, every field quoted. `respondent_id` is a memo id. `question` is optional: what the person was asked (a text send's message, a walk's or call list's question). The message processor reads each reply against it, so a one-word answer such as `STAY` is kept and written out as a full view rather than filtered as non-civic. A file without the column, or an empty cell, reads as before. It sits where a poll's phone number sits through consolidation, clustering and merging, read as text and never normalized.
 
 A published theme needs at least 2 distinct respondents. The run ends with one event on the same SQS queue, with `MessageGroupId` `feedback-<sourceId>`:
 
