@@ -238,17 +238,26 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
     // worth showing, because the others were never a question this screen asks.
     const decidesIt = !runnerUp || top.score > runnerUp.score
 
-    // The name alone, for every candidate. Showing the street of whoever else
-    // in the district happens to share a name would turn one resident's
-    // sign-up into a name-to-home-address lookup on the voter file, so it is
-    // only shown when the address was the thing that agreed — and that is the
-    // address the resident just typed. Age is withheld outright: it is a fact
-    // about a voter the caller never supplied, and on the public voter file it
-    // is enough to re-identify someone whose name is already common. Nothing
-    // corroborates this answer yet, so the card shows nothing the caller did
-    // not bring.
+    // The name the resident typed, unless the voter's first name is an exact
+    // match. `isWorthShowing` lets a prefix ('Mic' for Michael) through when
+    // nobody else shares the surname, and a typo through when the address
+    // agrees, so echoing the voter's first name would make this route answer a
+    // name by its prefix or by one wrong letter — the same name-to-voter-file
+    // lookup that withholding the age and street exists to stop, arriving
+    // through the one field still unmasked. The last name needs no guard: it is
+    // the engine's own gate, so the caller supplied it.
+    //
+    // The street is shown only when the address or phone was the thing that
+    // agreed — and that is the address the resident just typed. Age is withheld
+    // outright: it is a fact about a voter the caller never supplied, and on the
+    // public voter file it is enough to re-identify someone whose name is
+    // already common. A card built only from what the caller brought can still
+    // be recognised and refused; it just cannot be used to read the file back.
     const disclosed: ResidentMatchCandidate = {
-      firstName: shown.firstName,
+      firstName:
+        top.candidate.firstNameMatch === 'exact'
+          ? shown.firstName
+          : user.firstName,
       lastName: shown.lastName,
       age: null,
       addressLine:

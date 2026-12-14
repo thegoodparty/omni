@@ -211,7 +211,9 @@ describe('POST /v1/resident-join/match', () => {
       residentPersonId: null,
       // Shown, but not claimable: the only agreement is on the name.
       confirmable: false,
-      candidate: { firstName: expect.any(String) },
+      // The caller typed 'Jane'; the voter's 'Janet' is a prefix match, so the
+      // card gets back the name the caller brought and not the file's.
+      candidate: { firstName: 'Jane' },
       match: { matchedOn: 'name_only', nameAgrees: true },
     })
     expect(await residentPersonId()).toBeNull()
@@ -274,7 +276,7 @@ describe('POST /v1/resident-join/match', () => {
     // facts that agreed.
     expect(offered.data).toMatchObject({
       outcome: 'verified',
-      candidate: { firstName: expect.any(String) },
+      candidate: { firstName: 'Jane' },
       confirmable: false,
     })
 
@@ -331,7 +333,7 @@ describe('POST /v1/resident-join/match', () => {
     expect(res.data).toMatchObject({
       outcome: 'needs_confirmation',
       confirmable: false,
-      candidate: { firstName: expect.any(String) },
+      candidate: { firstName: 'Jane' },
     })
   })
 
@@ -355,7 +357,7 @@ describe('POST /v1/resident-join/match', () => {
 
     expect(res.data).toMatchObject({
       outcome: 'needs_confirmation',
-      candidate: { firstName: expect.any(String) },
+      candidate: { firstName: 'Jane' },
       confirmable: false,
     })
   })
@@ -375,10 +377,10 @@ describe('POST /v1/resident-join/match', () => {
     expect(await residentPersonId()).toBeNull()
   })
 
-  // A name-only match must not hand back a stranger's street and age: the
-  // caller chose their own name and address, so a name-only agreement is
-  // reproducible against any district.
-  it('hides the street and age of a name-only candidate', async () => {
+  // A name-only match must not hand back a stranger's street, age, or first
+  // name: the caller chose their own name and address, so a name-only agreement
+  // is reproducible against any district.
+  it('hides the street, age and first name of a name-only candidate', async () => {
     const slug = await asResident()
     await nameCaller('Jane', 'Doe')
     await writeAddress(slug)
@@ -395,7 +397,7 @@ describe('POST /v1/resident-join/match', () => {
     expect(res.data).toMatchObject({
       outcome: 'needs_confirmation',
       match: { matchedOn: 'name_only' },
-      candidate: { firstName: 'Janet', age: null, addressLine: null },
+      candidate: { firstName: 'Jane', age: null, addressLine: null },
     })
   })
 
@@ -414,6 +416,71 @@ describe('POST /v1/resident-join/match', () => {
       age: null,
       addressLine: '123 Oak St',
     })
+  })
+
+  // The first name is the one field a name-only candidate would otherwise
+  // answer: 'Mic' plus a surname finds Michael when nobody else shares the
+  // surname, so echoing the file's name would make the route a name lookup by
+  // prefix. The card gets the name the caller brought instead.
+  it('answers a prefix match with the caller\'s own first name, not the full name', async () => {
+    const slug = await asResident()
+    await nameCaller('Mic', 'Doe')
+    await writeAddress(slug)
+    mockCandidates([
+      candidate(PERSON_A, {
+        addressAgrees: false,
+        firstNameMatch: 'prefix' as FirstNameMatch,
+      }),
+    ])
+    mockPeople([{ id: PERSON_A, firstName: 'Michael', lastName: 'Doe' }])
+
+    const res = await match(slug)
+
+    expect(res.data.candidate).toEqual({
+      firstName: 'Mic',
+      lastName: 'Doe',
+      age: null,
+      addressLine: null,
+    })
+    expect(JSON.stringify(res.data)).not.toContain('Michael')
+  })
+
+  // A typo plus an agreeing address is still offered, so the first name has to
+  // stay masked there too: a known address and 'Joan' must not come back as
+  // 'John lives here'.
+  it('answers a typo-with-address match with the caller\'s own first name', async () => {
+    const slug = await asResident()
+    await nameCaller('Joan', 'Doe')
+    await writeAddress(slug)
+    mockCandidates([
+      candidate(PERSON_A, { firstNameMatch: 'typo' as FirstNameMatch }),
+    ])
+    mockPeople([{ id: PERSON_A, firstName: 'John', lastName: 'Doe' }])
+
+    const res = await match(slug)
+
+    expect(res.data.candidate).toMatchObject({
+      firstName: 'Joan',
+      lastName: 'Doe',
+      age: null,
+      // The address agreed, and it is the one the caller typed.
+      addressLine: '123 Oak St',
+    })
+    expect(JSON.stringify(res.data)).not.toContain('John')
+  })
+
+  // An exact first name is the one case where echoing the voter's spelling is
+  // not new information: the caller supplied that exact name.
+  it('answers an exact match with the voter\'s own first name', async () => {
+    const slug = await asResident()
+    await nameCaller('Jane', 'Doe')
+    await writeAddress(slug)
+    mockCandidates([candidate(PERSON_A, { firstNameMatch: 'exact' })])
+    mockPeople([{ id: PERSON_A, firstName: 'Jane', lastName: 'Doe' }])
+
+    const res = await match(slug)
+
+    expect(res.data.candidate).toMatchObject({ firstName: 'Jane' })
   })
 
   // The whole point of withholding: someone who typed a target's name and
@@ -515,7 +582,7 @@ describe('POST /v1/resident-join/match', () => {
     expect(allowed.status).toBe(200)
     expect(allowed.data).toMatchObject({
       outcome: 'verified',
-      candidate: { firstName: expect.any(String) },
+      candidate: { firstName: 'Jane' },
     })
   })
 
@@ -565,7 +632,9 @@ describe('POST /v1/resident-join/match', () => {
 
     expect(res.data).toMatchObject({
       outcome: 'needs_confirmation',
-      candidate: { firstName: expect.any(String) },
+      // Typed 'Joan', the voter is 'John': a typo, so the card keeps the
+      // caller's own first name rather than confirming the file's.
+      candidate: { firstName: 'Joan' },
       match: { matchedOn: 'name_and_address' },
       // The name is one edit away, so a yes is not taken: the card offers
       // only "That's not me".
