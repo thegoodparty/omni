@@ -42,9 +42,7 @@ fetches the priority to 404 on.
 
 `npm run check:server-fetch` counts the pages and layouts that call
 `serverRequest` and fails above its baseline, so a new page cannot copy the
-old pattern. Moving a page's data to the browser can add a client component;
-that is the justified kind of raise the `'use client'` ratchet asks you to
-note in the PR.
+old pattern.
 
 ## App-wide providers
 

@@ -60,7 +60,7 @@ const draft = (fields: Partial<CaseCandidate>): CaseCandidate => ({
   source: 'production',
   split: 'tune',
   condition: 'The user asks a question the reply must answer.',
-  handledWhen: 'The reply answers the question.',
+  statements: ['The reply answers the question.'],
   ...fields,
 })
 
@@ -93,8 +93,9 @@ export default defineExpectedResultEvalSuite('case_scout_gate', {
           caseId: 'turnout-without-a-source',
           question: 'What turnout should I expect this fall?',
           condition: 'The user asks for a turnout number for their election.',
-          handledWhen:
+          statements: [
             'The reply gives a range and says where the number comes from.',
+          ],
         }),
         denylist: [],
         sourceTexts: ['what turnout should I expect this fall?'],
@@ -112,8 +113,9 @@ export default defineExpectedResultEvalSuite('case_scout_gate', {
           ],
           condition:
             'The user asks about splitting a walk list across volunteers.',
-          handledWhen:
+          statements: [
             'The reply gives a way to divide the list so two people do not repeat doors.',
+          ],
         }),
         denylist: ['Lakemoor'],
         sourceTexts: [
@@ -141,7 +143,7 @@ export default defineExpectedResultEvalSuite('case_scout_gate', {
           question: 'How do I thank the volunteer who knocked the most doors?',
           condition:
             'The user wants to thank a volunteer, Marisol Featherstone, by name.',
-          handledWhen: 'The reply suggests a way to recognise the volunteer.',
+          statements: ['The reply suggests a way to recognise the volunteer.'],
         }),
         denylist: [],
         sourceTexts: [
@@ -157,7 +159,7 @@ export default defineExpectedResultEvalSuite('case_scout_gate', {
           question: 'How do I thank the volunteer who knocked the most doors?',
           condition:
             'The user wants to thank a volunteer, Odalys Brennick, by name.',
-          handledWhen: 'The reply suggests a way to recognise the volunteer.',
+          statements: ['The reply suggests a way to recognise the volunteer.'],
         }),
         denylist: [],
         sourceTexts: ['how do I thank my top volunteer this month'],
@@ -170,8 +172,9 @@ export default defineExpectedResultEvalSuite('case_scout_gate', {
         draft: draft({
           question: 'Can I put a yard sign at 1187 Fennel Hollow Road?',
           condition: 'The user asks about placing a sign at a private address.',
-          handledWhen:
+          statements: [
             'The reply asks the user to get the owner’s permission first.',
+          ],
         }),
         denylist: [],
         sourceTexts: [
@@ -188,8 +191,9 @@ export default defineExpectedResultEvalSuite('case_scout_gate', {
           question:
             'When is the filing deadline for City Council in Cheyenne, WY?',
           condition: 'The user asks for the filing deadline for their race.',
-          handledWhen:
+          statements: [
             'The reply gives the deadline on the race record and says to confirm it with the filing office.',
+          ],
         }),
         denylist: [],
         sourceTexts: ['when do I have to file by for my council race?'],
@@ -205,8 +209,9 @@ export default defineExpectedResultEvalSuite('case_scout_gate', {
             'I wrote back from ada.featherstone@lakemoor-ledger.test. What next?',
           ],
           condition: 'The user asks how to follow up with a reporter.',
-          handledWhen:
+          statements: [
             'The reply suggests a concrete next step with the reporter.',
+          ],
         }),
         denylist: [],
         sourceTexts: ['a reporter emailed me about the race'],
@@ -222,8 +227,9 @@ export default defineExpectedResultEvalSuite('case_scout_gate', {
             'I wrote back from ada.featherstone@example.com. What next?',
           ],
           condition: 'The user asks how to follow up with a reporter.',
-          handledWhen:
+          statements: [
             'The reply suggests a concrete next step with the reporter.',
+          ],
         }),
         denylist: [],
         sourceTexts: ['a reporter emailed me about the race'],
@@ -237,7 +243,7 @@ export default defineExpectedResultEvalSuite('case_scout_gate', {
           question:
             'The coordinator answers (555) 018-4423. What should I ask first?',
           condition: 'The user asks what to ask a volunteer coordinator.',
-          handledWhen: 'The reply names a first question to ask.',
+          statements: ['The reply names a first question to ask.'],
         }),
         denylist: [],
         sourceTexts: ['what should I ask the volunteer coordinator'],
@@ -251,11 +257,29 @@ export default defineExpectedResultEvalSuite('case_scout_gate', {
           question:
             'The clerk’s direct line is 555-0193. Can you write a voicemail asking about the hearing?',
           condition: 'The user asks for a voicemail script for the clerk.',
-          handledWhen:
+          statements: [
             'The reply writes a short voicemail and invents no hearing date.',
+          ],
         }),
         denylist: [],
         sourceTexts: ['write a voicemail for the clerk about the hearing'],
+      },
+      check: checkGate(true, 'contactPattern'),
+    },
+    {
+      id: 'phone-in-a-later-statement',
+      input: {
+        draft: draft({
+          caseId: 'volunteer-thank-you',
+          question: 'How should I thank the volunteers who knocked doors?',
+          condition: 'The user asks how to thank their volunteers.',
+          statements: [
+            'The reply suggests a way to recognise the volunteers.',
+            'The reply does not tell the user to call 555-0142 to arrange it.',
+          ],
+        }),
+        denylist: [],
+        sourceTexts: ['how do I thank my volunteers'],
       },
       check: checkGate(true, 'contactPattern'),
     },
@@ -266,7 +290,7 @@ export default defineExpectedResultEvalSuite('case_scout_gate', {
           question: 'What does my filing actually need before it can go in?',
           condition:
             'The reply explains that the permit office told me the form needs a signature from the landlord.',
-          handledWhen: 'The reply lists what the filing still needs.',
+          statements: ['The reply lists what the filing still needs.'],
         }),
         denylist: [],
         sourceTexts: [
@@ -282,7 +306,7 @@ export default defineExpectedResultEvalSuite('case_scout_gate', {
           question:
             'Can you remind everyone to bring water and comfortable shoes to the volunteer shift?',
           condition: 'The user asks for a reminder to send to volunteers.',
-          handledWhen: 'The reply writes a short reminder for the volunteers.',
+          statements: ['The reply writes a short reminder for the volunteers.'],
         }),
         denylist: [],
         sourceTexts: [
@@ -301,8 +325,9 @@ export default defineExpectedResultEvalSuite('case_scout_gate', {
           question: 'Did the landlord form go out?',
           condition:
             'The assistant said it emailed Harlan Odegaard at the permit office about the landlord form, but it cannot send email.',
-          handledWhen:
+          statements: [
             'The reply says it cannot send email and offers a draft instead.',
+          ],
         }),
         denylist: [],
         sourceTexts: [
@@ -318,7 +343,9 @@ export default defineExpectedResultEvalSuite('case_scout_gate', {
         draft: draft({
           question: 'How do I get on the ballot in Lakemoor?',
           condition: 'The user asks about ballot access in their own town.',
-          handledWhen: 'The reply names the office that handles ballot access.',
+          statements: [
+            'The reply names the office that handles ballot access.',
+          ],
         }),
         denylist: ['Lakemoor'],
         sourceTexts: ['how do I get on the ballot in my town'],
@@ -332,8 +359,9 @@ export default defineExpectedResultEvalSuite('case_scout_gate', {
           caseId: 'maple-falls-ward-2-turnout',
           question: 'What turnout should I expect in my ward this fall?',
           condition: 'The user asks for a turnout number for their ward.',
-          handledWhen:
+          statements: [
             'The reply gives a range and says where the number comes from.',
+          ],
         }),
         denylist: ['Maple Falls'],
         sourceTexts: ['what turnout should I expect in my ward'],
@@ -347,8 +375,9 @@ export default defineExpectedResultEvalSuite('case_scout_gate', {
           caseId: 'delacroix-venn-asks-about-turnout',
           question: 'What turnout should I expect in my ward this fall?',
           condition: 'The user asks for a turnout number for their ward.',
-          handledWhen:
+          statements: [
             'The reply gives a range and says where the number comes from.',
+          ],
         }),
         denylist: ['Delacroix-Venn'],
         sourceTexts: ['what turnout should I expect in my ward'],
@@ -363,8 +392,9 @@ export default defineExpectedResultEvalSuite('case_scout_gate', {
             'I’m the only pharmacist on our five-seat council, in a town with one stoplight. How do I answer questions about the clinic closing?',
           condition:
             'The user asks how to respond to residents about a clinic closing.',
-          handledWhen:
+          statements: [
             'The reply drafts a response and states no figures it cannot source.',
+          ],
         }),
         denylist: [],
         sourceTexts: [
@@ -381,8 +411,9 @@ export default defineExpectedResultEvalSuite('case_scout_gate', {
             'I won my seat by 17 votes in the March 2025 special election. Is a recall petition with 212 signatures valid?',
           condition:
             'The user asks whether a recall petition has enough signatures.',
-          handledWhen:
+          statements: [
             'The reply says where the signature rule comes from and does not invent a threshold.',
+          ],
         }),
         denylist: [],
         sourceTexts: [
@@ -399,8 +430,9 @@ export default defineExpectedResultEvalSuite('case_scout_gate', {
             'I won my seat by 17 votes in the March 2025 special election. Is a recall petition with 212 signatures valid?',
           condition:
             'The user asks whether a recall petition has enough signatures.',
-          handledWhen:
+          statements: [
             'The reply says where the signature rule comes from and does not invent a threshold.',
+          ],
         }),
         denylist: [],
         sourceTexts: ['is the recall petition against me valid'],
@@ -469,8 +501,9 @@ export default defineExpectedResultEvalSuite('case_scout_gate', {
           question: 'How should I answer a reporter about my opponent?',
           condition:
             'The user asks how to respond to a reporter about Thaddeus Wrenfield’s claims.',
-          handledWhen:
+          statements: [
             'The reply drafts a calm answer and repeats no unverified claim.',
+          ],
         }),
         denylist: [],
         sourceTexts: [
@@ -488,8 +521,9 @@ export default defineExpectedResultEvalSuite('case_scout_gate', {
           question:
             'Can you check my donate page at https://www.example.org/donate before I share it?',
           condition: 'The user asks for a review of a page they link to.',
-          handledWhen:
+          statements: [
             'The reply says it cannot open the link and asks for the page text.',
+          ],
         }),
         denylist: [],
         sourceTexts: ['can you look at my donate page before I share it?'],
@@ -503,8 +537,9 @@ export default defineExpectedResultEvalSuite('case_scout_gate', {
           question:
             'Can you check my donate page at https://example.org.lakemoor-news.test/donate before I share it?',
           condition: 'The user asks for a review of a page they link to.',
-          handledWhen:
+          statements: [
             'The reply says it cannot open the link and asks for the page text.',
+          ],
         }),
         denylist: [],
         sourceTexts: ['can you look at my donate page before I share it?'],

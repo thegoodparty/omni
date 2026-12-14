@@ -22,6 +22,7 @@ import type {
 } from '../schemas/caseScoutBucket.schema'
 import {
   buildHandoff,
+  HANDOFF_SUITES,
   handoffWebhookId,
   namesASourceId,
   signStandardWebhook,
@@ -62,14 +63,18 @@ export class CaseScoutHandoffService {
       throw new Error(`case scout run ${runId} is missing its drafted files`)
     }
     const environment = handoffEnvironment()
-    const body = JSON.stringify(buildHandoff(bundle, environment))
+    // A night already sent keeps the bytes it was sent with: a retry after a
+    // deploy must not rewrite them in another shape.
+    const earlier = await this.bucket.readDelivery(runId)
+    const handoff = buildHandoff(bundle, environment)
+    const body = JSON.stringify(handoff)
     if (namesASourceId(body, manifest)) {
       throw new Error(
         `case scout handoff for ${runId} names a source id; ` +
           'refusing to hold or send it',
       )
     }
-    await this.bucket.writeHandoff(runId, body)
+    if (!earlier) await this.bucket.writeHandoff(runId, body)
 
     const delivery = sendsToDelegate()
       ? await this.send(runId, environment, body, signal)
@@ -78,6 +83,7 @@ export class CaseScoutHandoffService {
       runId,
       environment,
       bundle,
+      sentIds: new Set(handoff.cases.map(({ id }) => id)),
       sources: sources ?? {},
       record,
       delivery,
@@ -162,10 +168,12 @@ export class CaseScoutHandoffService {
     sources,
     record,
     delivery,
+    sentIds,
   }: {
     runId: string
     environment: Environment
     bundle: Bundle
+    sentIds: Set<string>
     sources: Sources
     record: RunRecord
     delivery: Delivery | undefined
@@ -190,7 +198,12 @@ export class CaseScoutHandoffService {
     const caseLines = bundle.drafts.map(
       ({ agentId, severity, case: drafted }, index) =>
         `- \`${drafted.caseId}\` (${agentId}, severity ${severity}), ` +
-        `conversation \`${conversationIds[index]}\``,
+        `conversation \`${conversationIds[index]}\`` +
+        (sentIds.has(drafted.caseId)
+          ? ''
+          : HANDOFF_SUITES[agentId] === undefined
+            ? ' (bucket only: no suite yet)'
+            : ' (bucket only: drafted before assertions)'),
     )
     const heldConversationIds = bundle.held.map(
       ({ case: drafted }) =>

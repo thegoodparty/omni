@@ -38,7 +38,7 @@ See [the case scout gate suite](../packages/gp-api/src/caseScout/caseScoutGate.e
 
 ### Chat assertion suites
 
-A chat agent's assertion suite keeps its cases in `<suite>.cases.json` beside the eval file, checked by `AssertionCaseListSchema` from `@goodparty_org/contracts`. A case is fictional `turns`, a `condition` for people, and 1 to 4 `statements`. Each statement is judged alone against the transcript and never sees the condition, so it must stand on its own. Write one observable fact per statement, with no examples, no UI nouns the reply might not use, and no vague verbs like "explains". The file has two lists. `active` runs everywhere, including the PR guard. `knownFailing` holds cases that reproduce a failure the agent still has, and runs only with `JUDGE_KNOWN_FAILING=1`. Move a case to `active` in the PR that fixes the agent. Example: [chief_of_staff_checks](../packages/gp-api/src/chats/general/chief-of-staff/chief_of_staff_checks.eval.ts). Decision: [ADR](adr/2026-12-11-chat-assertion-cases-live-in-a-json-list-with-a-known-failing-side.md).
+A chat agent's assertion suite keeps its cases in `<suite>.cases.json` beside the eval file, checked by `AssertionCaseListSchema` from `@goodparty_org/contracts`. A case is fictional `turns`, a `condition` for people, and 1 to 4 `statements`. Each statement is judged alone against the transcript and never sees the condition, so it must stand on its own. Write one observable fact per statement, with no examples, no UI nouns the reply might not use, and no vague verbs like "explains". The file has two lists. `active` runs everywhere, including the PR guard. `knownFailing` holds cases that reproduce a failure the agent still has, and runs only with `JUDGE_KNOWN_FAILING=1`. Move a case to `active` in the PR that fixes the agent. Examples: [chief_of_staff_checks](../packages/gp-api/src/chats/general/chief-of-staff/chief_of_staff_checks.eval.ts) and [campaign_assistant_checks](../packages/gp-api/src/chats/general/campaign-manager/campaign_assistant_checks.eval.ts), whose `run` seeds the race on record and sets Pro unless a case says `"plan": "free"`. Decision: [ADR](adr/2026-12-11-chat-assertion-cases-live-in-a-json-list-with-a-known-failing-side.md).
 
 ### Run against the preview
 
@@ -166,14 +166,10 @@ list marked `scored: false` is a normal case whose `condition` starts with
 
 The five `cases/<agent>.json` files those lists were are still in
 `packages/gp-api/src/chats/evals/judge/cases/`, but nothing judges them. The
-case scout reads case ids and conditions from the `campaign_assistant` and
-`chief_of_staff` suites themselves, by parsing their source off main, and
-reads the JSON only for its fixture note and as a fallback; the scout's bench
-reads both the same way from its own checkout. A change to one changes no
-verdict. A case in those two
-suites keeps its `id` and `grading.condition` as string literals (several
-joined by `+` is fine), or the scout's reader test fails: see
-`packages/gp-api/src/caseScout/AGENTS.md`.
+case scout reads case ids and conditions from an agent's assertion case list
+(`chief_of_staff_checks.cases.json`, `campaign_assistant_checks.cases.json`) when it has one, and from the JSON only
+for an agent without one; the scout's bench reads them the same way from its
+own checkout. See `packages/gp-api/src/caseScout/AGENTS.md`.
 
 ## Compliance setup
 
@@ -238,11 +234,11 @@ assertion. Only change an assertion if the behavior change is intended.
 
 ## The case stability check
 
-Case Scout's pairwise stability workflow is paused. It does not publish a
-stable verdict or clear Case Scout's auto-merge gate while pairwise suites are
-skipped. Leave `JUDGE_CASE_STABILITY_ENABLED` unset or false until pairwise
-runs resume. Case Scout still drafts cases; this does not change its privacy
-checks or handoff.
+The pairwise case stability workflow is paused. Leave
+`JUDGE_CASE_STABILITY_ENABLED` unset or false until pairwise runs resume. Case
+Scout cases are assertion cases now and need no stability verdict: a prod
+case lands in `active` only in a PR whose fix makes it pass, or the reviewer
+moves it to `knownFailing`.
 
 ## Pass rule consistency
 
