@@ -54,7 +54,7 @@ describe('ImpersonationBanner', () => {
     expect(screen.getByText('this user')).toBeInTheDocument()
   })
 
-  it('ends only the impersonated session when Stop Impersonating is clicked', async () => {
+  it('ends only the impersonated session when Stop is clicked', async () => {
     vi.mocked(useIsImpersonating).mockReturnValue(true)
     vi.mocked(useClerk).mockReturnValue({
       signOut: mockSignOut,
@@ -70,9 +70,7 @@ describe('ImpersonationBanner', () => {
     const user = userEvent.setup()
     render(<ImpersonationBanner />)
 
-    await user.click(
-      screen.getByRole('button', { name: /stop impersonating/i }),
-    )
+    await user.click(screen.getByRole('button', { name: /^stop$/i }))
 
     await waitFor(() => {
       expect(mockSignOut).toHaveBeenCalledWith({ sessionId: 'sess_actor' })
