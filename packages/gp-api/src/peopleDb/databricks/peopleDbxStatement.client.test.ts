@@ -103,8 +103,8 @@ describe('PeopleDbxStatementClient', () => {
         schema: PEOPLE_DBX_SCHEMA,
         format: 'JSON_ARRAY',
         disposition: 'INLINE',
-        wait_timeout: '30s',
-        on_wait_timeout: 'CONTINUE',
+        wait_timeout: '10s',
+        on_wait_timeout: 'CANCEL',
         warehouse_id: 'wh1',
       })
     })
@@ -181,6 +181,20 @@ describe('PeopleDbxStatementClient', () => {
 
       await expect(client.query(stmt('SELECT 1'))).rejects.toThrow(
         /400: malformed statement/,
+      )
+    })
+
+    // `on_wait_timeout: 'CANCEL'` is the mechanism that stops an inline read,
+    // and the warehouse reports it as a state on a 200 — so the caller has to
+    // get the timeout type it already classifies as a 504, not an unmapped
+    // response error that surfaces as a 500.
+    it('surfaces a warehouse-cancelled submit as a typed timeout', async () => {
+      fetchMock.mockResolvedValue(
+        jsonResponse({ statement_id: 's1', status: { state: 'CANCELED' } }),
+      )
+
+      await expect(client.query(stmt('SELECT 1'))).rejects.toThrow(
+        PeopleDbxTimeoutError,
       )
     })
 

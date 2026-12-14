@@ -217,6 +217,38 @@ and dropping it would bias the measurement toward reads that were already
 fast. Voter data has one store, so a warehouse failure propagates rather than
 degrading to a second answer.
 
+## Ordinary reads stop at the warehouse, they do not leave a statement behind
+
+Every inline read submits with `wait_timeout: '10s'` and
+`on_wait_timeout: 'CANCEL'` (`DEFAULT_INLINE_WAIT_SECONDS` in
+`databricks/peopleDbxStatement.client.ts`). The warehouse itself stops any
+statement still running at the deadline, so a read gives up by being
+cancelled rather than by abandoning a request. That is what makes the
+`signal` mean something during the submit and what keeps a caller whose own
+budget is shorter than the wait from orphaning a statement: there is nothing
+left running to cancel, because the warehouse already stopped it.
+
+The 10s is measurement, not taste. Over the 14 days to 2026-12-12 the prod
+warehouse answered 809k gp-api statements at an execution p99 of 0.7s; the
+1,651 that took more than 10s did so almost entirely on compile and capacity
+queueing (median execution of that group was 0.75s), so the reads that cross
+the line are waiting in a queue rather than doing heavy work. A read still
+waiting at 10s is one the product should retry, and leaving it in the queue
+only makes the next read slower.
+
+A cancelling submit surfaces as `PeopleDbxTimeoutError`, the same typed
+timeout the 60s ceiling raises, so every caller maps it the way it already
+maps a timeout: `DatabricksVoterService.run` answers a 504
+(`VOTER_QUERY_TIMEOUT`), and the resident match turns that into its
+retryable `outcome: 'unavailable'`. A warehouse `CANCELED` that reached a
+caller unmapped would surface as a 500 and read to the product as a broken
+service rather than a retryable read.
+
+Agent reads keep their own shape (`20s` + `CANCEL` + a 30s deadline) and are
+unchanged. `startCsvExport` also keeps `wait_timeout: '0s'` and polls: an
+export has to outlive the request that asked for it, which is the one case
+where a statement must not be stopped at the wait.
+
 ## District stats is aggregated on demand, not read from a table
 
 `stats` computes all five dimensions from the voter rows rather than reading a
