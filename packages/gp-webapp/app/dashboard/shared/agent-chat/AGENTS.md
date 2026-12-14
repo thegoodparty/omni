@@ -480,10 +480,9 @@ Win, `priorities` with a priority, else `chief_of_staff`); a widget context's
 
 - **`ChatPill` lives in `shared/ai-chat/ChatPill.tsx`**, not here — `ChatComposer`
   imports it across the folder boundary. Don't duplicate it.
-- **`check:use-client` ratchet:** engine/helper modules here deliberately carry no
-  `'use client'` directive — they inherit it from their client-component consumers.
-  Adding a stray directive bumps the CI baseline count. Run `npm run check:use-client`
-  before pushing.
+- **Engine and helper modules here carry no `'use client'` directive** — they
+  inherit the boundary from their client-component consumers. A component that
+  holds state or needs the browser still takes one of its own.
 - **The composer has no built-in accessible name** beyond `ariaLabel`/placeholder —
   pass `ariaLabel` when a test or a11y needs a stable label.
 - **The action bar needs a persisted message id**, so it appears on committed

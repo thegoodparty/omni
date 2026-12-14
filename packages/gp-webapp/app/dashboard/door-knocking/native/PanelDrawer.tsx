@@ -1,6 +1,5 @@
 // No 'use client' of its own: every caller is already inside a client
-// boundary, and a directive here would only cost a tick on the ratchet
-// (scripts/check-use-client-count.mjs).
+// boundary.
 import {
   createContext,
   useContext,

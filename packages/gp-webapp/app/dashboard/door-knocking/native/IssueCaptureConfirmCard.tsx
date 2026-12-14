@@ -1,6 +1,5 @@
 // No 'use client' of its own: RecordKnockForm is the boundary and pulls this
-// into the client graph with it, so a directive here would only cost a tick on
-// the ratchet (scripts/check-use-client-count.mjs) for nothing.
+// into the client graph with it, so a directive here would change nothing.
 import { useState } from 'react'
 import {
   CONSTITUENT_FEEDBACK_DESIRED_OUTCOME_MAX_LENGTH,
