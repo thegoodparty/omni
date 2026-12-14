@@ -106,7 +106,7 @@ const getHighlightedText = (text: string, searchTerm: string): ReactNode => {
 // for legacy UUID-format raceIds persisted before the office-picker fix.
 // partisanType is intentionally not part of the composite — the lean list
 // from /races-by-year doesn't carry it, so including it would diverge from
-// the hydrated shape and drop the radio's highlight after hydration.
+// the detailed shape and drop the radio's highlight after loading details.
 const matchesSelected = (
   race: Race,
   selected: Race | SelectedOffice | false,
@@ -175,7 +175,7 @@ export default function BallotRaces({
     selectedOffice || false,
   )
   const [showHelpModal, setShowHelpModal] = useState(false)
-  const [hydratingId, setHydratingId] = useState<string | null>(null)
+  const [loadingDetailsId, setLoadingDetailsId] = useState<string | null>(null)
 
   const router = useRouter()
   const { errorSnackbar } = useSnackbar()
@@ -198,7 +198,7 @@ export default function BallotRaces({
           electionDate: race.election.electionDay,
         },
       )
-      // Pass the hydrated race through unchanged so `data.id` (the BallotReady
+      // Pass the detailed race through unchanged so `data.id` (the BallotReady
       // race hash) ends up on the selected race. The card-selected check uses
       // `matchesSelected` which compares via (brPositionId, electionDay), so
       // dropping the previous `id: race.id` override no longer breaks the UI.
@@ -238,12 +238,12 @@ export default function BallotRaces({
       onSelect(false)
       return
     }
-    setHydratingId(race.id)
-    const hydrated = await fetchRaceDetails(matchedRace)
-    setHydratingId(null)
-    if (!hydrated) return
-    setSelected(hydrated)
-    onSelect(hydrated)
+    setLoadingDetailsId(race.id)
+    const detailed = await fetchRaceDetails(matchedRace)
+    setLoadingDetailsId(null)
+    if (!detailed) return
+    setSelected(detailed)
+    onSelect(detailed)
   }
 
   const handleShowModal = () => {
@@ -358,7 +358,7 @@ export default function BallotRaces({
                   },
                 }}
                 selected={matchesSelected(race, selected)}
-                isHydrating={hydratingId === race.id}
+                isLoadingDetails={loadingDetailsId === race.id}
                 selectCallback={handleSelect}
               />
             ))

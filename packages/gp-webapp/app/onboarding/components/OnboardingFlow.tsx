@@ -270,7 +270,7 @@ interface StepBodyProps {
   answers: OnboardingAnswers
   updateAnswers: (answers: Partial<OnboardingAnswers>) => void
   onCantFindOffice: (context: OfficePickerGiveUpContext) => void
-  onOfficeHydratingChange: (isHydrating: boolean) => void
+  onOfficeLoadingDetailsChange: (isLoadingDetails: boolean) => void
   liveCampaign: Campaign | null
   onP2vLoadingChange: (loading: boolean) => void
   onP2vMetricsResolved: NonNullable<
@@ -287,7 +287,7 @@ const StepBody = ({
   answers,
   updateAnswers,
   onCantFindOffice,
-  onOfficeHydratingChange,
+  onOfficeLoadingDetailsChange,
   liveCampaign,
   onP2vLoadingChange,
   onP2vMetricsResolved,
@@ -365,7 +365,7 @@ const StepBody = ({
           })
         }
         onCantFindOffice={onCantFindOffice}
-        onHydratingChange={onOfficeHydratingChange}
+        onLoadingDetailsChange={onOfficeLoadingDetailsChange}
       />
     )
   }
@@ -481,7 +481,7 @@ export default function OnboardingFlow({
   )
   const [isSavingOffice, setIsSavingOffice] = useState(false)
   const [isSavingSignupGoal, setIsSavingSignupGoal] = useState(false)
-  const [isHydratingOffice, setIsHydratingOffice] = useState(false)
+  const [isLoadingOfficeDetails, setIsLoadingOfficeDetails] = useState(false)
   // The three story steps share one in-memory draft; nothing persists until the
   // final step's Continue. Gated on the flag AND on actually being on a story
   // step: a new candidate's campaign is created mid-onboarding (office step), so
@@ -543,8 +543,8 @@ export default function OnboardingFlow({
   const activeStepNumber = activeIndex + 1
   const isActiveStepValid = activeStep.isValid?.({ answers }) ?? true
   const isP2vBlocking = activeStep.id === 'path-to-victory' && isP2vLoading
-  const isOfficeHydrationBlocking =
-    activeStep.id === 'office-selection' && isHydratingOffice
+  const isOfficeDetailsLoadBlocking =
+    activeStep.id === 'office-selection' && isLoadingOfficeDetails
   const isStoryStep = isStoryStepId(activeStep.id)
   const isSignupGoalStep = activeStep.id === 'signup-goal'
   // Continue requires content on every story step: an empty field can only be
@@ -567,7 +567,7 @@ export default function OnboardingFlow({
     isActiveStepValid &&
     !isSavingOffice &&
     !isP2vBlocking &&
-    !isOfficeHydrationBlocking
+    !isOfficeDetailsLoadBlocking
 
   const handleP2vLoadingChange = useCallback((loading: boolean) => {
     setIsP2vLoading(loading)
@@ -672,12 +672,15 @@ export default function OnboardingFlow({
   }, [activeStepId, user])
 
   useEffect(() => {
-    if (activeStepId !== 'office-selection') setIsHydratingOffice(false)
+    if (activeStepId !== 'office-selection') setIsLoadingOfficeDetails(false)
   }, [activeStepId])
 
-  const handleOfficeHydratingChange = useCallback((hydrating: boolean) => {
-    setIsHydratingOffice(hydrating)
-  }, [])
+  const handleOfficeLoadingDetailsChange = useCallback(
+    (loadingDetails: boolean) => {
+      setIsLoadingOfficeDetails(loadingDetails)
+    },
+    [],
+  )
 
   useEffect(() => {
     if (activeStepId !== 'path-to-victory') return
@@ -1409,7 +1412,7 @@ export default function OnboardingFlow({
                 answers={answers}
                 updateAnswers={updateAnswers}
                 onCantFindOffice={handleCantFindOffice}
-                onOfficeHydratingChange={handleOfficeHydratingChange}
+                onOfficeLoadingDetailsChange={handleOfficeLoadingDetailsChange}
                 liveCampaign={liveCampaign}
                 onP2vLoadingChange={handleP2vLoadingChange}
                 onP2vMetricsResolved={handleP2vMetricsResolved}

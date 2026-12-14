@@ -11,14 +11,14 @@ import { RaceWithHighlight } from './types'
 interface RaceCardProps {
   race: RaceWithHighlight
   selected: boolean
-  isHydrating?: boolean
+  isLoadingDetails?: boolean
   selectCallback: (race: { id: string }) => void
 }
 
 export default function RaceCard({
   race,
   selected,
-  isHydrating,
+  isLoadingDetails,
   selectCallback,
 }: RaceCardProps): React.JSX.Element | null {
   const { position, election } = race
@@ -50,7 +50,7 @@ export default function RaceCard({
         ) : (
           <CircleIcon className="text-indigo size-5" />
         )}
-        {isHydrating ? (
+        {isLoadingDetails ? (
           <LoaderCircleIcon size={16} className="ml-2 animate-spin" />
         ) : null}
         <div className="ml-3 text-left">

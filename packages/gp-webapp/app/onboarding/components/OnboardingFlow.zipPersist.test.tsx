@@ -93,7 +93,7 @@ beforeEach(() => {
     displaySnackbar: vi.fn(),
   })
 
-  // The office picker calls GET /v1/elections/race-by-position to hydrate the
+  // The office picker calls GET /v1/elections/race-by-position to load the details of the
   // clicked race; POST /v1/campaigns returns the created campaign so the flow
   // proceeds past creation.
   mockClientRequest.mockImplementation((route: string) => {

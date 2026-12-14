@@ -156,7 +156,7 @@ describe('BallotRaces', () => {
     })
   })
 
-  it('hydrates the selected race via /race-by-position and calls onSelect with full shape', async () => {
+  it('loads the selected race details via /race-by-position and calls onSelect with full shape', async () => {
     const leanRace: Race = {
       id: 'race-1',
       brPositionId: 'br-pos-123',
@@ -223,7 +223,7 @@ describe('BallotRaces', () => {
     await waitFor(() => {
       expect(onSelect).toHaveBeenCalledWith(
         expect.objectContaining({
-          // After hydration, id is the BallotReady race hash from
+          // After loading details, id is the BallotReady race hash from
           // /race-by-position (no longer overridden by the lean row's id).
           id: 'br-original-id',
           brPositionId: 'br-pos-123',
@@ -234,7 +234,7 @@ describe('BallotRaces', () => {
     })
   })
 
-  it('shows an error snackbar and does not call onSelect when hydration errors', async () => {
+  it('shows an error snackbar and does not call onSelect when loading details errors', async () => {
     const leanRace: Race = {
       id: 'race-1',
       brPositionId: 'br-pos-123',
@@ -281,7 +281,7 @@ describe('BallotRaces', () => {
 
     expect(onSelect).not.toHaveBeenCalled()
   })
-  it('shows an error snackbar and does not call onSelect when hydration errors (404: the race left BallotReady)', async () => {
+  it('shows an error snackbar and does not call onSelect when loading details errors (404: the race left BallotReady)', async () => {
     const leanRace: Race = {
       id: 'race-1',
       brPositionId: 'br-pos-123',

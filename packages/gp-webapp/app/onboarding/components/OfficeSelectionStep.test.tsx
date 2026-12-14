@@ -217,7 +217,7 @@ describe('OfficeSelectionStep', () => {
       ).not.toBeInTheDocument()
   })
 
-  it('selects the race optimistically and forwards full details after hydration', async () => {
+  it('selects the race optimistically and forwards full details after loading details', async () => {
     mockClientFetch.mockResolvedValueOnce({
       data: [sampleRace()],
       ok: true,
@@ -281,10 +281,10 @@ describe('OfficeSelectionStep', () => {
     await waitFor(() => {
       expect(onSelect).toHaveBeenLastCalledWith(
         expect.objectContaining({
-          // After hydration, raceId is the BallotReady race hash returned by
+          // After loading details, raceId is the BallotReady race hash returned by
           // /race-by-position (no longer overridden by the lean search row's id).
           // positionId prefers brPositionId to stay aligned with `rowKey` so the
-          // radio's selected key matches the row's key after hydration.
+          // radio's selected key matches the row's key after loading details.
           raceId: 'race-server',
           positionId: 'br-pos-1',
           positionName: 'City Council',
@@ -302,22 +302,22 @@ describe('OfficeSelectionStep', () => {
     })
   })
 
-  it('signals hydration via onHydratingChange across the request lifecycle', async () => {
+  it('signals loading details via onLoadingDetailsChange across the request lifecycle', async () => {
     mockClientFetch.mockResolvedValueOnce({
       data: [sampleRace()],
       ok: true,
     } as unknown as Awaited<ReturnType<typeof clientFetch>>)
 
-    let resolveHydrate: (value: unknown) => void = () => undefined
+    let resolveDetails: (value: unknown) => void = () => undefined
     mockClientRequest.mockImplementationOnce(
       () =>
         new Promise<unknown>((resolve) => {
-          resolveHydrate = resolve
+          resolveDetails = resolve
         }) as ReturnType<typeof clientRequest>,
     )
 
-    const onHydratingChange = vi.fn()
-    renderStep({ onHydratingChange })
+    const onLoadingDetailsChange = vi.fn()
+    renderStep({ onLoadingDetailsChange })
     fireEvent.change(screen.getByLabelText(/zip code/i), {
       target: { value: '82001' },
     })
@@ -329,10 +329,10 @@ describe('OfficeSelectionStep', () => {
     fireEvent.click(raceButton)
 
     await waitFor(() => {
-      expect(onHydratingChange).toHaveBeenCalledWith(true)
+      expect(onLoadingDetailsChange).toHaveBeenCalledWith(true)
     })
 
-    resolveHydrate({
+    resolveDetails({
       data: {
         id: 'race-server',
         brPositionId: 'br-pos-1',
@@ -349,11 +349,11 @@ describe('OfficeSelectionStep', () => {
     })
 
     await waitFor(() => {
-      expect(onHydratingChange).toHaveBeenLastCalledWith(false)
+      expect(onLoadingDetailsChange).toHaveBeenLastCalledWith(false)
     })
   })
 
-  it('reverts the optimistic selection and signals an error when hydration fails', async () => {
+  it('reverts the optimistic selection and signals an error when loading details fails', async () => {
     mockClientFetch.mockResolvedValueOnce({
       data: [sampleRace()],
       ok: true,
@@ -393,10 +393,10 @@ describe('OfficeSelectionStep', () => {
       }),
     )
 
-    // Hydration failure rolls the selection back.
+    // A details failure rolls the selection back.
     expect(onSelect).toHaveBeenLastCalledWith(undefined)
   })
-  it('reverts the optimistic selection and signals an error when hydration fails (404: the race left BallotReady)', async () => {
+  it('reverts the optimistic selection and signals an error when loading details fails (404: the race left BallotReady)', async () => {
     mockClientFetch.mockResolvedValueOnce({
       data: [sampleRace()],
       ok: true,
@@ -438,7 +438,7 @@ describe('OfficeSelectionStep', () => {
       }),
     )
 
-    // Hydration failure rolls the selection back.
+    // A details failure rolls the selection back.
     expect(onSelect).toHaveBeenLastCalledWith(undefined)
   })
 
