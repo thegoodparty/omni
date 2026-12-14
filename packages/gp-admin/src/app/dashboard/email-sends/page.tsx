@@ -42,8 +42,8 @@ export default async function Page() {
       </Heading>
       <Text color="gray" size="2" as="p" mb="4">
         Every send from the last 30 days. Sent is live; Delivered comes from
-        Amazon SES and can lag up to about 10 minutes. This page refreshes every
-        30 seconds.
+        Amazon SES and can lag a few minutes. This page refreshes every 30
+        seconds.
       </Text>
       <AllSendsTable items={sends} />
       <AutoRefresh seconds={30} />

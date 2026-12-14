@@ -1049,17 +1049,22 @@ export const SCHEDULES = {
     worker: (_job, { get }) => get(PriorityRoundTwoDrawService).fanOutDue(),
     alertAfterWaitingMinutes: 30,
   }),
-  // Every ten minutes at :03: SES's per-email events from the Firehose
-  // files in S3.
+  // Every two minutes: SES's per-email events from the Firehose files in S3.
+  // Firehose writes a file at least every 60 seconds, so delivered and opened
+  // counts land within about 2-3 minutes of the event (was every ten
+  // minutes; ENG-11894). Each run lists the hours since 6 before the newest
+  // applied file and downloads only new files, so the faster schedule adds
+  // S3 list calls, not reads.
   emailEventSweep: defineSchedule({
-    cron: '3-59/10 * * * *',
+    cron: '*/2 * * * *',
     worker: (job, { get }) =>
       get(OutreachEmailEventsService).sweepEvents(job.signal),
     alertAfterWaitingMinutes: 30,
-    // Runs of a schedule wait on each other. A run stops starting files at 3
-    // minutes, so this only ends one hung on an S3 read, before the next
-    // run is due. Each event is a status compare-and-set, so the retry
-    // overlapping a hung attempt applies nothing twice.
+    // Runs of a schedule wait on each other, so a run that takes longer than
+    // two minutes on a busy day only delays the next. A run stops starting
+    // files at 3 minutes, so this only ends one hung on an S3 read. Each event
+    // is a status compare-and-set, so the retry overlapping a hung attempt
+    // applies nothing twice.
     timeoutMinutes: 8,
   }),
   // Every minute: start held email sends that are due, and send the prepare

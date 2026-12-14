@@ -11,7 +11,7 @@ const when = (iso: string | null): string =>
 
 // Every recent send at any stage, for support to answer "where is my email?"
 // (ENG-11894). Sent comes from the send itself and is current; Delivered comes
-// from SES's events, read every 10 minutes, so it lags. Waiting, last email
+// from SES's events, read every 2 minutes, so it lags a little. Waiting, last email
 // out and Delivered are read only for a send still scheduled or running
 // (`progress`); a finished send shows a dash.
 export function AllSendsTable({ items }: AllSendsTableProps) {

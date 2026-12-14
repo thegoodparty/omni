@@ -20,8 +20,8 @@ const EVENTS_PREFIX = 'events/'
 // delivery can land well after newer files, so each run re-lists this many
 // hours before the newest file it has already applied.
 const LOOKBACK_HOURS = 6
-// A run stops starting files after this, well inside its ten minutes; the
-// next run continues.
+// A run stops starting files after this; the next run continues. Runs never
+// overlap, so one that outlasts the two-minute schedule only delays the next.
 const RUN_BUDGET_MS = 3 * 60 * 1000
 // Matches the bucket's 90-day expiry: a marker for a file that no longer
 // exists can never be needed again.
