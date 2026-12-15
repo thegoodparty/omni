@@ -18,6 +18,7 @@ import {
   OutreachStatus,
   OutreachType,
   OutreachReviewTrigger,
+  PollIndividualMessageSender,
   Prisma,
   RobocallSettleState,
   User,
@@ -1977,11 +1978,37 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
       },
     })
 
+    // When each text's first reply came in. Fulfilment can text before the
+    // day a send was scheduled for, and a reply proves it was out, so the
+    // history dates a send no later than its first reply.
+    const textIds = rows
+      .filter(
+        (row) =>
+          row.outreachType === OutreachType.text ||
+          row.outreachType === OutreachType.p2p,
+      )
+      .map((row) => row.id)
+    const firstReplies =
+      textIds.length === 0
+        ? []
+        : await this.client.pollIndividualMessage.groupBy({
+            by: ['outreachId'],
+            where: {
+              outreachId: { in: textIds },
+              sender: PollIndividualMessageSender.CONSTITUENT,
+            },
+            _min: { sentAt: true },
+          })
+    const firstReplyAt = new Map(
+      firstReplies.map((group) => [group.outreachId, group._min.sentAt]),
+    )
+
     // Prisma yields `null` for a row with no robocall or email satellite; the
     // list contract carries both blocks as optional, so normalize null to
     // undefined.
     const withRobocall = rows.map(({ robocall, email, ...row }) => ({
       ...row,
+      firstReplyAt: firstReplyAt.get(row.id) ?? null,
       robocall: robocall ?? undefined,
       email: email ?? undefined,
     }))

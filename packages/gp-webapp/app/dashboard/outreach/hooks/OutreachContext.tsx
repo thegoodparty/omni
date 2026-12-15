@@ -47,6 +47,9 @@ export interface Outreach {
   // The local day a text goes out (yyyy-MM-dd). A Serve text carries its day
   // only here, with `date` null.
   scheduledLocalDate?: string | null
+  // When the send's first reply came in: a send is never shown as going out
+  // after it.
+  firstReplyAt?: Date | string | null
   imageUrl?: string | null
   voterFileFilterId?: number | null
   // Set on a priority text's follow-up: the first text it was bought with.

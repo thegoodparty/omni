@@ -10,6 +10,7 @@ import {
   ElectedOffice,
   OutreachStatus,
   OutreachType,
+  PollIndividualMessageSender,
   PrioritySource,
   SocialAssetKind,
   SocialAssetPlatform,
@@ -960,5 +961,64 @@ describe('Win/Serve isolation (list + detail)', () => {
       where: { id: winRow.id },
     })
     expect(winRowAfter.archivedAt).toBeNull()
+  })
+})
+
+describe('GET /v1/outreach/serve dates a text by its first reply', () => {
+  it('carries the earliest reply, which came before the scheduled day', async () => {
+    const send = await service.prisma.outreach.create({
+      data: {
+        organizationSlug: eoOrgSlug,
+        outreachType: OutreachType.text,
+        status: OutreachStatus.completed,
+        name: 'Stay or switch',
+        scheduledLocalDate: '2026-12-15',
+      },
+    })
+    const quiet = await service.prisma.outreach.create({
+      data: {
+        organizationSlug: eoOrgSlug,
+        outreachType: OutreachType.text,
+        status: OutreachStatus.in_progress,
+        name: 'No replies yet',
+        scheduledLocalDate: '2026-12-16',
+      },
+    })
+    for (const [id, sentAt] of [
+      ['reply-later', '2026-12-11T15:00:00Z'],
+      ['reply-first', '2026-12-10T19:00:00Z'],
+    ] as const) {
+      await service.prisma.pollIndividualMessage.create({
+        data: {
+          id,
+          outreachId: send.id,
+          personId: id,
+          content: 'Stay',
+          sender: PollIndividualMessageSender.CONSTITUENT,
+          sentAt: new Date(sentAt),
+        },
+      })
+    }
+    // The official's own blast is not a reply.
+    await service.prisma.pollIndividualMessage.create({
+      data: {
+        id: 'outbound',
+        outreachId: send.id,
+        personId: 'reply-first',
+        content: 'Should we stay or switch?',
+        sender: PollIndividualMessageSender.ELECTED_OFFICIAL,
+        sentAt: new Date('2026-12-09T15:00:00Z'),
+      },
+    })
+
+    const list = await service.client.get('/v1/outreach/serve', eoHeaders())
+
+    expect(list.status).toBe(HttpStatus.OK)
+    const byId = new Map(list.data.map((row: { id: number }) => [row.id, row]))
+    expect(byId.get(send.id)).toMatchObject({
+      scheduledLocalDate: '2026-12-15',
+      firstReplyAt: '2026-12-10T19:00:00.000Z',
+    })
+    expect(byId.get(quiet.id)).toMatchObject({ firstReplyAt: null })
   })
 })
