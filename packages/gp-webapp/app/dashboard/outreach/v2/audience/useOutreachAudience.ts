@@ -9,7 +9,10 @@ import type {
   RecommendedListIntent,
   RecommendedListVariant,
 } from '@goodparty_org/contracts'
-import { ROBOCALL_FREE_OFFER_VARIANT } from '@goodparty_org/contracts'
+import {
+  isCivicPanelOnlyList,
+  ROBOCALL_FREE_OFFER_VARIANT,
+} from '@goodparty_org/contracts'
 import { clientRequest } from 'gpApi/typed-request'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import { outreachChannel } from 'app/dashboard/outreach/util/outreachAnalytics'
@@ -121,6 +124,8 @@ export type ProposedAudience = {
   // reached. gp-api draws the area when the list is saved.
   unreachedAreaOfPriorityId?: string
 }
+
+export type OutreachAudienceSource = 'recommended' | 'savedList' | 'civicPanel'
 
 export interface OutreachAudience {
   mode: OutreachAudienceMode
@@ -265,7 +270,7 @@ export interface OutreachAudience {
   selectedRecommendation: RecommendedList | null
   // What the flows' Created/Completed events report. A saved recommendation
   // is selected as a plain list, so `selectedRecommendation` alone cannot say.
-  audienceSource: 'recommended' | 'savedList'
+  audienceSource: OutreachAudienceSource
   selectRecommendation: (recommendation: RecommendedList) => void
   // The conversion event for a recommendation that resolved to a list the
   // candidate already has. `applyRecommendation` deliberately does not
@@ -685,11 +690,15 @@ export const useOutreachAudience = ({
         ? recommendationSnapshot.count
         : null))
   const selectedListTotal = reachabilityQuery.data?.total ?? null
-  const audienceSource: 'recommended' | 'savedList' =
+  // A list only panel members can be on is `civicPanel` whatever it is
+  // named, so sends to the panel can be counted without matching names.
+  const audienceSource: OutreachAudienceSource =
     selectedRecommendation !== null ||
     (selectedListId !== null && selectedListId === recommendedListId)
       ? 'recommended'
-      : 'savedList'
+      : selectedList !== null && isCivicPanelOnlyList(selectedList)
+        ? 'civicPanel'
+        : 'savedList'
   // Only alongside the list-detail count it is part of: a recommendation's
   // count carries no split.
   const reachableNewContactsCount =

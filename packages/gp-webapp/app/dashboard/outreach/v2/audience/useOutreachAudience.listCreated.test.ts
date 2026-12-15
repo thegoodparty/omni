@@ -17,6 +17,7 @@ const FLOWS = [
   '../robocall/RobocallFlow.tsx',
   '../phone-banking/PhoneBankingFlow.tsx',
   '../poll/PollFlow.tsx',
+  '../sms/useServeSmsSend.ts',
 ].map((path) => [path, readFileSync(join(__dirname, path), 'utf8')] as const)
 
 const bodyOf = (name: string): string => {
@@ -82,6 +83,13 @@ describe('audienceSource', () => {
       expect(bodyOf(name)).toContain('setRecommendedListId(')
     },
   )
+
+  // Sends to the civic panel are counted off this, so it cannot hang on
+  // the name the official gave the list.
+  it('reports a panel-only list as civicPanel', () => {
+    expect(SOURCE).toContain('isCivicPanelOnlyList(selectedList)')
+    expect(SOURCE).toContain("? 'civicPanel'")
+  })
 
   it('is cleared when the flow resets', () => {
     expect(bodyOf('reset')).toContain('setRecommendedListId(null)')

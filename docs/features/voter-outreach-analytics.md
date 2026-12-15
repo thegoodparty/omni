@@ -222,7 +222,7 @@ The campaign reached voters. One event, every channel.
 | `listId`               | number                                                                        | the parent list — the turf, the call list, or the audience list                     |
 | `trackerTaskId`        | string (cuid)                                                                 | when launched from a tracker task                                                   |
 | `phase`                | `preLaunch \| launch \| active \| gotv`                                       | with `trackerTaskId`, never alone                                                   |
-| `audienceSource`       | `'recommended' \| 'savedList' \| 'sample'`                                    | when the audience step ran; `sample` is a poll's random sample. See below           |
+| `audienceSource`       | `'recommended' \| 'savedList' \| 'civicPanel' \| 'sample'`                    | when the audience step ran; `sample` is a poll's random sample. See below           |
 | `campaignName`         | string                                                                        | the name the candidate gave it; **omitted** where nothing is named                  |
 | `method`               | `'manual' \| 'turf' \| 'campaign'`                                            | on the paths that need disambiguating                                               |
 | `purpose`              | purpose slug (`introduce_myself`, `build_citizens_panel`, `report_back`, ...) | every channel's Created and Completed, when the picker set one                      |
@@ -238,6 +238,10 @@ recommendation is selected as a plain list; only door knocking reported
 `recommended`. For earlier rows, join `listId` to `voter_file_filter.recommended_variant`.
 A list built inside the flow still reads `savedList`; its `List Created` event
 (`source: outreachBuilder`, same `listId`) says it was made there.
+A list only civic panel members can be on (contracts' `isCivicPanelOnlyList`:
+"Your civic panel", or any list filtered to members) reads `civicPanel`
+whatever it is named, from 2026-12-15. For earlier rows, join `listId` to the
+list's civic panel criteria.
 
 A poll's Completed also carries what the official picked while setting it up.
 These are poll-only and sit beside the shared properties, not in

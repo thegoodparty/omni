@@ -21,6 +21,7 @@ import { usePositionName } from '@shared/hooks/usePositionName'
 import { grammarizeOfficeName } from 'app/polls/onboarding/utils/grammarizeOfficeName'
 import type { PhoneListStatusResponse } from 'helpers/createP2pPhoneList'
 import { serveIdentificationIntro } from './smsCompose.util'
+import type { OutreachAudienceSource } from '../audience/useOutreachAudience'
 
 // Serve's whole send sequence — everything `SmsFlow` does BELOW the compose
 // step when the surface is Serve. It lives here, in one file, rather than as
@@ -88,6 +89,7 @@ export const useServeSmsIdentification = (
 
 interface ServeSmsSendAudience {
   selectedListId: number | null
+  audienceSource: OutreachAudienceSource
   builderName: string
   createListPending: boolean
   createList: () => Promise<unknown>
@@ -297,11 +299,10 @@ export const useServeSmsSend = ({
             ...(audience.selectedListId !== null
               ? { listId: audience.selectedListId }
               : {}),
-            // Always a saved list on Serve — recommended lists are Win-only
-            // (gp-api 400s an `eo-` org), so there is no branch to make here.
-            // Sent rather than omitted so Created and Completed can be cut
-            // the same way on both products.
-            audienceSource: 'savedList',
+            // Never `recommended` on Serve: recommended lists are Win-only
+            // (gp-api 400s an `eo-` org). Sent rather than omitted so Created
+            // and Completed can be cut the same way on both products.
+            audienceSource: audience.audienceSource,
             ...(tracker ? { tracker } : {}),
             ...(purpose ? { purpose } : {}),
             ...(proposalLink?.priorityId
