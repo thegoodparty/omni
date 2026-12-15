@@ -514,9 +514,11 @@ The default-branch approval workflow evaluates PRs to `main` on open and update.
 unprivileged review signal requests reevaluation on approval or dismissal; the workflow
 reads the actual reviews from GitHub and counts only designated reviewers on the current
 commit. Ordinary changes pass without an extra review. `ANALYTICS_APPROVERS` lists the
-approved GitHub logins. A PR opened by one of them, with every commit authored by
-them, passes without a second approval, since GitHub never lets an author approve their
-own PR; Delegate still reviews it. A commit by anyone else brings the approval back.
+approved GitHub logins. A PR opened by one of them, on a branch in this repository
+that only they have pushed to, passes without a second approval, since GitHub never lets
+an author approve their own PR; Delegate still reviews it. The check reads the branch's
+push activity from its creation; a push by anyone else, a fork, or an incomplete history
+brings the approval back.
 
 The repository Actions policy permits `pull_request_target` for the two default-branch
 workflows. This keeps PR edits from changing an evaluator or its workflow definition for

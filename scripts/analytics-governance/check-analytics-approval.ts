@@ -36,7 +36,7 @@ type PullRequest = {
   state: string
   user: { login: string } | null
   base: { ref: string; sha: string; repo: { full_name: string } | null }
-  head: { sha: string; repo: { full_name: string } | null }
+  head: { sha: string; ref: string; repo: { full_name: string } | null }
 }
 
 /** The decision as data, for a notification step or job to read without re-deriving it.
@@ -107,27 +107,38 @@ const reviewsOf = (prNumber: string) => {
   )
 }
 
-/** GitHub resolves each commit's author email to a login, or null when no account
- * matches. The commits API stops at 250, so a longer PR returns nothing here and gets
- * no author exemption rather than one judged on part of its history. */
-const commitAuthorsOf = (prNumber: string) => {
-  const logins: (string | null)[] = []
-  for (let page = 1; page <= 3; page += 1) {
-    const rows = JSON.parse(
-      gh(
-        '--method',
-        'GET',
-        `repos/${GITHUB_REPOSITORY}/pulls/${prNumber}/commits`,
-        '-f',
-        'per_page=100',
-        '-f',
-        `page=${page}`,
-      ),
-    ) as { author: { login: string } | null }[]
-    logins.push(...rows.map((row) => row.author?.login ?? null))
-    if (rows.length < 100) return logins
-  }
-  return []
+/** Who pushed each change to the PR's branch, newest first, back to the branch's
+ * creation. GitHub records the authenticated pusher, which a commit's author email
+ * cannot stand in for. A fork's branch lives in another repository, and a history with
+ * no creation or not ending at the head is incomplete: either returns nothing, so the
+ * PR gets no author exemption rather than one judged on part of its pushes. */
+const pushersOf = (pr: PullRequest) => {
+  if (pr.head.repo?.full_name !== GITHUB_REPOSITORY) return []
+  const rows = gh(
+    '--paginate',
+    '--method',
+    'GET',
+    `repos/${GITHUB_REPOSITORY}/activity`,
+    '-f',
+    `ref=refs/heads/${pr.head.ref}`,
+    '-f',
+    'per_page=100',
+    '--jq',
+    '.[] | {type: .activity_type, actor: .actor.login, after}',
+  )
+    .split('\n')
+    .filter(Boolean)
+    .map(
+      (line) =>
+        JSON.parse(line) as {
+          type: string
+          actor: string | null
+          after: string
+        },
+    )
+  const created = rows.findIndex((row) => row.type === 'branch_creation')
+  if (created < 0 || rows[0]?.after !== HEAD_SHA) return []
+  return rows.slice(0, created + 1).map((row) => row.actor)
 }
 
 const main = async () => {
@@ -255,13 +266,13 @@ const main = async () => {
     changedEvents.some((event) => protectedEvents.has(event)) ||
     changedMetrics.length > 0
   const reviews = needsReview ? reviewsOf(PR_NUMBER) : []
-  const commitAuthors = needsReview ? commitAuthorsOf(PR_NUMBER) : []
+  const pushers = needsReview ? pushersOf(pr) : []
   const result = evaluateAnalyticsApproval({
     changedEvents,
     changedMetrics,
     protectedEvents,
     author,
-    commitAuthors,
+    pushers,
     head: HEAD_SHA,
     approvers: ANALYTICS_APPROVERS.split(/[\s,]+/),
     reviews,
@@ -279,7 +290,7 @@ const main = async () => {
     )
   if (result.approved && result.reviewer === author)
     return console.log(
-      `${author} is a designated reviewer and wrote every commit up to ${HEAD_SHA.slice(0, 12)}, so its ${result.required.length} protected change(s) need no second approval.`,
+      `${author} is a designated reviewer and made every push up to ${HEAD_SHA.slice(0, 12)}, so its ${result.required.length} protected change(s) need no second approval.`,
     )
   if (result.approved)
     return console.log(

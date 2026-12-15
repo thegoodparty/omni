@@ -68,13 +68,13 @@ describe('analytics approval', () => {
   })
 
   it('passes a change a designated reviewer authored without a second approval', () => {
-    const own = (author: string, commitAuthors = [author.toLowerCase()]) =>
+    const own = (author: string, pushers = [author.toLowerCase()]) =>
       evaluateAnalyticsApproval({
         changedEvents: ['Activated'],
         changedMetrics: ['Activated'],
         protectedEvents: new Set(['Activated']),
         author,
-        commitAuthors,
+        pushers,
         head: 'latest',
         approvers: ['analyst', 'product'],
         reviews: [],
@@ -89,13 +89,13 @@ describe('analytics approval', () => {
     expect(own('author').approved).toBe(false)
   })
 
-  it('needs an approval when anyone else committed to a PR a designated reviewer opened', () => {
-    const own = (commitAuthors: (string | null)[]) =>
+  it('needs an approval when anyone else pushed to a PR a designated reviewer opened', () => {
+    const own = (pushers: (string | null)[]) =>
       evaluateAnalyticsApproval({
         changedEvents: ['Activated'],
         protectedEvents: new Set(['Activated']),
         author: 'product',
-        commitAuthors,
+        pushers,
         head: 'latest',
         approvers: ['analyst', 'product'],
         reviews: [],
