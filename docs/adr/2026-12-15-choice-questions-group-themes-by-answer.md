@@ -3,7 +3,7 @@ title: Replies to a choice question are grouped by their answer before any clust
 status: active
 decided_by: [bryclevgp]
 date: 2026-12-15
-code: ['#PR']
+code: ['#4554']
 scope:
   - packages/gp-ai/serve/hierarchical_discovery/stages/ai_message_processor.py
   - packages/gp-ai/serve/hierarchical_discovery/stages/hierarchical_cluster_engine.py

@@ -3,7 +3,7 @@ title: The pipeline's theme prompts live in the repo, not in hosted Braintrust
 status: active
 decided_by: [bryclevgp]
 date: 2026-12-15
-code: ['#PR']
+code: ['#4554']
 scope:
   - packages/gp-ai/serve/hierarchical_discovery/stages/cluster_analyzer.py
   - packages/gp-ai/shared/braintrust.py
