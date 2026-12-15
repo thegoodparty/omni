@@ -30,6 +30,7 @@ import { MeetingBriefingsService } from '@/meetings/services/meetingBriefings.se
 import { OrdinanceDispatchService } from '@/ordinances/services/ordinanceDispatch.service'
 import { PriorityReadService } from '@/priorities/services/priorityRead.service'
 import { PriorityResultsService } from '@/priorities/services/priorityResults.service'
+import { PriorityResultsSummaryService } from '@/priorities/services/priorityResultsSummary.service'
 import { CivicPanelSummaryService } from '@/contacts/services/civicPanelSummary.service'
 import { PriorityRoundTwoDrawService } from '@/priorities/services/priorityRoundTwoDraw.service'
 import { OpponentResearchScheduleService } from '@/raceOpponent/services/opponentResearchSchedule.service'
@@ -483,6 +484,15 @@ export const JOBS = {
     worker: (job, { get }) => get(PriorityResultsService).refreshCensus(job),
     // The results page shows its themes without a signal label until it
     // lands.
+    alertAfterWaitingMinutes: 15,
+  }),
+  // A priority run's summary and top answer phrase for the results page,
+  // written once per run. Queued when the run's themes land and when a view
+  // finds the latest run without them. Keyed by run.
+  priorityResultsSummary: defineJob({
+    schema: z.object({ runId: z.string().min(1) }),
+    worker: (job, { get }) => get(PriorityResultsSummaryService).write(job),
+    // The results page shows no summary and the bare answer until it lands.
     alertAfterWaitingMinutes: 15,
   }),
   // Counts where an office's civic panel members live for the Constituents

@@ -357,7 +357,7 @@ describe('PriorityResultsView', () => {
       'bg-success-background',
       'text-success-dark',
     )
-    expect(screen.getByText('Some signal')).toHaveClass(
+    expect(screen.getByText('Solid signal')).toHaveClass(
       'bg-warning-background',
       'text-warning-dark',
     )
@@ -374,7 +374,7 @@ describe('PriorityResultsView', () => {
       'Every group in Asheville had enough people weigh in on this.',
     ],
     [
-      'some signal',
+      'solid signal',
       'At least half the groups in Asheville had enough people weigh in on this.',
     ],
     [
@@ -650,16 +650,16 @@ describe('PriorityResultsView page top', () => {
         name: 'Most people want to keep the current provider',
       }),
     ).toBeInTheDocument()
-    expect(within(outcome()).getByText('Some signal')).toHaveClass(
+    expect(within(outcome()).getByText('Solid signal')).toHaveClass(
       'bg-warning-background',
     )
     expect(
       within(outcome()).getByRole('button', {
-        name: 'What does some signal mean?',
+        name: 'What does solid signal mean?',
       }),
     ).toBeInTheDocument()
-    expect(outcome()).toHaveTextContent('Keep current provider71%')
-    expect(outcome()).toHaveTextContent('Switch providers29%')
+    expect(outcome()).toHaveTextContent('Keep current provider71% (80)')
+    expect(outcome()).toHaveTextContent('Switch providers29% (33)')
   })
 
   it('says people are split, with the answers', () => {
@@ -678,8 +678,8 @@ describe('PriorityResultsView page top', () => {
       within(outcome()).getByRole('heading', { name: 'People are split' }),
     ).toBeInTheDocument()
     expect(within(outcome()).getByText('Strong signal')).toBeInTheDocument()
-    expect(outcome()).toHaveTextContent('Add speed humps54%')
-    expect(outcome()).toHaveTextContent('Leave Maple Ave as it is46%')
+    expect(outcome()).toHaveTextContent('Add speed humps54% (80)')
+    expect(outcome()).toHaveTextContent('Leave Maple Ave as it is46% (68)')
   })
 
   it('says there are not enough answers yet, with no numbers', () => {
@@ -720,15 +720,15 @@ describe('PriorityResultsView page top', () => {
     expect(outcome()).not.toHaveTextContent('%')
   })
 
-  it('names who we still need to hear from', () => {
+  it('says a solid signal is enough to act on, and who to hear from', () => {
     renderView(omar())
 
     expect(outcome()).toHaveTextContent(
-      'Still need to hear from Cross Creek Ranch and Fulshear Run, and from people 18 to 24.',
+      'This is enough to act on. To be more sure, hear from people 18 to 24, and from Cross Creek Ranch and Fulshear Run.',
     )
   })
 
-  it('writes each area short, the direction in parentheses, and the groups apart', () => {
+  it('joins the areas of one street, with an Oxford comma', () => {
     renderView(
       omar({
         gaps: {
@@ -745,13 +745,13 @@ describe('PriorityResultsView page top', () => {
             { name: 'Egret View Ln' },
           ],
           unnamedAreas: 0,
-          groups: ['people 18 to 24'],
+          groups: ['people 18 to 24', 'Asian residents', 'Black residents'],
         },
       }),
     )
 
     expect(outcome()).toHaveTextContent(
-      'Still need to hear from Fulshear Lake Trce (southwest), Fulshear Lake Trce (northeast), Redbird Ln and Egret View Ln, and from people 18 to 24.',
+      'hear from people 18 to 24, Asian residents, and Black residents, and from Fulshear Lake Trce (southwest and northeast), Redbird Ln, and Egret View Ln.',
     )
     expect(outcome()).not.toHaveTextContent('around')
   })
@@ -775,68 +775,117 @@ describe('PriorityResultsView page top', () => {
     )
 
     expect(outcome()).toHaveTextContent(
-      'Still need to hear from West Asheville (Haywood Rd, north).',
-    )
-  })
-
-  it('names only the groups when no area is missing', () => {
-    renderView(
-      omar({
-        gaps: {
-          areas: [],
-          unnamedAreas: 0,
-          groups: ['men', 'people 65 and over'],
-        },
-      }),
-    )
-
-    expect(outcome()).toHaveTextContent(
-      'Still need to hear from men and people 65 and over.',
+      'hear from West Asheville (Haywood Rd, north).',
     )
   })
 
   it('counts the areas with no name yet', () => {
     renderView(
       omar({
-        gaps: {
-          areas: ['Polo Ranch'],
-          unnamedAreas: 2,
-          groups: ['men'],
-        },
+        gaps: { areas: ['Polo Ranch'], unnamedAreas: 2, groups: ['men'] },
       }),
     )
 
     expect(outcome()).toHaveTextContent(
-      'Still need to hear from Polo Ranch and 2 other areas, and from men.',
+      'hear from men, and from Polo Ranch and 2 other areas.',
     )
   })
 
-  it('names who is missing even when there are not enough answers', () => {
-    renderView(omar({ outcome: { kind: 'not_enough' }, signal: null }))
-
-    expect(outcome()).toHaveTextContent('Still need to hear from')
-  })
-
-  it('says nothing about who is missing when every group is heard', () => {
+  it('says a solid signal is enough when no one is missing', () => {
     renderView(omar({ gaps: { areas: [], unnamedAreas: 0, groups: [] } }))
 
-    expect(outcome()).not.toHaveTextContent('Still need to hear from')
+    expect(outcome()).toHaveTextContent('This is enough to act on.')
+    expect(outcome()).not.toHaveTextContent('hear from')
+  })
+
+  it('says a strong signal can be acted on with confidence', () => {
+    renderView(omar({ signal: 'strong' }))
+
+    expect(outcome()).toHaveTextContent(
+      "You've heard from your whole community. Act on it with confidence.",
+    )
   })
 
   it.each([
-    ['with gaps', {}],
-    ['without gaps', { gaps: { areas: [], unnamedAreas: 0, groups: [] } }],
-    ['when split', { outcome: { kind: 'split' as const } }],
-    ['with not enough answers', { outcome: { kind: 'not_enough' as const } }],
-  ])('offers Grow your civic panel %s', (_, overview) => {
+    ['on a low signal', { signal: 'low' as const }],
+    [
+      'with not enough answers',
+      { outcome: { kind: 'not_enough' as const }, signal: null },
+    ],
+  ])('calls it real feedback worth weighing %s', (_, overview) => {
+    renderView(omar(overview))
+
+    expect(outcome()).toHaveTextContent(
+      'Real feedback from 122 residents, worth weighing. To hear from all of Asheville, grow your civic panel.',
+    )
+    expect(
+      within(outcome()).getByRole('link', { name: 'Grow your civic panel' }),
+    ).toHaveAttribute('href', '/dashboard/contacts/citizens-panel?priority=p1')
+  })
+
+  it.each([
+    ['on a solid signal', {}],
+    ['on a strong signal', { signal: 'strong' as const }],
+  ])('keeps the top free of Grow your civic panel %s', (_, overview) => {
     renderView(omar(overview))
 
     expect(
-      within(outcome()).getByRole('link', { name: 'Grow your civic panel' }),
+      within(outcome()).queryByRole('link', { name: 'Grow your civic panel' }),
+    ).not.toBeInTheDocument()
+  })
+
+  it.each([
+    [
+      'solid',
+      'some' as const,
+      'A bigger civic panel means a stronger signal next time.',
+    ],
+    [
+      'strong',
+      'strong' as const,
+      'Keep your civic panel growing to hear from everyone next time.',
+    ],
+  ])('closes a %s signal with Grow your civic panel', (_, signal, line) => {
+    renderView(omar({ signal }))
+
+    const grow = screen.getByTestId('results-grow')
+    expect(grow).toHaveTextContent(line)
+    expect(
+      within(grow).getByRole('link', { name: 'Grow your civic panel' }),
     ).toHaveAttribute('href', '/dashboard/contacts/citizens-panel?priority=p1')
     expect(
       screen.queryByRole('link', { name: 'Get answers' }),
     ).not.toBeInTheDocument()
+  })
+
+  it('shows the summary above the stats', () => {
+    renderView(
+      omar({
+        summary:
+          'We asked 236 residents and 122 answered. Most want to keep the current provider.',
+      }),
+    )
+
+    const summary = screen.getByText(/We asked 236 residents/)
+    expect(screen.getByRole('heading', { name: 'Summary' })).toBeInTheDocument()
+    expect(
+      summary.compareDocumentPosition(screen.getByTestId('results-asked')) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+  })
+
+  it('shows no summary before one is written', () => {
+    renderView(omar())
+
+    expect(
+      screen.queryByRole('heading', { name: 'Summary' }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('shows each answer with its count', () => {
+    renderView(omar())
+
+    expect(outcome()).toHaveTextContent('71% (80)')
   })
 
   it('drops the good read line and the read label', () => {

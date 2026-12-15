@@ -63,7 +63,7 @@ describe('ReadStatusRailBlock', () => {
 describe('the rail read', () => {
   it('names the signal, what it is short of, and leads with what was heard', () => {
     renderBlock({ ...READ, signal: 'some' })
-    expect(screen.getByTestId('read-signal')).toHaveTextContent('Some signal')
+    expect(screen.getByTestId('read-signal')).toHaveTextContent('Solid signal')
     expect(screen.queryByText(/good read/)).not.toBeInTheDocument()
     expect(
       screen.getByText('Need a few more answers from people 65 and over'),

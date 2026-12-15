@@ -166,14 +166,20 @@ export const PriorityResultsView = ({
 
       {overview ? (
         <>
+          {overview.summary && (
+            <Section title={RESULTS_COPY.summaryTitle}>
+              <p className="text-sm text-foreground">{overview.summary}</p>
+            </Section>
+          )}
           <AskedStats counts={overview.counts} />
-          <Outcome priorityId={priorityId} overview={overview} />
+          <Outcome priorityId={priorityId} overview={overview} place={place} />
         </>
       ) : (
         <ReadQuality priorityId={priorityId} results={results} place={place} />
       )}
 
       <HeardSections
+        priorityId={priorityId}
         results={results}
         onOpenTheme={setOpenTheme}
         place={place}
@@ -232,12 +238,20 @@ const growCivicPanelHref = (priorityId: string): string =>
 const Outcome = ({
   priorityId,
   overview,
+  place,
 }: {
   priorityId: string
   overview: PriorityResultsOverview
+  place: string | null
 }) => {
-  const { outcome, signal, answers, gaps } = overview
-  const stillNeed = RESULTS_COPY.stillNeed(gaps)
+  const { outcome, signal, answers, gaps, counts } = overview
+  const weak = outcome?.kind === 'not_enough' || signal === 'low'
+  const line = RESULTS_COPY.signalLine({
+    signal: outcome?.kind === 'not_enough' ? null : signal,
+    responded: counts.responded,
+    place,
+    gaps,
+  })
   const showAnswers =
     overview.questionType === 'choice' &&
     answers.length > 0 &&
@@ -257,22 +271,25 @@ const Outcome = ({
       )}
       {showAnswers && (
         <BarList
-          data={answers.map(({ label, share }) => ({
+          data={answers.map(({ label, share, people }) => ({
             name: label,
             value: Math.round(share * 100),
+            count: people,
           }))}
           percentage
           className="pt-2"
         />
       )}
-      {stillNeed && (
-        <p className="text-sm text-muted-foreground">{stillNeed}</p>
+      {(signal || outcome?.kind === 'not_enough') && (
+        <p className="text-sm text-muted-foreground">{line}</p>
       )}
-      <Button asChild variant="outline" size="small" className="self-start">
-        <Link href={growCivicPanelHref(priorityId)}>
-          {RESULTS_COPY.growCivicPanel}
-        </Link>
-      </Button>
+      {weak && (
+        <Button asChild variant="outline" size="small" className="self-start">
+          <Link href={growCivicPanelHref(priorityId)}>
+            {RESULTS_COPY.growCivicPanel}
+          </Link>
+        </Button>
+      )}
     </section>
   )
 }
@@ -367,10 +384,12 @@ const ThemeSignal = ({ voices }: { voices: ThemeVoices }) => {
 }
 
 const HeardSections = ({
+  priorityId,
   results,
   onOpenTheme,
   place,
 }: {
+  priorityId: string
   results: PriorityResults
   onOpenTheme: (theme: PriorityTheme) => void
   place: string | null
@@ -489,6 +508,22 @@ const HeardSections = ({
         </p>
       )}
     </Section>
+
+    {results.overview && (
+      <section
+        data-testid="results-grow"
+        className="flex flex-col items-center gap-3 rounded-xl border border-border bg-background p-5 text-center"
+      >
+        <p className="text-sm text-foreground">
+          {RESULTS_COPY.growFooter(results.overview.signal)}
+        </p>
+        <Button asChild size="small">
+          <Link href={growCivicPanelHref(priorityId)}>
+            {RESULTS_COPY.growCivicPanel}
+          </Link>
+        </Button>
+      </section>
+    )}
   </>
 )
 

@@ -13,6 +13,8 @@ import {
 } from '@/generated/prisma'
 import { useTestService } from '@/test-service'
 import { FeaturesService } from '@/features/services/features.service'
+import { LlmService } from '@/llm/services/llm.service'
+import { RESULTS_SUMMARY_SYSTEM_PROMPT } from '@/priorities/services/priorityResultsSummary.service'
 import { FeedbackSynthesisService } from '../services/feedbackSynthesis.service'
 import { FeedbackSynthesisIngestService } from '../services/feedbackSynthesisIngest.service'
 import { FeedbackThemeIssueMatchService } from '../services/feedbackThemeIssueMatch.service'
@@ -103,6 +105,23 @@ describe('feedback synthesis across a priority', () => {
         scheduled.push(args)
       })
     onTestFinished(() => spy.mockRestore())
+    const llm = service.app.get(LlmService)
+    const real = llm.jsonCompletion.bind(llm)
+    // The results page's summary, written by a job once a run's themes land.
+    const model = vi
+      .spyOn(llm, 'jsonCompletion')
+      .mockImplementation(async (options) =>
+        options.messages[0]?.content === RESULTS_SUMMARY_SYSTEM_PROMPT
+          ? ({
+              object: options.schema.parse({
+                summary: 'Most said the drains back up.',
+                topPhrase: 'raised drains backing up',
+              }),
+              tokens: 0,
+            } as Awaited<ReturnType<LlmService['jsonCompletion']>>)
+          : real(options),
+      )
+    onTestFinished(() => model.mockRestore())
 
     slug = await createServeOrg(service)
     priorityId = await createPriority('Oak Street flooding')
@@ -287,6 +306,16 @@ describe('feedback synthesis across a priority', () => {
         })
       ).status,
     ).toBe(SynthesisRunStatus.superseded)
+    await service.jobs.settle()
+    expect(
+      await service.prisma.feedbackSynthesisRun.findUniqueOrThrow({
+        where: { id: second.id },
+        select: { resultSummary: true, topAnswerPhrase: true },
+      }),
+    ).toEqual({
+      resultSummary: 'Most said the drains back up.',
+      topAnswerPhrase: 'raised drains backing up',
+    })
     const res = await results()
     expect(res.status).toBe(HttpStatus.OK)
     expect(res.data.summarizing).toBe(false)

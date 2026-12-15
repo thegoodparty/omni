@@ -50,6 +50,13 @@ model FeedbackSynthesisRun {
   error             String?
   requestedByUserId Int?               @map("requested_by_user_id")
   requestedBy       User?              @relation(fields: [requestedByUserId], references: [id], onDelete: SetNull)
+  // A priority run's read of its answers for the results page, written once
+  // by a model after the run (PriorityResultsSummaryService): what people
+  // said in a sentence or two, and the words after "71%" for the top
+  // answer or theme, which `topAnswerLabel` names.
+  resultSummary     String?            @map("result_summary") @db.Text
+  topAnswerLabel    String?            @map("top_answer_label")
+  topAnswerPhrase   String?            @map("top_answer_phrase")
 
   themes       FeedbackTheme[]
   tagsApplied  ConstituentFeedbackTag[]

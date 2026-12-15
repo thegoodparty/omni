@@ -15,7 +15,7 @@ change the tag, then run `npm run docs:components -w packages/styleguide`.
 - **Avatar** (`avatar.tsx`): Use for a person's photo in a small circle or square, falling back to their initials or an icon.
 - **Badge** (`badge.tsx`): Use for a short tag or count on an item. For an item's status use StatusText, for the Pro or Team plan ProBadge or TeamBadge, and for merge tags TokenPill.
 - **BarChart** (`bar-chart.tsx`): Use for comparing a few categories as colored bars with a legend. For a compact list with a label and value beside each bar, use BarList.
-- **BarList** (`bar-list.tsx`): Use for a list of labeled values, each with a thin bar, like poll answers. For parts of one whole, use DonutChart.
+- **BarList** (`bar-list.tsx`): Use for a list of labeled values, each with a thin bar, like poll answers, with an optional count after the share. For parts of one whole, use DonutChart.
 - **Breadcrumb** (`breadcrumb.tsx`): Use only to hand-build a breadcrumb trail from its parts. For a normal trail of parent pages, use BreadcrumbNav.
 - **BreadcrumbNav** (`breadcrumb-nav.tsx`): Use for a clickable trail of parent pages above a nested page. It folds middle crumbs into a menu when narrow. For a title bar, use PageHeader.
 - **Button** (`button.tsx`): Use for any action with a text label, like saving or sending. For an icon-only action, use IconButton; for an on/off choice, use ToggleGroup.
