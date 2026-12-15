@@ -3,7 +3,7 @@ title: Census tracts are named in words only, told apart by direction, never by 
 status: active
 decided_by: [agent]
 date: 2026-12-15
-code: ['#TBD']
+code: ['#4553']
 scope:
   - packages/gp-api/src/contacts/services/censusTractName.service.ts
   - packages/gp-api/src/contacts/services/civicPanelSummary.service.ts
