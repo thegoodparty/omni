@@ -328,7 +328,7 @@ describe('a priority answer in the feed', () => {
           data: {
             ...sent.data,
             sentOn: '2026-12-15',
-            firstReplyAt: '2026-12-10T19:00:00.000Z',
+            firstReplyAt: '2026-12-10T12:00:00.000Z',
           },
         }}
       />,
