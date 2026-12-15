@@ -3,7 +3,7 @@ title: Bubble clusters count the residents nobody answered from, on half-mile sq
 status: active
 decided_by: [agent]
 date: 2026-12-15
-code: ['#TBD']
+code: ['#4573']
 scope:
   - packages/contracts/src/priorities/PriorityResults.schema.ts
   - packages/gp-api/src/peopleDb/databricks/districtCensusSql.util.ts
