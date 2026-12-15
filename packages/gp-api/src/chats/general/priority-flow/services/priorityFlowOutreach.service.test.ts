@@ -507,7 +507,32 @@ describe('PriorityFlowOutreachService.feedbackFor', () => {
       },
     })
 
-  it('says a text went out the day it was handed off, not the day it was set for', async () => {
+  it('says a text went out the day replies began, if before its day', async () => {
+    const flooding = await createPriority('Flooding')
+    const text = await send('Oak Street homeowners', flooding)
+    await service.prisma.outreach.update({
+      where: { id: text.id },
+      data: { scheduledLocalDate: '2099-10-15' },
+    })
+    const said = await reply(text.id, uuidv7(), 'Stay')
+    await service.prisma.pollIndividualMessage.update({
+      where: { id: said.id },
+      data: { sentAt: new Date('2026-10-10T16:00:00Z') },
+    })
+
+    const [feedback] = await outreach.feedbackFor(
+      slug,
+      { priorityId: flooding },
+      ZONE,
+    )
+
+    expect(feedback).toMatchObject({
+      scheduledFor: '2099-10-15',
+      sentOn: '2026-10-10',
+    })
+  })
+
+  it('does not date a text by its handoff', async () => {
     const flooding = await createPriority('Flooding')
     const text = await send('Oak Street homeowners', flooding)
     await service.prisma.outreach.update({
@@ -532,7 +557,7 @@ describe('PriorityFlowOutreachService.feedbackFor', () => {
 
     expect(feedback).toMatchObject({
       scheduledFor: '2026-10-15',
-      sentOn: '2026-10-10',
+      sentOn: '2026-10-15',
     })
   })
 

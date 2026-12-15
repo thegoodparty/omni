@@ -396,7 +396,7 @@ export class PriorityFlowOutreachService extends createPrismaBase(
       ...sendDays(
         row,
         timeZone,
-        (await this.handedOffAt([row.id])).get(row.id),
+        (await this.firstReplyAt([row.id])).get(row.id),
       ),
       heardFrom: verbatims.length,
       verbatims: verbatims.slice(0, MAX_VERBATIMS_PER_SEND),
@@ -505,15 +505,22 @@ export class PriorityFlowOutreachService extends createPrismaBase(
   }
 
   // When each text was handed off for delivery: its first recipient row.
-  private async handedOffAt(outreachIds: number[]): Promise<Map<number, Date>> {
-    const grouped = await this.client.outreachTextRecipient.groupBy({
+  private async firstReplyAt(
+    outreachIds: number[],
+  ): Promise<Map<number, Date>> {
+    const grouped = await this.client.pollIndividualMessage.groupBy({
       by: ['outreachId'],
-      where: { outreachId: { in: outreachIds } },
-      _min: { createdAt: true },
+      where: {
+        outreachId: { in: outreachIds },
+        sender: PollIndividualMessageSender.CONSTITUENT,
+      },
+      _min: { sentAt: true },
     })
     return new Map(
       grouped.flatMap((group) =>
-        group._min.createdAt ? [[group.outreachId, group._min.createdAt]] : [],
+        group.outreachId !== null && group._min.sentAt
+          ? [[group.outreachId, group._min.sentAt]]
+          : [],
       ),
     )
   }
@@ -545,7 +552,7 @@ export class PriorityFlowOutreachService extends createPrismaBase(
     const repliesById = new Map(
       [...peopleById].map(([id, people]) => [id, people.size]),
     )
-    const handedOff = await this.handedOffAt(rows.map((row) => row.id))
+    const firstReply = await this.firstReplyAt(rows.map((row) => row.id))
     return rows.map((row) => {
       const recipients = row.textCount ?? row.billableTextCount
       const replies = repliesById.get(row.id) ?? 0
@@ -556,7 +563,7 @@ export class PriorityFlowOutreachService extends createPrismaBase(
         audience: audienceOf(row),
         channel: row.outreachType,
         status: row.status,
-        ...sendDays(row, timeZone, handedOff.get(row.id)),
+        ...sendDays(row, timeZone, firstReply.get(row.id)),
         recipients,
         replies,
         replyRate:
@@ -588,7 +595,7 @@ const audienceOf = (row: OutreachRow): string =>
 const sendDays = (
   row: Outreach,
   timeZone: string,
-  handedOffAt?: Date,
+  firstReplyAt?: Date,
 ): { scheduledFor: string | null; sentOn: string | null } => {
   // Both days in the office's zone: the server runs on UTC, which is already
   // tomorrow for part of every US evening.
@@ -598,18 +605,27 @@ const sendDays = (
       ? null
       : formatInTimeZone(row.date, timeZone, 'yyyy-MM-dd'))
   const today = formatInTimeZone(new Date(), timeZone, 'yyyy-MM-dd')
+  // A reply proves the text reached people, even when fulfilment sent it
+  // before the day it was scheduled for. Handoff proves nothing: it is
+  // days before the send.
+  const repliedOn =
+    firstReplyAt === undefined
+      ? null
+      : formatInTimeZone(firstReplyAt, timeZone, 'yyyy-MM-dd')
+  const gone =
+    repliedOn !== null ||
+    outreachHasGoneOut({ status: row.status, scheduledFor }, today)
+  // A send that is out with no day of its own (a walk) went out the day it
+  // was created, so sentOn is never null for a send that has gone.
+  const planned =
+    scheduledFor ?? formatInTimeZone(row.createdAt, timeZone, 'yyyy-MM-dd')
   return {
     scheduledFor,
-    // A send that is out with no day of its own (a walk) went out the day it
-    // was created, so sentOn is never null for a send that has gone.
-    // A text's recipients are written the moment it is handed off, which
-    // can be days before the day it was scheduled for.
-    sentOn: outreachHasGoneOut({ status: row.status, scheduledFor }, today)
-      ? handedOffAt
-        ? formatInTimeZone(handedOffAt, timeZone, 'yyyy-MM-dd')
-        : (scheduledFor ??
-          formatInTimeZone(row.createdAt, timeZone, 'yyyy-MM-dd'))
-      : null,
+    sentOn: !gone
+      ? null
+      : repliedOn !== null && repliedOn < planned
+        ? repliedOn
+        : planned,
   }
 }
 
