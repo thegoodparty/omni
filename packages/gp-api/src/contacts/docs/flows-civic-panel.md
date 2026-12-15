@@ -422,7 +422,9 @@ major group is short of members, else `everyGroup`. `inviteMore` is the
 largest missing group, set whenever groups are missing, even once the goal
 is met; a wave's `steeredToward` is that same group (draw weights still
 follow the share gaps). The balance section's line names the next group.
-The official never sees a share, weight or target as a number. The
+The official never sees a weight or target as a number, nor a share as a
+ratio: where a chart compares, it shows the two shares side by side ("12%
+of residents, 21% of members"). The
 summary's `composition` (null with no members, or when
 nothing can be read) feeds the panel page's seats and petals: `places` is
 every census tract from `weightingTargets`' tract shares with the members
@@ -433,8 +435,9 @@ filed there (`precinctPlaces` over `VoterQueryService.findPrecincts` and
 `findPrecinctMembers`, `placeKind: 'precinct'`, the unknown precinct left
 out). `groups` is each major group by age, gender and nameable race with
 its district share and the members' share among those with a known value,
-from the same mix the balance reads. The page draws seats and petal
-lengths from them and shows only seats and "X% of its share".
+from the same mix the balance reads. The page draws seats from them, and
+the Constituents section's map lists each place's two shares, never a
+ratio.
 
 **Tract names** (`CensusTractNameService`, `utils/censusTractName.util.ts`,
 Bryan, 2026-10-22). A tract place carries `label`, its human name, once it

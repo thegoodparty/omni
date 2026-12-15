@@ -3,6 +3,7 @@ import {
   shortAreaName,
   type PriorityResultsGaps,
 } from '@goodparty_org/contracts'
+import type { ShareChartCopy } from 'app/dashboard/contacts/citizens-panel/citizensPanelCopy'
 
 export const RESULTS_COPY = {
   pageTitle: (priority: string) => `What we heard on ${priority}`,
@@ -89,20 +90,40 @@ export const RESULTS_COPY = {
     }
   },
   mapTitle: 'Where answers came from',
-  placesMapCaption:
-    'Bigger bubbles mean more answers, colored by how each area compares with its residents.',
-  placesCaption:
-    "Each part of your district's share of answers, against its share of residents.",
   bubblePeople: (people: number) =>
     people === 1
       ? '1 person answered'
       : `${people.toLocaleString()} people answered`,
-  placesMapLabel: 'Map of your district by share of answers',
+  placesMapLabel: 'Map of where answers came from, compared with residents',
   mapEmpty: 'Where answers came from shows up here as people reply.',
   mapNotReady: "Where answers came from isn't available yet.",
   representationTitle: "Who you're hearing from",
-  groupsSummary: (atShare: number, total: number) =>
-    `${atShare} of ${total} groups have at least their share of answers.`,
   representationUnavailable:
     'Census figures for your district are not available yet. Email support@goodparty.org so we can look into it.',
 } as const
+
+const AREAS_CAPTION =
+  "Your answers should look like your district. Here's how each area compares."
+
+export const ANSWER_SHARE_COPY: ShareChartCopy = {
+  groupsCaption:
+    "Your answers should look like your district. Here's how each group compares.",
+  areasCaption: { tract: AREAS_CAPTION, precinct: AREAS_CAPTION },
+  groupsSummary: (aboutRight, total) =>
+    `${aboutRight} of ${total} groups are about right or more in your answers.`,
+  centerLabel: 'about right',
+  shares: (residents, answers) =>
+    `${residents} of residents, ${answers} of answers`,
+  bloomLegend: {
+    low: 'Heard from much less',
+    short: 'Heard from a bit less',
+    met: 'About right or more',
+  },
+  legendRing: 'Your district',
+  mapLegend: {
+    under: 'Heard from less',
+    even: 'About right',
+    over: 'Heard from more',
+  },
+  everyGroup: 'Every group is about right or more.',
+}

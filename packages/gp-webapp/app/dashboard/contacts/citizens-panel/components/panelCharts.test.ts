@@ -20,6 +20,7 @@ import {
   sectorPath,
   shortGroups,
   spreadLabels,
+  sharePercent,
 } from './panelCharts'
 
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0)
@@ -281,7 +282,7 @@ describe('petals', () => {
       { key: 'b', label: 'b', districtShare: 0.2, memberShare: 0.001 },
     ]).petals
     expect(none?.radius).toBe(BLOOM_R0)
-    expect(none?.percent).toBe(0)
+    expect(none?.memberShare).toBe(0)
     expect(little?.radius).toBe(BLOOM_R0 + 4)
   })
 
@@ -316,9 +317,23 @@ describe('petals', () => {
       'met',
       'short',
     ])
-    expect(bloom.petals[0]?.percent).toBe(27)
+    expect(bloom.petals[0]).toMatchObject({
+      districtShare: 0.11,
+      memberShare: 0.03,
+    })
     // The first petal points straight up.
     expect(bloom.petals[0]?.mid).toBeCloseTo(-Math.PI / 2)
+  })
+})
+
+describe('sharePercent', () => {
+  it('rounds to a whole percent, "<1%" for a little and "0%" for none', () => {
+    expect(sharePercent(0.4949)).toBe('49%')
+    expect(sharePercent(0.01)).toBe('1%')
+    expect(sharePercent(0.0099)).toBe('<1%')
+    expect(sharePercent(0.0001)).toBe('<1%')
+    expect(sharePercent(0)).toBe('0%')
+    expect(sharePercent(1)).toBe('100%')
   })
 })
 

@@ -16,11 +16,12 @@ import {
 import {
   capitalizeFirst,
   SERVE_CITIZENS_PANEL_COPY as COPY,
+  type ShareChartCopy,
 } from '../citizensPanelCopy'
 import {
   buildBloom,
   EVEN_WITHIN,
-  petalBucket,
+  sharePercent,
   type BloomItem,
   type Petal,
 } from './panelCharts'
@@ -93,14 +94,6 @@ interface BubbleProps {
   districtShare: number
 }
 
-type Lean = Pick<Petal, 'bucket' | 'percent'>
-
-// How a bubble leans, by the same rule as the list's petals.
-export const leanOf = ({ share, districtShare }: BubbleProps): Lean => {
-  const ratio = districtShare > 0 ? share / districtShare : 1
-  return { bucket: petalBucket(ratio), percent: Math.round(ratio * 100) }
-}
-
 // The same rule as petalBucket, in the map's own expression language, so
 // a cluster is colored from its summed shares as it forms.
 const RATIO: maplibregl.ExpressionSpecification = [
@@ -163,8 +156,11 @@ const boundsOf = (
   ]
 }
 
-const petalText = (petal: Lean) =>
-  petal.bucket === 'even' ? COPY.aboutShare : COPY.percentOfShare(petal.percent)
+const sharesText = (
+  copy: ShareChartCopy,
+  districtShare: number,
+  counted: number,
+): string => copy.shares(sharePercent(districtShare), sharePercent(counted))
 
 const Swatch = ({ className }: { className: string }) => (
   <span aria-hidden className={cn('size-2.5 rounded-full', className)} />
@@ -262,10 +258,12 @@ const BubbleCanvas = ({
   bubbles,
   label,
   peopleText,
+  copy,
 }: {
   bubbles: PlaceBubble[]
   label: string
   peopleText: (people: number) => string
+  copy: ShareChartCopy
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const mapRef = useRef<maplibregl.Map | null>(null)
@@ -279,11 +277,13 @@ const BubbleCanvas = ({
   )
   const drawnRef = useRef(drawn)
   const peopleTextRef = useRef(peopleText)
+  const copyRef = useRef(copy)
   // Declared before the map's effect, so a new map installs these.
   useEffect(() => {
     drawnRef.current = drawn
     peopleTextRef.current = peopleText
-  }, [drawn, peopleText])
+    copyRef.current = copy
+  }, [drawn, peopleText, copy])
   // Keyed by value, not identity: callers rebuild their bubbles every
   // render, and a new map instance would reset the official's pan and zoom.
   const boundsKey = JSON.stringify(boundsOf(bubbles))
@@ -350,7 +350,7 @@ const BubbleCanvas = ({
       popup
         .setLngLat(feature.geometry.coordinates as [number, number])
         .setText(
-          `${peopleTextRef.current(props.people)}: ${petalText(leanOf(props))}`,
+          `${peopleTextRef.current(props.people)}: ${sharesText(copyRef.current, props.districtShare, props.share)}`,
         )
         .addTo(map)
     }
@@ -420,15 +420,15 @@ const BubbleCanvas = ({
       <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-xs text-foreground">
         <span className="flex items-center gap-1.5">
           <Swatch className="bg-primary" />
-          {COPY.legendOver}
+          {copy.mapLegend.over}
         </span>
         <span className="flex items-center gap-1.5">
           <Swatch className="bg-warning" />
-          {COPY.legendUnder}
+          {copy.mapLegend.under}
         </span>
         <span className="flex items-center gap-1.5">
           <Swatch className="bg-grayscale-700" />
-          {COPY.legendEven}
+          {copy.mapLegend.even}
         </span>
       </div>
     </>
@@ -443,14 +443,16 @@ const BubbleCanvas = ({
 export const BubbleShareMap = ({
   items,
   bubbles,
-  captions,
+  caption,
+  copy,
   label,
   peopleText,
   testId,
 }: {
   items: BloomItem[]
   bubbles: PlaceBubble[]
-  captions: { map: string; list: string }
+  caption: string
+  copy: ShareChartCopy
   label: string
   peopleText: (people: number) => string
   testId: string
@@ -466,28 +468,23 @@ export const BubbleShareMap = ({
 
   return (
     <div className="flex flex-col gap-3" data-testid={testId}>
-      <p className="text-sm text-muted-foreground">
-        {shown.length > 0 ? captions.map : captions.list}
-      </p>
+      <p className="text-sm text-muted-foreground">{caption}</p>
       {shown.length > 0 ? (
-        <BubbleCanvas bubbles={shown} label={label} peopleText={peopleText} />
+        <BubbleCanvas
+          bubbles={shown}
+          label={label}
+          peopleText={peopleText}
+          copy={copy}
+        />
       ) : null}
       <ul className="flex flex-col gap-1" aria-label={label}>
         {listed.map((petal) => (
-          <li
-            key={petal.key}
-            className="flex items-center justify-between gap-3 text-sm text-foreground"
-          >
-            <span
-              className={cn(
-                'min-w-0',
-                petal.bucket === 'under' && 'font-semibold',
-              )}
-            >
+          <li key={petal.key} className="flex flex-col text-sm text-foreground">
+            <span className={cn(petal.bucket === 'under' && 'font-semibold')}>
               {petal.label}
             </span>
-            <span className="shrink-0 whitespace-nowrap">
-              {petalText(petal)}
+            <span>
+              {sharesText(copy, petal.districtShare, petal.memberShare)}
             </span>
           </li>
         ))}

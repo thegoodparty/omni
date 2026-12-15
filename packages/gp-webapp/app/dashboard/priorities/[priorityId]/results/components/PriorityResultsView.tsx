@@ -30,7 +30,7 @@ import {
 } from '@styleguide/components/ui/icons'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import { clientRequest } from 'gpApi/typed-request'
-import { RESULTS_COPY } from '../resultsCopy'
+import { ANSWER_SHARE_COPY, RESULTS_COPY } from '../resultsCopy'
 import {
   READ_STATUS_COPY,
   READ_STATUS_DOT,
@@ -461,10 +461,8 @@ const HeardSections = ({
             }),
           )}
           bubbles={results.bubbles ?? []}
-          captions={{
-            map: RESULTS_COPY.placesMapCaption,
-            list: RESULTS_COPY.placesCaption,
-          }}
+          caption={ANSWER_SHARE_COPY.areasCaption.tract}
+          copy={ANSWER_SHARE_COPY}
           label={RESULTS_COPY.placesMapLabel}
           peopleText={RESULTS_COPY.bubblePeople}
           testId="priority-places-map"
@@ -483,7 +481,7 @@ const HeardSections = ({
             })),
           )}
           showNext={false}
-          summary={RESULTS_COPY.groupsSummary}
+          copy={ANSWER_SHARE_COPY}
         />
       ) : (
         <p className="text-sm text-muted-foreground">
