@@ -1062,9 +1062,11 @@
    "claimed_kind": "prefix",
    "confidence": "proposed",
    "dead_routes": [],
-   "dismissed_areas": [],
+   "dismissed_areas": [
+    "/dashboard/contacts"
+   ],
    "display_name": "Contacts - Outreach Channel Selected",
-   "disposition": "new",
+   "disposition": "dismissed",
    "first_seen": "2026-12-07",
    "gap_files": [],
    "last_seen": "2026-12-14",
@@ -1076,7 +1078,7 @@
    "proposed_fires_on": "Voter Data (/dashboard/contacts/[[...attr]])",
    "proposed_surface": "voter-data",
    "proposed_url": "/dashboard/contacts/[[...attr]]",
-   "reason": "",
+   "reason": "Fires on the Contacts route Win and Serve share (constituents and voter-data); a product-specific area label would be wrong for one of them.",
    "removal_commit": null,
    "signal": {
     "agreement": 0.98,
@@ -1696,7 +1698,7 @@
    "verdict": "stale_area_name"
   },
   "Issue Capture - Notes Downloaded": {
-   "applied_date": "",
+   "applied_date": "2026-12-16",
    "area_keys": [
     "/dashboard/constituent-outreach",
     "/dashboard/issue-capture/[outreachId]",
@@ -1730,13 +1732,14 @@
     "What we heard",
     "Voter Outreach"
    ],
+   "chosen_area": "What we heard",
    "claimed": "Issue Capture",
    "claimed_kind": "prefix",
    "confidence": "proposed",
    "dead_routes": [],
    "dismissed_areas": [],
    "display_name": "Issue Capture - Notes Downloaded",
-   "disposition": "new",
+   "disposition": "applied",
    "first_seen": "2026-12-07",
    "gap_files": [],
    "last_seen": "2026-12-14",
@@ -1746,10 +1749,10 @@
     "/dashboard/outreach"
    ],
    "okr": false,
-   "proposed_display_name": "",
-   "proposed_fires_on": "",
-   "proposed_surface": "",
-   "proposed_url": "",
+   "proposed_display_name": "What we heard - Notes Downloaded",
+   "proposed_fires_on": "What we heard (/dashboard/issue-capture/[outreachId])",
+   "proposed_surface": "what-we-heard",
+   "proposed_url": "/dashboard/issue-capture/[outreachId]",
    "reason": "",
    "removal_commit": null,
    "signal": {
@@ -1765,7 +1768,7 @@
    "verdict": "stale_area_name"
   },
   "Issue Capture - Report Viewed": {
-   "applied_date": "",
+   "applied_date": "2026-12-16",
    "area_keys": [
     "/dashboard/issue-capture/[outreachId]"
    ],
@@ -1778,7 +1781,7 @@
    "dead_routes": [],
    "dismissed_areas": [],
    "display_name": "Issue Capture - Report Viewed",
-   "disposition": "new",
+   "disposition": "applied",
    "first_seen": "2026-12-07",
    "gap_files": [],
    "last_seen": "2026-12-14",
@@ -1816,9 +1819,11 @@
    "claimed_kind": "prefix",
    "confidence": "proposed",
    "dead_routes": [],
-   "dismissed_areas": [],
+   "dismissed_areas": [
+    "/dashboard/issue-capture/[outreachId]"
+   ],
    "display_name": "Issue Capture - Synthesis Requested",
-   "disposition": "new",
+   "disposition": "dismissed",
    "first_seen": "2026-12-07",
    "gap_files": [],
    "last_seen": "2026-12-14",
@@ -1830,7 +1835,7 @@
    "proposed_fires_on": "What we heard (/dashboard/issue-capture/[outreachId])",
    "proposed_surface": "what-we-heard",
    "proposed_url": "/dashboard/issue-capture/[outreachId]",
-   "reason": "",
+   "reason": "Retired 2026-12-14 (retire_activity record, Summarize notes button removed); nothing to relabel.",
    "removal_commit": null,
    "signal": {
     "agreement": 0.0,
@@ -1845,7 +1850,7 @@
    "verdict": "stale_area_name"
   },
   "Issue Capture - Theme Viewed": {
-   "applied_date": "",
+   "applied_date": "2026-12-16",
    "area_keys": [
     "/dashboard/issue-capture/[outreachId]"
    ],
@@ -1858,7 +1863,7 @@
    "dead_routes": [],
    "dismissed_areas": [],
    "display_name": "Issue Capture - Theme Viewed",
-   "disposition": "accepted",
+   "disposition": "applied",
    "first_seen": "2026-11-19",
    "gap_files": [],
    "last_seen": "2026-12-14",
