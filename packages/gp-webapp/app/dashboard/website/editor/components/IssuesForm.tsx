@@ -170,7 +170,7 @@ export default function IssuesForm({
         <Button
           variant="ghostPrimary"
           onClick={handleAddIssue}
-          className="w-full md:col-span-2 lg:w-auto lg:justify-self-center"
+          className="w-full md:col-span-2 lg:w-auto lg:justify-self-start"
           icon={<PlusIcon aria-hidden />}
         >
           Add issue

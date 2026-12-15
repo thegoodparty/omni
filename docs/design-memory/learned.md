@@ -175,7 +175,9 @@ Rules 67 to 73 came from the texting opt-out list design on 2026-12-10
     `Button variant="ghostPrimary"` with a plus icon, centered on desktop and
     full width on a phone (Your Story, community issues, the candidate
     profile's policy priorities, website issues, public profile experience and
-    accomplishments). Opponents keeps it centered at its own width. In a toolbar,
+    accomplishments). Opponents keeps it centered at its own width. Under a
+    grid of cards (website issues) it sits at the left edge on desktop, since
+    a half-filled last row makes a centered button look off. In a toolbar,
     a map panel, a filter row or a dialog it is a `Button variant="outline"`
     with a plus icon. Never a gray dashed box that reads as an empty slot.
     Decided by Eugene 2026-12-14. (earned)
