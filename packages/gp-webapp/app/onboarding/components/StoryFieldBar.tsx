@@ -55,8 +55,7 @@ export default function StoryFieldBar({
           Couldn&apos;t generate a rewrite.{' '}
           <Button
             variant="link"
-            size="small"
-            className="h-auto p-0"
+            size="inline"
             onClick={() => void rewrite.requestRewrite()}
           >
             Try again
@@ -110,12 +109,7 @@ export default function StoryFieldBar({
 
         <div className="flex items-center gap-2">
           {rewrite.canUndo && !rewrite.isRewriting && (
-            <Button
-              variant="link"
-              size="small"
-              className="h-auto p-0 no-underline hover:underline"
-              onClick={rewrite.undo}
-            >
+            <Button variant="ghostPrimary" size="small" onClick={rewrite.undo}>
               Undo
             </Button>
           )}

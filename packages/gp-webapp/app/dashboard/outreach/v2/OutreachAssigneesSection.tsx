@@ -25,7 +25,11 @@ import {
   IconButton,
   Skeleton,
 } from '@styleguide'
-import { MoreHorizontalIcon, Trash2Icon } from '@styleguide/components/ui/icons'
+import {
+  MoreHorizontalIcon,
+  PlusIcon,
+  Trash2Icon,
+} from '@styleguide/components/ui/icons'
 import { clientRequest } from 'gpApi/typed-request'
 import { useOrganization } from '@shared/organization-picker'
 import { useSnackbar } from 'helpers/useSnackbar'
@@ -190,8 +194,9 @@ export const OutreachAssigneesSection = ({
         <div className="flex items-center justify-between gap-2">
           <Overline>Assigned to</Overline>
           <Button
-            variant="link"
-            className="h-auto p-0"
+            variant="ghostPrimary"
+            size="small"
+            icon={<PlusIcon aria-hidden />}
             onClick={() => setAssignOpen(true)}
           >
             Assign someone
@@ -206,8 +211,8 @@ export const OutreachAssigneesSection = ({
               Couldn&apos;t load assignees.
             </p>
             <Button
-              variant="link"
-              className="h-auto p-0"
+              variant="ghostPrimary"
+              size="small"
               onClick={() => assigneesQuery.refetch()}
             >
               Try again

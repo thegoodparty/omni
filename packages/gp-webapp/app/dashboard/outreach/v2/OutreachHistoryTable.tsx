@@ -820,9 +820,8 @@ export const OutreachHistoryTable = ({
               </div>
               {activeFilterCount > 0 && (
                 <Button
-                  variant="link"
+                  variant="ghostPrimary"
                   size="small"
-                  className="h-auto px-0"
                   onClick={clearFilters}
                 >
                   Clear filters

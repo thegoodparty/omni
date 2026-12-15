@@ -209,12 +209,12 @@ const StepDetail = ({
   return (
     <div className="flex flex-col gap-3 p-4">
       <Button
-        variant="ghost"
+        variant="ghostPrimary"
         size="small"
+        icon={<ChevronLeftIcon aria-hidden />}
         onClick={onBack}
-        className="-ml-2 h-auto w-fit gap-1 px-2 py-1 text-xs"
+        className="-ml-2 w-fit"
       >
-        <ChevronLeftIcon className="size-3.5" aria-hidden />
         All steps
       </Button>
       <div className="flex flex-col gap-1">

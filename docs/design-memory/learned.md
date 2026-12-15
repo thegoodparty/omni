@@ -249,6 +249,13 @@ Rules 67 to 73 came from the texting opt-out list design on 2026-12-10
     same thing. (earned)
 52. Shipped menus and their wording stay as they are unless the task names them.
     A new action does not take the place of a shipped one by default. (earned)
+76. A text link is `Button variant="link" size="inline"` only where it sits in a
+    sentence or a line of text ("Need team logins? Upgrade to Team"). A quiet
+    action that does something where it stands (Try again, Select all, View
+    receipt, Work on this, show more, back) is `Button variant="ghostPrimary"
+    size="small"`, never ghost at the inline size, which hugs the text. Keep the
+    look it had: an icon only where it had one, medium where it was 16px.
+    Decided by Eugene 2026-12-15. (earned)
 
 ---
 

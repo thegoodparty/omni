@@ -22,11 +22,12 @@ export const PollThemeDetail = ({
   <div className="flex flex-col gap-6">
     <Button
       type="button"
-      variant="link"
-      className="h-auto w-fit px-0 text-sm text-foreground no-underline hover:underline has-[>svg]:px-0"
+      variant="ghostPrimary"
+      size="small"
+      className="w-fit"
+      icon={<ArrowLeftIcon aria-hidden />}
       onClick={onBack}
     >
-      <ArrowLeftIcon size={16} />
       {SERVE_POLL_READER_COPY.back}
     </Button>
     <header className="flex flex-col gap-2">

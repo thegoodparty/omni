@@ -284,13 +284,9 @@ export function StoryEditorForm({
 
         {anyContent && (
           <div className="flex justify-end">
-            <button
-              type="button"
-              onClick={startOver}
-              className="rounded-full px-4 py-2 text-base font-medium text-link transition-colors hover:bg-link/10"
-            >
+            <Button type="button" variant="ghostPrimary" onClick={startOver}>
               Start over
-            </button>
+            </Button>
           </div>
         )}
       </StoryBody>

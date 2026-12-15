@@ -112,8 +112,7 @@ const MemoList = ({
                   {' · '}
                   <Button
                     variant="link"
-                    size="small"
-                    className="h-auto border-none p-0 align-baseline text-xs no-underline hover:underline"
+                    size="inline"
                     onClick={() => setPersonId(memo.personId)}
                   >
                     {copy.personInfo}

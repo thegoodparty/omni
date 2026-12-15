@@ -250,9 +250,8 @@ export const EmailReviewStep = ({
               {!editing && (
                 <Button
                   type="button"
-                  variant="link"
+                  variant="ghostPrimary"
                   size="small"
-                  className="h-auto px-1"
                   onClick={() => setEditing(true)}
                 >
                   Change
