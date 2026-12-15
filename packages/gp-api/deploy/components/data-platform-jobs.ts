@@ -16,10 +16,10 @@ const POSTGRES_PORT = 5432
 // on the next deploy. index.ts adds the jobs group to that list instead, when
 // `electionDbIngress` says so.
 //
-// The prod ingress waits on the launcher function (gp-terraform-dataplatform):
-// until Airflow cannot choose a task's security group, a dev identity could
-// launch with the prod jobs group, so the prod database admits nothing yet.
-const electionDbIngress = { dev: true, prod: false }
+// Each environment's jobs reach only their own election DB. The launcher
+// function (gp-terraform-dataplatform) holds each environment's network
+// placement, so a dev identity cannot launch with the prod jobs group.
+const electionDbIngress = { dev: true, prod: true }
 
 export const dataPlatformJobsSettings = (environment: 'dev' | 'prod') => ({
   clusterName: `data-platform-jobs-${environment}`,
