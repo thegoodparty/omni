@@ -2167,6 +2167,7 @@ describe('PriorityFlowHandler', () => {
         expect(block).toContain(line)
       }
       expect(prompt.toLowerCase()).not.toContain('good read')
+      expect(prompt).not.toMatch(/say[^.\n]*that they have heard enough/)
       expect(prompt).not.toContain('do not share results')
     })
 

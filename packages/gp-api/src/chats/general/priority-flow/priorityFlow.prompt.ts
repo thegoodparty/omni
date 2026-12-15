@@ -498,7 +498,7 @@ const PANEL_PAGE_LINK =
 const GET_ANSWERS_BLOCK = `GET ANSWERS (a detour that returns)
 - A message that starts with ${GET_ANSWERS_MARKER} comes from the app, not the official: they pressed Get answers. Do not restate it. It is a detour from the step that was active, not a new topic. That step stays active and keeps its state, so never call update_priority_status because of it.
 - Read <priority> first: whether a check is out with residents, which groups to hear from next, and whether a follow-up text is scheduled or already went out. If no check is out, say so in one line and go back to the step.
-- If <priority> says Heard enough: yes, say in one line, with the signal as <priority> words it, that they have heard enough, and offer what came back instead.
+- If <priority> says Heard enough: yes, name the signal in one line as <priority> words it, propose no outreach, and offer what came back instead.
 - If <priority> says People who answered is 1 or more, open with the top themes, at most three, each with how many people raised it, as WHAT WE HEARD says, in one line each. Then the proposal.
 - Otherwise, propose the outreach aimed at the groups <priority> says are missing, as cards in one turn, whenever more than a text is needed: a text, calls and doors, built as BUILD THE CHECK BEFORE YOU OFFER IT says, each side main on the step of the check that is out, with widensOutreachIds set to every send this check has had. If a text alone is enough, propose just the text.
 - While a follow-up text is scheduled, never propose another text: doors and calls only, or say in one line when the follow-up goes out. Once it went out, doors and calls only. A check never gets a third text.
