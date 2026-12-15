@@ -10,7 +10,7 @@ from datetime import datetime
 import traceback
 
 from shared.logger import get_logger
-from .models import ANSWER_METADATA_KEY, PipelineState, PipelineResult
+from .models import ANSWER_METADATA_KEY, NO_CLEAR_ANSWER_METADATA_KEY, PipelineState, PipelineResult
 from .stages.data_loader import load_data_stage
 from .stages.content_filter import content_filter_stage
 from .stages.ai_message_processor import ai_message_processor_stage
@@ -175,10 +175,12 @@ class HierarchicalDiscoveryOrchestrator:
                 logger.warning(f"Message {msg.id} missing all embeddings")
                 return None
 
-        # Statements that give one of a question's listed answers are grouped by that answer
-        # in the cluster engine, so only the rest decide how many embedding clusters to make.
+        # Statements that give one of a question's listed answers are grouped by that answer,
+        # and replies to a choice question that lean to none form one group per question, in
+        # the cluster engine, so only the rest decide how many embedding clusters to make.
         def gives_answer(msg):
-            return bool(getattr(msg, 'metadata', {}).get(ANSWER_METADATA_KEY))
+            metadata = getattr(msg, 'metadata', {})
+            return bool(metadata.get(ANSWER_METADATA_KEY) or metadata.get(NO_CLEAR_ANSWER_METADATA_KEY))
 
         results = [extract_best_embedding(msg) for msg in embedded_messages if not gives_answer(msg)]
         results = [r for r in results if r is not None]
@@ -222,7 +224,10 @@ class HierarchicalDiscoveryOrchestrator:
             m for m in embedded_messages
             if not getattr(m, 'is_opt_out', False) and has_embeddings(m) and gives_answer(m)
         ]
-        answer_groups = {(m.metadata.get("Question") or "", m.metadata[ANSWER_METADATA_KEY]) for m in answered}
+        answer_groups = {
+            (m.metadata.get("Question") or "", m.metadata.get(ANSWER_METADATA_KEY) or NO_CLEAR_ANSWER_METADATA_KEY)
+            for m in answered
+        }
 
         # Determine optimal number of clusters
         dataset_size = substantive_count - len(answered)

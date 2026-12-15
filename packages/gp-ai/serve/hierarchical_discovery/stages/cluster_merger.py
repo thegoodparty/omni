@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from shared.logger import get_logger
 from shared.llm_gemini_3 import Gemini3Client, GeminiModelType, ThinkingLevel
-from ..models import ANSWER_CLUSTERING, ClusteredMessage, ClusterTheme, PipelineConfig
+from ..models import ANSWER_CLUSTERING, NO_CLEAR_ANSWER_CLUSTERING, ClusteredMessage, ClusterTheme, PipelineConfig
 from pydantic import BaseModel, Field
 
 logger = get_logger(__name__)
@@ -79,10 +79,11 @@ class ClusterMerger:
         logger.info(f"Starting cluster merge analysis for {len(cluster_themes)} clusters")
 
         # An answer group holds one answer to one question; merging it would put opposite
-        # answers, or an answer and an unrelated topic, under one theme.
+        # answers, or an answer and an unrelated topic, under one theme. A no-clear-answer
+        # group merged into a cluster would make that cluster read as an answer.
         answer_cluster_ids = {
             msg.cluster_assignment.cluster_id for msg in clustered_messages
-            if msg.cluster_assignment.clustering_algorithm == ANSWER_CLUSTERING
+            if msg.cluster_assignment.clustering_algorithm in (ANSWER_CLUSTERING, NO_CLEAR_ANSWER_CLUSTERING)
         }
         mergeable_themes = {cid: theme for cid, theme in cluster_themes.items() if cid not in answer_cluster_ids}
         if len(mergeable_themes) < 2:

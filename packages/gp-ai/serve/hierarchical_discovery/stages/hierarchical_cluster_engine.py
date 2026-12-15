@@ -12,6 +12,8 @@ from shared.logger import get_logger
 from ..models import (
     ANSWER_CLUSTERING,
     ANSWER_METADATA_KEY,
+    NO_CLEAR_ANSWER_CLUSTERING,
+    NO_CLEAR_ANSWER_METADATA_KEY,
     ClusterAssignment,
     ClusteredMessage,
     EmbeddedMessage,
@@ -92,10 +94,17 @@ class HierarchicalClusterEngine:
             return clustered_messages
 
         answered = [m for m in clusterable_messages if m.metadata.get(ANSWER_METADATA_KEY)]
-        open_messages = [m for m in clusterable_messages if not m.metadata.get(ANSWER_METADATA_KEY)]
-        if answered:
+        unclear = [
+            m for m in clusterable_messages
+            if not m.metadata.get(ANSWER_METADATA_KEY) and m.metadata.get(NO_CLEAR_ANSWER_METADATA_KEY)
+        ]
+        open_messages = [
+            m for m in clusterable_messages
+            if not m.metadata.get(ANSWER_METADATA_KEY) and not m.metadata.get(NO_CLEAR_ANSWER_METADATA_KEY)
+        ]
+        if answered or unclear:
             logger.info(f"{len(answered)} statements give a listed answer and are grouped by it; "
-                        f"{len(open_messages)} are clustered by embedding")
+                        f"{len(unclear)} lean to none; {len(open_messages)} are clustered by embedding")
 
         next_cluster_id = 0
         if len(open_messages) == 1:
@@ -125,9 +134,41 @@ class HierarchicalClusterEngine:
             logger.info(f"Average cluster size: {np.mean(cluster_sizes):.1f}")
             next_cluster_id = int(max(cluster_labels)) + 1
 
-        clustered_messages.extend(self._group_by_answer(answered, next_cluster_id))
+        answer_groups = self._group_by_answer(answered, next_cluster_id)
+        clustered_messages.extend(answer_groups)
+        next_cluster_id += len({m.cluster_assignment.cluster_id for m in answer_groups})
+        clustered_messages.extend(self._group_unclear(unclear, next_cluster_id))
 
         return clustered_messages
+
+    def _group_unclear(self, unclear: List[EmbeddedMessage], first_cluster_id: int) -> List[ClusteredMessage]:
+        """One group per question for replies that lean to none of its answers."""
+        cluster_ids: Dict[str, int] = {}
+        grouped = []
+        for msg in unclear:
+            question = msg.metadata.get("Question") or ""
+            if question not in cluster_ids:
+                cluster_ids[question] = first_cluster_id + len(cluster_ids)
+            grouped.append(ClusteredMessage(
+                id=msg.id,
+                embedded_message_id=msg.id,
+                csv_file=msg.csv_file,
+                csv_row_index=msg.csv_row_index,
+                text=msg.text,
+                original_text=msg.original_text,
+                campaign_source=msg.campaign_source,
+                cluster_assignment=ClusterAssignment(
+                    cluster_id=cluster_ids[question],
+                    cluster_confidence=1.0,
+                    clustering_algorithm=NO_CLEAR_ANSWER_CLUSTERING,
+                ),
+                embeddings=msg.embeddings,
+                metadata=msg.metadata,
+                created_at=datetime.now()
+            ))
+        if cluster_ids:
+            logger.info(f"No-clear-answer groups: {len(cluster_ids)}")
+        return grouped
 
 
     def _group_by_answer(self, answered: List[EmbeddedMessage], first_cluster_id: int) -> List[ClusteredMessage]:

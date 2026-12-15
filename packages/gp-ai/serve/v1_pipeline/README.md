@@ -228,13 +228,14 @@ Both theme prompts live in `serve/hierarchical_discovery/stages/cluster_analyzer
 **Answer-first grouping.** When a reply's `question` offers a fixed set of answers (yes/no, KEEP or CHANGE, A/B/C, up to 6), the themes are built by answer, not by embedding:
 
 1. The message processor makes one call per distinct question to list its choices from the question text (open-ended questions get none), each a short label of at most 24 characters, since the results page shows it as a bar label. There is no structured option list anywhere upstream: a text send's question is free text.
-2. The existing per-reply call also files each statement under one listed choice, or none (an off-topic remark, a question back, an unclear answer). That goes on the statement's metadata as `_pipeline_answer`.
-3. The cluster engine makes one group per (question, answer) and clusters only the statements with no answer, which alone decide K. The merger never touches an answer group.
-4. The analyzer tells the prompt which answer the group holds, so the theme name names it.
+2. The existing per-reply call also says which listed choice each statement gives and which one the whole reply leans to (`reply_answer`). A reply counts under one answer at most: every statement that gives any choice is filed under the reply's lean, so the "cheaper is fine" half of a reply that leans keep never lands under change. With no lean given, statements that all agree decide it. That goes on the statement's metadata as `_pipeline_answer`. A statement in an answered reply that gives no choice (another topic) stays open.
+3. A reply to a choice question that leans to none (a question back, no opinion, "it depends", an even split) marks every statement `_pipeline_no_clear_answer`.
+4. The cluster engine makes one group per (question, answer), one no-clear-answer group per question, and clusters only the rest, which alone decide K. The merger never touches either kind of group. Left to embedding, cost-leaning conditional replies clustered together and were named as a second theme for one answer.
+5. The analyzer tells the prompt which answer the group holds, so the theme name names it, or that no one in a no-clear-answer group picked an answer, so it is never named for one.
 
 A run with no question, or only open-ended ones, clusters exactly as before.
 
-The feedback completion event carries each issue's `answer` (the choice its group holds, `null` for a cluster built by embedding), and every answer group is published whatever its size or rank: gp-api splits a choice question's respondents by answer from them, so a dropped group would skew the split. Clusters built by embedding fill what is left of the top N, over the respondent floor. Poll events are unchanged.
+The feedback completion event carries each issue's `answer` (the choice its group holds, `null` for a cluster built by embedding or a no-clear-answer group), and every answer group is published whatever its size or rank: gp-api splits a choice question's respondents by answer from them, so a dropped group would skew the split. Clusters built by embedding fill what is left of the top N, over the respondent floor. Poll events are unchanged.
 
 ## Data Flow
 

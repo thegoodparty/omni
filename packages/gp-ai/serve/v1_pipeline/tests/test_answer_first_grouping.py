@@ -6,6 +6,8 @@ import pytest
 from serve.hierarchical_discovery.models import (
     ANSWER_CLUSTERING,
     ANSWER_METADATA_KEY,
+    NO_CLEAR_ANSWER_CLUSTERING,
+    NO_CLEAR_ANSWER_METADATA_KEY,
     ClusterAssignment,
     ClusteredMessage,
     ClusterTheme,
@@ -27,6 +29,8 @@ from serve.hierarchical_discovery.stages.hierarchical_cluster_engine import Hier
 KEEP_OR_EXTEND = "Should the library keep its current hours or extend them? Reply KEEP or EXTEND."
 CROSSWALK = "Should the city add a crosswalk on Main St? Reply YES or NO."
 OPEN_ENDED = "What would make the park better?"
+STAY_OR_SWITCH = "The pool contract is up. Should we STAY with the current operator or SWITCH to a cheaper one?"
+STAY, SWITCH = "Stay with operator", "Switch operators"
 
 
 def _processor(monkeypatch: pytest.MonkeyPatch, responses: dict[str, Any]) -> AIMessageProcessor:
@@ -329,3 +333,250 @@ class TestAnswerReachesThePublisher:
 
         answers = {record["phone_number"]: record["cluster_data"]["3"]["answer"] for record in parsed.values()}
         assert answers == {"memo-0": "Keep", "memo-1": "Extend", "memo-2": None}
+
+
+# What the model returns for each synthetic reply to STAY_OR_SWITCH. The model is faked, so
+# these pin how its output is filed, not how it reads a reply.
+REPLIES: dict[str, ProcessingResult] = {
+    "Stay": ProcessingResult(
+        status="single", messages=["Wants to stay with the current operator"], answers=[STAY], reply_answer=STAY
+    ),
+    "SWITCH": ProcessingResult(
+        status="single", messages=["Wants to switch operators"], answers=[SWITCH], reply_answer=SWITCH
+    ),
+    "Switcg": ProcessingResult(
+        status="single", messages=["Wants to switch operators"], answers=[SWITCH], reply_answer=SWITCH
+    ),
+    "Cheaper is nice, but service is good. If cheaper means worse, stay": ProcessingResult(
+        status="multiple",
+        messages=["Likes a cheaper operator", "Wants to stay if cheaper means worse service"],
+        answers=[SWITCH, STAY],
+        reply_answer=STAY,
+    ),
+    "Service is fine but the savings matter more, switch if they are as good": ProcessingResult(
+        status="multiple",
+        messages=["Says the current service is fine", "Wants to switch for the savings if service holds"],
+        answers=[STAY, SWITCH],
+        reply_answer=SWITCH,
+    ),
+    "Both have a case. Cheaper helps, but the current crew is reliable": ProcessingResult(
+        status="multiple",
+        messages=["Sees savings in switching", "Sees reliability in staying"],
+        answers=[SWITCH, STAY],
+        reply_answer="",
+    ),
+    "Is that cents or dollars?": ProcessingResult(
+        status="single", messages=["Asks whether the savings are in cents or dollars"], answers=[""]
+    ),
+    "No opinion": ProcessingResult(status="single", messages=["Has no opinion on the operator"], answers=[""]),
+}
+
+
+def _filing(atomics: list[Any]) -> list[tuple[str | None, bool]]:
+    return [(a.metadata.get(ANSWER_METADATA_KEY), bool(a.metadata.get(NO_CLEAR_ANSWER_METADATA_KEY))) for a in atomics]
+
+
+class TestOneAnswerPerReply:
+    async def _file(self, monkeypatch: pytest.MonkeyPatch, reply: str, result: ProcessingResult) -> list[Any]:
+        processor = _processor(monkeypatch, {"INPUT MESSAGE": result})
+        processor._choices_by_question = {STAY_OR_SWITCH: [STAY, SWITCH]}
+        return await processor.process_message_async(_reply(reply, STAY_OR_SWITCH), 0)
+
+    @pytest.mark.parametrize(("reply", "answer"), [("Stay", STAY), ("SWITCH", SWITCH), ("Switcg", SWITCH)])
+    async def test_a_one_word_answer_is_filed_under_it(
+        self, monkeypatch: pytest.MonkeyPatch, reply: str, answer: str
+    ) -> None:
+        assert _filing(await self._file(monkeypatch, reply, REPLIES[reply])) == [(answer, False)]
+
+    @pytest.mark.parametrize(
+        ("reply", "answer"),
+        [
+            ("Cheaper is nice, but service is good. If cheaper means worse, stay", STAY),
+            ("Service is fine but the savings matter more, switch if they are as good", SWITCH),
+        ],
+    )
+    async def test_a_conditional_reply_counts_only_under_the_answer_it_leans_to(
+        self, monkeypatch: pytest.MonkeyPatch, reply: str, answer: str
+    ) -> None:
+        assert _filing(await self._file(monkeypatch, reply, REPLIES[reply])) == [(answer, False), (answer, False)]
+
+    @pytest.mark.parametrize(
+        "reply",
+        [
+            "Both have a case. Cheaper helps, but the current crew is reliable",
+            "Is that cents or dollars?",
+            "No opinion",
+        ],
+    )
+    async def test_a_reply_that_leans_to_neither_has_no_answer(
+        self, monkeypatch: pytest.MonkeyPatch, reply: str
+    ) -> None:
+        filing = _filing(await self._file(monkeypatch, reply, REPLIES[reply]))
+
+        assert filing and all(f == (None, True) for f in filing)
+
+    async def test_statements_that_disagree_with_no_lean_given_have_no_answer(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        result = ProcessingResult(
+            status="multiple", messages=["Likes cheaper", "Likes the crew"], answers=[SWITCH, STAY]
+        )
+
+        assert _filing(await self._file(monkeypatch, "cheaper, but the crew", result)) == [(None, True), (None, True)]
+
+    async def test_statements_that_agree_need_no_lean(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        result = ProcessingResult(status="single", messages=["Wants to switch"], answers=[SWITCH])
+
+        assert _filing(await self._file(monkeypatch, "switch", result)) == [(SWITCH, False)]
+
+    async def test_a_lean_with_no_statement_naming_it_files_the_whole_reply(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        result = ProcessingResult(
+            status="multiple",
+            messages=["Happy with the crew", "Worried about new bins"],
+            answers=["", ""],
+            reply_answer=STAY,
+        )
+
+        assert _filing(await self._file(monkeypatch, "crew is great, bins are a hassle", result)) == [
+            (STAY, False),
+            (STAY, False),
+        ]
+
+    async def test_another_topic_in_an_answered_reply_still_clusters_by_embedding(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        result = ProcessingResult(
+            status="multiple",
+            messages=["Wants to switch", "Wants the pool open later"],
+            answers=[SWITCH, ""],
+            reply_answer=SWITCH,
+        )
+
+        assert _filing(await self._file(monkeypatch, "switch, and open later", result)) == [
+            (SWITCH, False),
+            (None, False),
+        ]
+
+    @pytest.mark.parametrize("label", ["switch operators.", " SWITCH OPERATORS", '"Switch operators"'])
+    async def test_a_label_written_a_little_differently_still_matches(
+        self, monkeypatch: pytest.MonkeyPatch, label: str
+    ) -> None:
+        result = ProcessingResult(status="single", messages=["Wants to switch"], answers=[label], reply_answer=label)
+
+        assert _filing(await self._file(monkeypatch, "switch", result)) == [(SWITCH, False)]
+
+    async def test_an_open_ended_question_marks_nothing(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        processor = _processor(
+            monkeypatch, {"INPUT MESSAGE": ProcessingResult(status="single", messages=["More shade"])}
+        )
+
+        atomics = await processor.process_message_async(_reply("shade", OPEN_ENDED), 0)
+
+        assert _filing(atomics) == [(None, False)]
+
+    def test_the_reply_prompt_asks_for_the_lean(self) -> None:
+        assert "reply_answer" in _choices_block([STAY, SWITCH])
+
+
+class TestOneThemePerAnswer:
+    async def test_every_reply_lands_in_one_answer_group_or_the_no_clear_answer_group(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        processor = _processor(monkeypatch, {f'INPUT MESSAGE: "{reply}"': result for reply, result in REPLIES.items()})
+        processor._choices_by_question = {STAY_OR_SWITCH: [STAY, SWITCH]}
+        atomics = []
+        for i, reply in enumerate(REPLIES):
+            for atomic in await processor.process_message_async(_reply(reply, STAY_OR_SWITCH), i):
+                atomic.metadata["Contact Phone Number"] = f"person-{i}"
+                atomics.append(atomic)
+        # Every statement embeds alike, as short replies to one question nearly do.
+        embedded = [
+            _embedded(a.id, [1.0, 0.01 * n, 0.0], STAY_OR_SWITCH, a.metadata.get(ANSWER_METADATA_KEY))
+            for n, a in enumerate(atomics)
+        ]
+        for message, atomic in zip(embedded, atomics, strict=True):
+            message.metadata = atomic.metadata
+
+        clustered = _engine(3).cluster_messages(embedded)
+
+        people: dict[tuple[str, str | None], set[str]] = {}
+        for message in clustered:
+            assignment = message.cluster_assignment
+            key = (assignment.clustering_algorithm, assignment.clustering_parameters.get("answer"))
+            people.setdefault(key, set()).add(message.metadata["Contact Phone Number"])
+        assert set(people) == {
+            (ANSWER_CLUSTERING, STAY),
+            (ANSWER_CLUSTERING, SWITCH),
+            (NO_CLEAR_ANSWER_CLUSTERING, None),
+        }
+        assert people[(ANSWER_CLUSTERING, STAY)] == {"person-0", "person-3"}
+        assert people[(ANSWER_CLUSTERING, SWITCH)] == {"person-1", "person-2", "person-4"}
+        assert people[(NO_CLEAR_ANSWER_CLUSTERING, None)] == {"person-5", "person-6", "person-7"}
+
+    def test_no_clear_answer_statements_never_cluster_by_embedding(self) -> None:
+        def unclear(text: str, vector: list[float], question: str) -> EmbeddedMessage:
+            message = _embedded(text, vector, question)
+            message.metadata[NO_CLEAR_ANSWER_METADATA_KEY] = True
+            return message
+
+        messages = [
+            _embedded("switch", [1.0, 0.0, 0.0], STAY_OR_SWITCH, SWITCH),
+            unclear("cheaper if as good", [1.0, 0.01, 0.0], STAY_OR_SWITCH),
+            unclear("cents or dollars", [0.0, 1.0, 0.0], STAY_OR_SWITCH),
+            unclear("unsure on hours", [0.0, 0.0, 1.0], KEEP_OR_EXTEND),
+            _embedded("potholes", [0.0, 0.0, 1.0], STAY_OR_SWITCH),
+        ]
+
+        clustered = _engine(5).cluster_messages(messages)
+
+        groups = sorted(_groups(clustered).values(), key=sorted)
+        assert groups == [{"cents or dollars", "cheaper if as good"}, {"potholes"}, {"switch"}, {"unsure on hours"}]
+        by_text = {m.text: m.cluster_assignment.clustering_algorithm for m in clustered}
+        assert by_text["cheaper if as good"] == NO_CLEAR_ANSWER_CLUSTERING
+        assert by_text["potholes"] == "hierarchical"
+        assert len({m.cluster_assignment.cluster_id for m in clustered}) == 4
+
+    async def test_the_no_clear_answer_group_is_never_merged(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+        merger = ClusterMerger(PipelineConfig())
+        merger.enabled = True
+        offered: list[set[int]] = []
+
+        async def capture(themes: dict[int, ClusterTheme], centroids: object) -> tuple[dict[int, int], list[object]]:
+            offered.append(set(themes))
+            return {}, []
+
+        monkeypatch.setattr(merger, "_identify_mergeable_clusters", capture)
+        messages = [
+            _clustered("potholes", 0, "hierarchical"),
+            _clustered("roads", 1, "hierarchical"),
+            _clustered("cheaper if as good", 2, NO_CLEAR_ANSWER_CLUSTERING),
+        ]
+        themes = {cid: ClusterTheme(theme=f"theme {cid}", summary="", cluster_id=cid) for cid in range(3)}
+
+        await merger.merge_similar_clusters(messages, themes)
+
+        assert offered == [{0, 1}]
+
+    def test_the_no_clear_answer_group_reaches_the_publisher_with_no_answer(self) -> None:
+        from serve.hierarchical_discovery.utils import create_multi_cluster_output
+        from serve.v1_pipeline.adapters.clustering_adapter import ClusteringAdapter
+
+        messages = [
+            _embedded("switch", [1.0, 0.0, 0.0], STAY_OR_SWITCH, SWITCH),
+            _embedded("cents or dollars", [1.0, 0.01, 0.0], STAY_OR_SWITCH),
+        ]
+        messages[1].metadata[NO_CLEAR_ANSWER_METADATA_KEY] = True
+        for i, message in enumerate(messages):
+            message.metadata["Contact Phone Number"] = f"memo-{i}"
+        clustered = _engine(1).cluster_messages(messages)
+
+        output = create_multi_cluster_output(
+            {"2": {"clustered_messages": clustered, "analyzed_clusters": []}}, messages, None, "test"
+        )
+        parsed = ClusteringAdapter()._parse_clustering_results_from_objects(output)
+
+        answers = {record["phone_number"]: record["cluster_data"]["2"]["answer"] for record in parsed.values()}
+        assert answers == {"memo-0": SWITCH, "memo-1": None}

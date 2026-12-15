@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 
 from shared.logger import get_logger
 from shared.llm_gemini_3 import Gemini3Client, GeminiModelType, ThinkingLevel
-from ..models import ANSWER_METADATA_KEY, FilteredMessage, AtomicMessage, PipelineConfig
+from ..models import ANSWER_METADATA_KEY, NO_CLEAR_ANSWER_METADATA_KEY, FilteredMessage, AtomicMessage, PipelineConfig
 
 logger = get_logger(__name__)
 
@@ -31,6 +31,11 @@ class ProcessingResult(BaseModel):
         default_factory=list,
         description="Only when ANSWER CHOICES are listed: one entry per item in messages, in the same order, "
                     "holding the listed choice that statement gives, or an empty string when it gives none"
+    )
+    reply_answer: str = Field(
+        default="",
+        description="Only when ANSWER CHOICES are listed: the one listed choice the whole reply leans to, "
+                    "or an empty string when it leans to none"
     )
 
 
@@ -76,16 +81,36 @@ when it names it ("yes", "B", one of the listed words) or plainly argues for it 
 whether the library should keep its hours or extend them, "please stay open later" gives the extend choice.
 A complaint about something else, a question back, or a statement that weighs both sides without picking
 one gives "".
+Fill reply_answer with the one choice from this list the whole reply leans to, written exactly as listed.
+A reply that sets a condition still leans when it says which way to go: "longer hours would be nice, but
+the current ones work, and if it costs more keep them" leans to keep. Fill "" when the reply leans to none:
+it only asks a question, has no opinion, says it depends without saying which way, or weighs both sides
+evenly.
 
 """
 
 
+def _choice_key(text: str) -> str:
+    return "".join(ch for ch in text.casefold() if ch.isalnum())
+
+
 def _canonical_choice(answer: str, choices: List[str]) -> Optional[str]:
-    wanted = answer.strip().strip('"').casefold()
+    wanted = _choice_key(answer)
+    if not wanted:
+        return None
     for choice in choices:
-        if choice.casefold() == wanted:
+        if _choice_key(choice) == wanted:
             return choice
     return None
+
+
+def _reply_answer(result: ProcessingResult, choices: List[str]) -> Optional[str]:
+    """The one answer a reply is counted under, so a reply never lands in two answer groups."""
+    leaning = _canonical_choice(result.reply_answer, choices)
+    if leaning:
+        return leaning
+    given = {c for c in (_canonical_choice(a, choices) for a in result.answers) if c}
+    return given.pop() if len(given) == 1 else None
 
 
 def _question_block(question: Optional[str]) -> str:
@@ -280,15 +305,24 @@ INSTRUCTIONS:
                 return []
 
             atomic_messages = []
+            reply_answer = _reply_answer(result, choices) if choices else None
+            gives_choice = [
+                bool(choices) and i < len(result.answers) and bool(_canonical_choice(result.answers[i], choices or []))
+                for i in range(len(result.messages))
+            ]
 
             # Create atomic messages from the structured list
             for i, cleaned_text in enumerate(result.messages):
                 if cleaned_text and cleaned_text.strip():
                     answer = None
-                    if choices and i < len(result.answers):
-                        answer = _canonical_choice(result.answers[i], choices)
+                    # A statement that gives any choice is filed under the reply's one answer, so the
+                    # "cheaper is fine" half of a reply that leans keep never counts as change. When
+                    # only the whole reply leans, every statement carries it, or the person is not counted.
+                    if reply_answer and (gives_choice[i] or not any(gives_choice)):
+                        answer = reply_answer
                     atomic_message = self._create_atomic_message(
-                        filtered_message, cleaned_text.strip(), i, answer
+                        filtered_message, cleaned_text.strip(), i, answer,
+                        no_clear_answer=bool(choices) and not reply_answer,
                     )
                     atomic_messages.append(atomic_message)
 
@@ -299,13 +333,18 @@ INSTRUCTIONS:
             return []
 
     def _create_atomic_message(self, filtered_message: FilteredMessage, processed_text: str, atomic_index: int,
-                               answer: Optional[str] = None) -> AtomicMessage:
+                               answer: Optional[str] = None, no_clear_answer: bool = False) -> AtomicMessage:
         """Create an AtomicMessage from processed text"""
         # A copy: the statements split from one reply share its metadata dict, and only
         # the ones that give a choice carry it.
-        metadata = {k: v for k, v in filtered_message.metadata.items() if k != ANSWER_METADATA_KEY}
+        metadata = {
+            k: v for k, v in filtered_message.metadata.items()
+            if k not in (ANSWER_METADATA_KEY, NO_CLEAR_ANSWER_METADATA_KEY)
+        }
         if answer:
             metadata[ANSWER_METADATA_KEY] = answer
+        elif no_clear_answer:
+            metadata[NO_CLEAR_ANSWER_METADATA_KEY] = True
         atomic_message = AtomicMessage(
             id=str(uuid.uuid4()),
             parent_message_id=filtered_message.original_message_id,
