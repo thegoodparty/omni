@@ -89,6 +89,17 @@ describe('outreachRowDate', () => {
     ).toEqual({ raw: '2026-12-15', dayOnly: true })
   })
 
+  it('shows the day a text really went out ahead of everything else', () => {
+    expect(
+      outreachRowDate({
+        sentOn: '2026-12-08',
+        scheduledLocalDate: '2026-12-15',
+        createdAt: '2026-12-01T15:00:00.000Z',
+        firstReplyAt: '2026-12-09T12:00:00.000Z',
+      }),
+    ).toEqual({ raw: '2026-12-08', dayOnly: true })
+  })
+
   it("keeps a paid draft's planned day first", () => {
     expect(
       outreachRowDate({

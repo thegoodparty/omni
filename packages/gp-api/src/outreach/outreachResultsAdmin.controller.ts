@@ -4,7 +4,9 @@ import {
   Controller,
   Get,
   Param,
+  ParseIntPipe,
   Post,
+  Put,
   UseGuards,
 } from '@nestjs/common'
 import { ZodValidationPipe } from 'nestjs-zod'
@@ -16,10 +18,14 @@ import {
   OutreachResultsTargetSchema,
   OutreachResultsUploadRequestSchema,
   type OutreachResultsUploadRequest,
+  OutreachSendDateCorrectionRequestSchema,
+  type OutreachSendDateCorrectionRequest,
+  OutreachSendDateSchema,
 } from '@goodparty_org/contracts'
 import { M2MOnly } from '@/authentication/guards/M2MOnly.guard'
 import { ResponseSchema } from '@/shared/decorators/ResponseSchema.decorator'
 import { OutreachResultsAdminService } from './services/outreachResultsAdmin.service'
+import { OutreachSendDateService } from './services/outreachSendDate.service'
 
 /**
  * The staff results surface (gp-admin via M2M): a work queue of sends
@@ -49,7 +55,10 @@ const parseKind = (raw: string): ResultsInboxKind => {
 @Controller('outreach/admin/results')
 @UseGuards(M2MOnly)
 export class OutreachResultsAdminController {
-  constructor(private readonly resultsService: OutreachResultsAdminService) {}
+  constructor(
+    private readonly resultsService: OutreachResultsAdminService,
+    private readonly sendDateService: OutreachSendDateService,
+  ) {}
 
   @Get('queue')
   @ResponseSchema(OutreachAwaitingResultsResponseSchema)
@@ -90,5 +99,17 @@ export class OutreachResultsAdminController {
     input: OutreachResultsUploadRequest,
   ) {
     return this.resultsService.uploadByKind(parseKind(kind), id, input)
+  }
+
+  // Staff's correction of the day a text send went out. Text sends only:
+  // a poll id names a Poll row, which keeps its own scheduledDate.
+  @Put('sms/:id/send-date')
+  @ResponseSchema(OutreachSendDateSchema)
+  correctSendDate(
+    @Param('id', ParseIntPipe) id: number,
+    @Body(new ZodValidationPipe(OutreachSendDateCorrectionRequestSchema))
+    input: OutreachSendDateCorrectionRequest,
+  ) {
+    return this.sendDateService.correct(id, input)
   }
 }

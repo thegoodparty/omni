@@ -221,6 +221,33 @@ export type OutreachAwaitingResultsResponse = z.infer<
 // one. The awaiting-results item is everything the inbox needs; the upload
 // page additionally needs the message body, which is the thing fulfilment
 // actually sent and therefore the thing they can recognize.
+// The day a Serve text went out, as staff can set it on the results page.
+// Days are yyyy-MM-dd. `sentOn` is the stored day every surface reads first,
+// null until a results file or staff fill it; `scheduledOn` is the day the
+// official picked.
+export const OutreachSendDateSchema = z.object({
+  sentOn: z.iso.date().nullable(),
+  // Scale to Win recorded the send's start itself (an API hand-off), so
+  // `sentOn` is its day and staff cannot change it.
+  senderRecorded: z.boolean(),
+  scheduledOn: z.iso.date().nullable(),
+  firstReplyOn: z.iso.date().nullable(),
+  // A priority text's unsent follow-up, which moves with it.
+  followUpOn: z.iso.date().nullable(),
+  correctedAt: z.coerce.date().nullable(),
+  correctedBy: z.string().nullable(),
+})
+export type OutreachSendDate = z.infer<typeof OutreachSendDateSchema>
+
+export const OutreachSendDateCorrectionRequestSchema = z.object({
+  sentOn: z.iso.date(),
+  // The staff member who made the change, for the audit stamp.
+  correctedBy: z.string().min(1).max(255),
+})
+export type OutreachSendDateCorrectionRequest = z.infer<
+  typeof OutreachSendDateCorrectionRequestSchema
+>
+
 export const OutreachResultsTargetSchema =
   OutreachAwaitingResultsItemSchema.extend({
     message: z.string().nullable(),
@@ -228,6 +255,9 @@ export const OutreachResultsTargetSchema =
     // Set once results have been ingested. A send that already has results is
     // still openable (re-upload is idempotent server-side) but says so.
     resultsReceivedAt: z.coerce.date().nullable(),
+    // Null when staff cannot correct this send's date: a poll, a Win send,
+    // a civic panel wave, or one not handed to fulfilment yet.
+    sendDate: OutreachSendDateSchema.nullable().optional(),
   })
 export type OutreachResultsTarget = z.infer<typeof OutreachResultsTargetSchema>
 

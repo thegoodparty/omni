@@ -2,6 +2,8 @@ import type {
   ResultsInboxKind,
   OutreachAwaitingResultsResponse,
   OutreachResultsParseReport,
+  OutreachSendDate,
+  OutreachSendDateCorrectionRequest,
 } from '@goodparty_org/contracts'
 import { gpAction } from '@/shared/util/gpClient.util'
 import { fixtureGateway, fixturesEnabled } from './gateway.fixtures'
@@ -43,6 +45,10 @@ export interface OutreachResultsGateway {
     id: string,
     input: OutreachResultsUploadRequest
   ): Promise<OutreachResultsParseReport>
+  correctSendDate(
+    id: string,
+    input: OutreachSendDateCorrectionRequest
+  ): Promise<OutreachSendDate>
 }
 
 // Thrown when the endpoints are not deployed. Distinguished from a real
@@ -79,6 +85,10 @@ const liveGateway: OutreachResultsGateway = {
     gpAction((client) => client.outreachResultsAdmin.getTarget(kind, id)),
   upload: (kind, id, input) =>
     gpAction((client) => client.outreachResultsAdmin.upload(kind, id, input)),
+  correctSendDate: (id, input) =>
+    gpAction((client) =>
+      client.outreachResultsAdmin.correctSendDate(id, input)
+    ),
 }
 
 export function getOutreachResultsGateway(): OutreachResultsGateway {

@@ -30,10 +30,11 @@ send instant `date`, then `createdAt`. A Serve text stores its day only in
 it was bought, days before it went out and before the day its name, the
 contact card and the chat give.
 
-No column records when a send really went out. A Serve text is handed to a
-person in Slack at purchase, who can text before `scheduledLocalDate`, and
-its replies carry the vendor's own timestamps from the results file. So a
-row is never dated after its first reply: the list rows carry `firstReplyAt`
+A Serve text is handed to a person in Slack at purchase, who can text
+before `scheduledLocalDate`. `sentOn` is the day it really went out, filled
+from the results file's earliest outbound row or set by staff in gp-admin,
+and `outreachRowDate` shows it ahead of everything else. Without it, a row
+is never dated after its first reply: the list rows carry `firstReplyAt`
 (the send's earliest inbound reply, from `GET /outreach` and
 `GET /outreach/serve`), and a reply on an earlier day dates the row instead,
 the rule the priority chat's `sentOn` already follows.
