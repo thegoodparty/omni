@@ -3,7 +3,7 @@ title: Places show as a census tract map, from stored Census Bureau outlines
 status: active
 decided_by: [bryclevgp]
 date: 2026-12-15
-code: []
+code: ['#4550']
 scope:
   - packages/contracts/src/people/CensusTractShapes.schema.ts
   - packages/contracts/src/priorities/PriorityResults.schema.ts
