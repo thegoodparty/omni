@@ -107,6 +107,29 @@ const reviewsOf = (prNumber: string) => {
   )
 }
 
+/** GitHub resolves each commit's author email to a login, or null when no account
+ * matches. The commits API stops at 250, so a longer PR returns nothing here and gets
+ * no author exemption rather than one judged on part of its history. */
+const commitAuthorsOf = (prNumber: string) => {
+  const logins: (string | null)[] = []
+  for (let page = 1; page <= 3; page += 1) {
+    const rows = JSON.parse(
+      gh(
+        '--method',
+        'GET',
+        `repos/${GITHUB_REPOSITORY}/pulls/${prNumber}/commits`,
+        '-f',
+        'per_page=100',
+        '-f',
+        `page=${page}`,
+      ),
+    ) as { author: { login: string } | null }[]
+    logins.push(...rows.map((row) => row.author?.login ?? null))
+    if (rows.length < 100) return logins
+  }
+  return []
+}
+
 const main = async () => {
   const pr = JSON.parse(
     gh(`repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}`),
@@ -228,16 +251,17 @@ const main = async () => {
   const changedMetrics = baseSemantics.length
     ? changedProtectedMetrics(baseSemantics, semanticLayer(HEAD_SHA))
     : []
-  const reviews =
+  const needsReview =
     changedEvents.some((event) => protectedEvents.has(event)) ||
-    changedMetrics.length
-      ? reviewsOf(PR_NUMBER)
-      : []
+    changedMetrics.length > 0
+  const reviews = needsReview ? reviewsOf(PR_NUMBER) : []
+  const commitAuthors = needsReview ? commitAuthorsOf(PR_NUMBER) : []
   const result = evaluateAnalyticsApproval({
     changedEvents,
     changedMetrics,
     protectedEvents,
     author,
+    commitAuthors,
     head: HEAD_SHA,
     approvers: ANALYTICS_APPROVERS.split(/[\s,]+/),
     reviews,
@@ -255,7 +279,7 @@ const main = async () => {
     )
   if (result.approved && result.reviewer === author)
     return console.log(
-      `${author} is a designated reviewer and authored ${HEAD_SHA.slice(0, 12)}, so its ${result.required.length} protected change(s) need no second approval.`,
+      `${author} is a designated reviewer and wrote every commit up to ${HEAD_SHA.slice(0, 12)}, so its ${result.required.length} protected change(s) need no second approval.`,
     )
   if (result.approved)
     return console.log(

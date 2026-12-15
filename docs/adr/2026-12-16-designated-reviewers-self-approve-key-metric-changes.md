@@ -21,8 +21,10 @@ signal triggers a rerun; the evaluator reads the reviews directly from GitHub. A
 change to a key metric or to an event it counts requires one designated reviewer
 on the current head. Ordinary event changes need intent, not another reviewer.
 
-When the PR's author is a designated reviewer (`ANALYTICS_APPROVERS`), the check
-passes without another approval. Delegate's review, the intent record and the
+When the PR's author is a designated reviewer (`ANALYTICS_APPROVERS`) and GitHub
+attributes every commit on it to that same login, the check passes without another
+approval. A commit by anyone else, or one GitHub cannot match to an account, brings
+the approval back, so a branch a reviewer opened cannot carry someone else's change. Delegate's review, the intent record and the
 other required checks still apply.
 
 Notify the configured Slack channel at most once per blocked PR using a bot-authored

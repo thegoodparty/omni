@@ -68,12 +68,13 @@ describe('analytics approval', () => {
   })
 
   it('passes a change a designated reviewer authored without a second approval', () => {
-    const own = (author: string) =>
+    const own = (author: string, commitAuthors = [author.toLowerCase()]) =>
       evaluateAnalyticsApproval({
         changedEvents: ['Activated'],
         changedMetrics: ['Activated'],
         protectedEvents: new Set(['Activated']),
         author,
+        commitAuthors,
         head: 'latest',
         approvers: ['analyst', 'product'],
         reviews: [],
@@ -86,6 +87,22 @@ describe('analytics approval', () => {
       reviewer: 'Product',
     })
     expect(own('author').approved).toBe(false)
+  })
+
+  it('needs an approval when anyone else committed to a PR a designated reviewer opened', () => {
+    const own = (commitAuthors: (string | null)[]) =>
+      evaluateAnalyticsApproval({
+        changedEvents: ['Activated'],
+        protectedEvents: new Set(['Activated']),
+        author: 'product',
+        commitAuthors,
+        head: 'latest',
+        approvers: ['analyst', 'product'],
+        reviews: [],
+      }).approved
+    expect(own(['product', 'outsider'])).toBe(false)
+    expect(own(['product', null])).toBe(false)
+    expect(own([])).toBe(false)
   })
 
   it.each(['DISMISSED', 'CHANGES_REQUESTED'])(

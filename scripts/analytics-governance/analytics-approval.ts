@@ -73,6 +73,7 @@ export const evaluateAnalyticsApproval = ({
   changedMetrics = [],
   protectedEvents,
   author,
+  commitAuthors = [],
   head,
   approvers,
   reviews,
@@ -81,6 +82,7 @@ export const evaluateAnalyticsApproval = ({
   changedMetrics?: Iterable<string>
   protectedEvents: ReadonlySet<string>
   author: string
+  commitAuthors?: readonly (string | null)[]
   head: string
   approvers: Iterable<string>
   reviews: readonly AnalyticsReview[]
@@ -98,8 +100,14 @@ export const evaluateAnalyticsApproval = ({
     [...approvers].map((name) => name.trim().toLowerCase()).filter(Boolean),
   )
   /* GitHub never lets an author approve their own PR, so a designated approver who
-   * authored the change would otherwise wait on another one. Delegate still reviews it. */
-  if (eligible.has(author.toLowerCase()))
+   * authored the change would otherwise wait on another one. Delegate still reviews it.
+   * Every commit must be theirs: a branch they opened can carry someone else's push. */
+  const own = author.toLowerCase()
+  if (
+    eligible.has(own) &&
+    commitAuthors.length > 0 &&
+    commitAuthors.every((login) => login?.toLowerCase() === own)
+  )
     return { required, events, metrics, approved: true, reviewer: author }
   const latest = new Map<string, AnalyticsReview>()
   for (const review of reviews) {
