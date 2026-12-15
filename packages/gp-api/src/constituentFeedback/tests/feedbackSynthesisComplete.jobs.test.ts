@@ -6,7 +6,6 @@ import { SynthesisRunStatus } from '@/generated/prisma'
 import { JobsService } from '@/jobs/jobs.service'
 import { LlmService } from '@/llm/services/llm.service'
 import { useTestService } from '@/test-service'
-import { FeedbackSynthesisIngestService } from '../services/feedbackSynthesisIngest.service'
 import { MockSynthesisEngine } from '../services/mockSynthesisEngine'
 import {
   completionEvent,
@@ -78,45 +77,4 @@ describe('the feedbackSynthesisComplete job', () => {
     })
     expect(themes).toEqual([{ title: 'Street flooding' }])
   })
-
-  it('warns when the run used the in-repo theme prompt', async () => {
-    const warn = vi.spyOn(
-      service.app.get(FeedbackSynthesisIngestService).logger,
-      'warn',
-    )
-
-    await receive({
-      ...completionEvent(runId, []).data,
-      promptSource: 'fallback',
-      promptFallbackReason: 'unavailable',
-    })
-    await service.jobs.settle()
-
-    expect(warn).toHaveBeenCalledWith(
-      {
-        sourceType: 'constituent_feedback',
-        sourceId: runId,
-        promptFallbackReason: 'unavailable',
-      },
-      'Synthesis run used the in-repo theme prompt',
-    )
-  })
-
-  it.each([['hosted' as const], [undefined]])(
-    'does not warn when the prompt source is %s',
-    async (promptSource) => {
-      const warn = vi.spyOn(
-        service.app.get(FeedbackSynthesisIngestService).logger,
-        'warn',
-      )
-
-      await receive({ ...completionEvent(runId, []).data, promptSource })
-      await service.jobs.settle()
-
-      expect(warn).not.toHaveBeenCalledWith(
-        expect.anything(),
-        'Synthesis run used the in-repo theme prompt',
-      )
-    },
-  )
 })

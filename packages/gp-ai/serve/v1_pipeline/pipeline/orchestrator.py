@@ -30,7 +30,6 @@ from serve.v1_pipeline.models.unified_record import (
     PipelineResult,
     UnifiedCampaignRecord,
 )
-from shared.braintrust import get_client
 from shared.logger import get_logger
 
 logger = get_logger(__name__)
@@ -67,10 +66,10 @@ class V1PipelineOrchestrator:
         self.source_type = os.getenv("SOURCE_TYPE") or POLL_SOURCE_TYPE
         self.source_id = os.getenv("SOURCE_ID", "")
 
-        # The hosted Braintrust prompt `ClusterAnalyzer` loads (serve/
-        # hierarchical_discovery/stages/cluster_analyzer.py) to name each
-        # cluster's theme -- feedback runs get product-neutral wording since
-        # nothing here says whether this is a Win or a Serve run.
+        # Which in-repo prompt `ClusterAnalyzer` (serve/hierarchical_discovery/
+        # stages/cluster_analyzer.py) uses to name each cluster's theme --
+        # feedback runs get product-neutral wording since nothing here says
+        # whether this is a Win or a Serve run.
         self.theme_prompt_name = (
             CLUSTER_ANALYSIS_PROMPT_NAME
             if self.source_type == POLL_SOURCE_TYPE
@@ -462,23 +461,11 @@ class V1PipelineOrchestrator:
                 logger.info("💾 Stage 4: Event Publishing")
                 sqs_start = time.time()
 
-                # Set by ClusterAnalyzer during Stage 2 if clustering ran at
-                # all; absent (None) otherwise, e.g. zero substantive clusters.
-                # Reads the slug this run actually used, so a feedback run's
-                # fallback is reported too. The reason rides along so gp-api's
-                # one warning line says whether the hosted prompt disagreed
-                # with the variables or the prompt could not be fetched at all.
-                client = get_client()
-                prompt_source = client.get_prompt_source(self.theme_prompt_name)
-                prompt_fallback_reason = client.get_prompt_fallback_reason(self.theme_prompt_name)
-
                 if self.source_type != POLL_SOURCE_TYPE:
                     sqs_stats = await self.sqs_publisher.publish_feedback_completion(
                         source_type=self.source_type,
                         source_id=self.source_id,
                         unified_records=unified_records,
-                        prompt_source=prompt_source,
-                        prompt_fallback_reason=prompt_fallback_reason,
                     )
                 else:
                     poll_ids = [f["poll_id"] for f in consolidation_analysis.get("files", [])]
@@ -486,8 +473,6 @@ class V1PipelineOrchestrator:
                         poll_ids=poll_ids,
                         unified_records=unified_records,
                         campaign_name=campaign_name,
-                        prompt_source=prompt_source,
-                        prompt_fallback_reason=prompt_fallback_reason,
                     )
 
                 sqs_time = time.time() - sqs_start
