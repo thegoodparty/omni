@@ -274,11 +274,13 @@ fewer `thin`, which the page shows as Strong signal, Some signal and Low
 signal. No read, no district, or a failed theme read leaves `voices` off.
 Only the results route shows it, and it never reads the warehouse: the
 `priorityResultsCensusRefresh` job counts the cells and stores them in
-`priority_results_census` (by theme id, with `themesKey`: the run's themes
-and their people counts), alongside each area's tracts for a district read
-by areas (the places' names). A view whose stored counts are missing,
-counted for other themes, or older than 20 hours (an hour when the
-warehouse gave nothing) serves the themes without `voices` and queues it.
+`priority_results_census` (by theme id), alongside each area's tracts for
+a district read by areas (the places' names), stamped with `inputsKey`:
+the read's own `inputsKey`, whether it wanted areas, and the run's themes
+with their people counts. A view whose stored counts are under another
+key, or older than 20 hours (an hour when the warehouse gave nothing),
+serves the themes without `voices` and queues the job; the last area
+tracts still name the places meanwhile, since they follow the district.
 A test org's cells are made up on the request.
 
 ## Theme responses and download

@@ -22,6 +22,7 @@ import {
   OutreachStatus,
   OutreachType,
   PollIndividualMessageSender,
+  Prisma,
   PriorityAnswerCode,
   PriorityAnswerSource,
   PrioritySource,
@@ -567,6 +568,20 @@ describe('GET /v1/priorities/:id/results', () => {
       expect(
         res.data.themes.map(({ title, voices }) => ({ title, voices })),
       ).toEqual([{ title: 'Insurance', voices: 'fair' }])
+      expect(themeCells).toHaveBeenCalledTimes(2)
+    })
+
+    it('counts again once the read moves to new answers', async () => {
+      const { outreach, respondents } = await createCodedSend(9, 3)
+      await completedRun(outreach.id, [
+        { title: 'Drains', people: respondents },
+      ])
+      await results()
+      expect(themeCells).toHaveBeenCalledTimes(1)
+      await createCodedSend(3, 0)
+
+      await results()
+
       expect(themeCells).toHaveBeenCalledTimes(2)
     })
 
@@ -1454,6 +1469,38 @@ describe('GET /v1/priorities/:id/read-status for a one-county district', () => {
       res.data.places.reduce((sum, place) => sum + place.answerShare, 0),
     ).toBeCloseTo(1)
     expect(JSON.stringify(res.data)).not.toMatch(/"lat"|"lng"/)
+  })
+
+  it('reads the tracts of the areas once the read wants them', async () => {
+    vi.spyOn(
+      service.app.get(CensusTractNameService),
+      'fillMissing',
+    ).mockResolvedValue()
+    stubLargeDistrict(TRACTS, (i) => TRACTS[i])
+    await createCodedSend(48, 0)
+    await service.prisma.censusTractName.create({
+      data: {
+        tractGeoid: TRACTS[0]!,
+        name: 'West Asheville',
+        source: CensusTractNameSource.neighborhood,
+      },
+    })
+    // Counted a moment ago for a read that wanted no areas.
+    await service.prisma.priorityResultsCensus.create({
+      data: {
+        priorityId,
+        inputsKey: 'a read by tract',
+        themeCells: Prisma.DbNull,
+        areaTracts: Prisma.DbNull,
+        computedAt: new Date(),
+      },
+    })
+
+    const res = await results()
+
+    expect(
+      res.data.places.find((place) => place.key === '37119:1')?.label,
+    ).toBe('Around West Asheville')
   })
 
   it('says around once for an area named from a street', async () => {

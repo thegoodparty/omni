@@ -2,7 +2,7 @@
 -- background job so the page never waits on the warehouse.
 CREATE TABLE "priority_results_census" (
     "priority_id" TEXT NOT NULL,
-    "themes_key" TEXT NOT NULL,
+    "inputs_key" TEXT NOT NULL,
     "theme_cells" JSONB,
     "area_tracts" JSONB,
     "computed_at" TIMESTAMP(3) NOT NULL,

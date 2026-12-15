@@ -112,7 +112,7 @@ interface StoredCensus {
   areaTracts: PrismaJson.PriorityAreaTracts | null
 }
 
-// Part of every stored census's themesKey. Bump it with any change to how
+// Part of every stored census's inputsKey. Bump it with any change to how
 // the cells are counted, so every stored census refreshes on its next view.
 const CENSUS_VERSION = 1
 
@@ -123,11 +123,19 @@ const CENSUS_FRESH_HOURS = 20
 // after.
 const CENSUS_RETRY_MINUTES = 60
 
-// The themes a census was counted for: a new run, or a theme whose people
-// changed, counts again.
-const themesKeyOf = (themes: ThemePeople[]): string =>
+// What a stored census was counted from: the read it was counted for (its
+// inputsKey, which moves with the answers), whether the read wanted the
+// tracts of its areas, and the themes, so a new run or a theme whose people
+// changed counts again.
+const censusKeyOf = (
+  readKey: string | null,
+  areasWanted: boolean,
+  themes: ThemePeople[],
+): string =>
   [
     CENSUS_VERSION,
+    readKey ?? 'none',
+    areasWanted ? 'areas' : 'tracts',
     ...themes.map(({ id, personIds }) => `${id}:${personIds.length}`),
   ].join(',')
 
@@ -598,24 +606,29 @@ export class PriorityResultsService extends createPrismaBase(MODELS.Priority) {
     if (!cellsWanted && !areasWanted) {
       return { themeCells: null, areaTracts: null }
     }
-    const row = await this.client.priorityResultsCensus.findUnique({
-      where: { priorityId },
-      select: {
-        themesKey: true,
-        themeCells: true,
-        areaTracts: true,
-        computedAt: true,
-      },
-    })
-    const themesKey = themesKeyOf(themes)
-    const cellsCurrent = row?.themesKey === themesKey
+    const [row, readKey] = await Promise.all([
+      this.client.priorityResultsCensus.findUnique({
+        where: { priorityId },
+        select: {
+          inputsKey: true,
+          themeCells: true,
+          areaTracts: true,
+          computedAt: true,
+        },
+      }),
+      this.readKeyOf(priorityId),
+    ])
+    const inputsKey = censusKeyOf(readKey, areasWanted, themes)
+    const current = row?.inputsKey === inputsKey
     const now = new Date()
+    // Under the current key, a count the read wanted is null only when the
+    // warehouse gave nothing for it.
     const missing =
       (cellsWanted && row?.themeCells == null) ||
       (areasWanted && row?.areaTracts == null)
     const fresh =
       row !== null &&
-      (cellsCurrent || !cellsWanted) &&
+      current &&
       isAfter(
         row.computedAt,
         missing
@@ -631,7 +644,7 @@ export class PriorityResultsService extends createPrismaBase(MODELS.Priority) {
           { priorityId },
           {
             group: priorityId,
-            key: `${priorityId}:${themesKey}:${row ? getTime(row.computedAt) : 'none'}`,
+            key: `${priorityId}:${inputsKey}:${row ? getTime(row.computedAt) : 'none'}`,
           },
         )
         .catch((err: Error) =>
@@ -641,8 +654,10 @@ export class PriorityResultsService extends createPrismaBase(MODELS.Priority) {
           ),
         )
     }
+    // An area's tracts follow the district, not the answers, so the last
+    // ones stored still name the places while a refresh is queued.
     return {
-      themeCells: cellsCurrent ? (row?.themeCells ?? null) : null,
+      themeCells: current ? (row?.themeCells ?? null) : null,
       areaTracts: row?.areaTracts ?? null,
     }
   }
@@ -659,10 +674,15 @@ export class PriorityResultsService extends createPrismaBase(MODELS.Priority) {
     })
     if (priority === null) return
     const { organization } = priority.electedOffice
-    const [read, { themes }] = await Promise.all([
-      this.priorityReads.storedRead(priorityId),
+    const [storedRead, { themes }] = await Promise.all([
+      this.client.priorityRead.findUnique({
+        where: { priorityId },
+        select: { inputsKey: true, read: true },
+      }),
       this.pooledThemes(organization.slug, priorityId, 0),
     ])
+    const read = storedRead?.read ?? null
+    const readKey = storedRead?.inputsKey ?? null
     const cellsWanted =
       read !== null &&
       themes.length > 0 &&
@@ -699,7 +719,7 @@ export class PriorityResultsService extends createPrismaBase(MODELS.Priority) {
       areaTracts[area] = [...(areaTracts[area] ?? []), tract]
     }
     const stored = {
-      themesKey: themesKeyOf(themes),
+      inputsKey: censusKeyOf(readKey, areasWanted, themes),
       themeCells:
         cells === null
           ? Prisma.DbNull
@@ -717,6 +737,16 @@ export class PriorityResultsService extends createPrismaBase(MODELS.Priority) {
       create: { priorityId, ...stored },
       update: stored,
     })
+  }
+
+  // The stored read's inputsKey: a census counted for another read is
+  // counted again.
+  private async readKeyOf(priorityId: string): Promise<string | null> {
+    const row = await this.client.priorityRead.findUnique({
+      where: { priorityId },
+      select: { inputsKey: true },
+    })
+    return row?.inputsKey ?? null
   }
 
   // Each theme with how many of the read's groups have enough of its

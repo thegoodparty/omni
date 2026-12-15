@@ -21,14 +21,14 @@ model PriorityRead {
 
 /// The warehouse counts behind a priority's results page, computed in the
 /// background by the priorityResultsCensusRefresh job so the page never
-/// waits on the warehouse. themesKey names the themes the cells were
-/// counted for; a reader that finds it stale serves the themes without their
-/// signal label and queues a refresh.
+/// waits on the warehouse. inputsKey names the read, the themes and whether
+/// areas were wanted; a reader that finds it stale serves the themes without
+/// their signal label and queues a refresh.
 model PriorityResultsCensus {
   priorityId String   @id @map("priority_id")
   priority   Priority @relation(fields: [priorityId], references: [id], onDelete: Cascade)
 
-  themesKey  String @map("themes_key")
+  inputsKey  String @map("inputs_key")
   /// [PriorityThemeCells]
   themeCells Json?  @map("theme_cells") @db.JsonB
   /// [PriorityAreaTracts]
