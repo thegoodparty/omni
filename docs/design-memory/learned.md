@@ -224,6 +224,9 @@ Rules 67 to 73 came from the texting opt-out list design on 2026-12-10
     never the default action recolored red through `className`. (earned)
 75. A colored tag takes a `Badge` color variant (`lavender`, `blue`,
     `green`…), never a fill painted on through `className`. (earned)
+77. Text never sits straight on the page's gray background: it goes in a
+    white card (`bg-card`, with its border). A bordered block on a gray page
+    is a card, so it is white too. (earned)
 
 ## Review
 
