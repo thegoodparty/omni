@@ -672,7 +672,10 @@ change in the styleguide reaches every screen at once.
   a quiet tool in muted text (Add photo, Improve with AI) is `ghostMuted`.
 - **Charts use the styleguide's `BarChart`, `BarList`, `DonutChart` or
   `PieChart`,** which color series from `data-chart-1` to `-7` in order.
-  Never hand-color a chart.
+  Never hand-color a chart. The one exception is the petals of who you're
+  hearing from (`CivicPanelBloom`): red, yellow and green as each group
+  reaches its share, so who hasn't been heard enough stands out. Only the
+  petals and legend dots carry color; every label stays `foreground`.
 - **Light theme only, built to switch.** We design and ship light
   (`learned.md` #16). The tokens already change under `.dark`, so a screen
   built only from tokens needs no `dark:` classes. Don't add them.

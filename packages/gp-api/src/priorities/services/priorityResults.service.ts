@@ -10,7 +10,6 @@ import { getTime, isAfter, subHours, subMinutes } from 'date-fns'
 import {
   isCivicPanelOnlyList,
   PANEL_MIN_MEMBERS_FOR_BALANCE,
-  PLACE_BUBBLE_MIN_PEOPLE,
   type GeoJsonShape,
   type PriorityReadStatus,
   type PriorityResults,
@@ -129,8 +128,8 @@ interface StoredCensus {
 const CENSUS_VERSION = 1
 
 // The bubbles' own version, part of their key. Bump it with any change to
-// how the squares are counted.
-const BUBBLES_VERSION = 1
+// how the cells are counted.
+const BUBBLES_VERSION = 2
 
 // A stored census the view leaves alone, as the read's refresh does.
 const CENSUS_FRESH_HOURS = 20
@@ -179,14 +178,13 @@ const countFresh = (
       : subHours(now, CENSUS_FRESH_HOURS),
   )
 
-// Bubbles need enough respondents for one square to be drawn, and a test
-// office's people are not in the warehouse.
+// Bubbles need a respondent to place, and a test office's people are not
+// in the warehouse.
 const bubblesWantedFor = (
   organization: Organization,
   respondentIds: string[],
 ): boolean =>
-  respondentIds.length >= PLACE_BUBBLE_MIN_PEOPLE &&
-  organization.testModeCreatedAt === null
+  respondentIds.length > 0 && organization.testModeCreatedAt === null
 
 const isTract = (key: string): boolean => key.length === TRACT_GEOID_LENGTH
 
@@ -881,7 +879,7 @@ export class PriorityResultsService extends createPrismaBase(MODELS.Priority) {
 
   // The priorityResultsCensusRefresh job's worker: counts the latest run's
   // themes in the read's cells and, for a district read by areas, which
-  // tracts make each area; and, on their own key, the squares the
+  // tracts make each area; and, on their own key, the cells the
   // respondents live in. Only the stale part is counted again. All are
   // warehouse reads, which is why no request makes them.
   async refreshCensus(job: JobRun<{ priorityId: string }>): Promise<void> {

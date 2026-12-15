@@ -16,9 +16,9 @@ declare global {
     // Each area of a district read by areas with its tracts. Null when the
     // district reads by tract or its areas could not be read.
     export type PriorityAreaTracts = Record<string, string[]>
-    // Squares of the district and how many of the people mapped live in
-    // each, never one with fewer than PLACE_BUBBLE_MIN_PEOPLE. Null when the
-    // warehouse could not count them.
+    // Cells of the district and how many of the people mapped live in
+    // each, never a person's id or point. Null when the warehouse could not
+    // count them.
     export type PlaceBubbles = PlaceBubble[]
   }
 }

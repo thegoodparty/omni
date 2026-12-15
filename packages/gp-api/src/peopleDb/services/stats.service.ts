@@ -111,7 +111,6 @@ export class StatsService {
     dataset: PeopleDataset,
     personIds: string[],
     cellDegrees: number,
-    minPeople: number,
   ): Promise<PlaceBubbleCell[]> {
     return this.readLog.measure({
       op: 'place-bubbles',
@@ -123,7 +122,6 @@ export class StatsService {
           dataset,
           personIds,
           cellDegrees,
-          minPeople,
         ),
     })
   }

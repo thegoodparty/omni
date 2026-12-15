@@ -2,27 +2,52 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { screen, waitFor, within } from '@testing-library/react'
 import type { PlaceBubble } from '@goodparty_org/contracts'
 import { render } from 'helpers/test-utils/render'
-import { BubbleShareMap, placeMapItems } from './BubbleShareMap'
+import {
+  BUBBLE_LAYER_ID,
+  BUBBLE_MAX_ZOOM,
+  BUCKET_COLOR,
+  BubbleShareMap,
+  bubbleColor,
+  leanOf,
+  placeMapItems,
+} from './BubbleShareMap'
 import type { BloomItem } from './panelCharts'
 
-// The basemap and deck.gl are stood in for, and record what they were given:
-// what this file protects is what is drawn, the list, the legend and what a
-// browser with no WebGL gets, and maplibre refuses one from its constructor.
-interface DrawnBubble {
-  bubble: PlaceBubble
-  petal: { bucket: string }
-  radius: number
+// The basemap is stood in for, and records what it was given: what this
+// file protects is what is drawn and how, the list, the legend and what a
+// browser with no WebGL gets, and maplibre refuses one from its
+// constructor.
+interface RecordedSource {
+  data: {
+    features: Array<{
+      geometry: { coordinates: number[] }
+      properties: Record<string, number>
+    }>
+  }
+  cluster: boolean
+  clusterMaxZoom: number
+  clusterProperties: Record<string, unknown>
 }
 interface RecordedLayer {
-  data: DrawnBubble[]
-  getPosition: (bubble: DrawnBubble) => number[]
-  getFillColor: (bubble: DrawnBubble) => number[]
+  id: string
+  type: string
+  filter?: unknown
+  layout?: Record<string, unknown>
+  paint?: Record<string, unknown>
 }
+type Handler = (event: unknown) => void
 const construction = vi.hoisted(() => ({
   failure: null as Error | null,
   built: 0,
-  options: [] as Array<{ bounds?: [[number, number], [number, number]] }>,
+  fonts: ['Noto Sans Regular'] as string[] | null,
+  options: [] as Array<{
+    bounds?: [[number, number], [number, number]]
+    maxZoom?: number
+  }>,
+  sources: {} as Record<string, RecordedSource>,
   layers: [] as RecordedLayer[],
+  handlers: {} as Record<string, Handler>,
+  eased: [] as Array<{ center: number[]; zoom: number }>,
 }))
 
 vi.mock('maplibre-gl', () => ({
@@ -33,8 +58,12 @@ vi.mock('maplibre-gl', () => ({
         construction.built += 1
         construction.options.push(options)
       }
-      on() {
-        return undefined
+      on(event: string, layerOrHandler: string | Handler, handler?: Handler) {
+        const key =
+          typeof layerOrHandler === 'string'
+            ? `${event}:${layerOrHandler}`
+            : event
+        construction.handlers[key] = handler ?? (layerOrHandler as Handler)
       }
       addControl() {
         return undefined
@@ -45,30 +74,63 @@ vi.mock('maplibre-gl', () => ({
       getContainer() {
         return document.createElement('div')
       }
+      getCanvas() {
+        return document.createElement('canvas')
+      }
+      getStyle() {
+        return {
+          layers: construction.fonts
+            ? [
+                {
+                  type: 'symbol',
+                  layout: { 'text-font': ['Noto Sans Italic'] },
+                },
+                { type: 'symbol', layout: { 'text-font': construction.fonts } },
+              ]
+            : [],
+        }
+      }
+      getSource(id: string) {
+        const source = construction.sources[id]
+        return source
+          ? {
+              ...source,
+              getClusterExpansionZoom: async () => 22,
+              setData: (data: RecordedSource['data']) => {
+                source.data = data
+              },
+            }
+          : undefined
+      }
+      addSource(id: string, source: RecordedSource) {
+        construction.sources[id] = source
+      }
+      addLayer(layer: RecordedLayer) {
+        construction.layers.push(layer)
+      }
+      setPaintProperty() {
+        return undefined
+      }
+      easeTo(to: { center: number[]; zoom: number }) {
+        construction.eased.push(to)
+      }
     },
     AttributionControl: class {},
     NavigationControl: class {},
-  },
-}))
-
-vi.mock('@deck.gl/mapbox', () => ({
-  MapboxOverlay: class {
-    setProps({ layers }: { layers: RecordedLayer[] }) {
-      construction.layers = layers
-    }
-  },
-}))
-
-vi.mock('@deck.gl/layers', () => ({
-  ScatterplotLayer: class {
-    data: DrawnBubble[]
-    getPosition: (bubble: DrawnBubble) => number[]
-    getFillColor: (bubble: DrawnBubble) => number[]
-    constructor(props: RecordedLayer) {
-      this.data = props.data
-      this.getPosition = props.getPosition
-      this.getFillColor = props.getFillColor
-    }
+    Popup: class {
+      setLngLat() {
+        return this
+      }
+      setText() {
+        return this
+      }
+      addTo() {
+        return this
+      }
+      remove() {
+        return this
+      }
+    },
   },
 }))
 
@@ -93,8 +155,8 @@ const ITEMS: BloomItem[] = [
 ]
 
 const BUBBLES: PlaceBubble[] = [
-  { lat: 29.692, lng: -95.9, people: 12, share: 0.6, districtShare: 0.3 },
-  { lat: 29.7, lng: -95.908, people: 3, share: 0.15, districtShare: 0.4 },
+  { lat: 29.69175, lng: -95.90025, people: 12, share: 0.8, districtShare: 0.3 },
+  { lat: 29.70075, lng: -95.90775, people: 1, share: 0.2, districtShare: 0.4 },
 ]
 
 const props = {
@@ -104,15 +166,24 @@ const props = {
   testId: 'bubble-map',
 }
 
+const loaded = async () => {
+  await waitFor(() => expect(construction.handlers['style.load']).toBeDefined())
+  construction.handlers['style.load']?.({})
+}
+
 beforeEach(() => {
   construction.failure = null
   construction.built = 0
+  construction.fonts = ['Noto Sans Regular']
   construction.options = []
+  construction.sources = {}
   construction.layers = []
+  construction.handlers = {}
+  construction.eased = []
 })
 
 describe('BubbleShareMap', () => {
-  it('draws the bubbles and lists every place by name, furthest under first', async () => {
+  it('lists every place by name in one text color, furthest under first', async () => {
     render(<BubbleShareMap items={ITEMS} bubbles={BUBBLES} {...props} />)
 
     await waitFor(() => expect(construction.built).toBe(1))
@@ -121,46 +192,113 @@ describe('BubbleShareMap', () => {
     const rows = within(list).getAllByRole('listitem')
     expect(rows[0]).toHaveTextContent('West Fulshear50% of its share')
     expect(rows[1]).toHaveTextContent('Around Main St150% of its share')
-    expect(screen.getByText('More than their share')).toBeInTheDocument()
+    for (const row of rows) {
+      expect(row).toHaveClass('text-foreground')
+      expect(row.innerHTML).not.toMatch(/text-warning|text-muted/)
+    }
+    const legend = screen.getByText('More than their share').parentElement
+    expect(legend).toHaveClass('text-foreground')
     expect(screen.getByText('Fewer than their share')).toBeInTheDocument()
   })
 
-  it('puts each bubble at its square, sized by people, blue over and orange under', async () => {
+  it('puts each cell at its center, a cell of one included, clustered by summed people and shares', async () => {
     render(<BubbleShareMap items={ITEMS} bubbles={BUBBLES} {...props} />)
+    await loaded()
 
-    await waitFor(() => expect(construction.layers).toHaveLength(1))
-    const [layer] = construction.layers
-    const drawn = layer?.data ?? []
-    expect(drawn.map((d) => layer?.getPosition(d))).toEqual([
-      [-95.9, 29.692],
-      [-95.908, 29.7],
+    const source = construction.sources['bubble-share']
+    expect(source?.cluster).toBe(true)
+    expect(source?.clusterMaxZoom).toBeLessThan(BUBBLE_MAX_ZOOM)
+    expect(Object.keys(source?.clusterProperties ?? {}).sort()).toEqual([
+      'districtShare',
+      'people',
+      'share',
     ])
-    expect(drawn[0]!.radius).toBeGreaterThan(drawn[1]!.radius)
-    const [over, under] = drawn.map((d) => layer?.getFillColor(d))
-    expect(over?.slice(0, 3)).toEqual([30, 99, 236])
-    expect(under?.slice(0, 3)).toEqual([234, 88, 12])
-    const [[west, south] = [], [east, north] = []] =
-      construction.options[0]?.bounds ?? []
-    expect(west).toBeCloseTo(-95.912)
-    expect(south).toBeCloseTo(29.688)
-    expect(east).toBeCloseTo(-95.896)
-    expect(north).toBeCloseTo(29.704)
+    expect(
+      source?.data.features.map(({ geometry, properties }) => [
+        geometry.coordinates,
+        properties.people,
+      ]),
+    ).toEqual([
+      [[-95.90025, 29.69175], 12],
+      [[-95.90775, 29.70075], 1],
+    ])
+    expect(Object.keys(source?.data.features[0]?.properties ?? {})).toEqual([
+      'people',
+      'share',
+      'districtShare',
+    ])
+    const [options] = construction.options
+    expect(options?.maxZoom).toBe(BUBBLE_MAX_ZOOM)
+    const [[west, south] = [], [east, north] = []] = options?.bounds ?? []
+    expect(west).toBeCloseTo(-95.9085)
+    expect(south).toBeCloseTo(29.691)
+    expect(east).toBeCloseTo(-95.8995)
+    expect(north).toBeCloseTo(29.7015)
   })
 
-  it('never draws a square with fewer than three people', async () => {
-    render(
-      <BubbleShareMap
-        items={ITEMS}
-        bubbles={[
-          ...BUBBLES,
-          { lat: 29.71, lng: -95.9, people: 2, share: 0.1, districtShare: 0.1 },
-        ]}
-        {...props}
-      />,
-    )
+  it('draws every bubble fully opaque, about even in the darker gray', async () => {
+    render(<BubbleShareMap items={ITEMS} bubbles={BUBBLES} {...props} />)
+    await loaded()
 
-    await waitFor(() => expect(construction.layers).toHaveLength(1))
-    expect(construction.layers[0]?.data).toHaveLength(2)
+    const circles = construction.layers.find(({ id }) => id === BUBBLE_LAYER_ID)
+    expect(circles?.paint?.['circle-opacity']).toBe(1)
+    expect(circles?.paint?.['circle-color']).toEqual(bubbleColor)
+    expect(BUCKET_COLOR).toEqual({
+      over: 'rgb(30, 99, 236)',
+      under: 'rgb(234, 88, 12)',
+      even: 'rgb(89, 92, 95)',
+    })
+  })
+
+  it('reads a cluster from the sums of its cells', () => {
+    expect(leanOf({ people: 12, share: 0.8, districtShare: 0.3 }).bucket).toBe(
+      'over',
+    )
+    expect(leanOf({ people: 1, share: 0.2, districtShare: 0.4 }).bucket).toBe(
+      'under',
+    )
+    expect(
+      leanOf({ people: 4, share: 0.1 + 0.3, districtShare: 0.2 + 0.2 }),
+    ).toEqual({ bucket: 'even', percent: 100 })
+  })
+
+  it("counts a bubble of more than one in the basemap's upright font, and leaves counts off a style with none", async () => {
+    const { unmount } = render(
+      <BubbleShareMap items={ITEMS} bubbles={BUBBLES} {...props} />,
+    )
+    await loaded()
+    const counts = construction.layers.find(({ type }) => type === 'symbol')
+    expect(counts?.filter).toEqual(['>', ['get', 'people'], 1])
+    expect(counts?.layout?.['text-font']).toEqual(['Noto Sans Regular'])
+    unmount()
+
+    construction.layers = []
+    construction.sources = {}
+    construction.handlers = {}
+    construction.fonts = null
+    render(<BubbleShareMap items={ITEMS} bubbles={BUBBLES} {...props} />)
+    await loaded()
+    expect(construction.layers.map(({ type }) => type)).toEqual(['circle'])
+  })
+
+  it('unfolds a cluster when it is clicked, never past the cap', async () => {
+    render(<BubbleShareMap items={ITEMS} bubbles={BUBBLES} {...props} />)
+    await loaded()
+
+    construction.handlers[`click:${BUBBLE_LAYER_ID}`]?.({
+      features: [
+        {
+          geometry: { type: 'Point', coordinates: [-95.9, 29.69] },
+          properties: { cluster_id: 7, people: 13 },
+        },
+      ],
+    })
+
+    await waitFor(() =>
+      expect(construction.eased).toEqual([
+        { center: [-95.9, 29.69], zoom: BUBBLE_MAX_ZOOM },
+      ]),
+    )
   })
 
   it('keeps the map across a re-render with the same bubbles', async () => {

@@ -85,7 +85,10 @@ export const RESULTS_COPY = {
     'Bigger bubbles mean more answers, colored by how each area compares with its residents.',
   placesCaption:
     "Each part of your district's share of answers, against its share of residents.",
-  bubblePeople: (people: number) => `${people} people answered`,
+  bubblePeople: (people: number) =>
+    people === 1
+      ? '1 person answered'
+      : `${people.toLocaleString()} people answered`,
   placesMapLabel: 'Map of your district by share of answers',
   mapEmpty: 'Where answers came from shows up here as people reply.',
   mapNotReady: "Where answers came from isn't available yet.",

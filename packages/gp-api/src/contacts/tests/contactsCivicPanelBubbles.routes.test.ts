@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CivicPanelSummary } from '@goodparty_org/contracts'
 import { useTestService } from '@/test-service'
@@ -48,12 +48,12 @@ beforeEach(async () => {
 })
 
 describe('GET /v1/contacts/civic-panel bubbles', () => {
-  it('serves stored squares once counted, never one under three', async () => {
-    const squares = vi
+  it('serves stored tenth-mile cells once counted, one member included, never an id', async () => {
+    const cells = vi
       .spyOn(service.app.get(StatsService), 'findPlaceBubbles')
       .mockResolvedValue([
-        { row: 4400, col: -10300, people: 4, share: 0.8, districtShare: 0.3 },
-        { row: 4401, col: -10300, people: 1, share: 0.2, districtShare: 0.1 },
+        { row: 23470, col: -54930, people: 4, share: 0.8, districtShare: 0.3 },
+        { row: 23471, col: -54930, people: 1, share: 0.2, districtShare: 0.1 },
       ])
     const members = await join(5)
 
@@ -61,47 +61,94 @@ describe('GET /v1/contacts/civic-panel bubbles', () => {
 
     expect(first.data.bubbles).toEqual([])
     await service.jobs.settle()
-    expect(squares).toHaveBeenCalledWith(
+    expect(cells).toHaveBeenCalledWith(
       'd-1',
       { base: 'voters' },
       expect.arrayContaining(members),
-      0.008,
-      3,
+      0.0015,
     )
-    squares.mockClear()
+    cells.mockClear()
 
     const counted = await summary()
 
     expect(counted.data.bubbles).toEqual([
-      { lat: 35.204, lng: -82.396, people: 4, share: 0.8, districtShare: 0.3 },
+      {
+        lat: 35.20575,
+        lng: -82.39425,
+        people: 4,
+        share: 0.8,
+        districtShare: 0.3,
+      },
+      {
+        lat: 35.20725,
+        lng: -82.39425,
+        people: 1,
+        share: 0.2,
+        districtShare: 0.1,
+      },
     ])
-    expect(squares).not.toHaveBeenCalled()
+    const sent = JSON.stringify(counted.data.bubbles)
+    for (const id of members) expect(sent).not.toContain(id)
+    expect(cells).not.toHaveBeenCalled()
   })
 
   it('counts again when the members change', async () => {
-    const squares = vi
+    const cells = vi
       .spyOn(service.app.get(StatsService), 'findPlaceBubbles')
       .mockResolvedValue([])
     await join(3)
     await summary()
     await service.jobs.settle()
-    expect(squares).toHaveBeenCalledTimes(1)
+    expect(cells).toHaveBeenCalledTimes(1)
 
     await join(1)
     await summary()
     await service.jobs.settle()
 
-    expect(squares).toHaveBeenCalledTimes(2)
+    expect(cells).toHaveBeenCalledTimes(2)
   })
 
-  it('reads nothing for a panel too small to draw', async () => {
-    const squares = vi.spyOn(service.app.get(StatsService), 'findPlaceBubbles')
-    await join(2)
+  it('serves the half-mile squares stored before while the cells are recounted', async () => {
+    const cells = vi
+      .spyOn(service.app.get(StatsService), 'findPlaceBubbles')
+      .mockResolvedValue([
+        { row: 23470, col: -54930, people: 1, share: 1, districtShare: 0.1 },
+      ])
+    const members = await join(1)
+    const square = {
+      lat: 35.204,
+      lng: -82.396,
+      people: 3,
+      share: 1,
+      districtShare: 0.2,
+    }
+    await service.prisma.civicPanelBubbles.create({
+      data: {
+        organizationSlug: slug,
+        inputsKey:
+          '1:' +
+          createHash('sha256')
+            .update([...members].sort().join(','))
+            .digest('hex'),
+        bubbles: [square],
+        computedAt: new Date(),
+      },
+    })
 
-    const res = await summary()
+    const stale = await summary()
+
+    expect(stale.data.bubbles).toEqual([square])
     await service.jobs.settle()
-
-    expect(res.data.bubbles).toEqual([])
-    expect(squares).not.toHaveBeenCalled()
+    expect(cells).toHaveBeenCalledTimes(1)
+    const recounted = await summary()
+    expect(recounted.data.bubbles).toEqual([
+      {
+        lat: 35.20575,
+        lng: -82.39425,
+        people: 1,
+        share: 1,
+        districtShare: 0.1,
+      },
+    ])
   })
 })

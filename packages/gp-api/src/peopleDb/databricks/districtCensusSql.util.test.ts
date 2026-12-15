@@ -394,41 +394,50 @@ describe('buildTractGridCellsSql', () => {
 })
 
 describe('buildPlaceBubblesSql', () => {
-  it('counts people per square and drops small squares in the warehouse', () => {
+  it('counts people per tenth-mile cell, one person included, and sends cells only', () => {
     const { sql, params } = buildPlaceBubblesSql(
       DISTRICT,
       ['00000000-0000-4000-8000-000000000001'],
-      0.008,
-      3,
+      0.0015,
     )
-    expect(sql).toContain('/ 0.008) AS grid_row')
+    expect(sql).toContain('/ 0.0015) AS grid_row')
     expect(sql).toContain("IN ('00000000-0000-4000-8000-000000000001')")
     expect(sql).toContain('sum(people) OVER () AS all_people')
-    expect(sql).toContain('WHERE people >= 3')
+    expect(sql).toContain('WHERE people > 0')
+    const selected = sql.slice(sql.lastIndexOf('SELECT'))
+    expect(selected).toBe(
+      'SELECT grid_row, grid_col, people, residents, all_people,' +
+        ' all_residents FROM totals WHERE people > 0',
+    )
     expect(params.map((p) => p.value)).toEqual(['WA', 'EAST WENATCHEE WATER'])
     expect(sql).not.toMatch(/FirstName|LastName|Phone|Address_Line/)
   })
 
   it('refuses an id it cannot inline safely', () => {
     expect(() =>
-      buildPlaceBubblesSql(DISTRICT, ["x' OR 1=1 --"], 0.008, 3),
+      buildPlaceBubblesSql(DISTRICT, ["x' OR 1=1 --"], 0.0015),
     ).toThrow()
   })
 })
 
 describe('mapPlaceBubbles', () => {
-  it('shares each square and never keeps one under the minimum', () => {
+  it('shares each cell, keeps a cell of one, and never keeps an empty cell', () => {
     expect(
-      mapPlaceBubbles(
-        [
-          ['4400', '-10200', '6', '100', '12', '1000'],
-          ['4401', '-10200', '2', '50', '12', '1000'],
-        ],
-        3,
-      ),
+      mapPlaceBubbles([
+        ['23470', '-54930', '9', '100', '10', '1000'],
+        ['23471', '-54930', '1', '50', '10', '1000'],
+        ['23472', '-54930', '0', '50', '10', '1000'],
+      ]),
     ).toEqual([
-      { row: 4400, col: -10200, people: 6, share: 0.5, districtShare: 0.1 },
+      { row: 23470, col: -54930, people: 9, share: 0.9, districtShare: 0.1 },
+      { row: 23471, col: -54930, people: 1, share: 0.1, districtShare: 0.05 },
     ])
+  })
+
+  it('never passes on an exact point in place of a cell index', () => {
+    expect(
+      mapPlaceBubbles([['35.20581', '-82.39433', '1', '1', '1', '1000']]),
+    ).toEqual([])
   })
 })
 

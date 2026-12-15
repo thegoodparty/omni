@@ -1,12 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import maplibregl from 'maplibre-gl'
-import { MapboxOverlay } from '@deck.gl/mapbox'
-import { ScatterplotLayer } from '@deck.gl/layers'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import {
   MAJOR_GROUP_SHARE,
   PLACE_BUBBLE_CELL_DEGREES,
-  PLACE_BUBBLE_MIN_PEOPLE,
   type CivicPanelComposition,
   type PlaceBubble,
 } from '@goodparty_org/contracts'
@@ -20,7 +17,13 @@ import {
   capitalizeFirst,
   SERVE_CITIZENS_PANEL_COPY as COPY,
 } from '../citizensPanelCopy'
-import { buildBloom, type BloomItem, type Petal } from './panelCharts'
+import {
+  buildBloom,
+  EVEN_WITHIN,
+  petalBucket,
+  type BloomItem,
+  type Petal,
+} from './panelCharts'
 
 // The composition's places: each place's share of the members whose place
 // is known beside its share of the district, named the way the list names
@@ -50,9 +53,6 @@ export const placeMapItems = (
     }))
 }
 
-type Rgb = [number, number, number]
-type Rgba = [number, number, number, number]
-
 // The contact map's style, so every map in the product reads as one.
 const STYLE_URL = `https://maps.geoapify.com/v1/styles/osm-liberty/style.json?apiKey=${NEXT_PUBLIC_GEOAPIFY_TILES_KEY}`
 const EMPTY_STYLE: maplibregl.StyleSpecification = {
@@ -60,67 +60,209 @@ const EMPTY_STYLE: maplibregl.StyleSpecification = {
   sources: {},
   layers: [],
 }
-// `--primary`, `--warning` and the muted gray written out: a deck.gl canvas
-// cannot read a CSS variable.
-const BUCKET_RGB: Record<Petal['bucket'], Rgb> = {
-  over: [30, 99, 236],
-  under: [234, 88, 12],
-  even: [115, 115, 115],
+// `--primary`, `--warning` and `--color-grayscale-700` written out: a map
+// canvas cannot read a CSS variable. About even is the darker gray so it
+// reads against the streets as well as the other two.
+export const BUCKET_COLOR: Record<Petal['bucket'], string> = {
+  over: 'rgb(30, 99, 236)',
+  under: 'rgb(234, 88, 12)',
+  even: 'rgb(89, 92, 95)',
 }
 const FIT_PADDING_PX = 40
-// The biggest bubble fills about its square, so neighbors touch but the
-// map still reads as squares of the district.
-const MAX_RADIUS_METERS = 420
-const MIN_RADIUS_PX = 5
+const SOURCE_ID = 'bubble-share'
+export const BUBBLE_LAYER_ID = 'bubble-share-circles'
+const COUNT_LAYER_ID = 'bubble-share-counts'
+const MIN_RADIUS_PX = 7
+const MAX_RADIUS_PX = 26
+// Bubbles closer than this on screen fold into one.
+const CLUSTER_RADIUS_PX = 44
+// At zoom 15 a PLACE_BUBBLE_CELL_DEGREES cell is about 35px across, wider
+// than the smallest bubble, so the map stops there: zoomed further, a
+// bubble of one person would look pinned to a few houses, and the cell
+// never says which. Every cell is apart by then, so clusters end a step
+// before.
+export const BUBBLE_MAX_ZOOM = 15
+const CLUSTER_MAX_ZOOM = BUBBLE_MAX_ZOOM - 1
 
-// Hue says which way a square leans, opacity how far, so the squares
-// furthest from their share stand out over the streets.
-const fillFor = (petal: Petal): Rgba => [
-  ...BUCKET_RGB[petal.bucket],
-  petal.bucket === 'even'
-    ? 120
-    : Math.round(130 + Math.min(Math.abs(petal.ratio - 1), 1) * 110),
+// What a bubble carries, a cell's own or summed over a cluster's cells:
+// the shares divide by the same totals, so their sums compare the
+// cluster's people with its residents.
+interface BubbleProps {
+  people: number
+  share: number
+  districtShare: number
+}
+
+type Lean = Pick<Petal, 'bucket' | 'percent'>
+
+// How a bubble leans, by the same rule as the list's petals.
+export const leanOf = ({ share, districtShare }: BubbleProps): Lean => {
+  const ratio = districtShare > 0 ? share / districtShare : 1
+  return { bucket: petalBucket(ratio), percent: Math.round(ratio * 100) }
+}
+
+// The same rule as petalBucket, in the map's own expression language, so
+// a cluster is colored from its summed shares as it forms.
+const RATIO: maplibregl.ExpressionSpecification = [
+  'case',
+  ['>', ['get', 'districtShare'], 0],
+  ['/', ['get', 'share'], ['get', 'districtShare']],
+  1,
+]
+export const bubbleColor: maplibregl.ExpressionSpecification = [
+  'case',
+  ['<', ['abs', ['-', RATIO, 1]], EVEN_WITHIN],
+  BUCKET_COLOR.even,
+  ['>', RATIO, 1],
+  BUCKET_COLOR.over,
+  BUCKET_COLOR.under,
 ]
 
-interface DrawnBubble {
-  bubble: PlaceBubble
-  petal: Petal
-  radius: number
-}
+// Area grows with people, up to the biggest a bubble can be: everyone. A
+// bubble of two is already wide enough to hold its count.
+const COUNTED_RADIUS_PX = 10
+export const bubbleRadius = (
+  everyone: number,
+): maplibregl.ExpressionSpecification =>
+  everyone > 2
+    ? [
+        'interpolate',
+        ['linear'],
+        ['sqrt', ['get', 'people']],
+        1,
+        MIN_RADIUS_PX,
+        Math.SQRT2,
+        COUNTED_RADIUS_PX,
+        Math.sqrt(everyone),
+        MAX_RADIUS_PX,
+      ]
+    : ['step', ['get', 'people'], MIN_RADIUS_PX, 2, COUNTED_RADIUS_PX]
+
+const featuresOf = (
+  bubbles: PlaceBubble[],
+): GeoJSON.FeatureCollection<GeoJSON.Point, BubbleProps> => ({
+  type: 'FeatureCollection',
+  features: bubbles.map(({ lat, lng, people, share, districtShare }) => ({
+    type: 'Feature',
+    geometry: { type: 'Point', coordinates: [lng, lat] },
+    properties: { people, share, districtShare },
+  })),
+})
 
 const HALF_CELL = PLACE_BUBBLE_CELL_DEGREES / 2
 
 const boundsOf = (
-  bubbles: DrawnBubble[],
+  bubbles: PlaceBubble[],
 ): [[number, number], [number, number]] | null => {
   if (bubbles.length === 0) return null
-  const lats = bubbles.map(({ bubble }) => bubble.lat)
-  const lngs = bubbles.map(({ bubble }) => bubble.lng)
+  const lats = bubbles.map(({ lat }) => lat)
+  const lngs = bubbles.map(({ lng }) => lng)
   return [
     [Math.min(...lngs) - HALF_CELL, Math.min(...lats) - HALF_CELL],
     [Math.max(...lngs) + HALF_CELL, Math.max(...lats) + HALF_CELL],
   ]
 }
 
-const petalText = (petal: Petal) =>
+const petalText = (petal: Lean) =>
   petal.bucket === 'even' ? COPY.aboutShare : COPY.percentOfShare(petal.percent)
 
 const Swatch = ({ className }: { className: string }) => (
   <span aria-hidden className={cn('size-2.5 rounded-full', className)} />
 )
 
+// An upright font the basemap already draws its labels in, so a count
+// needs no glyphs of its own. None on a style with no labels: the counts
+// are left off.
+const labelFontOf = (map: maplibregl.Map): string[] | null => {
+  for (const layer of map.getStyle()?.layers ?? []) {
+    if (layer.type !== 'symbol') continue
+    const font = layer.layout?.['text-font']
+    if (
+      Array.isArray(font) &&
+      font.length > 0 &&
+      font.every((f) => typeof f === 'string' && !/italic/i.test(f))
+    ) {
+      return font as string[]
+    }
+  }
+  return null
+}
+
+interface Drawn {
+  data: GeoJSON.FeatureCollection<GeoJSON.Point, BubbleProps>
+  everyone: number
+}
+
+const install = (map: maplibregl.Map, { data, everyone }: Drawn) => {
+  if (map.getSource(SOURCE_ID)) return
+  map.addSource(SOURCE_ID, {
+    type: 'geojson',
+    data,
+    cluster: true,
+    clusterRadius: CLUSTER_RADIUS_PX,
+    clusterMaxZoom: CLUSTER_MAX_ZOOM,
+    clusterProperties: {
+      people: ['+', ['get', 'people']],
+      share: ['+', ['get', 'share']],
+      districtShare: ['+', ['get', 'districtShare']],
+    },
+  })
+  map.addLayer({
+    id: BUBBLE_LAYER_ID,
+    type: 'circle',
+    source: SOURCE_ID,
+    paint: {
+      'circle-color': bubbleColor,
+      'circle-radius': bubbleRadius(everyone),
+      'circle-opacity': 1,
+      'circle-stroke-color': 'rgb(255, 255, 255)',
+      'circle-stroke-width': 1.5,
+    },
+  })
+  const font = labelFontOf(map)
+  if (!font) return
+  map.addLayer({
+    id: COUNT_LAYER_ID,
+    type: 'symbol',
+    source: SOURCE_ID,
+    filter: ['>', ['get', 'people'], 1],
+    layout: {
+      'text-field': ['to-string', ['get', 'people']],
+      'text-font': font,
+      'text-size': 12,
+      'text-allow-overlap': true,
+      'text-ignore-placement': true,
+    },
+    paint: { 'text-color': 'rgb(255, 255, 255)' },
+  })
+}
+
 const BubbleCanvas = ({
   bubbles,
   label,
   peopleText,
 }: {
-  bubbles: DrawnBubble[]
+  bubbles: PlaceBubble[]
   label: string
   peopleText: (people: number) => string
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null)
-  const overlayRef = useRef<MapboxOverlay | null>(null)
+  const mapRef = useRef<maplibregl.Map | null>(null)
   const [mapUnavailable, setMapUnavailable] = useState(false)
+  const drawn = useMemo<Drawn>(
+    () => ({
+      data: featuresOf(bubbles),
+      everyone: bubbles.reduce((sum, { people }) => sum + people, 0),
+    }),
+    [bubbles],
+  )
+  const drawnRef = useRef(drawn)
+  const peopleTextRef = useRef(peopleText)
+  // Declared before the map's effect, so a new map installs these.
+  useEffect(() => {
+    drawnRef.current = drawn
+    peopleTextRef.current = peopleText
+  }, [drawn, peopleText])
   // Keyed by value, not identity: callers rebuild their bubbles every
   // render, and a new map instance would reset the official's pan and zoom.
   const boundsKey = JSON.stringify(boundsOf(bubbles))
@@ -134,8 +276,15 @@ const BubbleCanvas = ({
         container,
         style: STYLE_URL,
         attributionControl: false,
+        maxZoom: BUBBLE_MAX_ZOOM,
         ...(bounds
-          ? { bounds, fitBoundsOptions: { padding: FIT_PADDING_PX } }
+          ? {
+              bounds,
+              fitBoundsOptions: {
+                padding: FIT_PADDING_PX,
+                maxZoom: BUBBLE_MAX_ZOOM,
+              },
+            }
           : { center: [-98.5, 39.8], zoom: 3 }),
       },
       'bubble-share-map',
@@ -144,13 +293,16 @@ const BubbleCanvas = ({
       setMapUnavailable(true)
       return
     }
+    mapRef.current = map
     let swapped = false
     map.on('error', (event) => {
       const status = (event.error as { status?: number } | undefined)?.status
       if ((status !== 401 && status !== 403) || swapped) return
       swapped = true
-      map.setStyle(EMPTY_STYLE)
+      map.setStyle(EMPTY_STYLE, { diff: false })
     })
+    // Fires again after the style swap above, which drops every layer.
+    map.on('style.load', () => install(map, drawnRef.current))
     map.addControl(
       new maplibregl.AttributionControl({ compact: true }),
       'bottom-right',
@@ -164,40 +316,69 @@ const BubbleCanvas = ({
         ?.classList.remove('maplibregl-compact-show')
     })
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }))
-    const overlay = new MapboxOverlay({ interleaved: false, layers: [] })
-    map.addControl(overlay)
-    overlayRef.current = overlay
+
+    const popup = new maplibregl.Popup({
+      closeButton: false,
+      closeOnClick: false,
+      offset: 12,
+    })
+    const show = (event: maplibregl.MapLayerMouseEvent) => {
+      const feature = event.features?.[0]
+      if (!feature || feature.geometry.type !== 'Point') return
+      const props = feature.properties as BubbleProps
+      popup
+        .setLngLat(feature.geometry.coordinates as [number, number])
+        .setText(
+          `${peopleTextRef.current(props.people)}: ${petalText(leanOf(props))}`,
+        )
+        .addTo(map)
+    }
+    map.on('mousemove', BUBBLE_LAYER_ID, (event) => {
+      map.getCanvas().style.cursor = 'pointer'
+      show(event)
+    })
+    map.on('mouseleave', BUBBLE_LAYER_ID, () => {
+      map.getCanvas().style.cursor = ''
+      popup.remove()
+    })
+    // A cluster unfolds: the map zooms to where its bubbles split apart.
+    // A cell says what it holds, for a finger that cannot hover.
+    map.on('click', BUBBLE_LAYER_ID, (event) => {
+      const feature = event.features?.[0]
+      if (!feature || feature.geometry.type !== 'Point') return
+      const center = feature.geometry.coordinates as [number, number]
+      const clusterId = feature.properties?.cluster_id as number | undefined
+      if (clusterId === undefined) {
+        show(event)
+        return
+      }
+      const source = map.getSource<maplibregl.GeoJSONSource>(SOURCE_ID)
+      void source
+        ?.getClusterExpansionZoom(clusterId)
+        .then((zoom) => {
+          popup.remove()
+          map.easeTo({ center, zoom: Math.min(zoom, BUBBLE_MAX_ZOOM) })
+        })
+        .catch(() => undefined)
+    })
     return () => {
-      overlayRef.current = null
+      mapRef.current = null
+      popup.remove()
       map.remove()
     }
   }, [boundsKey])
 
   useEffect(() => {
-    overlayRef.current?.setProps({
-      layers: [
-        new ScatterplotLayer<DrawnBubble>({
-          id: 'bubble-share',
-          data: bubbles,
-          getPosition: ({ bubble }) => [bubble.lng, bubble.lat],
-          getRadius: ({ radius }) => radius,
-          radiusUnits: 'meters',
-          radiusMinPixels: MIN_RADIUS_PX,
-          getFillColor: ({ petal }) => fillFor(petal),
-          getLineColor: [255, 255, 255, 220],
-          lineWidthMinPixels: 1,
-          stroked: true,
-          filled: true,
-          pickable: true,
-        }),
-      ],
-      getTooltip: ({ object }: { object?: DrawnBubble | null }) =>
-        object
-          ? `${peopleText(object.bubble.people)}: ${petalText(object.petal)}`
-          : null,
-    })
-    // boundsKey: a new map instance has a fresh overlay with no layers on it.
-  }, [bubbles, boundsKey, peopleText])
+    const map = mapRef.current
+    const source = map?.getSource<maplibregl.GeoJSONSource>(SOURCE_ID)
+    if (!map || !source) return
+    source.setData(drawn.data)
+    map.setPaintProperty(
+      BUBBLE_LAYER_ID,
+      'circle-radius',
+      bubbleRadius(drawn.everyone),
+    )
+  }, [drawn])
 
   if (mapUnavailable) {
     return (
@@ -215,7 +396,7 @@ const BubbleCanvas = ({
         aria-label={label}
         className="h-80 w-full overflow-hidden rounded-lg border border-border"
       />
-      <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-xs text-muted-foreground">
+      <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-xs text-foreground">
         <span className="flex items-center gap-1.5">
           <Swatch className="bg-primary" />
           {COPY.legendOver}
@@ -225,7 +406,7 @@ const BubbleCanvas = ({
           {COPY.legendUnder}
         </span>
         <span className="flex items-center gap-1.5">
-          <Swatch className="bg-muted-foreground/50" />
+          <Swatch className="bg-grayscale-700" />
           {COPY.legendEven}
         </span>
       </div>
@@ -233,10 +414,11 @@ const BubbleCanvas = ({
   )
 }
 
-// Where people live as bubbles on squares of the district, each at its
-// square's center and never at anyone's home: bigger for more people,
-// colored by the square's share of them against its share of residents.
-// Below it, the major places by name. With no bubbles, the list alone.
+// Where people live as bubbles on cells of the district, each at its
+// cell's center and never at anyone's home: bigger for more people,
+// colored by the cell's share of them against its share of residents.
+// Close bubbles fold into one that sums them and unfolds as the map zooms
+// in. Below it, the major places by name. With no bubbles, the list alone.
 export const BubbleShareMap = ({
   items,
   bubbles,
@@ -256,66 +438,31 @@ export const BubbleShareMap = ({
     () => [...buildBloom(items).petals].sort((a, b) => a.ratio - b.ratio),
     [items],
   )
-  const drawn = useMemo(() => {
-    const shown = bubbles.filter(
-      ({ people }) => people >= PLACE_BUBBLE_MIN_PEOPLE,
-    )
-    const most = Math.max(0, ...shown.map(({ people }) => people))
-    const { petals } = buildBloom(
-      shown.map((bubble, index) => ({
-        key: String(index),
-        label: '',
-        districtShare: bubble.districtShare,
-        memberShare: bubble.share,
-      })),
-    )
-    return shown.flatMap((bubble, index) => {
-      const petal = petals[index]
-      return petal
-        ? [
-            {
-              bubble,
-              petal,
-              radius: MAX_RADIUS_METERS * Math.sqrt(bubble.people / most),
-            },
-          ]
-        : []
-    })
-  }, [bubbles])
+  const shown = useMemo(
+    () => bubbles.filter(({ people }) => people > 0),
+    [bubbles],
+  )
 
   return (
     <div className="flex flex-col gap-3" data-testid={testId}>
       <p className="text-sm text-muted-foreground">
-        {drawn.length > 0 ? captions.map : captions.list}
+        {shown.length > 0 ? captions.map : captions.list}
       </p>
-      {drawn.length > 0 ? (
-        <BubbleCanvas bubbles={drawn} label={label} peopleText={peopleText} />
+      {shown.length > 0 ? (
+        <BubbleCanvas bubbles={shown} label={label} peopleText={peopleText} />
       ) : null}
       <ul className="flex flex-col gap-1" aria-label={label}>
-        {listed.map((petal) => {
-          const short = petal.bucket === 'under'
-          return (
-            <li
-              key={petal.key}
-              className="flex items-center justify-between gap-3 text-sm"
-            >
-              <span
-                className={
-                  short ? 'font-semibold text-warning-dark' : 'text-foreground'
-                }
-              >
-                {petal.label}
-              </span>
-              <span
-                className={
-                  short ? 'text-warning-dark' : 'text-muted-foreground'
-                }
-              >
-                {petalText(petal)}
-              </span>
-            </li>
-          )
-        })}
+        {listed.map((petal) => (
+          <li
+            key={petal.key}
+            className="flex items-center justify-between gap-3 text-sm text-foreground"
+          >
+            <span className={petal.bucket === 'under' ? 'font-semibold' : ''}>
+              {petal.label}
+            </span>
+            <span>{petalText(petal)}</span>
+          </li>
+        ))}
       </ul>
     </div>
   )
