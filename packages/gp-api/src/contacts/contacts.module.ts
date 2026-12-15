@@ -19,6 +19,7 @@ import { ManagedCivicPanelService } from './services/managedCivicPanel.service'
 import { ManagedCivicPanelPlanService } from './services/managedCivicPanelPlan.service'
 import { ManagedPanelWaveDrawService } from './services/managedPanelWaveDraw.service'
 import { CensusTractNameService } from './services/censusTractName.service'
+import { CensusTractShapeService } from './services/censusTractShape.service'
 import { TextOptOutListService } from './services/textOptOutList.service'
 import { GeoapifyModule } from '@/vendors/geoapify/geoapify.module'
 
@@ -50,6 +51,7 @@ import { GeoapifyModule } from '@/vendors/geoapify/geoapify.module'
     ManagedCivicPanelPlanService,
     ManagedPanelWaveDrawService,
     CensusTractNameService,
+    CensusTractShapeService,
     IndependentAffinityColumnService,
     TextOptOutListService,
   ],

@@ -240,12 +240,14 @@ export type PriorityResultsGroup = z.infer<typeof PriorityResultsGroupSchema>
 // A major part of the district the read counts by: a census tract, or in a
 // large district an area of tracts. `label` is its human name ("West
 // Asheville", "Tract 25.03" until it has one). Shares only, like groups, so
-// no one's home is shown.
+// no one's home is shown. `tracts` are the census tracts it covers (the tract
+// itself, or an area's tracts), which the page's tract map draws.
 export const PriorityResultsPlaceSchema = z.object({
   key: z.string(),
   label: z.string(),
   districtShare: z.number(),
   answerShare: z.number(),
+  tracts: z.array(z.string()).optional(),
 })
 export type PriorityResultsPlace = z.infer<typeof PriorityResultsPlaceSchema>
 

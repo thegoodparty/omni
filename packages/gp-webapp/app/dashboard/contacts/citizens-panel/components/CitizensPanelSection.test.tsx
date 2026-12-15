@@ -7,6 +7,16 @@ import { useServeCitizenPanelsFlag } from '@shared/experiments/serveCitizenPanel
 import { useContactsTable } from '../../crm/ContactsTableProvider'
 import { CitizensPanelSection } from './CitizensPanelSection'
 
+// The map is the tract map's own test; here it only needs to not draw.
+vi.mock('maplibre-gl', () => ({
+  default: {
+    Map: class {
+      constructor() {
+        throw new Error('Failed to initialize WebGL')
+      }
+    },
+  },
+}))
 vi.mock('../../crm/ContactsTableProvider', () => ({
   useContactsTable: vi.fn(),
 }))
@@ -133,7 +143,11 @@ describe('CitizensPanelSection', () => {
     expect(screen.queryByText('Ready to ask')).not.toBeInTheDocument()
   })
 
-  it('draws a petal per tract and leaves who is behind to the civic panel page', async () => {
+  it('maps the tracts and leaves who is behind to the civic panel page', async () => {
+    api.mock('GET /v1/contacts/civic-panel/tract-shapes', {
+      status: 200,
+      data: { shapes: [] },
+    })
     api.mock('GET /v1/contacts/civic-panel', {
       status: 200,
       data: summary({
@@ -160,13 +174,14 @@ describe('CitizensPanelSection', () => {
         name: "Who's on your civic panel, by census tract",
       }),
     ).toBeInTheDocument()
-    // One petal per tract, compared by share, never a count of seats.
-    expect(
-      within(places).getAllByRole('img', {
-        name: '1 of 2 tracts have at least their share of members.',
-        hidden: true,
-      }).length,
-    ).toBeGreaterThan(0)
+    // Each tract compared by share, never a count of seats.
+    const rows = within(
+      within(places).getByRole('list', {
+        name: 'Map of your district by share of members',
+      }),
+    ).getAllByRole('listitem')
+    expect(rows[0]).toHaveTextContent('Tract 221% of its share')
+    expect(rows[1]).toHaveTextContent('Tract 1153% of its share')
     expect(within(places).queryByText(/seats filled/)).toBeNull()
     // No group count of its own to disagree with the panel page's petals.
     expect(screen.queryByText(/ of 12 groups/)).not.toBeInTheDocument()
@@ -199,7 +214,7 @@ describe('CitizensPanelSection', () => {
     expect(
       await screen.findByTestId('citizens-panel-joined'),
     ).toHaveTextContent('120 of 240 residents have joined')
-    // The petals compare shares, so no number there can disagree with it.
+    // The map compares shares, so no number there can disagree with it.
     expect(
       within(screen.getByTestId('civic-panel-places')).queryByText(
         /residents have joined/,

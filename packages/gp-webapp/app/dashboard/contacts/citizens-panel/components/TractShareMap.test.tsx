@@ -1,0 +1,260 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { screen, waitFor, within } from '@testing-library/react'
+import { render } from 'helpers/test-utils/render'
+import { api } from 'helpers/test-utils/api-mocking'
+import {
+  placeMapItems,
+  TractShareMap,
+  type TractShareItem,
+} from './TractShareMap'
+
+// The basemap and deck.gl are stood in for: what this file protects is the
+// list, the legend and what a browser with no WebGL gets, and maplibre
+// refuses one from its constructor.
+const construction = vi.hoisted(() => ({
+  failure: null as Error | null,
+  built: 0,
+}))
+
+vi.mock('maplibre-gl', () => ({
+  default: {
+    Map: class {
+      constructor() {
+        if (construction.failure) throw construction.failure
+        construction.built += 1
+      }
+      on() {
+        return undefined
+      }
+      addControl() {
+        return undefined
+      }
+      remove() {
+        return undefined
+      }
+      getContainer() {
+        return document.createElement('div')
+      }
+    },
+    AttributionControl: class {},
+    NavigationControl: class {},
+  },
+}))
+
+vi.mock('@deck.gl/mapbox', () => ({
+  MapboxOverlay: class {
+    setProps() {
+      return undefined
+    }
+  },
+}))
+
+vi.mock('@deck.gl/layers', () => ({
+  PolygonLayer: class {},
+}))
+
+vi.mock('appEnv', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  NEXT_PUBLIC_GEOAPIFY_TILES_KEY: 'test-key',
+}))
+
+const square = (
+  west: number,
+  south: number,
+): { type: 'Polygon'; coordinates: [number, number][][] } => ({
+  type: 'Polygon',
+  coordinates: [
+    [
+      [west, south],
+      [west + 0.01, south],
+      [west + 0.01, south + 0.01],
+      [west, south + 0.01],
+      [west, south],
+    ],
+  ],
+})
+
+const ITEMS: TractShareItem[] = [
+  {
+    key: '48157673101',
+    label: 'Around Main St',
+    districtShare: 0.5,
+    memberShare: 0.75,
+    tracts: ['48157673101'],
+  },
+  {
+    key: '48157673102',
+    label: 'West Fulshear',
+    districtShare: 0.5,
+    memberShare: 0.25,
+    tracts: ['48157673102'],
+  },
+]
+
+const mockShapes = () =>
+  api.mock('GET /v1/contacts/civic-panel/tract-shapes', {
+    status: 200,
+    data: {
+      shapes: [
+        { tract: '48157673101', shape: square(-95.9, 29.69) },
+        { tract: '48157673102', shape: square(-95.91, 29.69) },
+      ],
+    },
+  })
+
+beforeEach(() => {
+  construction.failure = null
+  construction.built = 0
+})
+
+describe('TractShareMap', () => {
+  it('draws the map from the outlines and lists every place, furthest under first', async () => {
+    mockShapes()
+    render(
+      <TractShareMap
+        items={ITEMS}
+        caption="Each tract is shaded."
+        label="Map of your district by share of members"
+        testId="tract-map"
+      />,
+    )
+
+    await waitFor(() => expect(construction.built).toBe(1))
+    const list = screen.getByRole('list', {
+      name: 'Map of your district by share of members',
+    })
+    const rows = within(list).getAllByRole('listitem')
+    expect(rows[0]).toHaveTextContent('West Fulshear50% of its share')
+    expect(rows[1]).toHaveTextContent('Around Main St150% of its share')
+    expect(screen.getByText('More than their share')).toBeInTheDocument()
+    expect(screen.getByText('Fewer than their share')).toBeInTheDocument()
+  })
+
+  it('says the map could not be drawn instead of throwing', async () => {
+    construction.failure = new Error('Failed to initialize WebGL')
+    mockShapes()
+    render(
+      <TractShareMap
+        items={ITEMS}
+        caption="Each tract is shaded."
+        label="Map"
+        testId="tract-map"
+      />,
+    )
+
+    expect(
+      await screen.findByText(/could not be drawn on this device/),
+    ).toBeInTheDocument()
+    expect(screen.getByText('West Fulshear')).toBeInTheDocument()
+  })
+
+  it('keeps the list when the outlines cannot be read', async () => {
+    api.mock('GET /v1/contacts/civic-panel/tract-shapes', {
+      status: 502,
+      data: { message: 'Census tract outlines are unavailable' },
+    })
+    render(
+      <TractShareMap
+        items={ITEMS}
+        caption="Each tract is shaded."
+        label="Map"
+        testId="tract-map"
+      />,
+    )
+
+    expect(await screen.findByText(/map couldn't load/)).toBeInTheDocument()
+    expect(screen.getByText('West Fulshear')).toBeInTheDocument()
+    expect(construction.built).toBe(0)
+  })
+
+  it('lists precincts with no map, since they have no outline', () => {
+    render(
+      <TractShareMap
+        items={ITEMS.map((item) => ({ ...item, tracts: [] }))}
+        caption="Each precinct's share."
+        label="Map"
+        testId="tract-map"
+      />,
+    )
+
+    expect(screen.getByText('West Fulshear')).toBeInTheDocument()
+    expect(construction.built).toBe(0)
+  })
+})
+
+describe('placeMapItems', () => {
+  it('draws nothing while no member has a known place', () => {
+    const items = placeMapItems({
+      placeKind: 'tract',
+      groups: [],
+      places: [
+        { key: 'a', name: '1.01', districtShare: 0.5, members: 0 },
+        { key: 'b', name: '1.02', districtShare: 0.5, members: 0 },
+      ],
+    })
+    expect(items).toEqual([])
+  })
+
+  it('keeps only the places that hold a major share of the district', () => {
+    const items = placeMapItems({
+      placeKind: 'tract',
+      groups: [],
+      places: [
+        { key: 'a', name: '1.01', districtShare: 0.98, members: 30 },
+        { key: 'b', name: '1.02', districtShare: 0.02, members: 10 },
+      ],
+    })
+    expect(items.map((item) => item.key)).toEqual(['a'])
+    expect(items[0]?.memberShare).toBe(0.75)
+  })
+
+  it("compares each tract's share of members with its share of the district", () => {
+    const items = placeMapItems({
+      placeKind: 'tract',
+      groups: [],
+      places: [
+        { key: 'a', name: '1.01', districtShare: 0.5, members: 30 },
+        {
+          key: 'b',
+          name: '1.02',
+          label: 'west Asheville',
+          districtShare: 0.5,
+          members: 10,
+        },
+      ],
+    })
+    expect(items).toEqual([
+      {
+        key: 'a',
+        label: 'Tract 1.01',
+        districtShare: 0.5,
+        memberShare: 0.75,
+        tracts: ['a'],
+      },
+      {
+        key: 'b',
+        label: 'West Asheville',
+        districtShare: 0.5,
+        memberShare: 0.25,
+        tracts: ['b'],
+      },
+    ])
+  })
+
+  it('names a precinct as filed, with no tracts to draw', () => {
+    const [item, empty] = placeMapItems({
+      placeKind: 'precinct',
+      groups: [],
+      places: [
+        { key: 'p', name: '01.1', districtShare: 0.5, members: 4 },
+        { key: 'q', name: '01.2', districtShare: 0.5, members: 0 },
+      ],
+    })
+    expect(item).toMatchObject({
+      label: 'Precinct 01.1',
+      memberShare: 1,
+      tracts: [],
+    })
+    expect(empty).toMatchObject({ label: 'Precinct 01.2', memberShare: 0 })
+  })
+})

@@ -57,9 +57,8 @@ export const RESULTS_COPY = {
   },
   mapTitle: 'Where answers came from',
   placesCaption:
-    'Each petal is a part of your district, and past the ring means more than its share.',
-  placesSummary: (atShare: number, total: number) =>
-    `${atShare} of ${total} parts of your district have at least their share of answers.`,
+    'Each part of your district is shaded by its share of answers against its share of residents.',
+  placesMapLabel: 'Map of your district by share of answers',
   mapEmpty: 'Where answers came from shows up here as people reply.',
   mapNotReady: "Where answers came from isn't available yet.",
   representationTitle: "Who you're hearing from",

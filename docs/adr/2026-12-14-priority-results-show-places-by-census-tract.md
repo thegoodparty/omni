@@ -1,6 +1,6 @@
 ---
 title: A priority's results show where answers came from by census tract, never by point
-status: active
+status: superseded
 decided_by: [bryclevgp]
 date: 2026-12-14
 code: ['#4535']
@@ -9,7 +9,7 @@ scope:
   - packages/gp-api/src/priorities/services/priorityResults.service.ts
   - packages/gp-webapp/app/dashboard/priorities/[priorityId]/results/**
 supersedes: []
-superseded_by:
+superseded_by: 2026-12-15-places-show-as-a-census-tract-map.md
 ---
 
 # A priority's results show where answers came from by census tract, never by point

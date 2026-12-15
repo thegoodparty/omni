@@ -491,14 +491,16 @@ always.
   with outcome `answered`. A knock counts toward the walk whose envelope it
   was logged under (`ContactInteractionDoorKnock.outreachId`), never by the
   turf's stops, since a person can sit in two turfs.
-- **Where answers came from is petals by census tract, never a point.**
+- **Where answers came from is a census tract map, never a point.**
   `places` is each major tract of the read (an area of tracts in a large
-  district) with its share of the district and of the coded answers, and a
-  `label`: the tract's stored name, "Tract 9501.02" until it has one, or
-  "Around {name}" for an area. Drawn with `CivicPanelBloom` like who you're
-  hearing from, `placesSummary` speaking of parts of the district. No
-  places (no read yet) says it shows up as people reply
-  (`docs/adr/2026-12-14-priority-results-show-places-by-census-tract.md`).
+  district) with its share of the district and of the coded answers, its
+  `tracts`, and a `label`: the tract's stored name, "Tract 9501.02" until
+  it has one, or "Around {name}" for an area. Drawn with `TractShareMap`
+  (`contacts/citizens-panel/components/`): the outlines from
+  `GET /v1/contacts/civic-panel/tract-shapes`, shaded blue over, orange
+  under, gray about even, with a legend and a list of every place, furthest
+  under first. No places (no read yet) says it shows up as people reply
+  (`docs/adr/2026-12-15-places-show-as-a-census-tract-map.md`).
 - **Who you're hearing from is the read's own groups**, drawn as petals
   (`CivicPanelBloom`, from the civic panel's components, reused with `showNext` off and a
   `summary` that speaks of answers). `groups` on the response is each major

@@ -618,7 +618,10 @@ export class PriorityResultsService extends createPrismaBase(MODELS.Priority) {
         : named
           ? aroundLabel(named)
           : `Area ${index + 1}`
-      return { ...place, label }
+      const placeTracts = isTract(place.key)
+        ? [place.key]
+        : (byArea.get(place.key) ?? [])
+      return { ...place, label, tracts: placeTracts }
     })
   }
 
