@@ -750,10 +750,10 @@ describe('update_priority_status holds the check to being offered', () => {
     const error = (result as { error: string }).error
     expect(error).toContain(
       'Nothing was recorded. These did not move: Who to hear from, Your ' +
-        'options, What people back, The path, The plan.',
+        'options, What residents said, The path, The plan.',
     )
     expect(error).toContain(
-      'What people back waits on what constituents say about Your options',
+      'What residents said waits on what constituents say about Your options',
     )
     expect(error).toContain('never how the app or a system works')
     expect(await readRow(id)).toEqual(before)

@@ -316,7 +316,7 @@ describe('PrioritiesHub', () => {
     expect(screen.getByText('Results in')).toBeInTheDocument()
     expect(screen.queryByText('Who to hear from')).not.toBeInTheDocument()
     expect(screen.getByText('The path')).toBeInTheDocument()
-    expect(screen.getByText('What people back')).toBeInTheDocument()
+    expect(screen.getByText('What residents said')).toBeInTheDocument()
   })
 
   it('gives the title two lines on a phone and puts the step chip under it', () => {

@@ -412,7 +412,7 @@ describe('PriorityWorkspace', () => {
             result: {
               error:
                 'Nothing was recorded. These did not move: Your options, ' +
-                'What people back, The path, The plan, Who to hear from.',
+                'What residents said, The path, The plan, Who to hear from.',
             },
           },
           { type: 'text', delta: 'The plan waits on what residents say.' },
