@@ -5,7 +5,6 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import type {
   ResidentMatchCandidate,
-  ResidentMatchFacts,
   ResidentMatchResponse,
 } from '@goodparty_org/contracts'
 import { Alert, Button, Card, Spinner } from '@styleguide'
@@ -16,31 +15,10 @@ const nameOf = (candidate: ResidentMatchCandidate): string =>
   [candidate.firstName, candidate.lastName].filter(Boolean).join(' ') ||
   'this person'
 
-// The street, when the match agreed on the address. A name-only candidate
-// arrives with it null, and then there is nothing to show: the name is what was
-// compared, and printing the street of whoever else in the district shares it
-// would make this step a name-to-address lookup over the voter file. The age is
-// null on every candidate until a second channel can corroborate the answer, so
-// `detailsOf` renders nothing for it.
-const detailsOf = (candidate: ResidentMatchCandidate): string =>
-  [candidate.addressLine, candidate.age === null ? null : `${candidate.age}`]
-    .filter(Boolean)
-    .join(', ')
-
-// The reason in the resident's own words, so "Is this you?" is answerable
-// rather than a demand for blind trust. The name is only claimed as matched
-// when it did: a candidate whose first name is one edit away is still offered
-// (and still shows the street when the address agreed), so saying we matched
-// the resident's own name there would be the one line on the card that is wrong.
-const reasonOf = (match: ResidentMatchFacts): string => {
-  const name = match.nameAgrees ? 'your name' : 'a similar name'
-  if (match.addressAgrees && match.phoneAgrees) {
-    return `We matched ${name}, your address and your phone.`
-  }
-  if (match.addressAgrees) return `We matched ${name} and your address.`
-  if (match.phoneAgrees) return `We matched ${name} and your phone.`
-  return `We matched ${name}.`
-}
+// The card shows the name we think the resident is, and nothing else. `age`,
+// the street and the match facts are all withheld by the API: the street would
+// be the voter file's own line rather than the one the resident typed, and the
+// fact flags would say precisely which of their typed fields agreed.
 
 // The second setup step, after the address and consent for this office: one
 // person we think the resident might be, and one question. There is only one
@@ -132,7 +110,6 @@ export default function ResidentMatchStep({
   }
 
   const candidate = result?.candidate ?? null
-  const match = result?.match ?? null
   const confirmable = result?.confirmable === true
 
   return (
@@ -169,17 +146,7 @@ export default function ResidentMatchStep({
             <p className="text-lg leading-6 font-semibold text-base-foreground">
               {nameOf(candidate)}
             </p>
-            {detailsOf(candidate) !== '' && (
-              <p className="text-sm leading-5 text-muted-foreground">
-                {detailsOf(candidate)}
-              </p>
-            )}
           </div>
-          {match && (
-            <p className="text-sm leading-5 text-muted-foreground">
-              {reasonOf(match)}
-            </p>
-          )}
         </Card>
       )}
 

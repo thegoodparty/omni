@@ -29,9 +29,9 @@ export type ResidentMatchOutcome = z.infer<typeof ResidentMatchOutcomeSchema>
 // this route a lookup for somebody else. It deliberately carries NO internal
 // person id — the id is the caller's to receive only as `residentPersonId`,
 // once they have been matched to themselves — and no age, because age is a fact
-// about a voter the caller did not supply. `addressLine` survives for the one
-// case where the address was the thing that agreed, which the resident typed
-// themselves.
+// about a voter the caller did not supply. `addressLine` is always null: the
+// voter file's own line is not returned, and the resident already has their own
+// street in their profile.
 export const ResidentMatchCandidateSchema = z.object({
   firstName: z.string().nullable(),
   lastName: z.string().nullable(),
@@ -39,14 +39,18 @@ export const ResidentMatchCandidateSchema = z.object({
   // candidate rather than a name, and so a later PR that can corroborate the
   // answer (a verified channel, not typed fields) can fill it in.
   age: z.number().nullable(),
+  // Always null today: withheld so the card never echoes the voter file's own
+  // address line back to the resident.
   addressLine: z.string().nullable(),
 })
 export type ResidentMatchCandidate = z.infer<
   typeof ResidentMatchCandidateSchema
 >
 
-// Why the candidate was offered, so the UI can say it in plain language.
-// `matchedOn` is the strongest identifier that agreed.
+// Why the candidate was offered. Withheld from every response today (`match` is
+// null): the fact flags would tell the caller precisely which of their typed
+// fields agreed with the voter file. Kept on the shape for a later PR that can
+// corroborate the answer.
 export const RESIDENT_MATCH_BASES = [
   'name_and_address',
   'name_and_phone',
@@ -94,6 +98,8 @@ export const ResidentMatchResponseSchema = z.object({
   // shown; null on every other ending.
   residentPersonId: z.string().nullable(),
   candidate: ResidentMatchCandidateSchema.nullable(),
+  // Always null today: the fact flags are withheld so the response does not say
+  // which of the typed fields agreed.
   match: ResidentMatchFactsSchema.nullable(),
   // Whether the resident may say "yes" to the candidate we just showed. Always
   // false today: confirming is off until a second channel can corroborate the

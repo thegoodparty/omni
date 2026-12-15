@@ -137,19 +137,25 @@ new Date()` server-side, on the caller's panel seat for that office. A
   below it. `streetNameKey` drops one pre-direction, one designator and one
   post-direction, each only in its own position, so `123 North Street` keeps
   'north' and `123 Fox Run Rd` keeps 'foxrun'.
-- **The match discloses only what the resident brought.** The candidate is a
-  name, plus the street only when the address was the thing that agreed — and
-  that is the street the resident just typed. The voter's first name is shown
-  only when `firstNameMatch === 'exact'`; on a prefix (`Mic` for Michael) or a
-  typo, the response echoes the first name the CALLER typed instead. The last
-  name needs no such rule: last-name equality is the engine's gate, so the caller
-  supplied it. `age` is always `null`, and the candidate carries no internal
-  person id. It has to be that narrow: anyone can join an office's panel, give
-  consent, and type a target voter's name and address, so anything beyond what
-  they typed turns this route into a voter-file lookup. The caller's OWN id still
-  comes back, as `residentPersonId`, and that is not a disclosure. A verified
-  second channel is what would let the card show more. ADR
-  `2026-12-13-confirm-needs-a-second-channel`.
+- **The match returns a name and an outcome, nothing else from the voter file.**
+  The candidate is a name only: the voter's first name when
+  `firstNameMatch === 'exact'`; on a prefix (`Mic` for Michael) or a typo, the
+  response echoes the first name the CALLER typed instead. The last name needs
+  no such rule: last-name equality is the engine's gate, so the caller supplied
+  it. `age`, `addressLine` and the `match` fact flags are all withheld
+  (`null`): `addressLine` would be the voter file's own line, and the fact flags
+  would say which of the typed fields agreed. The candidate carries no internal
+  person id, and the caller's OWN id still comes back as `residentPersonId`.
+  What remains is `outcome`, which is an existence signal accepted as a residual
+  risk (ADR `2026-12-13-confirm-needs-a-second-channel`), bounded by the per-account
+  rate limit and the withheld fields. A verified second channel is what would let
+  the card show more.
+- **The match route is rate limited per account** (`ResidentMatchRateLimitGuard`,
+  an in-memory token bucket keyed on user id). Each call runs up to two
+  warehouse statements and a resident who never answers can re-run it, so the
+  guard bounds the statement budget and how many times the existence answer can
+  be asked. This reverses an earlier removal that assumed the warehouse reaped
+  abandoned statements; the guard is a stopgap until an edge rate limit exists.
 - **A name-only candidate is shown without a confirm.** `isWorthShowing` decides
   what is offered (`reject` always works and mints), nothing is confirmable, for
   the reason above.

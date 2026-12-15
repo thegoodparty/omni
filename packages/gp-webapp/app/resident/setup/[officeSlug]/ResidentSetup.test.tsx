@@ -38,7 +38,7 @@ const CANDIDATE = {
   firstName: 'Jane',
   lastName: 'Doe',
   age: null,
-  addressLine: '12 Elm St',
+  addressLine: null,
 }
 
 beforeEach(() => {
@@ -54,12 +54,7 @@ beforeEach(() => {
       residentPersonId: null,
       confirmable: false,
       candidate: CANDIDATE,
-      match: {
-        nameAgrees: true,
-        phoneAgrees: false,
-        addressAgrees: true,
-        matchedOn: 'name_and_address',
-      },
+      match: null,
     },
   })
 })

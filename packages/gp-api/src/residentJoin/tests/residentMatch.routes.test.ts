@@ -1,8 +1,9 @@
 import { randomUUID } from 'crypto'
 import { useTestService } from '@/test-service'
-import { describe, expect, it, onTestFinished, vi } from 'vitest'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { ManagedCivicPanelStatus } from '../../generated/prisma'
 import { FeaturesService } from '@/features/services/features.service'
+import { ResidentMatchRateLimitGuard } from '../guards/residentMatchRateLimit.guard'
 import { VoterQueryService } from '@/peopleDb/services/voterQuery.service'
 import type {
   ContactUploadMatchCandidateRow,
@@ -157,6 +158,14 @@ const matchWithCandidate = async (officeSlug: string) => {
 }
 
 describe('POST /v1/resident-join/match', () => {
+  // The route is metered per account, and every test here authenticates as the
+  // same seeded user, so each test starts by handing that account a fresh
+  // budget. The limit itself is covered once, at the end of this block.
+  beforeEach(() => {
+    const guard = service.app.get(ResidentMatchRateLimitGuard)
+    ;(guard as unknown as { buckets: Map<string, unknown> }).buckets.clear()
+  })
+
   it('shows the one strong candidate and records nothing until the resident answers', async () => {
     const slug = await asResident()
     await nameCaller('Jane', 'Doe')
@@ -176,13 +185,10 @@ describe('POST /v1/resident-join/match', () => {
         firstName: 'Jane',
         lastName: 'Doe',
         age: null,
+        addressLine: null,
       },
-      match: {
-        nameAgrees: true,
-        addressAgrees: true,
-        phoneAgrees: false,
-        matchedOn: 'name_and_address',
-      },
+      // Withheld: the fact flags would say which typed fields agreed.
+      match: null,
     })
     expect(await residentPersonId()).toBeNull()
   })
@@ -206,7 +212,7 @@ describe('POST /v1/resident-join/match', () => {
       // The caller typed 'Jane'; the voter's 'Janet' is a prefix match, so the
       // card gets back the name the caller brought and not the file's.
       candidate: { firstName: 'Jane' },
-      match: { matchedOn: 'name_only', nameAgrees: true },
+      match: null,
     })
     expect(await residentPersonId()).toBeNull()
   })
@@ -329,7 +335,7 @@ describe('POST /v1/resident-join/match', () => {
 
     expect(res.data).toMatchObject({
       outcome: 'verified',
-      match: { matchedOn: 'name_and_phone' },
+      match: null,
       confirmable: false,
     })
   })
@@ -416,12 +422,14 @@ describe('POST /v1/resident-join/match', () => {
 
     expect(res.data).toMatchObject({
       outcome: 'needs_confirmation',
-      match: { matchedOn: 'name_only' },
+      match: null,
       candidate: { firstName: 'Jane', age: null, addressLine: null },
     })
   })
 
-  it('shows the street the resident typed when the address agrees, but never the age', async () => {
+  // The street is never returned, even when the address agreed: the API would
+  // be echoing the voter file's own line, and the resident already has theirs.
+  it('never returns the voter file street or the age, even when the address agrees', async () => {
     const slug = await asResident()
     await nameCaller('Jane', 'Doe')
     await writeAddress(slug)
@@ -434,7 +442,7 @@ describe('POST /v1/resident-join/match', () => {
       firstName: 'Jane',
       lastName: 'Doe',
       age: null,
-      addressLine: '123 Oak St',
+      addressLine: null,
     })
   })
 
@@ -483,8 +491,7 @@ describe('POST /v1/resident-join/match', () => {
       firstName: 'Joan',
       lastName: 'Doe',
       age: null,
-      // The address agreed, and it is the one the caller typed.
-      addressLine: '123 Oak St',
+      addressLine: null,
     })
     expect(JSON.stringify(res.data)).not.toContain('John')
   })
@@ -521,7 +528,7 @@ describe('POST /v1/resident-join/match', () => {
       firstName: 'Jane',
       lastName: 'Doe',
       age: null,
-      addressLine: '123 Oak St',
+      addressLine: null,
     })
     expect(JSON.stringify(res.data)).not.toContain(PERSON_A)
   })
@@ -680,7 +687,7 @@ describe('POST /v1/resident-join/match', () => {
       // Typed 'Joan', the voter is 'John': a typo, so the card keeps the
       // caller's own first name rather than confirming the file's.
       candidate: { firstName: 'Joan' },
-      match: { matchedOn: 'name_and_address' },
+      match: null,
       // The name is one edit away, so a yes is not taken: the card offers
       // only "That's not me".
       confirmable: false,
@@ -907,5 +914,31 @@ describe('POST /v1/resident-join/match', () => {
       ],
       expect.objectContaining({ strictAddress: true }),
     )
+  })
+
+  // Each call is up to two warehouse statements, only `reject` records an
+  // answer, and the inputs can be changed between calls with `PUT profile`. So
+  // an unmetered route is unbounded warehouse load and a scripted voter-file
+  // lookup. The budget is per account, not per IP.
+  it('refuses a read past the account’s budget, before touching the warehouse', async () => {
+    const slug = await asResident()
+    await nameCaller('Jane', 'Doe')
+    await writeAddress(slug)
+    // Every read fails, so the step stays retryable and records nothing: this
+    // is the loop the guard exists to bound.
+    const read = vi
+      .spyOn(service.app.get(VoterQueryService), 'matchContactUploadRows')
+      .mockRejectedValue(new Error('warehouse down'))
+    onTestFinished(() => read.mockRestore())
+
+    for (let i = 0; i < 10; i++) {
+      expect((await match(slug)).status).toBe(200)
+    }
+    expect(read).toHaveBeenCalledTimes(10)
+
+    const refused = await match(slug)
+
+    expect(refused.status).toBe(429)
+    expect(read).toHaveBeenCalledTimes(10)
   })
 })

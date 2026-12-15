@@ -1,7 +1,7 @@
 ---
 title: A resident's confirm needs a second channel before it can bind a voter id
 status: active
-decided_by: [swain]
+decided_by: [agent]
 date: 2026-12-13
 code: ['#4514']
 scope:
@@ -25,12 +25,31 @@ column is never set from a claim, and a match that finds nobody on a first run
 writes nothing either: nobody was shown, no answer was given, so the column
 stays null and a later visit retries.
 
-The read is closed as well, because refusing the write while still answering
-the question would leave the same lookup one request away. The candidate this
-route returns is a name the resident typed, plus the street **only** when the
-address was the thing that agreed — which is the street the resident typed.
-`age` is always `null`, and the candidate carries no internal person id; the
-only id on the response is the caller's own `residentPersonId`.
+The mint-on-reject change (only an explicit reject writes the column, not a
+first-run nobody) was approved by swain.
+
+The read is narrowed, not closed, and this record says what remains. The
+candidate this route returns is a name the resident typed (or the voter's first
+name only when it is an exact match), `age` is always `null`, `addressLine` is
+always `null`, `match` is always `null`, and the candidate carries no internal
+person id. The only id on the response is the caller's own `residentPersonId`.
+The street is not returned at all: `addressLine` used to carry the voter
+file's own `person.address.line1` whenever the address agreed, which is voter
+file data the resident did not supply. The fact flags (`match`) are withheld
+for the same reason: they would say precisely which of the typed fields agreed.
+
+What remains is `outcome`: a candidate was offered (`verified` or
+`needs_confirmation`) versus nobody (`new`). That is an existence signal. A
+consented resident can vary their own typed name and address and learn whether
+a given name is registered at a given address. We accept that residual risk
+because "Is this you?" cannot be asked without it — the screen exists to put
+one person in front of the resident. The risk is bounded by the mitigations in
+place: the route is rate-limited per account
+(`ResidentMatchRateLimitGuard`), confirm is refused, and the response carries
+no age, no street, no internal id, and no fact flags. Closing the existence
+signal completely means removing the match step until a verified second channel
+exists; that is an open question for the product owner, not something this
+record decides.
 
 This holds in the house's standing position that nothing unrecoverable is
 recorded from evidence the writer supplied about somebody ELSE. It is not a risk
@@ -56,13 +75,15 @@ across every office — to the wrong account. The real voter's own confirm then
 hits the unique constraint and returns `unavailable` with no way back, because
 nothing in the product can undo the binding.
 
-The same attacker gets a read for free unless the read is closed too. Before
+The same attacker gets a read for free unless the read is narrowed too. Before
 this record the candidate carried `age` and the internal `personId`, so a
 resident who typed a stranger's name and address learned whether the name is
 registered at that address, how old they are, and an id they could carry into
 another endpoint — at no cost, with no corroboration, and repeatably as they
 vary the input. That is a voter-file lookup wearing an onboarding step, and a
-refused confirm does not stop it.
+refused confirm does not stop it. Withholding the age, the street, the fact
+flags and the internal id leaves the existence answer the step needs and
+nothing more.
 
 The same reasoning covers the answers that do not claim anybody else. A reject
 is not a claim about the voter file — the resident is saying the person offered
@@ -98,6 +119,10 @@ it narrows which strings agree, not who is asking.
   answers the write, not the read: the attacker never needed the claim, only
   the answer. Withholding costs the card nothing it cannot get from the resident
   later, once a channel can corroborate them.
+- **Accept the existence signal silently.** Returning `outcome` without naming
+  it as a residual risk would have left this record claiming a closed read that
+  the code did not provide. The risk is recorded here instead, with what remains
+  and what bounds it.
 
 ## Revisit if
 

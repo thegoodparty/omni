@@ -2,7 +2,6 @@ import { BadRequestException, Injectable } from '@nestjs/common'
 import { v7 as uuidv7 } from 'uuid'
 import type {
   ResidentMatchCandidate,
-  ResidentMatchFacts,
   ResidentMatchResponse,
 } from '@goodparty_org/contracts'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
@@ -54,19 +53,6 @@ const NEW: ResidentMatchResponse = {
   match: null,
   confirmable: false,
 }
-
-const factsOf = (
-  candidate: ContactUploadMatchCandidateRow,
-): ResidentMatchFacts => ({
-  nameAgrees: candidate.firstNameMatch !== 'typo',
-  phoneAgrees: candidate.phoneAgrees,
-  addressAgrees: candidate.addressAgrees,
-  matchedOn: candidate.phoneAgrees
-    ? 'name_and_phone'
-    : candidate.addressAgrees
-      ? 'name_and_address'
-      : 'name_only',
-})
 
 type ShownCandidate = ResidentMatchCandidate
 
@@ -256,16 +242,20 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
     // nobody else shares the surname, and a typo through when the address
     // agrees, so echoing the voter's first name would make this route answer a
     // name by its prefix or by one wrong letter — the same name-to-voter-file
-    // lookup that withholding the age and street exists to stop, arriving
-    // through the one field still unmasked. The last name needs no guard: it is
-    // the engine's own gate, so the caller supplied it.
+    // lookup the other withholdings exist to stop, arriving through the one
+    // field still unmasked. The last name needs no guard: it is the engine's
+    // own gate, so the caller supplied it.
     //
-    // The street is shown only when the address or phone was the thing that
-    // agreed — and that is the address the resident just typed. Age is withheld
-    // outright: it is a fact about a voter the caller never supplied, and on the
-    // public voter file it is enough to re-identify someone whose name is
-    // already common. A card built only from what the caller brought can still
-    // be recognised and refused; it just cannot be used to read the file back.
+    // Nothing the voter file holds beyond that name is returned. Age is
+    // withheld outright, and `addressLine` is never the voter file's line: it
+    // is always null, because the street the resident typed is already in
+    // their own profile and echoing the file's would turn the card into a
+    // name-to-address lookup. `match` is withheld too (always null): the fact
+    // flags would tell the caller precisely which of their typed fields agreed
+    // with the file, which is the existence answer this step cannot avoid but
+    // must not make cheap to read back. A card built only from what the caller
+    // brought can still be recognised and refused; it just cannot be used to
+    // read the file back.
     const disclosed: ResidentMatchCandidate = {
       firstName:
         top.candidate.firstNameMatch === 'exact'
@@ -273,22 +263,23 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
           : user.firstName,
       lastName: shown.lastName,
       age: null,
-      addressLine:
-        top.candidate.addressAgrees || top.candidate.phoneAgrees
-          ? shown.addressLine
-          : null,
+      addressLine: null,
     }
 
     return {
       candidate: shown,
       response: {
+        // `verified` vs `needs_confirmation` and `new` remain the one existence
+        // signal this step cannot avoid: the screen exists to ask "Is this
+        // you?". The ADR records that as a residual risk, narrowed to the
+        // minimum the screen needs.
         outcome:
           decidesIt && isVerified(top.candidate)
             ? 'verified'
             : 'needs_confirmation',
         residentPersonId: null,
         candidate: disclosed,
-        match: factsOf(top.candidate),
+        match: null,
         // Always false until a second channel can corroborate the answer. The
         // card offers only "That's not me", which is the one answer typed
         // fields can honestly support.

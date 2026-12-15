@@ -15,7 +15,7 @@ const CANDIDATE = {
   firstName: 'Jane',
   lastName: 'Doe',
   age: null,
-  addressLine: '123 Oak St',
+  addressLine: null,
 }
 
 const VERIFIED = {
@@ -23,12 +23,7 @@ const VERIFIED = {
   residentPersonId: null,
   confirmable: false,
   candidate: CANDIDATE,
-  match: {
-    nameAgrees: true,
-    phoneAgrees: false,
-    addressAgrees: true,
-    matchedOn: 'name_and_address',
-  },
+  match: null,
 } as const
 
 beforeEach(() => {
@@ -44,18 +39,18 @@ const renderStep = () =>
   )
 
 describe('ResidentMatchStep', () => {
-  it('shows the one candidate, the plain-language reason and the question', async () => {
+  it('shows the one candidate and the question, with no street or match facts', async () => {
     api.mock('POST /v1/resident-join/match', { status: 200, data: VERIFIED })
     renderStep()
 
     expect(await screen.findByText('Jane Doe')).toBeInTheDocument()
-    expect(screen.getByText('123 Oak St')).toBeInTheDocument()
-    expect(
-      screen.getByText('We matched your name and your address.'),
-    ).toBeInTheDocument()
     expect(
       screen.getByRole('heading', { name: 'Is this you?' }),
     ).toBeInTheDocument()
+    // The API withholds the street and the fact flags, so the card carries only
+    // the name we think they are.
+    expect(screen.queryByText(/123 Oak St/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/We matched/)).not.toBeInTheDocument()
   })
 
   // Confirming is off until a second channel can corroborate the answer: the
@@ -189,80 +184,18 @@ describe('ResidentMatchStep', () => {
     expect(replace).not.toHaveBeenCalled()
   })
 
-  it('says only the name matched when neither address nor phone agrees', async () => {
+  // A weaker candidate is still a question the resident answers, and the card
+  // asks it the same way: name and "That's not me", never a confirm.
+  it('offers only the reject answer on a needs_confirmation candidate', async () => {
     api.mock('POST /v1/resident-join/match', {
       status: 200,
-      data: {
-        ...VERIFIED,
-        outcome: 'needs_confirmation',
-        confirmable: false,
-        candidate: { ...CANDIDATE, addressLine: null },
-        match: {
-          nameAgrees: true,
-          phoneAgrees: false,
-          addressAgrees: false,
-          matchedOn: 'name_only',
-        },
-      },
+      data: { ...VERIFIED, outcome: 'needs_confirmation' },
     })
     renderStep()
 
-    expect(await screen.findByText('We matched your name.')).toBeInTheDocument()
-    // Only "That's not me": a name-only card cannot be confirmed, because the
-    // name is the resident's own and anyone could type a stranger's.
+    expect(await screen.findByText('Jane Doe')).toBeInTheDocument()
     expect(screen.queryByTestId('resident-match-confirm')).toBeNull()
     expect(screen.getByTestId('resident-match-reject')).toBeInTheDocument()
-    // A name-only candidate withholds the street, and every candidate withholds
-    // the age, so the card carries nothing but the name.
-    expect(screen.queryByText(/123 Oak St/)).not.toBeInTheDocument()
-  })
-
-  it('explains an address-and-phone match when both agree', async () => {
-    api.mock('POST /v1/resident-join/match', {
-      status: 200,
-      data: {
-        ...VERIFIED,
-        match: {
-          nameAgrees: true,
-          phoneAgrees: true,
-          addressAgrees: true,
-          matchedOn: 'name_and_phone',
-        },
-      },
-    })
-    renderStep()
-
-    expect(
-      await screen.findByText(
-        'We matched your name, your address and your phone.',
-      ),
-    ).toBeInTheDocument()
-  })
-
-  // A candidate whose first name is one edit away is still offered, and still
-  // shows the street that agreed, so the card must not claim the resident's own
-  // name matched. `nameAgrees` is what says which of the two it is.
-  it('says a similar name matched when the first name did not', async () => {
-    api.mock('POST /v1/resident-join/match', {
-      status: 200,
-      data: {
-        ...VERIFIED,
-        match: {
-          nameAgrees: false,
-          phoneAgrees: false,
-          addressAgrees: true,
-          matchedOn: 'name_and_address',
-        },
-      },
-    })
-    renderStep()
-
-    expect(
-      await screen.findByText('We matched a similar name and your address.'),
-    ).toBeInTheDocument()
-    expect(
-      screen.queryByText('We matched your name and your address.'),
-    ).toBeNull()
   })
 
   it('offers a way to skip, pointed at the shell', async () => {

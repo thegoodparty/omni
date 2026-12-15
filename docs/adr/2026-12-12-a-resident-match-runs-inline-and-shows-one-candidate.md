@@ -51,6 +51,12 @@ and first name near-exact before phone or address counts. There is deliberately
 no any-two-of-three rule — address and phone agreeing under a different surname
 is a co-resident, not the same person.
 
+The step shows the candidate's name and nothing else from the voter file:
+`age`, `addressLine` and the `match` fact flags are all withheld, and the
+candidate carries no internal person id. See `2026-12-13-confirm-needs-a-second-channel`
+for the residual existence signal `outcome` still carries and why it is
+accepted.
+
 The step is a step in the setup page's own stepper (`SETUP_STEPS`), not a URL,
 because `/resident/setup/<officeSlug>` is already one page with a gate and a
 step model behind it (see 2026-12-12, "`/join/<officeSlug>` is the only public

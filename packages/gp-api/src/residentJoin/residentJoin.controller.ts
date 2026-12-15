@@ -7,6 +7,7 @@ import {
   Post,
   Put,
   Query,
+  UseGuards,
   UseInterceptors,
   UsePipes,
 } from '@nestjs/common'
@@ -36,6 +37,7 @@ import { ReqUser } from '@/authentication/decorators/ReqUser.decorator'
 import { ResponseSchema } from '@/shared/decorators/ResponseSchema.decorator'
 import { ZodResponseInterceptor } from '@/shared/interceptors/ZodResponse.interceptor'
 import { User } from '../generated/prisma'
+import { ResidentMatchRateLimitGuard } from './guards/residentMatchRateLimit.guard'
 import { ResidentJoinService } from './services/residentJoin.service'
 import { ResidentMatchService } from './services/residentMatch.service'
 
@@ -119,6 +121,10 @@ export class ResidentJoinController {
   // answer the same question and end the step: no decision runs the match, a
   // decision records the resident's answer. It never throws on a warehouse
   // problem — `outcome: 'unavailable'` is the retryable answer.
+  //
+  // Metered per account: each call is up to two warehouse statements, and a
+  // resident who never answers can re-run it.
+  @UseGuards(ResidentMatchRateLimitGuard)
   @Post('match')
   @HttpCode(HttpStatus.OK)
   @ResponseSchema(ResidentMatchResponseSchema)
