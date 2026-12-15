@@ -15,12 +15,14 @@ import {
   ResidentJoinLookupResponseSchema,
   ResidentJoinRequestSchema,
   ResidentJoinResponseSchema,
+  ResidentPanelsResponseSchema,
   ResidentProfileLookupResponseSchema,
   ResidentProfileUpsertResponseSchema,
   ResidentProfileWriteRequestSchema,
   type ResidentJoinLookupResponse,
   type ResidentJoinRequest,
   type ResidentJoinResponse,
+  type ResidentPanelsResponse,
   type ResidentProfileLookupResponse,
   type ResidentProfileUpsertResponse,
   type ResidentProfileWriteRequest,
@@ -39,9 +41,9 @@ import { ResidentJoinService } from './services/residentJoin.service'
 // an id from the body — and idempotent.
 //
 // `profile` is the onboarding step behind the join, on the same three gates
-// plus one of its own: the caller must hold a `resident` row on that office.
-// The profile is written for the session's own user, so no route here takes a
-// user id at all.
+// plus one of its own: the caller must hold a CivicPanelMembership on that
+// office's panel. The profile is written for the session's own user, so no
+// route here takes a user id at all.
 @Controller('resident-join')
 @UsePipes(ZodValidationPipe)
 @UseInterceptors(ZodResponseInterceptor)
@@ -69,6 +71,15 @@ export class ResidentJoinController {
     @ReqUser() user: User,
   ): Promise<ResidentJoinResponse> {
     return this.residentJoin.join(body.officeSlug, user)
+  }
+
+  // Every civic panel the caller holds a seat on. A resident holds no
+  // organization membership row, so this is the one signal the webapp uses to
+  // tell a resident-shaped zero-org account from a brand-new signup.
+  @Get('panels')
+  @ResponseSchema(ResidentPanelsResponseSchema)
+  async listPanels(@ReqUser() user: User): Promise<ResidentPanelsResponse> {
+    return this.residentJoin.panels(user)
   }
 
   // The resident's own answers. Declared after the bare `GET`/`POST` so the

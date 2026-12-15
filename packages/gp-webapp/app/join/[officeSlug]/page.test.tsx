@@ -2,21 +2,30 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import JoinLandingPage from './page'
 
-const { unAuthFetch, auth, getCurrentUserOrganizations, ExitSignal } =
-  vi.hoisted(() => {
-    class ExitSignal extends Error {}
-    return {
-      unAuthFetch: vi.fn(),
-      auth: vi.fn(),
-      getCurrentUserOrganizations: vi.fn(),
-      ExitSignal,
-    }
-  })
+const {
+  unAuthFetch,
+  auth,
+  getCurrentUserOrganizations,
+  getCurrentUserResidentPanels,
+  ExitSignal,
+} = vi.hoisted(() => {
+  class ExitSignal extends Error {}
+  return {
+    unAuthFetch: vi.fn(),
+    auth: vi.fn(),
+    getCurrentUserOrganizations: vi.fn(),
+    getCurrentUserResidentPanels: vi.fn(),
+    ExitSignal,
+  }
+})
 
 vi.mock('gpApi/unAuthFetch', () => ({ unAuthFetch }))
 vi.mock('@clerk/nextjs/server', () => ({ auth }))
 vi.mock('helpers/getCurrentUserOrganizations', () => ({
   getCurrentUserOrganizations,
+}))
+vi.mock('helpers/getCurrentUserResidentPanels', () => ({
+  getCurrentUserResidentPanels,
 }))
 // `notFound()` and `redirect()` both throw in real Next.js to halt rendering.
 vi.mock('next/navigation', () => ({
@@ -58,8 +67,10 @@ beforeEach(() => {
   unAuthFetch.mockReset()
   auth.mockReset()
   getCurrentUserOrganizations.mockReset()
+  getCurrentUserResidentPanels.mockReset()
   auth.mockResolvedValue({ userId: null })
   getCurrentUserOrganizations.mockResolvedValue([])
+  getCurrentUserResidentPanels.mockResolvedValue([])
   unAuthFetch.mockResolvedValue({ office })
 })
 
@@ -98,9 +109,7 @@ describe('JoinLandingPage', () => {
   // somebody who joined and never finished.
   it('sends a resident who is already signed up to their onboarding', async () => {
     auth.mockResolvedValue({ userId: 'user_1' })
-    getCurrentUserOrganizations.mockResolvedValue([
-      { slug: office.officeSlug, role: 'resident' },
-    ])
+    getCurrentUserResidentPanels.mockResolvedValue([office])
 
     expect(await renderPage()).toBe('/resident/setup/eo-city-council')
   })
@@ -119,6 +128,38 @@ describe('JoinLandingPage', () => {
     ])
 
     expect(await renderPage()).toBe(destination)
+  })
+
+  // Someone who joined the panel and later accepted a team invite holds both.
+  // The org seat on this office outranks the panel seat, so they reach the
+  // account they already have rather than resident setup.
+  it.each([
+    ['campaignAdmin', '/dashboard'],
+    ['owner', '/dashboard'],
+    ['volunteer', '/volunteer'],
+  ])(
+    'sends a dual member (panel + %s) to %s, not resident setup',
+    async (role, destination) => {
+      auth.mockResolvedValue({ userId: 'user_1' })
+      getCurrentUserOrganizations.mockResolvedValue([
+        { slug: office.officeSlug, role },
+      ])
+      getCurrentUserResidentPanels.mockResolvedValue([office])
+
+      expect(await renderPage()).toBe(destination)
+    },
+  )
+
+  // An org seat on a different office is not a seat here: the panel seat on
+  // this office still routes them to its setup.
+  it('sends a panel member whose org is on another office to resident setup', async () => {
+    auth.mockResolvedValue({ userId: 'user_1' })
+    getCurrentUserOrganizations.mockResolvedValue([
+      { slug: 'campaign-elsewhere', role: 'owner' },
+    ])
+    getCurrentUserResidentPanels.mockResolvedValue([office])
+
+    expect(await renderPage()).toBe('/resident/setup/eo-city-council')
   })
 
   it('falls back to plain words when the office has no name on file', async () => {

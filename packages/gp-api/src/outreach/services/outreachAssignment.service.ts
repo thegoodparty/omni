@@ -141,10 +141,8 @@ export class OutreachAssignmentService extends createPrismaBase(
       organizationSlug,
       assigneeUserId,
     )
-    // A resident is a membership row on somebody else's office, not a team
-    // seat, so it is not an eligible assignee — the same 422 a non-member gets,
-    // so a manager cannot use this route to learn who joined a panel. Residents
-    // hold no seat and no assignment by design (organizations/AGENTS.md).
+    // Transitional: a legacy `resident` row is not an assignable team seat,
+    // matching the 422 a non-member gets. Dropped with the enum value.
     if (!resolved || resolved.role === OrganizationRole.resident) {
       throw new UnprocessableEntityException(
         'Assignee is not a member of this organization',
@@ -227,11 +225,9 @@ export class OutreachAssignmentService extends createPrismaBase(
       // caller that needs the full row, not just the org slug.
       this.client.outreach.findUniqueOrThrow({ where: { id: outreachId } }),
     ])
-    // Matches `assignValidated`: a resident row is not an assignable member, so
-    // an assignment left behind by a role change must not list them either.
-    // Filtering here rather than after the map matters: the fallback below
-    // reads a userId missing from the map as the OWNER, so dropping a resident
-    // from the map alone would relabel them as one.
+    // Transitional: drop a legacy `resident` row from the map (and the
+    // assignment) rather than relabel it the OWNER fallback below. Dropped
+    // with the enum value.
     const residentUserIds = new Set(
       memberships
         .filter((m) => m.role === OrganizationRole.resident)

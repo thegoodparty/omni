@@ -3,6 +3,7 @@ import { auth } from '@clerk/nextjs/server'
 import type { ResidentJoinLookupResponse } from '@goodparty_org/contracts'
 import { unAuthFetch } from 'gpApi/unAuthFetch'
 import { getCurrentUserOrganizations } from 'helpers/getCurrentUserOrganizations'
+import { getCurrentUserResidentPanels } from 'helpers/getCurrentUserResidentPanels'
 import pageMetaData from 'helpers/metadataHelper'
 import ResidentShell from './ResidentShell'
 
@@ -18,17 +19,13 @@ export const dynamic = 'force-dynamic'
 
 // A resident's minimal shell. It shows the office they signed up with and who
 // holds it. No dashboard nav, no campaign data: a resident holds none of those.
-// The membership that grants this page is the caller's own `resident` row, read
-// from the org list's per-viewer role — the same source every org-scoped
-// surface trusts.
+// The membership that grants this page is a CivicPanelMembership on the
+// office's panel, read from the caller's panel list.
 //
 // The switcher is the way back. A person can be a resident of one office and a
 // candidate, an official or a volunteer somewhere else, so the shell renders
-// `ResidentOrgSwitcher`, which renders nothing when there is only one org to
-// pick from — a resident-only account gets no control at all. It is given this
-// page's own org list and the panel's slug, so the trigger names the panel
-// being viewed; the selection the rest of the app acts on is untouched here,
-// because visiting a panel must never make it the ambient org.
+// `ResidentOrgSwitcher` with the real organizations the account also holds. A
+// resident-only account holds none, so the switcher renders nothing at all.
 export default async function ResidentPage({
   params,
 }: PageProps<'/resident/[officeSlug]'>): Promise<React.JSX.Element> {
@@ -40,12 +37,15 @@ export default async function ResidentPage({
     )
   }
 
-  const organizations = await getCurrentUserOrganizations()
-  const membership = organizations.find((org) => org.slug === officeSlug)
-  // Not signed up with this office (a resident of another panel, or a team
-  // member whose role is not resident) goes back to the office's own sign-up
-  // page rather than seeing a shell they have no membership behind.
-  if (membership?.role !== 'resident') {
+  const [panels, organizations] = await Promise.all([
+    getCurrentUserResidentPanels(),
+    getCurrentUserOrganizations(),
+  ])
+  const panel = panels.find((p) => p.officeSlug === officeSlug)
+  // Not signed up with this office (a resident of another panel, or a stranger)
+  // goes back to the office's own sign-up page rather than seeing a shell they
+  // have no seat behind.
+  if (!panel) {
     redirect(`/join/${encodeURIComponent(officeSlug)}`)
   }
 
@@ -56,15 +56,14 @@ export default async function ResidentPage({
   ).catch(() => null)
 
   // The panel closed for new sign-ups after this person joined (the panel was
-  // stopped, or the office's rollout flag went dark). Their membership is still
-  // real, so the shell renders with what it already knows rather than 404ing
-  // the one page this account has.
+  // stopped, or the office's rollout flag went dark). Their seat is still real,
+  // so the shell renders with what it already knows rather than 404ing the one
+  // page this account has.
   return (
     <ResidentShell
-      officeName={lookup?.office?.officeName ?? null}
-      officialName={lookup?.office?.officialName ?? null}
+      officeName={lookup?.office?.officeName ?? panel.officeName}
+      officialName={lookup?.office?.officialName ?? panel.officialName}
       organizations={organizations}
-      activeSlug={membership.slug}
     />
   )
 }

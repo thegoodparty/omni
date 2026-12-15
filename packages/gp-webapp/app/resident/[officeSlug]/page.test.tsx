@@ -2,21 +2,30 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render } from '@testing-library/react'
 import ResidentPage from './page'
 
-const { auth, unAuthFetch, getCurrentUserOrganizations, ExitSignal } =
-  vi.hoisted(() => {
-    class ExitSignal extends Error {}
-    return {
-      auth: vi.fn(),
-      unAuthFetch: vi.fn(),
-      getCurrentUserOrganizations: vi.fn(),
-      ExitSignal,
-    }
-  })
+const {
+  auth,
+  unAuthFetch,
+  getCurrentUserOrganizations,
+  getCurrentUserResidentPanels,
+  ExitSignal,
+} = vi.hoisted(() => {
+  class ExitSignal extends Error {}
+  return {
+    auth: vi.fn(),
+    unAuthFetch: vi.fn(),
+    getCurrentUserOrganizations: vi.fn(),
+    getCurrentUserResidentPanels: vi.fn(),
+    ExitSignal,
+  }
+})
 
 vi.mock('@clerk/nextjs/server', () => ({ auth }))
 vi.mock('gpApi/unAuthFetch', () => ({ unAuthFetch }))
 vi.mock('helpers/getCurrentUserOrganizations', () => ({
   getCurrentUserOrganizations,
+}))
+vi.mock('helpers/getCurrentUserResidentPanels', () => ({
+  getCurrentUserResidentPanels,
 }))
 vi.mock('next/navigation', () => ({
   redirect: (url: string) => {
@@ -48,6 +57,7 @@ beforeEach(() => {
   auth.mockReset()
   unAuthFetch.mockReset()
   getCurrentUserOrganizations.mockReset()
+  getCurrentUserResidentPanels.mockReset()
   auth.mockResolvedValue({ userId: 'user_1' })
   unAuthFetch.mockResolvedValue({
     office: {
@@ -56,8 +66,13 @@ beforeEach(() => {
       officialName: 'Dana Okafor',
     },
   })
-  getCurrentUserOrganizations.mockResolvedValue([
-    { slug: SLUG, role: 'resident' },
+  getCurrentUserOrganizations.mockResolvedValue([])
+  getCurrentUserResidentPanels.mockResolvedValue([
+    {
+      officeSlug: SLUG,
+      officeName: 'City Council',
+      officialName: 'Dana Okafor',
+    },
   ])
 })
 
@@ -77,10 +92,20 @@ describe('ResidentPage', () => {
   })
 
   it('sends a non-resident back to the landing page', async () => {
-    getCurrentUserOrganizations.mockResolvedValue([
-      { slug: SLUG, role: 'volunteer' },
-    ])
+    getCurrentUserResidentPanels.mockResolvedValue([])
 
     expect(await renderPage()).toBe('/join/eo-city-council')
+  })
+
+  // The shell renders for a resident who also holds a real org, giving the
+  // switcher the real orgs (and not the panel) so they can reach their own
+  // dashboard from it.
+  it('renders the shell for a resident who also holds an organization', async () => {
+    getCurrentUserOrganizations.mockResolvedValue([
+      { slug: 'campaign-1', role: 'owner' },
+    ])
+
+    expect(await renderPage()).toBeNull()
+    expect(getCurrentUserOrganizations).toHaveBeenCalled()
   })
 })

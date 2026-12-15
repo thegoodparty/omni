@@ -56,6 +56,10 @@ beforeEach(() => {
     status: 200,
     data: { invite: null },
   })
+  api.mock('GET /v1/resident-join/panels', {
+    status: 200,
+    data: { panels: [] },
+  })
 })
 
 afterEach(() => {
@@ -71,6 +75,25 @@ const orgFixture = {
   electedOfficeId: null,
   campaignId: 1,
   status: 'active' as const,
+}
+
+const residentPanelFixture = (officeSlug = 'eo-resident-panel') => ({
+  officeSlug,
+  officeName: 'City Council',
+  officialName: 'Dana Okafor',
+})
+
+// A resident holds a civic panel seat and no org membership, so a
+// resident-only session is zero organizations plus one panel.
+const mockResidentOnly = (officeSlug = 'eo-resident-panel') => {
+  api.mock('GET /v1/organizations', {
+    status: 200,
+    data: { organizations: [] },
+  })
+  api.mock('GET /v1/resident-join/panels', {
+    status: 200,
+    data: { panels: [residentPanelFixture(officeSlug)] },
+  })
 }
 
 describe('PostAuthRedirectPage', () => {
@@ -694,21 +717,17 @@ describe('PostAuthRedirectPage', () => {
     await waitFor(() => expect(replaceSpy).toHaveBeenCalledWith('/volunteer'))
   })
 
-  // A resident membership is a row on somebody else's office, and that office
-  // carries term dates, so it can sort ahead of the viewer's own campaign in
-  // the org list. Post-auth routing must not follow it: a candidate who also
-  // joined a panel lands on their own dashboard, and only a resident-only
-  // account gets the panel page.
-  it('routes a candidate with a resident membership to their dashboard', async () => {
-    const residentOrg = {
-      ...orgFixture,
-      slug: 'eo-resident-panel',
-      electedOfficeId: 'eo-1',
-      role: 'resident' as const,
-    }
+  // A candidate who also sits on a panel still routes to their own dashboard:
+  // they hold organizations, so they are not resident-only and the panel stays
+  // a shell destination, never their sign-in home.
+  it('routes a candidate who also holds a panel seat to their dashboard', async () => {
     api.mock('GET /v1/organizations', {
       status: 200,
-      data: { organizations: [residentOrg, orgFixture] },
+      data: { organizations: [orgFixture] },
+    })
+    api.mock('GET /v1/resident-join/panels', {
+      status: 200,
+      data: { panels: [residentPanelFixture('eo-resident-panel')] },
     })
     api.mock('GET /v1/users/me', { status: 200, data: { roles: [] } as any })
     api.mock('GET /v1/campaigns/mine/status', {
@@ -731,64 +750,13 @@ describe('PostAuthRedirectPage', () => {
     await waitFor(() => expect(replaceSpy).toHaveBeenCalledWith('/dashboard'))
   })
 
-  // A panel is an `eo-` org with an electedOfficeId, so the serve deep-link
-  // branch used to take it for the viewer's own office and write its slug into
-  // the cookie — the slug that then 403s every org-scoped call on the
-  // destination. `canBeAmbientOrg` is what keeps it out.
-  it('does not adopt a panel as the serve org for a serve deep link', async () => {
-    setLocation('?next=%2Fdashboard%2Fbriefings')
-    const residentOrg = {
-      ...orgFixture,
-      slug: 'eo-resident-panel',
-      electedOfficeId: 'eo-1',
-      role: 'resident' as const,
-    }
-    const campaignOrg = {
-      ...orgFixture,
-      slug: 'campaign-1',
-      role: 'owner' as const,
-    }
-    api.mock('GET /v1/organizations', {
-      status: 200,
-      data: { organizations: [residentOrg, campaignOrg] },
-    })
-    api.mock('GET /v1/users/me', { status: 200, data: { roles: [] } as any })
-    api.mock('GET /v1/campaigns/mine/status', {
-      status: 200,
-      data: { status: 'candidate' },
-    })
-    api.mock('GET /v1/elected-office/current', {
-      status: 404,
-      data: { message: 'none' },
-    })
-    api.mock('GET /v1/elected-office/mine', { status: 200, data: [] as any })
-
-    render(<PostAuthRedirectPage />)
-
-    await waitFor(() =>
-      expect(replaceSpy).toHaveBeenCalledWith('/dashboard/briefings'),
-    )
-    expect(mockSetCookie).not.toHaveBeenCalledWith(
-      'organization-slug',
-      'eo-resident-panel',
-    )
-  })
-
   // Residents sign up through /join with no phone by design, and the phone
   // step is not limited to fresh sign-ups. Without an exemption it gated their
-  // one page behind a required form on every later login.
+  // one page behind a required form on every later login. The signal is the
+  // panel seat, because a resident holds no org membership.
   it('does not force a resident-only account through the phone step', async () => {
     setLocation('')
-    const residentOrg = {
-      ...orgFixture,
-      slug: 'eo-resident-panel',
-      electedOfficeId: 'eo-1',
-      role: 'resident' as const,
-    }
-    api.mock('GET /v1/organizations', {
-      status: 200,
-      data: { organizations: [residentOrg] },
-    })
+    mockResidentOnly()
     api.mock('GET /v1/users/me', {
       status: 200,
       data: {
@@ -817,23 +785,48 @@ describe('PostAuthRedirectPage', () => {
     )
   })
 
-  // A resident whose invite names the panel they already sit on: gp-api's
-  // /team/invites/mine resolves that to no invite (accept would 409 the row),
-  // so the probe finds nothing and the resident lands on their shell. Before
-  // that fix the invite still read as pending and sent them to an accept
-  // screen that could only fail, on every sign-in.
-  it('sends a resident-only account to its panel when the pending invite cannot be accepted', async () => {
+  // A brand-new zero-org signup has no panel seat either, so it still collects
+  // the phone — it must not be mistaken for a resident-only account.
+  it('still forces a brand-new zero-org signup through the phone step', async () => {
     setLocation('')
-    const residentOrg = {
-      ...orgFixture,
-      slug: 'eo-resident-panel',
-      electedOfficeId: 'eo-1',
-      role: 'resident' as const,
-    }
     api.mock('GET /v1/organizations', {
       status: 200,
-      data: { organizations: [residentOrg] },
+      data: { organizations: [] },
     })
+    api.mock('GET /v1/resident-join/panels', {
+      status: 200,
+      data: { panels: [] },
+    })
+    api.mock('GET /v1/users/me', {
+      status: 200,
+      data: {
+        phone: null,
+        createdAt: new Date().toISOString(),
+      } as any,
+    })
+    api.mock('GET /v1/campaigns/mine/status', {
+      status: 200,
+      data: { status: false },
+    })
+    api.mock('GET /v1/elected-office/current', {
+      status: 404,
+      data: { message: 'none' },
+    })
+    api.mock('GET /v1/elected-office/mine', { status: 200, data: [] as any })
+
+    render(<PostAuthRedirectPage />)
+
+    await waitFor(() =>
+      expect(replaceSpy).toHaveBeenCalledWith('/sign-up/phone'),
+    )
+  })
+
+  // A resident-only account is zero-org, so it still gets the pending-invite
+  // probe (an invite is still for them). No invite means they land on their
+  // panel page.
+  it('sends a resident-only account to its panel when the invite probe finds no invite', async () => {
+    setLocation('')
+    mockResidentOnly()
     api.mock('GET /v1/users/me', {
       status: 200,
       data: {
@@ -865,16 +858,7 @@ describe('PostAuthRedirectPage', () => {
   })
 
   it('routes a resident-only account to its panel page', async () => {
-    const residentOrg = {
-      ...orgFixture,
-      slug: 'eo-resident-panel',
-      electedOfficeId: 'eo-1',
-      role: 'resident' as const,
-    }
-    api.mock('GET /v1/organizations', {
-      status: 200,
-      data: { organizations: [residentOrg] },
-    })
+    mockResidentOnly()
     api.mock('GET /v1/users/me', { status: 200, data: { roles: [] } as any })
     api.mock('GET /v1/campaigns/mine/status', {
       status: 200,
@@ -890,6 +874,49 @@ describe('PostAuthRedirectPage', () => {
 
     await waitFor(() =>
       expect(replaceSpy).toHaveBeenCalledWith('/resident/eo-resident-panel'),
+    )
+  })
+
+  // A failed org read is not proof of zero orgs. Every attempt fails while
+  // the panel list still answers with a seat: the panel member must not be
+  // classified resident-only and sent off their account on an unread answer.
+  it('does not send a panel member to the resident page when the org list fails', async () => {
+    api.mockOrdered('GET /v1/organizations', [
+      { status: 500, data: { message: 'boom' } },
+      { status: 500, data: { message: 'boom' } },
+      { status: 500, data: { message: 'boom' } },
+    ])
+    api.mock('GET /v1/resident-join/panels', {
+      status: 200,
+      data: { panels: [residentPanelFixture()] },
+    })
+    api.mock('GET /v1/users/me', {
+      status: 200,
+      data: {
+        roles: [],
+        phone: '5551234567',
+        createdAt: '2025-01-01T00:00:00Z',
+      } as any,
+    })
+    api.mock('GET /v1/campaigns/mine/status', {
+      status: 404,
+      data: { message: 'none' },
+    })
+    api.mock('GET /v1/elected-office/current', {
+      status: 404,
+      data: { message: 'none' },
+    })
+    api.mock('GET /v1/elected-office/mine', { status: 200, data: [] as any })
+
+    render(<PostAuthRedirectPage />)
+
+    await waitFor(
+      () =>
+        expect(replaceSpy).toHaveBeenCalledWith('/onboarding/office-selection'),
+      { timeout: 4000 },
+    )
+    expect(replaceSpy).not.toHaveBeenCalledWith(
+      expect.stringContaining('/resident/'),
     )
   })
 
@@ -962,22 +989,13 @@ describe('PostAuthRedirectPage', () => {
   // onboarding here is the same actively-destructive default it is for a
   // volunteer. The catch reads `residentOnlySlug`, declared beside
   // `activeOrgIsVolunteer` for exactly this reason.
-  it('outer catch: resolver throws after a resident-only org is confirmed; sends them to their shell, not onboarding', async () => {
+  it('outer catch: resolver throws after a resident-only panel seat is confirmed; sends them to their shell, not onboarding', async () => {
     const resolverSpy = vi
       .spyOn(resolverModule, 'resolvePostAuthRedirectPath')
       .mockImplementationOnce(() => {
         throw new Error('boom')
       })
-    const residentOrg = {
-      ...orgFixture,
-      slug: 'eo-resident-panel',
-      electedOfficeId: 'eo-1',
-      role: 'resident' as const,
-    }
-    api.mock('GET /v1/organizations', {
-      status: 200,
-      data: { organizations: [residentOrg] },
-    })
+    mockResidentOnly()
     api.mock('GET /v1/users/me', {
       status: 200,
       data: {

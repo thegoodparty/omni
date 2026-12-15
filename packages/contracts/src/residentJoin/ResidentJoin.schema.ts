@@ -36,8 +36,10 @@ export type ResidentJoinLookupResponse = z.infer<
   typeof ResidentJoinLookupResponseSchema
 >
 
-// The join is idempotent: an existing membership of ANY role comes back as it
-// is, and only a caller with no membership at all gets a new `resident` row.
+// The join is idempotent: an existing organization membership of ANY role
+// comes back as it is, and only a caller with no membership at all gets a new
+// civic panel seat, reported as `resident` (the transitional role literal the
+// enum still carries — a panel seat is not an organization membership).
 // `alreadyMember` is true in both of those first cases.
 export const ResidentJoinResponseSchema = z.object({
   office: ResidentJoinOfficeSchema,
@@ -45,3 +47,22 @@ export const ResidentJoinResponseSchema = z.object({
   alreadyMember: z.boolean(),
 })
 export type ResidentJoinResponse = z.infer<typeof ResidentJoinResponseSchema>
+
+// One civic panel the caller holds a seat on. A resident has no organization
+// membership row, so this list is the one signal that tells the webapp "this
+// zero-org account is a resident" apart from a brand-new signup. `officeName`
+// is the office's own chosen name when it set one, and `officialName` is the
+// officeholder's full name.
+export const ResidentPanelSchema = z.object({
+  officeSlug: z.string(),
+  officeName: z.string().nullable(),
+  officialName: z.string().nullable(),
+})
+export type ResidentPanel = z.infer<typeof ResidentPanelSchema>
+
+export const ResidentPanelsResponseSchema = z.object({
+  panels: z.array(ResidentPanelSchema),
+})
+export type ResidentPanelsResponse = z.infer<
+  typeof ResidentPanelsResponseSchema
+>

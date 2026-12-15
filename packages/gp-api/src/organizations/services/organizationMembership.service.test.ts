@@ -101,4 +101,31 @@ describe('OrganizationMembershipService.resolveRole', () => {
 
     expect(resolved?.role).toBe(OrganizationRole.owner)
   })
+
+  // `resident` is a legacy row from the release before the civic panel
+  // membership existed. It is not an org membership: the org guards must deny
+  // it as a non-member rather than treat it as a team role.
+  it('resolves a transitional resident row as no organization', async () => {
+    const org = await service.prisma.organization.create({
+      data: { slug: 'resolve-legacy-resident', ownerId: service.user.id },
+    })
+    const resident = await service.prisma.user.create({
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'resolve-legacy-resident@goodparty.org',
+      },
+    })
+    await service.prisma.organizationMembership.create({
+      data: {
+        organizationSlug: org.slug,
+        userId: resident.id,
+        role: OrganizationRole.resident,
+      },
+    })
+
+    const membershipService = service.app.get(OrganizationMembershipService)
+    const resolved = await membershipService.resolveRole(org.slug, resident.id)
+
+    expect(resolved).toBeNull()
+  })
 })

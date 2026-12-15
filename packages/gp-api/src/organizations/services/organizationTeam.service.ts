@@ -71,10 +71,8 @@ export class OrganizationTeamService {
       this.membership.model.findMany({
         where: {
           organizationSlug: organization.slug,
-          // A resident is not a team member: they joined the office's civic
-          // panel, so they carry no seat, no role label and no assignments,
-          // and listing them here would offer the owner controls (role change,
-          // removal) that do not apply to a panel member.
+          // Transitional: hide a legacy `resident` row until the contract
+          // migration removes it. Dropped with the enum value.
           role: { not: OrganizationRole.resident },
         },
         include: { user: true },
@@ -322,11 +320,8 @@ export class OrganizationTeamService {
       if (!existing) {
         throw err
       }
-      // Not a double-accept: the invitee joined this office's civic panel
-      // after being invited, so the row this conflict found is not a team
-      // seat. Refusing before any invite retirement below keeps the
-      // invitation pending, which is the only way the inviting admin can see
-      // that their invite never landed.
+      // Transitional: a legacy `resident` row is not a team seat. Refusing it
+      // keeps the invitation pending for the admin. Dropped with the enum value.
       if (existing.role === OrganizationRole.resident) {
         throw new ConflictException(
           "This person joined this office's civic panel. They cannot be " +
@@ -583,10 +578,6 @@ export class OrganizationTeamService {
     }
   }
 
-  // A resident row is not a team seat: `listTeam` hides it, so no route may
-  // mutate it either. Refusing it as "not a member" keeps the team view and the
-  // team operations describing the same set of people — a role change here is
-  // the one remaining way to turn a panel row into staff without an invite.
   private async findMembershipOrThrow(
     organizationSlug: string,
     userId: number,
@@ -594,6 +585,8 @@ export class OrganizationTeamService {
     const existing = await this.membership.model.findUnique({
       where: { organizationSlug_userId: { organizationSlug, userId } },
     })
+    // Transitional: a legacy `resident` row is not a team seat. Dropped with
+    // the enum value.
     if (!existing || existing.role === OrganizationRole.resident) {
       throw new NotFoundException('Member not found')
     }
@@ -723,13 +716,6 @@ export class OrganizationTeamService {
     }
   }
 
-  // Whether this signed-in user holds an invite they can actually accept. A
-  // resident can never become a team member of the org the invite names —
-  // accept refuses that row with a 409 — so offering it as pending would route
-  // them to an accept screen that must fail, on every sign-in, with no way out:
-  // they cannot decline it, a manager cannot re-invite them (409, already a
-  // member) and cannot change or remove the row (404, not a member). Nothing is
-  // retired here, so the invitation stays pending for the admin to see.
   private async resolvePendingInvite(user: User): Promise<{
     metadata: TeamInviteMetadata
     invitationId: string | null
@@ -741,6 +727,8 @@ export class OrganizationTeamService {
     if (!resolved) {
       return null
     }
+    // Transitional: an invite naming the office whose legacy `resident` row
+    // the caller holds resolves to no invite. Dropped with the enum value.
     const membership = await this.membership.model.findUnique({
       where: {
         organizationSlug_userId: {
@@ -906,10 +894,8 @@ export class OrganizationTeamService {
     try {
       const [crmCompanyId, remainingMemberships] = await Promise.all([
         this.resolveCrmCompanyId(organizationSlug),
-        // A resident row is not a team seat (see `listTeam`), so it does not
-        // keep `team_role` alive on the HubSpot contact. Counting it would
-        // leave the property set for a removed member who also joined any
-        // office's civic panel.
+        // Transitional: a legacy `resident` row is not a team seat, so it
+        // must not keep `team_role` alive. Dropped with the enum value.
         this.membership.model.count({
           where: { userId, role: { not: OrganizationRole.resident } },
         }),

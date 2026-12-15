@@ -1782,6 +1782,10 @@ export {
   type ResidentJoinRequest,
   ResidentJoinResponseSchema,
   type ResidentJoinResponse,
+  ResidentPanelSchema,
+  type ResidentPanel,
+  ResidentPanelsResponseSchema,
+  type ResidentPanelsResponse,
 } from './residentJoin/ResidentJoin.schema'
 
 export {

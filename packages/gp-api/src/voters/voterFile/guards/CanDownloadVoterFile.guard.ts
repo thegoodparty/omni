@@ -32,8 +32,7 @@ export class CanDownloadVoterFileGuard implements CanActivate {
     if (!resolved) return false
 
     // Fail closed regardless of plan: only a staff role ever gets the file.
-    // A volunteer and a resident (a civic panel member) never do, even on a
-    // download-eligible campaign.
+    // A volunteer never does either, even on a download-eligible campaign.
     if (!isManagerOrAbove(resolved.role)) return false
 
     const campaign = await this.campaignsService.findFirst({

@@ -45,6 +45,7 @@ model User {
   userAgendaUploads           UserAgendaUpload[]
   personProfile               PersonProfile?
   residentProfile             ResidentProfile?
+  civicPanelMemberships        CivicPanelMembership[]
   contactStatusEvents         ContactStatusEvent[]
   phoneBankingCalls           ContactInteractionPhoneBanking[]
   contactNotes                ContactNote[]
