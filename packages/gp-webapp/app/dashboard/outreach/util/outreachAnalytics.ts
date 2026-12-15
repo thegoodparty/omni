@@ -165,6 +165,8 @@ export interface OutreachEventInput {
   priorityId?: string
   // Serve texts only: whether the send asks people to join the civic panel.
   asksToJoinCivicPanel?: boolean
+  // Whether the audience can only hold civic panel members.
+  sentToCivicPanel?: boolean
   launchSource?: OutreachLaunchSource
   // Set only when a send is a kind of outreach that rides on another channel's
   // `medium`: a poll reports `medium: text`. Omitted for every plain send.
@@ -225,6 +227,9 @@ export const outreachEventProps = (
   ...(input.priorityId ? { priorityId: input.priorityId } : {}),
   ...(input.asksToJoinCivicPanel !== undefined
     ? { asksToJoinCivicPanel: input.asksToJoinCivicPanel }
+    : {}),
+  ...(input.sentToCivicPanel !== undefined
+    ? { sentToCivicPanel: input.sentToCivicPanel }
     : {}),
   ...(input.launchSource ? { launchSource: input.launchSource } : {}),
   ...(input.outreachType ? { outreachType: input.outreachType } : {}),

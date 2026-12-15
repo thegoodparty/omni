@@ -330,6 +330,7 @@ export const EmailFlow = ({
         ...(recipientCount !== null ? { recipientCount } : {}),
         ...(list !== null ? { listId: list } : {}),
         audienceSource: audience.audienceSource,
+        sentToCivicPanel: audience.sentToCivicPanel,
         ...(goalId ? { purpose: goalId } : {}),
       }),
     })
@@ -354,6 +355,7 @@ export const EmailFlow = ({
           ? { listId: send.voterFileFilterId }
           : {}),
         audienceSource: audience.audienceSource,
+        sentToCivicPanel: audience.sentToCivicPanel,
         ...(goalId ? { purpose: goalId } : {}),
       }),
     })

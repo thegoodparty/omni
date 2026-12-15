@@ -735,6 +735,8 @@ export const PollFlow = ({
             : {}),
           audienceSource:
             effectiveKind === 'sample' ? 'sample' : audience.audienceSource,
+          sentToCivicPanel:
+            effectiveKind === 'list' && audience.sentToCivicPanel,
         }),
         pollTopic: topic,
         ...(drafted ? { pollTone: tone } : {}),

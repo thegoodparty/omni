@@ -587,6 +587,7 @@ export const PhoneBankingFlow = ({
             : {}),
           listId: response.id,
           audienceSource: audience.audienceSource,
+          sentToCivicPanel: audience.sentToCivicPanel,
           ...(tracker ? { tracker } : {}),
           ...(purpose ? { purpose } : {}),
           ...(proposalLink?.priorityId
@@ -690,6 +691,7 @@ export const PhoneBankingFlow = ({
             ? { listId: audience.selectedListId }
             : {}),
           audienceSource: audience.audienceSource,
+          sentToCivicPanel: audience.sentToCivicPanel,
           ...(tracker ? { tracker } : {}),
           launchSource,
           ...(purpose ? { purpose } : {}),

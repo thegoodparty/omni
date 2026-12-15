@@ -9,7 +9,10 @@ import type {
   RecommendedListIntent,
   RecommendedListVariant,
 } from '@goodparty_org/contracts'
-import { ROBOCALL_FREE_OFFER_VARIANT } from '@goodparty_org/contracts'
+import {
+  isCivicPanelOnlyList,
+  ROBOCALL_FREE_OFFER_VARIANT,
+} from '@goodparty_org/contracts'
 import { clientRequest } from 'gpApi/typed-request'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import { outreachChannel } from 'app/dashboard/outreach/util/outreachAnalytics'
@@ -266,6 +269,9 @@ export interface OutreachAudience {
   // What the flows' Created/Completed events report. A saved recommendation
   // is selected as a plain list, so `selectedRecommendation` alone cannot say.
   audienceSource: 'recommended' | 'savedList'
+  // Whether the picked list can only hold civic panel members, whatever it
+  // is named, so sends to the panel can be counted without matching names.
+  sentToCivicPanel: boolean
   selectRecommendation: (recommendation: RecommendedList) => void
   // The conversion event for a recommendation that resolved to a list the
   // candidate already has. `applyRecommendation` deliberately does not
@@ -690,6 +696,8 @@ export const useOutreachAudience = ({
     (selectedListId !== null && selectedListId === recommendedListId)
       ? 'recommended'
       : 'savedList'
+  const sentToCivicPanel =
+    selectedList !== null && isCivicPanelOnlyList(selectedList)
   // Only alongside the list-detail count it is part of: a recommendation's
   // count carries no split.
   const reachableNewContactsCount =
@@ -1215,6 +1223,7 @@ export const useOutreachAudience = ({
     startBuilder,
     selectedRecommendation,
     audienceSource,
+    sentToCivicPanel,
     selectRecommendation,
     createRecommendedListPending,
     createRecommendedListError,

@@ -268,6 +268,7 @@ export const RobocallFlow = ({
             ? { listId: audience.selectedListId }
             : {}),
           audienceSource: audience.audienceSource,
+          sentToCivicPanel: audience.sentToCivicPanel,
           ...(tracker ? { tracker } : {}),
           ...(purpose ? { purpose } : {}),
         }),
@@ -547,6 +548,7 @@ export const RobocallFlow = ({
             ? { listId: audience.selectedListId }
             : {}),
           audienceSource: audience.audienceSource,
+          sentToCivicPanel: audience.sentToCivicPanel,
           ...(tracker ? { tracker } : {}),
           ...(purpose ? { purpose } : {}),
         }),
@@ -578,6 +580,7 @@ export const RobocallFlow = ({
           ? { listId: audience.selectedListId }
           : {}),
         audienceSource: audience.audienceSource,
+        sentToCivicPanel: audience.sentToCivicPanel,
         ...(tracker ? { tracker } : {}),
         ...(trackedPurpose ? { purpose: trackedPurpose } : {}),
       }),
@@ -612,6 +615,7 @@ export const RobocallFlow = ({
             ? { listId: audience.selectedListId }
             : {}),
           audienceSource: audience.audienceSource,
+          sentToCivicPanel: audience.sentToCivicPanel,
           ...(tracker ? { tracker } : {}),
           ...(trackedPurpose ? { purpose: trackedPurpose } : {}),
         }),

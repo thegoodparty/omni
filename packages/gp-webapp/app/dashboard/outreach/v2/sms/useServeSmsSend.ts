@@ -88,6 +88,7 @@ export const useServeSmsIdentification = (
 
 interface ServeSmsSendAudience {
   selectedListId: number | null
+  sentToCivicPanel: boolean
   builderName: string
   createListPending: boolean
   createList: () => Promise<unknown>
@@ -302,6 +303,7 @@ export const useServeSmsSend = ({
             // Sent rather than omitted so Created and Completed can be cut
             // the same way on both products.
             audienceSource: 'savedList',
+            sentToCivicPanel: audience.sentToCivicPanel,
             ...(tracker ? { tracker } : {}),
             ...(purpose ? { purpose } : {}),
             ...(proposalLink?.priorityId
