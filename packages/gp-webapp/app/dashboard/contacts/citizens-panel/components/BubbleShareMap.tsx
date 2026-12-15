@@ -87,19 +87,48 @@ const CLUSTER_MAX_ZOOM = BUBBLE_MAX_ZOOM - 1
 
 // What a bubble carries, a cell's own or summed over a cluster's cells:
 // the shares divide by the same totals, so their sums compare the
-// cluster's people with its residents.
+// cluster's people with its residents. Cells with no people carry the
+// residents around them into those sums and are never drawn.
 interface BubbleProps {
   people: number
   share: number
   districtShare: number
+  areaShare?: number
+  areaDistrictShare?: number
 }
 
-// The same rule as petalBucket, in the map's own expression language, so
-// a cluster is colored from its summed shares as it forms.
+// The shares a bubble is judged by: a cluster's sums; a cell standing
+// alone, the half-mile square around it, since a tenth of a mile holds too
+// few residents to expect even one person and any one would read as over.
+export const judgedShares = (
+  props: BubbleProps,
+  clustered: boolean,
+): Pick<BubbleProps, 'share' | 'districtShare'> =>
+  !clustered &&
+  props.areaShare !== undefined &&
+  props.areaDistrictShare !== undefined
+    ? { share: props.areaShare, districtShare: props.areaDistrictShare }
+    : { share: props.share, districtShare: props.districtShare }
+
+const LONE_OR_SUMMED = (
+  area: 'areaShare' | 'areaDistrictShare',
+  sum: 'share' | 'districtShare',
+): maplibregl.ExpressionSpecification => [
+  'case',
+  ['has', 'point_count'],
+  ['get', sum],
+  ['coalesce', ['get', area], ['get', sum]],
+]
+const SHARE = LONE_OR_SUMMED('areaShare', 'share')
+const DISTRICT_SHARE = LONE_OR_SUMMED('areaDistrictShare', 'districtShare')
+
+// The same rule as petalBucket over judgedShares, in the map's own
+// expression language, so a cluster is colored from its summed shares as
+// it forms.
 const RATIO: maplibregl.ExpressionSpecification = [
   'case',
-  ['>', ['get', 'districtShare'], 0],
-  ['/', ['get', 'share'], ['get', 'districtShare']],
+  ['>', DISTRICT_SHARE, 0],
+  ['/', SHARE, DISTRICT_SHARE],
   1,
 ]
 export const bubbleColor: maplibregl.ExpressionSpecification = [
@@ -135,11 +164,28 @@ const featuresOf = (
   bubbles: PlaceBubble[],
 ): GeoJSON.FeatureCollection<GeoJSON.Point, BubbleProps> => ({
   type: 'FeatureCollection',
-  features: bubbles.map(({ lat, lng, people, share, districtShare }) => ({
-    type: 'Feature',
-    geometry: { type: 'Point', coordinates: [lng, lat] },
-    properties: { people, share, districtShare },
-  })),
+  features: bubbles.map(
+    ({
+      lat,
+      lng,
+      people,
+      share,
+      districtShare,
+      areaShare,
+      areaDistrictShare,
+    }) => ({
+      type: 'Feature',
+      geometry: { type: 'Point', coordinates: [lng, lat] },
+      properties: {
+        people,
+        share,
+        districtShare,
+        ...(areaShare !== undefined && areaDistrictShare !== undefined
+          ? { areaShare, areaDistrictShare }
+          : {}),
+      },
+    }),
+  ),
 })
 
 const HALF_CELL = PLACE_BUBBLE_CELL_DEGREES / 2
@@ -203,6 +249,9 @@ interface Drawn {
   everyone: number
 }
 
+// A cell or cluster with no people is residents only: summed, never drawn.
+const HEARD: maplibregl.FilterSpecification = ['>', ['get', 'people'], 0]
+
 const install = (map: maplibregl.Map, { data, everyone }: Drawn) => {
   if (map.getSource(SOURCE_ID)) return
   map.addSource(SOURCE_ID, {
@@ -223,6 +272,7 @@ const install = (map: maplibregl.Map, { data, everyone }: Drawn) => {
       id: BUBBLE_LAYER_ID,
       type: 'circle',
       source: SOURCE_ID,
+      filter: HEARD,
       paint: {
         'circle-color': bubbleColor,
         'circle-radius': bubbleRadius(everyone),
@@ -286,7 +336,9 @@ const BubbleCanvas = ({
   }, [drawn, peopleText, copy])
   // Keyed by value, not identity: callers rebuild their bubbles every
   // render, and a new map instance would reset the official's pan and zoom.
-  const boundsKey = JSON.stringify(boundsOf(bubbles))
+  const boundsKey = JSON.stringify(
+    boundsOf(bubbles.filter(({ people }) => people > 0)),
+  )
 
   useEffect(() => {
     const container = containerRef.current
@@ -347,10 +399,14 @@ const BubbleCanvas = ({
       const feature = event.features?.[0]
       if (!feature || feature.geometry.type !== 'Point') return
       const props = feature.properties as BubbleProps
+      const judged = judgedShares(
+        props,
+        feature.properties?.cluster_id !== undefined,
+      )
       popup
         .setLngLat(feature.geometry.coordinates as [number, number])
         .setText(
-          `${peopleTextRef.current(props.people)}: ${sharesText(copyRef.current, props.districtShare, props.share)}`,
+          `${peopleTextRef.current(props.people)}: ${sharesText(copyRef.current, judged.districtShare, judged.share)}`,
         )
         .addTo(map)
     }
@@ -471,7 +527,7 @@ export const BubbleShareMap = ({
       <p className="text-sm text-muted-foreground">{caption}</p>
       {shown.length > 0 ? (
         <BubbleCanvas
-          bubbles={shown}
+          bubbles={bubbles}
           label={label}
           peopleText={peopleText}
           copy={copy}

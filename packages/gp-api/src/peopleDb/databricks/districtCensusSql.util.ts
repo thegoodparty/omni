@@ -519,11 +519,27 @@ export const buildTractGridCellsSql = (
   return { sql, params: bag.params }
 }
 
-// Per grid cell of the district: its share of the residents, and how many
-// of the given people live in it, for the bubble maps. Only cells holding
-// at least one of them leave the warehouse, as cell indexes and counts: a
-// person's id or point never does. The totals the shares divide by count
-// every cell.
+// Cells per side of the square a bubble map judges a lone cell by and
+// sums unheard residents on: five tenth-mile cells, about half a mile.
+export const PLACE_AREA_CELLS = 5
+
+// The most squares of unheard residents one map sends. A district with
+// more half-mile squares nobody was heard in sends them on squares 2, 4,
+// ... 64 times wider, the first that fits, so a statewide district stays a
+// few dozen kilobytes.
+export const MAX_UNHEARD_AREAS = 1000
+const UNHEARD_AREA_SCALES = [1, 2, 4, 8, 16, 32, 64]
+
+// Per grid cell of the district holding any of the given people: how many
+// of them live in it, and both over the half-mile square (PLACE_AREA_CELLS
+// cells) around it. Its residents include its part, by residents, of the
+// square's cells holding none of them, so any cluster of cells on the map
+// is weighed against everyone who lives where it sits, however the map
+// groups them. A square holding none of them comes as its residents alone
+// (widened until at most MAX_UNHEARD_AREAS squares). `grain` is the row's
+// cells per side. Only cell indexes and counts leave the warehouse: a
+// person's id or point never does, and an unheard square carries
+// residents only. The totals the shares divide by count every cell once.
 export const buildPlaceBubblesSql = (
   district: DbxDistrict,
   personIds: string[],
@@ -536,8 +552,10 @@ export const buildPlaceBubblesSql = (
   })
   const lat = `CAST(${col('Residence_Addresses_Latitude')} AS DOUBLE)`
   const lng = `CAST(${col('Residence_Addresses_Longitude')} AS DOUBLE)`
-  // A server constant, never input, so it is written into the statement.
+  // Server constants, never input, so they are written into the statement.
   const size = Number(cellDegrees).toString()
+  const area = PLACE_AREA_CELLS.toString()
+  const scales = UNHEARD_AREA_SCALES.map((f) => `(${f})`).join(', ')
   const sql =
     'WITH cells AS (' +
     `SELECT floor(${lat} / ${size}) AS grid_row,` +
@@ -548,60 +566,134 @@ export const buildPlaceBubblesSql = (
     ` AND ${lat} IS NOT NULL AND ${lng} IS NOT NULL` +
     ` AND ${lat} <> 0 AND ${lng} <> 0` +
     ' GROUP BY 1, 2),' +
-    ' totals AS (SELECT grid_row, grid_col, residents, people,' +
-    ' sum(residents) OVER () AS all_residents,' +
-    ' sum(people) OVER () AS all_people FROM cells)' +
-    ' SELECT grid_row, grid_col, people, residents, all_people,' +
-    ' all_residents FROM totals WHERE people > 0'
+    ' totals AS (SELECT sum(people) AS all_people,' +
+    ' sum(residents) AS all_residents FROM cells),' +
+    ` areas AS (SELECT floor(grid_row / ${area}) AS area_row,` +
+    ` floor(grid_col / ${area}) AS area_col,` +
+    ' sum(people) AS area_people, sum(residents) AS area_residents,' +
+    ' sum(CASE WHEN people > 0 THEN residents ELSE 0 END)' +
+    ' AS heard_residents FROM cells GROUP BY 1, 2),' +
+    ' scales AS (SELECT s.f, count(DISTINCT floor(a.area_row / s.f),' +
+    ' floor(a.area_col / s.f)) AS squares' +
+    ` FROM areas a CROSS JOIN (VALUES ${scales}) AS s(f)` +
+    ' WHERE a.area_people = 0 GROUP BY s.f),' +
+    ' scale AS (SELECT coalesce(min(CASE WHEN squares <=' +
+    ` ${MAX_UNHEARD_AREAS} THEN f END), max(f)) AS f FROM scales),` +
+    ' heard AS (SELECT c.grid_row, c.grid_col, 1 AS grain, c.people,' +
+    ' c.residents * a.area_residents / a.heard_residents AS residents,' +
+    ' a.area_people, a.area_residents FROM cells c' +
+    ` JOIN areas a ON a.area_row = floor(c.grid_row / ${area})` +
+    ` AND a.area_col = floor(c.grid_col / ${area}) WHERE c.people > 0),` +
+    ' unheard AS (SELECT floor(a.area_row / s.f) AS grid_row,' +
+    ' floor(a.area_col / s.f) AS grid_col,' +
+    ` ${area} * s.f AS grain, 0 AS people,` +
+    ' sum(a.area_residents) AS residents,' +
+    ' CAST(NULL AS BIGINT) AS area_people,' +
+    ' CAST(NULL AS BIGINT) AS area_residents' +
+    ' FROM areas a CROSS JOIN scale s WHERE a.area_people = 0' +
+    ' GROUP BY 1, 2, 3)' +
+    ' SELECT x.grid_row, x.grid_col, x.grain, x.people, x.residents,' +
+    ' x.area_people, x.area_residents, t.all_people, t.all_residents' +
+    ' FROM (SELECT * FROM heard UNION ALL SELECT * FROM unheard) x' +
+    ' CROSS JOIN totals t'
   return { sql, params: bag.params }
 }
 
 export interface PlaceBubbleCell {
   row: number
   col: number
+  // Cells per side: 1 for a cell with people, wider for unheard residents.
+  grain: number
   people: number
   share: number
   districtShare: number
+  areaShare?: number
+  areaDistrictShare?: number
 }
 
 // Reads only the cell and its counts, by position, and only whole cell
 // indexes, so a changed statement that returned a point or anything else
-// could never send it on.
+// could never send it on. A row with no people must be a square of at
+// least PLACE_AREA_CELLS cells, so it never marks one cell as unheard.
 export const mapPlaceBubbles = (
   rows: ReadonlyArray<ReadonlyArray<string | null>>,
 ): PlaceBubbleCell[] =>
-  rows.flatMap(([row, column, people, residents, allPeople, allResidents]) => {
-    const r = figure(row)
-    const c = figure(column)
-    const count = figure(people)
-    const here = figure(residents)
-    const everyone = figure(allPeople)
-    const district = figure(allResidents)
-    if (
-      r === null ||
-      c === null ||
-      count === null ||
-      here === null ||
-      everyone === null ||
-      district === null ||
-      !Number.isInteger(r) ||
-      !Number.isInteger(c) ||
-      count < 1 ||
-      everyone <= 0 ||
-      district <= 0
-    ) {
-      return []
-    }
-    return [
-      {
-        row: r,
-        col: c,
-        people: count,
-        share: count / everyone,
-        districtShare: here / district,
-      },
-    ]
-  })
+  rows.flatMap(
+    ([
+      row,
+      column,
+      grainRaw,
+      people,
+      residents,
+      areaPeople,
+      areaResidents,
+      allPeople,
+      allResidents,
+    ]) => {
+      const r = figure(row)
+      const c = figure(column)
+      const grain = figure(grainRaw)
+      const count = figure(people)
+      const here = figure(residents)
+      const everyone = figure(allPeople)
+      const district = figure(allResidents)
+      if (
+        r === null ||
+        c === null ||
+        grain === null ||
+        count === null ||
+        here === null ||
+        everyone === null ||
+        district === null ||
+        !Number.isInteger(r) ||
+        !Number.isInteger(c) ||
+        !Number.isInteger(grain) ||
+        !Number.isInteger(count) ||
+        count < 0 ||
+        here <= 0 ||
+        everyone <= 0 ||
+        district <= 0
+      ) {
+        return []
+      }
+      if (count === 0) {
+        return grain >= PLACE_AREA_CELLS
+          ? [
+              {
+                row: r,
+                col: c,
+                grain,
+                people: 0,
+                share: 0,
+                districtShare: here / district,
+              },
+            ]
+          : []
+      }
+      const nearPeople = figure(areaPeople)
+      const nearResidents = figure(areaResidents)
+      if (grain !== 1) return []
+      return [
+        {
+          row: r,
+          col: c,
+          grain,
+          people: count,
+          share: count / everyone,
+          districtShare: here / district,
+          ...(nearPeople !== null &&
+          nearResidents !== null &&
+          nearPeople >= count &&
+          nearResidents >= here
+            ? {
+                areaShare: nearPeople / everyone,
+                areaDistrictShare: nearResidents / district,
+              }
+            : {}),
+        },
+      ]
+    },
+  )
 
 // Per tract, what its name is worked out from: the mean of its residents'
 // points, rounded to about 100m, and the street most of them live on, from

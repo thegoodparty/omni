@@ -542,21 +542,25 @@ themes, where people answered from and who you're hearing from.
 - **Where answers came from is a bubble map, never a point.**
   `bubbles` is where the respondents live, one per tenth-mile cell holding
   any at its center (a cell of one included), never an id or a point,
-  counted in the background and stored by gp-api; `places` is each major tract of the
+  each weighed with its part of its half-mile square's unheard residents,
+  plus `people: 0` half-mile squares nobody answered in, summed into
+  clusters and never drawn, counted in the background
+  and stored by gp-api; `places` is each major tract of the
   read (an area of tracts in a large district) with its share of the
   district and of the coded answers and an optional `label`: the tract's
   stored name, or "Around {name}" for an area. A place with no label reads
   "A part of {place}" (`unnamedTract`), never a number. Drawn
   with `BubbleShareMap` (`contacts/citizens-panel/components/`): close
   cells cluster into one bubble with a count that unfolds on zoom or a
-  click, sized by respondents and colored from their summed shares blue
-  over, orange under, darker gray about even, a legend ("Heard from more",
+  click, sized by respondents and colored from their summed shares (a
+  lone cell from its half-mile square's, `judgedShares`) blue over, orange under, darker gray about even, a legend ("Heard from more",
   "Heard from less", "About right"), and the places listed by name under
   it, furthest under first, each on two lines: the name, then "12% of
   residents, 21% of answers" ("N people answered: x% of residents, y% of
   answers" on hover or tap, `bubblePeople`). No bubbles yet
   shows the list alone; no places and no bubbles says it shows up as
-  people reply (`docs/adr/2026-12-15-bubbles-cluster-on-tenth-mile-cells.md`).
+  people reply (`docs/adr/2026-12-15-bubbles-cluster-on-tenth-mile-cells.md`,
+  `docs/adr/2026-12-15-bubble-clusters-count-unheard-residents.md`).
 - **Who you're hearing from is the read's own groups**, drawn as petals
   (`CivicPanelBloom`, from the civic panel's components, reused with `showNext` off and
   `ANSWER_SHARE_COPY`, which speaks of answers). `groups` on the response is each major

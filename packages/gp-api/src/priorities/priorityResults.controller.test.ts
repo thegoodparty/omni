@@ -2072,7 +2072,7 @@ describe('GET /v1/priorities/:id/results places', () => {
 })
 
 describe('GET /v1/priorities/:id/results bubbles', () => {
-  it('draws each tenth-mile cell respondents live in, one person included, never an id or a point', async () => {
+  it('draws each tenth-mile cell respondents live in, one person included, with the unheard residents on half-mile squares, never an id or a point', async () => {
     const source = service.app.get<CensusCompositionSource>(
       CENSUS_COMPOSITION_SOURCE,
     )
@@ -2080,8 +2080,34 @@ describe('GET /v1/priorities/:id/results bubbles', () => {
     const cells = vi
       .spyOn(service.app.get(StatsService), 'findPlaceBubbles')
       .mockResolvedValue([
-        { row: 23470, col: -54930, people: 9, share: 0.9, districtShare: 0.2 },
-        { row: 23471, col: -54930, people: 1, share: 0.1, districtShare: 0.1 },
+        {
+          row: 23470,
+          col: -54930,
+          grain: 1,
+          people: 9,
+          share: 0.9,
+          districtShare: 0.2,
+          areaShare: 1,
+          areaDistrictShare: 0.5,
+        },
+        {
+          row: 23471,
+          col: -54930,
+          grain: 1,
+          people: 1,
+          share: 0.1,
+          districtShare: 0.1,
+          areaShare: 1,
+          areaDistrictShare: 0.5,
+        },
+        {
+          row: 4694,
+          col: -10986,
+          grain: 5,
+          people: 0,
+          share: 0,
+          districtShare: 0.5,
+        },
       ])
     onTestFinished(() => cells.mockRestore())
     const { respondents } = await createTextSend(10, 0)
@@ -2095,6 +2121,8 @@ describe('GET /v1/priorities/:id/results bubbles', () => {
         people: 9,
         share: 0.9,
         districtShare: 0.2,
+        areaShare: 1,
+        areaDistrictShare: 0.5,
       },
       {
         lat: 35.20725,
@@ -2102,6 +2130,15 @@ describe('GET /v1/priorities/:id/results bubbles', () => {
         people: 1,
         share: 0.1,
         districtShare: 0.1,
+        areaShare: 1,
+        areaDistrictShare: 0.5,
+      },
+      {
+        lat: 35.20875,
+        lng: -82.39125,
+        people: 0,
+        share: 0,
+        districtShare: 0.5,
       },
     ])
     expect(cells).toHaveBeenCalledWith(
@@ -2116,7 +2153,7 @@ describe('GET /v1/priorities/:id/results bubbles', () => {
     cells.mockClear()
     const again = await getResults()
 
-    expect(again.data.bubbles).toHaveLength(2)
+    expect(again.data.bubbles).toHaveLength(3)
     expect(cells).not.toHaveBeenCalled()
   })
 

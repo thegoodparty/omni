@@ -141,7 +141,7 @@ const CENSUS_VERSION = 1
 
 // The bubbles' own version, part of their key. Bump it with any change to
 // how the cells are counted.
-const BUBBLES_VERSION = 2
+const BUBBLES_VERSION = 3
 
 // A stored census the view leaves alone, as the read's refresh does.
 const CENSUS_FRESH_HOURS = 20
