@@ -3,7 +3,10 @@ import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { render, testQueryClient } from 'helpers/test-utils/render'
 import { api } from 'helpers/test-utils/api-mocking'
-import type { PriorityResults } from '@goodparty_org/contracts'
+import type {
+  PriorityResults,
+  PriorityResultsOverview,
+} from '@goodparty_org/contracts'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import {
   PriorityResultsLoader,
@@ -109,13 +112,11 @@ describe('PriorityResultsView', () => {
         },
       })
 
-    it('shows what people said so far under a label saying it is not a good read yet', () => {
+    it('shows what people said so far under what the read is short of', () => {
       renderView(early())
 
       const read = screen.getByTestId('results-read-quality')
-      expect(
-        within(read).getByRole('heading', { name: 'Not a good read yet' }),
-      ).toBeInTheDocument()
+      expect(read).not.toHaveTextContent('good read')
       expect(read).toHaveTextContent(
         'Still need to hear from men, and a few more answers from people 65 and over.',
       )
@@ -196,9 +197,7 @@ describe('PriorityResultsView', () => {
     renderView(results())
 
     const read = screen.getByTestId('results-read-quality')
-    expect(
-      within(read).getByRole('heading', { name: 'This is a good read' }),
-    ).toBeInTheDocument()
+    expect(read).not.toHaveTextContent('good read')
     expect(read).toHaveTextContent("You've heard from every group.")
     expect(read).not.toHaveTextContent('may not reflect')
     expect(
@@ -545,6 +544,237 @@ describe('PriorityResultsView', () => {
           ([event]) => event === EVENTS.Priorities.ResultsViewed,
         ) ?? []
     expect(properties).toMatchObject({ heldBack: false, themes: 1 })
+  })
+})
+
+describe('PriorityResultsView page top', () => {
+  const omar = (
+    overview: Partial<PriorityResultsOverview> = {},
+  ): PriorityResults =>
+    results({
+      overview: {
+        question: 'Should Fulshear keep its current waste provider or switch?',
+        questionType: 'choice',
+        counts: { sentTo: 234, responded: 122, optedOut: null },
+        answers: [
+          { label: 'Keep current provider', people: 80, share: 0.71 },
+          { label: 'Switch providers', people: 33, share: 0.29 },
+        ],
+        outcome: {
+          kind: 'clear',
+          headline: 'Most people want to keep the current provider',
+        },
+        signal: 'some',
+        gaps: {
+          areas: ['Cross Creek Ranch', 'Fulshear Run'],
+          unnamedAreas: 0,
+          groups: ['people 18 to 24'],
+        },
+        ...overview,
+      },
+    })
+
+  const outcome = () => screen.getByTestId('results-outcome')
+
+  it('leads with the question asked under the title', () => {
+    renderView(omar())
+
+    expect(
+      screen.getByRole('heading', {
+        level: 1,
+        name: 'What we heard on Flooding',
+      }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        'Should Fulshear keep its current waste provider or switch?',
+      ),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/have answered so far/)).not.toBeInTheDocument()
+  })
+
+  it('leaves the question out when there is none', () => {
+    renderView(omar({ question: null }))
+
+    expect(screen.queryByText(/Should Fulshear/)).not.toBeInTheDocument()
+    expect(outcome()).toBeInTheDocument()
+  })
+
+  it('counts who was asked, who responded and who opted out', () => {
+    renderView(omar({ counts: { sentTo: 312, responded: 148, optedOut: 6 } }))
+
+    const stats = screen.getByTestId('results-asked')
+    expect(stats).toHaveTextContent('Based on 312 people asked')
+    expect(stats).toHaveTextContent('Responded14847%')
+    expect(stats).toHaveTextContent('Opted out62%')
+  })
+
+  it('leaves opted out off when no send could carry one', () => {
+    renderView(omar())
+
+    const stats = screen.getByTestId('results-asked')
+    expect(stats).toHaveTextContent('Responded12252%')
+    expect(stats).not.toHaveTextContent('Opted out')
+  })
+
+  it('states a clear result with its signal and the answers', () => {
+    renderView(omar())
+
+    expect(
+      within(outcome()).getByRole('heading', {
+        name: 'Most people want to keep the current provider',
+      }),
+    ).toBeInTheDocument()
+    expect(within(outcome()).getByText('Some signal')).toHaveClass(
+      'bg-warning-background',
+    )
+    expect(
+      within(outcome()).getByRole('button', {
+        name: 'What does some signal mean?',
+      }),
+    ).toBeInTheDocument()
+    expect(outcome()).toHaveTextContent('Keep current provider71%')
+    expect(outcome()).toHaveTextContent('Switch providers29%')
+  })
+
+  it('says people are split, with the answers', () => {
+    renderView(
+      omar({
+        outcome: { kind: 'split' },
+        signal: 'strong',
+        answers: [
+          { label: 'Add speed humps', people: 80, share: 0.54 },
+          { label: 'Leave Maple Ave as it is', people: 68, share: 0.46 },
+        ],
+      }),
+    )
+
+    expect(
+      within(outcome()).getByRole('heading', { name: 'People are split' }),
+    ).toBeInTheDocument()
+    expect(within(outcome()).getByText('Strong signal')).toBeInTheDocument()
+    expect(outcome()).toHaveTextContent('Add speed humps54%')
+    expect(outcome()).toHaveTextContent('Leave Maple Ave as it is46%')
+  })
+
+  it('says there are not enough answers yet, with no numbers', () => {
+    renderView(omar({ outcome: { kind: 'not_enough' }, signal: null }))
+
+    expect(
+      within(outcome()).getByRole('heading', {
+        name: 'Not enough answers yet to call it',
+      }),
+    ).toBeInTheDocument()
+    expect(outcome()).not.toHaveTextContent('%')
+    expect(within(outcome()).queryByText(/signal/)).not.toBeInTheDocument()
+  })
+
+  it('shows no signal badge when there is no signal', () => {
+    renderView(omar({ signal: null }))
+
+    expect(within(outcome()).queryByText(/signal/)).not.toBeInTheDocument()
+    expect(
+      within(outcome()).getByRole('heading', {
+        name: 'Most people want to keep the current provider',
+      }),
+    ).toBeInTheDocument()
+  })
+
+  it('shows no bars on an open-ended question', () => {
+    renderView(
+      omar({
+        questionType: 'open_ended',
+        answers: [],
+        outcome: {
+          kind: 'clear',
+          headline: 'Most often, people asked to slow e-bikes on shared paths',
+        },
+      }),
+    )
+
+    expect(outcome()).not.toHaveTextContent('%')
+  })
+
+  it('names who we still need to hear from', () => {
+    renderView(omar())
+
+    expect(outcome()).toHaveTextContent(
+      'Still need to hear from Cross Creek Ranch, Fulshear Run and people 18 to 24.',
+    )
+  })
+
+  it('counts the areas with no name yet', () => {
+    renderView(
+      omar({
+        gaps: {
+          areas: ['Polo Ranch'],
+          unnamedAreas: 2,
+          groups: ['men'],
+        },
+      }),
+    )
+
+    expect(outcome()).toHaveTextContent(
+      'Still need to hear from Polo Ranch, 2 other areas and men.',
+    )
+  })
+
+  it('names who is missing even when there are not enough answers', () => {
+    renderView(omar({ outcome: { kind: 'not_enough' }, signal: null }))
+
+    expect(outcome()).toHaveTextContent('Still need to hear from')
+  })
+
+  it('says nothing about who is missing when every group is heard', () => {
+    renderView(omar({ gaps: { areas: [], unnamedAreas: 0, groups: [] } }))
+
+    expect(outcome()).not.toHaveTextContent('Still need to hear from')
+  })
+
+  it.each([
+    ['with gaps', {}],
+    ['without gaps', { gaps: { areas: [], unnamedAreas: 0, groups: [] } }],
+    ['when split', { outcome: { kind: 'split' as const } }],
+    ['with not enough answers', { outcome: { kind: 'not_enough' as const } }],
+  ])('offers Grow your civic panel %s', (_, overview) => {
+    renderView(omar(overview))
+
+    expect(
+      within(outcome()).getByRole('link', { name: 'Grow your civic panel' }),
+    ).toHaveAttribute('href', '/dashboard/contacts/citizens-panel?priority=p1')
+    expect(
+      screen.queryByRole('link', { name: 'Get answers' }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('drops the good read line and the read label', () => {
+    renderView(omar())
+
+    expect(screen.queryByText(/good read/)).not.toBeInTheDocument()
+    expect(screen.queryByTestId('results-read-quality')).not.toBeInTheDocument()
+  })
+
+  it('keeps everything below the top', () => {
+    renderView(omar())
+
+    expect(screen.getByText('Top themes')).toBeInTheDocument()
+    expect(screen.getByTestId('priority-places-map')).toBeInTheDocument()
+    expect(screen.getByText("Who you're hearing from")).toBeInTheDocument()
+    expect(
+      screen.getByRole('link', { name: 'Download all responses' }),
+    ).toBeInTheDocument()
+  })
+
+  it('falls back to who answered and the read without an overview', () => {
+    renderView(results())
+
+    expect(screen.queryByTestId('results-outcome')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('results-asked')).not.toBeInTheDocument()
+    expect(
+      screen.getByText('25 people have answered so far (25 by text).'),
+    ).toBeInTheDocument()
+    expect(screen.getByTestId('results-read-quality')).toBeInTheDocument()
+    expect(screen.queryByText(/good read/)).not.toBeInTheDocument()
   })
 })
 

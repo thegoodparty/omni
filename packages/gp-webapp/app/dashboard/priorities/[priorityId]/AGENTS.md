@@ -431,8 +431,8 @@ results page loads its results with `PriorityResultsLoader`.
   (`GET_ANSWERS_BLOCK` in `priorityFlow.prompt.ts`), never starts the civic
   panel, offers no text while the follow-up is scheduled or after it went
   out, and ends on one line back to the step it was on without changing any
-  step. Nothing sends from the button. The results page's Get answers shows on
-  the same terms and links back with `?getAnswers=1`, which `page.tsx` reads
+  step. Nothing sends from the button. The results page's Get answers (only
+  on results served before `overview`) shows on the same terms and links back with `?getAnswers=1`, which `page.tsx` reads
   and the workspace turns into the same turn once, then drops from the
   address. Because it queues, the button is held only while its own turn is
   queued or streaming, never for other turns, the load or an awaited reply:
@@ -441,7 +441,7 @@ results page loads its results with `PriorityResultsLoader`.
 - The read is re-read on every turn settle, since answers land while the
   official is on the page.
 - **The agent leads with what was heard, at any read**
-  (`docs/adr/2026-12-14-priority-chat-leads-with-what-was-heard.md`): once
+  (`docs/adr/2026-12-15-priority-results-page-leads-with-the-outcome.md`): once
   anyone answered, it reads `read_outreach_feedback` and says the top
   themes (at most three, with how many raised each), the trade-off, and one
   line on how good the read is (the groups to hear from next and that it may
@@ -480,18 +480,44 @@ panel members, where answers came from, and who you're hearing from
 against the district. The response also carries reach and answers per send; the page
 does not list sends, since the answered line gives those counts.
 
-Whatever the read, the page leads with the title, "N people have answered
-so far" with the channels (`RESULTS_COPY.answeredLine`) and Download all
-responses as its primary action on the right, then the read as a label
-(`results-read-quality`): the status dot, "This is a good read" or "Not a
-good read yet", the status line, and before a good read "What people said so
-far may not reflect all of {place}." (`READ_STATUS_COPY.earlyCaveat`) with
-Get answers. Then everything below: themes, where people answered from and
-who you're hearing from. A read with `shortCivicPanel` (every send asked a
-civic panel that ran out of texts, short of its goal) shows its info
-`Alert` with the civic panel page's `shortOfGoal` words and Get answers in
-place of the label. `Results Viewed` sends `heldBack` false and `themes`
-always.
+The page top reads the response's `overview` (gp-api
+`packages/gp-api/src/priorities/AGENTS.md`, "The page top"; rules in
+`docs/adr/2026-12-15-priority-results-outcome-rules.md`), in this order:
+
+- **Header**: the title, then `overview.question` (the send's stored
+  paraphrase; left out when null), with Download all responses as the
+  primary action on the right.
+- **Stats**: the outreach results card (`OutreachResultsCard`, the
+  channels' own words): "Based on N people asked", Responded and Opted out,
+  each with its share of those asked. A null `optedOut` (calls and doors
+  only) leaves the row out, never a placeholder.
+- **Outcome** (`results-outcome`): `clear` reads `outcome.headline`,
+  `split` "People are split", `not_enough` "Not enough answers yet to call
+  it" with no numbers. Beside it the overall `signal` as the theme cards'
+  own badge and info tooltip (`some` and `low` read as Some and Low signal);
+  a null signal shows no badge, a null outcome (themes still being written)
+  no headline. A choice question's `answers` follow as a `BarList` of each
+  option's share, on any outcome but `not_enough`; it has no winner
+  styling, so a split reads level.
+- **Gaps**: under any outcome, "Still need to hear from" the `gaps` areas,
+  the unnamed ones as "N other areas", then the groups, joined with
+  `joinGroupNames` (`RESULTS_COPY.stillNeed`). No gaps, no line.
+- **Grow your civic panel** (outline), on every outcome, in place of Get
+  answers on this page: it opens the civic panel page with
+  `?priority=<priorityId>`, which focuses that page on the priority's gaps.
+
+The page shows no good-read label: the signal badge is the measure here
+(`docs/adr/2026-12-15-priority-results-page-leads-with-the-outcome.md`).
+Results served before `overview` existed fall back to "N people have
+answered so far" with the channels (`RESULTS_COPY.answeredLine`) and the
+read as a line (`results-read-quality`): the status dot and status line,
+before a good read "What people said so far may not reflect all of
+{place}." (`READ_STATUS_COPY.earlyCaveat`), and Get answers. A read with
+`shortCivicPanel` (every send asked a civic panel that ran out of texts,
+short of its goal) shows its info `Alert` with the civic panel page's
+`shortOfGoal` words and Get answers in its place. Then everything below:
+themes, where people answered from and who you're hearing from.
+`Results Viewed` sends `heldBack` false and `themes` always.
 
 - **Behind `serve-citizen-panels`.** The link renders only with the flag on,
   the page reads the flag server-side (`getFlagVariants`) and 404s when off,
