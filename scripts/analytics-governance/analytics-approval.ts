@@ -68,6 +68,24 @@ export const changedProtectedMetrics = (
     .sort()
 }
 
+export type PushActivity = {
+  type: string
+  actor: string | null
+  after: string
+}
+
+/** Pushers from GitHub's branch activity (newest first), back to the newest creation of
+ * the branch. A history that has no creation or does not end at the head is partial, and
+ * returns nothing so that no exemption rests on it. */
+export const pushersFrom = (
+  rows: readonly PushActivity[],
+  head: string,
+): (string | null)[] => {
+  const created = rows.findIndex((row) => row.type === 'branch_creation')
+  if (created < 0 || rows[0]?.after !== head) return []
+  return rows.slice(0, created + 1).map((row) => row.actor)
+}
+
 export const evaluateAnalyticsApproval = ({
   changedEvents,
   changedMetrics = [],

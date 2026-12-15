@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   changedProtectedMetrics,
   evaluateAnalyticsApproval,
+  pushersFrom,
   type AnalyticsReview,
 } from './analytics-approval'
 
@@ -215,5 +216,39 @@ metrics:
     expect(
       changedProtectedMetrics(semantic(metric('win')), semantic(reordered)),
     ).toEqual([])
+  })
+})
+
+describe('branch pushers', () => {
+  const push = (actor: string | null, after: string, type = 'push') => ({
+    type,
+    actor,
+    after,
+  })
+
+  it('reads every push back to the newest creation of the branch', () => {
+    expect(
+      pushersFrom(
+        [
+          push('product', 'head'),
+          push(null, 'second'),
+          push('product', 'first', 'branch_creation'),
+          push('outsider', 'old', 'push'),
+          push('outsider', 'older', 'branch_creation'),
+        ],
+        'head',
+      ),
+    ).toEqual(['product', null, 'product'])
+  })
+
+  it('returns nothing for a partial history', () => {
+    expect(pushersFrom([push('product', 'head')], 'head')).toEqual([])
+    expect(
+      pushersFrom(
+        [push('product', 'stale'), push('product', 'first', 'branch_creation')],
+        'head',
+      ),
+    ).toEqual([])
+    expect(pushersFrom([], 'head')).toEqual([])
   })
 })

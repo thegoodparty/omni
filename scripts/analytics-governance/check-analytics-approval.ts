@@ -3,7 +3,9 @@ import { writeFileSync } from 'node:fs'
 import {
   changedProtectedMetrics,
   evaluateAnalyticsApproval,
+  pushersFrom,
   type AnalyticsReview,
+  type PushActivity,
 } from './analytics-approval'
 import { runCheck } from './governance-guard'
 import { parseAnchors, SEM_DIR } from './guard-inputs'
@@ -114,7 +116,7 @@ const reviewsOf = (prNumber: string) => {
  * PR gets no author exemption rather than one judged on part of its pushes. */
 const pushersOf = (pr: PullRequest) => {
   if (pr.head.repo?.full_name !== GITHUB_REPOSITORY) return []
-  const rows = gh(
+  const rows: PushActivity[] = gh(
     '--paginate',
     '--method',
     'GET',
@@ -136,9 +138,7 @@ const pushersOf = (pr: PullRequest) => {
           after: string
         },
     )
-  const created = rows.findIndex((row) => row.type === 'branch_creation')
-  if (created < 0 || rows[0]?.after !== HEAD_SHA) return []
-  return rows.slice(0, created + 1).map((row) => row.actor)
+  return pushersFrom(rows, HEAD_SHA)
 }
 
 const main = async () => {
