@@ -50,10 +50,34 @@ describe('outreachRowDate', () => {
       scheduledLocalDate: '2026-12-15',
       date: null,
       createdAt: '2026-12-10T15:00:00.000Z',
-      firstReplyAt: '2026-12-10T19:00:00.000Z',
+      firstReplyAt: '2026-12-10T12:00:00.000Z',
     })
-    expect(shown).toEqual({ raw: '2026-12-10T19:00:00.000Z', dayOnly: false })
+    expect(shown).toEqual({
+      raw: new Date('2026-12-10T12:00:00.000Z'),
+      dayOnly: false,
+    })
     expect(shortOutreachDate(shown!.raw)).toBe('Dec 10')
+  })
+
+  it('reads a first reply at midnight UTC as the local day it shows', () => {
+    const firstReplyAt = '2026-12-11T00:00:00.000Z'
+    const shown = outreachRowDate({
+      scheduledLocalDate: '2026-12-15',
+      firstReplyAt,
+    })
+    expect(shortOutreachDate(shown!.raw)).toBe(
+      format(new Date(firstReplyAt), 'MMM d'),
+    )
+  })
+
+  it('compares a date-only send instant by the day it shows', () => {
+    // Shown as Dec 12 everywhere; a reply on Dec 12 is not earlier.
+    expect(
+      outreachRowDate({
+        date: '2026-12-12T00:00:00.000Z',
+        firstReplyAt: '2026-12-12T18:00:00.000Z',
+      })?.raw,
+    ).toBe('2026-12-12T00:00:00.000Z')
   })
 
   it('keeps the scheduled day when the first reply came on or after it', () => {
