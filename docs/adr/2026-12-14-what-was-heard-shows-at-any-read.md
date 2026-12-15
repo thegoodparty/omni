@@ -1,6 +1,6 @@
 ---
 title: A priority's results show what was heard at any read, labeled with how good the read is
-status: active
+status: superseded
 decided_by: [bryclevgp]
 date: 2026-12-14
 code: ['#4533']
@@ -17,7 +17,7 @@ scope:
   - packages/gp-webapp/app/dashboard/contacts/citizens-panel/**
 supersedes:
   - 2026-11-23-a-short-civic-panel-can-be-asked.md
-superseded_by:
+superseded_by: 2026-12-14-priority-chat-leads-with-what-was-heard.md
 ---
 
 # A priority's results show what was heard at any read, labeled with how good the read is
