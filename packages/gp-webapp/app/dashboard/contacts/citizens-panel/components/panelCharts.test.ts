@@ -8,6 +8,7 @@ import {
   buildSeats,
   labelAnchor,
   petalBucket,
+  petalReach,
   LABEL_SPACING,
   milestones,
   plainSeats,
@@ -257,6 +258,16 @@ describe('petals', () => {
     expect(petalBucket(0.5)).toBe('under')
   })
 
+  it('colors a petal by how close it is to its share', () => {
+    expect(petalReach(0)).toBe('low')
+    expect(petalReach(0.49)).toBe('low')
+    expect(petalReach(0.5)).toBe('short')
+    expect(petalReach(0.79)).toBe('short')
+    expect(petalReach(0.81)).toBe('met')
+    expect(petalReach(1)).toBe('met')
+    expect(petalReach(3)).toBe('met')
+  })
+
   it('grows with the ratio and stops at twice the share', () => {
     expect(bloomRadius(0)).toBe(BLOOM_R0)
     expect(bloomRadius(2)).toBe(BLOOM_RMAX)
@@ -288,6 +299,12 @@ describe('petals', () => {
       'over',
       'even',
       'under',
+    ])
+    expect(bloom.petals.map((p) => p.reach)).toEqual([
+      'low',
+      'met',
+      'met',
+      'short',
     ])
     expect(bloom.petals[0]?.percent).toBe(27)
     // The first petal points straight up.
