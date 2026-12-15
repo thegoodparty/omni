@@ -23,7 +23,10 @@ import {
 import { AnalyticsService } from '@/analytics/analytics.service'
 import type { JobRun } from '@/jobs/jobs.registry'
 import { JobsService } from '@/jobs/jobs.service'
-import { textRepliesWhere } from '@/constituentFeedback/services/feedbackReport.service'
+import {
+  hasWords,
+  textRepliesWhere,
+} from '@/constituentFeedback/services/feedbackReport.service'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
 import { EVENTS } from '@/vendors/segment/segment.types'
 import {
@@ -660,11 +663,13 @@ export class OutreachResultsAdminService extends createPrismaBase(
     if (!send.organization) {
       throw new Error(`Outreach ${outreachId} has no organization`)
     }
-    const people = await this.client.pollIndividualMessage.findMany({
+    const replies = await this.client.pollIndividualMessage.findMany({
       where: textRepliesWhere(outreachId),
-      distinct: ['personId'],
-      select: { personId: true },
+      select: { personId: true, content: true },
     })
+    const people = new Set(
+      replies.filter(hasWords).map((reply) => reply.personId),
+    )
     await this.analytics.track(
       send.organization.ownerId,
       EVENTS.ServeOutreach.ResultsReady,
@@ -674,7 +679,7 @@ export class OutreachResultsAdminService extends createPrismaBase(
         path: send.priorityId
           ? `/dashboard/priorities/${send.priorityId}/results`
           : `/dashboard/issue-capture/${outreachId}`,
-        peopleCount: people.length,
+        peopleCount: people.size,
       },
       undefined,
       `serve-outreach-results-ready:${outreachId}`,

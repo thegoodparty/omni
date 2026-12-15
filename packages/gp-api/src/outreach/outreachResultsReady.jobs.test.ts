@@ -7,7 +7,12 @@ import {
 import { AnalyticsService } from '@/analytics/analytics.service'
 import { EVENTS } from '@/vendors/segment/segment.types'
 import { useTestService } from '@/test-service'
-import { Outreach, OutreachStatus, OutreachType } from '../generated/prisma'
+import {
+  Outreach,
+  OutreachStatus,
+  OutreachType,
+  PollIndividualMessageSender,
+} from '../generated/prisma'
 
 const service = useTestService({ jobs: true })
 
@@ -109,6 +114,25 @@ describe('POST /v1/outreach/admin/results/:outreachId — the last file', () => 
     expect(sent[0]![4]).toBe(`serve-outreach-results-ready:${outreach.id}`)
     expect(sent[0]![5]).toEqual({ awaitDelivery: true })
     expect(await finalAt()).not.toBeNull()
+  })
+
+  it('counts nobody whose only reply is blank', async () => {
+    const track = trackSpy()
+    await service.prisma.pollIndividualMessage.create({
+      data: {
+        id: 'blank-reply',
+        outreachId: outreach.id,
+        personId: 'person-3',
+        sentAt: new Date(),
+        sender: PollIndividualMessageSender.CONSTITUENT,
+        content: '  ',
+      },
+    })
+
+    await uploadFinal(true)
+    await service.jobs.settle()
+
+    expect(readyEvents(track)[0]![2]).toMatchObject({ peopleCount: 1 })
   })
 
   it('tells nobody about a file that is not the last', async () => {
