@@ -3,7 +3,7 @@ title: The results outcome reads stored answers and a stored paraphrase, and the
 status: active
 decided_by: [agent]
 date: 2026-12-15
-code: ['#PR']
+code: ['#4558']
 scope:
   - packages/gp-api/src/priorities/services/priorityResults.service.ts
   - packages/gp-api/src/priorities/services/priorityQuestionParaphrase.service.ts

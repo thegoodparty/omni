@@ -3,7 +3,7 @@ title: A priority's outcome and signal are decided in gp-api from the answers al
 status: active
 decided_by: [bryclevgp]
 date: 2026-12-15
-code: ['#PR']
+code: ['#4558']
 scope:
   - packages/gp-api/src/priorities/util/priorityOutcome.util.ts
   - packages/contracts/src/priorities/PriorityResults.schema.ts
