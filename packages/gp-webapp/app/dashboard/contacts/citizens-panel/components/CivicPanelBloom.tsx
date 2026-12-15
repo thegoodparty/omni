@@ -101,7 +101,7 @@ const Flower = ({
         <path
           key={reach}
           d={bloom.petals
-            .filter((petal) => petal.reach === reach)
+            .filter((petal) => petal.reach === reach && petal.radius > BLOOM_R0)
             .map((petal) => sector(petal, petal.radius))
             .join(' ')}
           className={REACH[reach].petal}

@@ -15,6 +15,7 @@ import {
   type PriorityResults,
   type PriorityResultsOverview,
   type PriorityResultsPlace,
+  type PriorityResultsAreaName,
   type PriorityResultsChannel,
   type PriorityResultsSend,
   type PriorityTheme,
@@ -46,6 +47,10 @@ import {
 } from './censusComposition'
 import { PriorityReadService } from './priorityRead.service'
 import { CensusTractNameService } from '@/contacts/services/censusTractName.service'
+import {
+  formatTractLabel,
+  type TractLabelParts,
+} from '@/contacts/utils/censusTractName.util'
 import { TRACT_GEOID_LENGTH } from '@/peopleDb/databricks/districtCensusSql.util'
 import { fixtureCells } from '@/testMode/util/fixtureCensus.util'
 import { PRIORITY_UNSENT_STATUSES } from '../util/priorityRespondents.util'
@@ -95,6 +100,13 @@ const aroundLabel = (named: string): string => {
     ? `Around ${base.slice('around '.length)}`
     : `Around ${base}`
 }
+
+// A list writes an area short: its name without "around", the street and
+// direction kept as parts.
+const shortAreaName = (parts: TractLabelParts): PriorityResultsAreaName => ({
+  ...parts,
+  name: parts.name.replace(/^around /i, ''),
+})
 
 const UNSENT_STATUSES = PRIORITY_UNSENT_STATUSES
 
@@ -267,7 +279,11 @@ export class PriorityResultsService extends createPrismaBase(MODELS.Priority) {
       ids,
     )
 
-    const places = await this.placesFor(organization, read, census.areaTracts)
+    const { places, areaNames } = await this.placesFor(
+      organization,
+      read,
+      census.areaTracts,
+    )
     const sends = perSend.map(({ send }) => send)
 
     return {
@@ -301,6 +317,7 @@ export class PriorityResultsService extends createPrismaBase(MODELS.Priority) {
         groupRead,
         themes,
         places,
+        areaNames,
       }),
       points: [],
     }
@@ -661,8 +678,10 @@ export class PriorityResultsService extends createPrismaBase(MODELS.Priority) {
     groupRead: PriorityReadStatus
     themes: ThemePeople[]
     places: PriorityResultsPlace[]
+    areaNames: Map<string, PriorityResultsAreaName>
   }): Promise<PriorityResultsOverview> {
-    const { sends, answered, read, groupRead, themes, places } = input
+    const { sends, answered, read, groupRead, themes, places, areaNames } =
+      input
     const [question, counts] = await Promise.all([
       this.paraphraseOf(sends),
       this.askedCounts(input.organizationSlug, sends),
@@ -676,9 +695,10 @@ export class PriorityResultsService extends createPrismaBase(MODELS.Priority) {
     })
     const short = shortMajorGroups(read)
     const labelOf = new Map(places.map(({ key, label }) => [key, label]))
-    const areas = short.tracts.flatMap((key) => {
+    const named = short.tracts.flatMap((key) => {
       const label = labelOf.get(key)
-      return label ? [label] : []
+      const name = areaNames.get(key)
+      return label && name ? [{ label, name }] : []
     })
     return {
       question,
@@ -688,8 +708,9 @@ export class PriorityResultsService extends createPrismaBase(MODELS.Priority) {
       outcome,
       signal: signalOf(outcome, groupRead),
       gaps: {
-        areas,
-        unnamedAreas: short.tracts.length - areas.length,
+        areas: named.map(({ label }) => label),
+        areaNames: named.map(({ name }) => name),
+        unnamedAreas: short.tracts.length - named.length,
         groups: short.groups.map(
           (group) => UNDERREPRESENTED_GROUP_NAMES[group],
         ),
@@ -1060,9 +1081,13 @@ export class PriorityResultsService extends createPrismaBase(MODELS.Priority) {
     organization: Organization,
     read: PriorityGroupRead | null,
     areaTracts: PrismaJson.PriorityAreaTracts | null,
-  ): Promise<PriorityResultsPlace[]> {
+  ): Promise<{
+    places: PriorityResultsPlace[]
+    areaNames: Map<string, PriorityResultsAreaName>
+  }> {
     const places = answerPlaces(read)
-    if (places.length === 0) return []
+    const areaNames = new Map<string, PriorityResultsAreaName>()
+    if (places.length === 0) return { places: [], areaNames }
     const byArea = new Map(Object.entries(areaTracts ?? {}))
     const tracts = places.flatMap(({ key }) =>
       isTract(key) ? [key] : (byArea.get(key) ?? []),
@@ -1070,7 +1095,7 @@ export class PriorityResultsService extends createPrismaBase(MODELS.Priority) {
     const tractNames = this.moduleRef.get(CensusTractNameService, {
       strict: false,
     })
-    const labels = await tractNames.labelsFor(tracts)
+    const labels = await tractNames.labelPartsFor(tracts)
     if (tracts.some((tract) => !labels.has(tract))) {
       void this.resolveContacts()
         .resolveEligibleDistrict(organization)
@@ -1079,16 +1104,30 @@ export class PriorityResultsService extends createPrismaBase(MODELS.Priority) {
           this.logger.warn({ err }, 'Priority places tract naming failed'),
         )
     }
-    return places.map((place) => {
+    const labeled = places.map((place) => {
       if (isTract(place.key)) {
-        const label = labels.get(place.key)
-        return label ? { ...place, label } : place
+        const parts = labels.get(place.key)
+        if (!parts) return place
+        areaNames.set(place.key, shortAreaName(parts))
+        return { ...place, label: formatTractLabel(parts) }
       }
-      const named = (byArea.get(place.key) ?? [])
+      const parts = (byArea.get(place.key) ?? [])
         .map((tract) => labels.get(tract))
         .find((label) => label !== undefined)
-      return named ? { ...place, label: aroundLabel(named) } : place
+      if (!parts) return place
+      // An area keeps its first tract's direction only while it has no
+      // street, as its label does.
+      areaNames.set(
+        place.key,
+        shortAreaName(
+          parts.street || !parts.direction
+            ? { name: parts.name }
+            : { name: parts.name, direction: parts.direction },
+        ),
+      )
+      return { ...place, label: aroundLabel(formatTractLabel(parts)) }
     })
+    return { places: labeled, areaNames }
   }
 
   // Resolved lazily: importing ContactsModule here closes the module cycle

@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { streetName, tractLabels } from './censusTractName.util'
+import {
+  streetName,
+  tractLabelParts,
+  tractLabels,
+} from './censusTractName.util'
 import { neighborhoodOf } from '@/vendors/geoapify/services/geoapifyReverseGeocode.service'
 
 describe('streetName', () => {
@@ -135,5 +139,58 @@ describe('tractLabels', () => {
       row('2', 'around Haywood Rd', { lat: 35.6, lng: -82.5 }),
     ])
     expect(labels.size).toBe(0)
+  })
+})
+
+describe('tractLabelParts', () => {
+  it('keeps the name, the street and the direction apart', () => {
+    const parts = tractLabelParts([
+      row('1', 'around Fulshear Lake Trce', { lat: 29.7, lng: -95.9 }),
+      row('2', 'around Fulshear Lake Trce', { lat: 29.69, lng: -95.88 }),
+      {
+        tractGeoid: '3',
+        name: 'West Asheville',
+        source: 'neighborhood',
+        street: 'Haywood Rd',
+        lat: null,
+        lng: null,
+      },
+      {
+        tractGeoid: '4',
+        name: 'West Asheville',
+        source: 'neighborhood',
+        street: 'State St',
+        lat: null,
+        lng: null,
+      },
+      row('5', 'around Redbird Ln'),
+    ])
+    expect([...parts]).toEqual([
+      ['1', { name: 'around Fulshear Lake Trce', direction: 'northwest' }],
+      ['2', { name: 'around Fulshear Lake Trce', direction: 'southeast' }],
+      ['3', { name: 'West Asheville', street: 'Haywood Rd' }],
+      ['4', { name: 'West Asheville', street: 'State St' }],
+      ['5', { name: 'around Redbird Ln' }],
+    ])
+    expect(
+      tractLabels([
+        {
+          tractGeoid: '3',
+          name: 'West Asheville',
+          source: 'neighborhood',
+          street: 'Haywood Rd',
+          lat: null,
+          lng: null,
+        },
+        {
+          tractGeoid: '4',
+          name: 'West Asheville',
+          source: 'neighborhood',
+          street: 'State St',
+          lat: null,
+          lng: null,
+        },
+      ]).get('3'),
+    ).toBe('West Asheville, around Haywood Rd')
   })
 })

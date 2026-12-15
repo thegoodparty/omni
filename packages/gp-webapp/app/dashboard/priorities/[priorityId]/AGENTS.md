@@ -500,8 +500,12 @@ The page top reads the response's `overview` (gp-api
   option's share, on any outcome but `not_enough`; it has no winner
   styling, so a split reads level.
 - **Gaps**: under any outcome, "Still need to hear from" the `gaps` areas,
-  the unnamed ones as "N other areas", then the groups, joined with
-  `joinGroupNames` (`RESULTS_COPY.stillNeed`). No gaps, no line.
+  the unnamed ones as "N other areas", then ", and from" the groups, each
+  list joined with `joinGroupNames` (`RESULTS_COPY.stillNeed`). Area labels
+  hold commas, so this line writes each short from `areaNames`: no
+  "around", the street and direction in parentheses ("Fulshear Lake Trce
+  (southwest)"); results served before `areaNames` use the labels. The
+  place list under the map keeps the whole label. No gaps, no line.
 - **Grow your civic panel** (outline), on every outcome, in place of Get
   answers on this page: it opens the civic panel page with
   `?priority=<priorityId>`, which focuses that page on the priority's gaps.
@@ -551,7 +555,8 @@ themes, where people answered from and who you're hearing from.
   district could not be read, and the page says the figures are not
   available. A petal is red under half its share, yellow from half up to
   about even, and green about even or more (`petalReach`); the center counts
-  the green ones. The bubble map keeps blue, orange and gray (`petalBucket`).
+  the green ones. A group with no answers draws no fill, only its empty
+  track, so it never reads as a few; its label still says 0%. The bubble map keeps blue, orange and gray (`petalBucket`).
 - **Themes are pooled across every send.** "Top themes" reads the
   priority's latest completed `priority`-scope synthesis run (gp-api
   `FeedbackSynthesisService.requestPriorityRun`): text replies, door notes

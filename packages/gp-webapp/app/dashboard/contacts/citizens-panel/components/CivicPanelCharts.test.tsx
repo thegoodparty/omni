@@ -116,6 +116,28 @@ describe('CivicPanelBloom', () => {
     expect(screen.queryByText('More than their share')).not.toBeInTheDocument()
   })
 
+  it('draws no fill for a group with no answers, only its empty track, and still labels it 0%', () => {
+    const none = GROUPS.map((g) =>
+      g.group === 'age18to24' ? { ...g, memberShare: 0 } : g,
+    )
+    const { container } = render(
+      <CivicPanelBloom items={groupBloomItems(none)} showNext={false} />,
+    )
+    const [labeled] = container.querySelectorAll('svg')
+    const paths = [...(labeled?.querySelectorAll('path') ?? [])]
+    const track = paths[0]?.getAttribute('d') ?? ''
+    const red = paths.find(
+      (path) => path.getAttribute('class') === 'fill-destructive',
+    )
+    // The track keeps one sector per group; the red fill holds none, since
+    // 18 to 24 was the only group under half its share.
+    expect(track.match(/M/g)).toHaveLength(GROUPS.length)
+    expect(red?.getAttribute('d')).toBe('')
+    expect(
+      within(screen.getByRole('list')).getByText('0% of its share'),
+    ).toBeInTheDocument()
+  })
+
   it('says every group has its share, or nothing when the status names one', () => {
     const even = GROUPS.map((g) => ({ ...g, memberShare: g.districtShare }))
     const { unmount } = render(

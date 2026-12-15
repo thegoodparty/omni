@@ -332,7 +332,9 @@ export const buildBloom = (groups: BloomItem[]): Bloom => {
       bucket: petalBucket(ratio),
       reach: petalReach(ratio),
       percent: Math.round(ratio * 100),
-      radius: Math.max(bloomRadius(ratio), BLOOM_R0 + 4),
+      // A sliver keeps a small share visible; none at all draws no fill,
+      // so it never reads as a few.
+      radius: ratio > 0 ? Math.max(bloomRadius(ratio), BLOOM_R0 + 4) : BLOOM_R0,
       a0,
       a1,
       mid: (a0 + a1) / 2,

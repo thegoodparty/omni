@@ -1,7 +1,17 @@
 import {
   joinGroupNames,
+  type PriorityResultsAreaName,
   type PriorityResultsGaps,
 } from '@goodparty_org/contracts'
+
+const shortAreaName = ({
+  name,
+  street,
+  direction,
+}: PriorityResultsAreaName): string => {
+  const detail = [street, direction].filter(Boolean).join(', ')
+  return detail ? `${name} (${detail})` : name
+}
 
 export const RESULTS_COPY = {
   pageTitle: (priority: string) => `What we heard on ${priority}`,
@@ -18,18 +28,25 @@ export const RESULTS_COPY = {
     notEnough: 'Not enough answers yet to call it',
   },
   // Named areas first, then the ones with no name yet as a count, then the
-  // groups, read as one sentence.
+  // groups, read as one sentence. Area names carry commas of their own, so
+  // each is written short ("Fulshear Lake Trce (southwest)") and the groups
+  // follow as their own clause.
   stillNeed: (gaps: PriorityResultsGaps): string | null => {
     const unnamed = gaps.unnamedAreas
-    const unnamedAreas =
-      unnamed === 0
+    const named = gaps.areaNames?.map(shortAreaName) ?? gaps.areas
+    const areas = [
+      ...named,
+      ...(unnamed === 0
         ? []
         : [
-            `${unnamed} ${gaps.areas.length > 0 ? 'other ' : ''}${unnamed === 1 ? 'area' : 'areas'}`,
-          ]
-    const names = [...gaps.areas, ...unnamedAreas, ...gaps.groups]
-    return names.length > 0
-      ? `Still need to hear from ${joinGroupNames(names)}.`
+            `${unnamed} ${named.length > 0 ? 'other ' : ''}${unnamed === 1 ? 'area' : 'areas'}`,
+          ]),
+    ]
+    const parts = [areas, gaps.groups]
+      .filter((names) => names.length > 0)
+      .map(joinGroupNames)
+    return parts.length > 0
+      ? `Still need to hear from ${parts.join(', and from ')}.`
       : null
   },
   growCivicPanel: 'Grow your civic panel',

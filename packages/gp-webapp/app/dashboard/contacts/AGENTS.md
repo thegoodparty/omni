@@ -149,12 +149,15 @@ pads `var(--chat-dock-height)` plus 8rem so the last card clears the bar.
   click on one zooms to where it splits. A bubble is sized by its people
   and colored by its (summed) share against its share of residents, the
   `petalBucket` rule as a map expression: blue over, orange under, the
-  darker gray (`grayscale-700`) about even, all fully opaque. The map
+  darker gray (`grayscale-700`) about even, all fully opaque. The bubbles
+  and their counts go under the basemap's first `place` symbol layer, so
+  a town's name stays readable over the biggest cluster. The map
   stops at `BUBBLE_MAX_ZOOM` (15), where one cell is still wider than a
   bubble. Legend and list text are all `text-foreground`; only the dots
   carry color. The same map draws where answers came from on the priority
   results page. Under it, the list names the tracts (or precincts) holding
-  `MAJOR_GROUP_SHARE` (3%) or more of the district, furthest under first,
+  `MAJOR_GROUP_SHARE` (3%) or more of the district, furthest under first
+  (a row's value stays on one line and a long name wraps),
   from `composition`; with no member's place known it lists nothing, and
   the map still shows when there are bubbles. No
   bubbles yet (gp-api counts them in the background) or no WebGL
