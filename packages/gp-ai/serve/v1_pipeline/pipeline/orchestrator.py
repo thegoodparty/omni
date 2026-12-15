@@ -41,6 +41,13 @@ POLL_SOURCE_TYPE = "poll"
 FEEDBACK_MIN_UNIQUE_RESPONDENTS = 2
 
 
+def _question_of(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    question = value.strip()
+    return question or None
+
+
 class V1PipelineOrchestrator:
     """
     Main orchestrator for the V1 Message Analysis Pipeline
@@ -263,6 +270,7 @@ class V1PipelineOrchestrator:
                     campaign_name=str(row.get("Campaign Name", campaign_name)),
                     carrier=str(row.get("Carrier")) if pd.notna(row.get("Carrier")) else None,
                     poll_id=row_poll_id,
+                    question=_question_of(row.get("question")),
                 )
 
                 messages.append(message)

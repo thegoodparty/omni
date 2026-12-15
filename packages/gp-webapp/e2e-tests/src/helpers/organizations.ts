@@ -165,7 +165,7 @@ export const setupProCampaignUser = async (
 // race and stores race.id — a ZipToPosition id — as details.raceId; EO
 // term derivation looks the cadence up by Race.brHashId, so that id never
 // resolves and termEndAt stays null. Mirror the real onboarding office picker
-// instead: hydrate the race via race-by-position (whose data.id IS the
+// instead: load the race's details via race-by-position (whose data.id IS the
 // BallotReady race hash) and repoint details.raceId at it BEFORE winning, so EO
 // creation derives the term.
 export const setupReelectionEligibleUser = async (
@@ -179,11 +179,11 @@ export const setupReelectionEligibleUser = async (
     race,
   })
 
-  // The resolved race may already be past; race-by-position hydrates a past
+  // The resolved race may already be past; race-by-position loads a past
   // date just as well, and only its BallotReady hash is kept.
   const matchedRace = await resolveTestRace(client, race)
 
-  const { data: hydrated } = await client.get<{ id: string }>(
+  const { data: detailed } = await client.get<{ id: string }>(
     '/v1/elections/race-by-position',
     {
       params: {
@@ -195,7 +195,7 @@ export const setupReelectionEligibleUser = async (
   )
   // client header is campaign-<id> after authenticateTestUser, so this repoints
   // the just-created campaign's raceId at the BallotReady race hash.
-  await client.put('/v1/campaigns/mine', { details: { raceId: hydrated.id } })
+  await client.put('/v1/campaigns/mine', { details: { raceId: detailed.id } })
 
   // A winner who already finished Serve onboarding, made with the calls
   // setupElectedOfficeUser uses: a dated, finished office linked to the
