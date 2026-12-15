@@ -49,6 +49,10 @@ export const CitizensPanelSection = () => {
   // Like the panel page, no chart before anyone joins.
   const hasMembers = (query.data?.members ?? 0) > 0
   const placeItems = composition ? placeMapItems(composition) : []
+  const bubbles = query.data?.bubbles ?? []
+  // The bubbles are counted apart from the composition, so they show even
+  // when no tract or precinct holds a major share.
+  const placeKind = composition?.placeKind ?? 'tract'
 
   const body =
     query.status === 'pending' ? (
@@ -100,20 +104,20 @@ export const CitizensPanelSection = () => {
           <AlertDescription>{COPY.shortOfGoal.line(place)}</AlertDescription>
         </Alert>
       ) : null}
-      {hasMembers && placeItems.length > 0 && composition ? (
+      {hasMembers && (placeItems.length > 0 || bubbles.length > 0) ? (
         <section
           className="flex flex-col gap-3 rounded-xl border border-border bg-background p-5"
           data-testid="civic-panel-places"
         >
           <h3 className="text-base font-semibold text-foreground">
-            {COPY.seatPlaces[composition.placeKind].title}
+            {COPY.seatPlaces[placeKind].title}
           </h3>
           <BubbleShareMap
             items={placeItems}
-            bubbles={query.data?.bubbles ?? []}
+            bubbles={bubbles}
             captions={{
               map: COPY.placesMapCaption,
-              list: COPY.placesCaption[composition.placeKind],
+              list: COPY.placesCaption[placeKind],
             }}
             label={COPY.placesMapLabel}
             peopleText={COPY.bubbleMembers}

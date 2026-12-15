@@ -548,7 +548,7 @@ describe('GET /v1/priorities/:id/results', () => {
       await service.jobs.settle()
       await getResults()
       await service.jobs.settle()
-      expect(themeCells).toHaveBeenCalled()
+      expect(themeCells).toHaveBeenCalledTimes(1)
       themeCells.mockClear()
       const counted = await getResults()
       expect(counted.data.themes[0]).toHaveProperty('voices', 'strong')

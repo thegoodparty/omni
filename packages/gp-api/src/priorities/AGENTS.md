@@ -298,9 +298,11 @@ live there and their share against the square's share of residents
 `PLACE_BUBBLE_MIN_PEOPLE` (3) is dropped in the warehouse
 (`buildPlaceBubblesSql`) and again on the way out, so it is never sent.
 The same `priorityResultsCensusRefresh` job counts them and stores them in
-`priority_results_census.bubbles`; the respondents' ids, hashed, are part
-of `inputsKey`, and `CENSUS_VERSION` moves with how they are counted. A
-view serves the last stored bubbles while a refresh is queued. Under 3
+`priority_results_census.bubbles`, on their own `bubblesKey` (the
+respondents' ids, hashed, and `BUBBLES_VERSION`) and `bubblesComputedAt`,
+so new respondents recount only the bubbles and a moved read only the
+cells: the job counts again just the part that is stale. A view serves
+the last stored bubbles while a refresh is queued. Under 3
 respondents, or a test org, reads none. `places` names the read's major
 tracts for the list under the map
 (`docs/adr/2026-12-15-places-show-as-a-bubble-map.md`).

@@ -34,8 +34,11 @@ model PriorityResultsCensus {
   /// [PriorityAreaTracts]
   areaTracts Json?  @map("area_tracts") @db.JsonB
   /// [PlaceBubbles]
-  /// Where the respondents live, as the bubble map draws them.
-  bubbles    Json?  @db.JsonB
+  /// Where the respondents live, as the bubble map draws them. Counted on
+  /// its own key and clock, so new respondents never recount the themes.
+  bubbles           Json?     @db.JsonB
+  bubblesKey        String?   @map("bubbles_key")
+  bubblesComputedAt DateTime? @map("bubbles_computed_at")
 
   computedAt DateTime @map("computed_at")
   createdAt  DateTime @default(now()) @map("created_at")

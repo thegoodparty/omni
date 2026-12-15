@@ -1,9 +1,7 @@
--- The tract maps became bubble maps, so the tract outlines cached from
--- TIGERweb are no longer read.
-DROP TABLE "census_tract_shape";
-
 -- Where a priority's respondents live, stored with its other counts.
-ALTER TABLE "priority_results_census" ADD COLUMN "bubbles" JSONB;
+ALTER TABLE "priority_results_census" ADD COLUMN "bubbles" JSONB,
+ADD COLUMN "bubbles_key" TEXT,
+ADD COLUMN "bubbles_computed_at" TIMESTAMP(3);
 
 -- Where an office's civic panel members live, stored by a background job.
 CREATE TABLE "civic_panel_bubbles" (

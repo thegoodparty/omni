@@ -148,7 +148,8 @@ pads `var(--chat-dock-height)` plus 8rem so the last card clears the bar.
   came. The same map draws where answers came from on the priority results
   page. Under it, the list names the tracts (or precincts) holding
   `MAJOR_GROUP_SHARE` (3%) or more of the district, furthest under first,
-  from `composition`; with no member's place known it lists nothing. No
+  from `composition`; with no member's place known it lists nothing, and
+  the map still shows when there are bubbles. No
   bubbles yet (gp-api counts them in the background) or no WebGL
   (`MAP_UNAVAILABLE_MESSAGE`) leaves the list.
   A tract goes by its human `label` (first letter capitalized), else "Tract

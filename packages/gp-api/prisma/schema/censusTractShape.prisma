@@ -1,0 +1,13 @@
+/// No longer read: the tract maps became bubble maps. Kept one release so
+/// the previous deploy's tasks keep working during the drain; a follow-up
+/// PR drops the table once this release is live in prod.
+model CensusTractShape {
+  tractGeoid String   @id @map("tract_geoid")
+  /// [GeoJsonShape]
+  /// The tract's outline in [lng, lat] rings, simplified to about 20 m.
+  /// Null when TIGERweb has none: asked again 30 days after `createdAt`.
+  shape      Json?
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@map("census_tract_shape")
+}

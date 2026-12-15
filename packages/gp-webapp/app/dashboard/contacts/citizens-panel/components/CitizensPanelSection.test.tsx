@@ -199,6 +199,32 @@ describe('CitizensPanelSection', () => {
     ).toBeInTheDocument()
   })
 
+  it('maps stored bubbles even when no place holds a major share', async () => {
+    api.mock('GET /v1/contacts/civic-panel', {
+      status: 200,
+      data: summary({
+        members: 40,
+        composition: null,
+        bubbles: [
+          {
+            lat: 35.204,
+            lng: -82.396,
+            people: 5,
+            share: 0.5,
+            districtShare: 0.3,
+          },
+        ],
+      }),
+    })
+
+    render(<CitizensPanelSection />)
+
+    const places = await screen.findByTestId('civic-panel-places')
+    expect(
+      within(places).getByText(/Bigger bubbles mean more members/),
+    ).toBeInTheDocument()
+  })
+
   it("leads with the panel page's count, not a chart's", async () => {
     api.mock('GET /v1/contacts/civic-panel', {
       status: 200,
