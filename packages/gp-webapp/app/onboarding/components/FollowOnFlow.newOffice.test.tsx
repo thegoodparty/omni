@@ -171,7 +171,7 @@ describe('FollowOnFlow — new office', () => {
     // filter pill (also role=radio).
     fireEvent.click(await screen.findByRole('radio', { name: /cheyenne/i }))
 
-    // Wait for hydration to resolve and Continue to re-enable.
+    // Wait for the details to resolve and Continue to re-enable.
     await waitFor(() =>
       expect(screen.getByRole('button', { name: /continue/i })).toBeEnabled(),
     )

@@ -1,3 +1,4 @@
+import { FetchError } from 'ofetch'
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import {
   fireEvent,
@@ -20,6 +21,10 @@ vi.mock('gpApi/typed-request', () => ({
   clientRequest: vi.fn(),
 }))
 
+const mockReportClientError = vi.hoisted(() => vi.fn())
+vi.mock('@shared/observability/reportClientError', () => ({
+  reportClientError: mockReportClientError,
+}))
 vi.mock('helpers/useSnackbar', () => ({
   useSnackbar: vi.fn(),
 }))
@@ -212,7 +217,7 @@ describe('OfficeSelectionStep', () => {
       ).not.toBeInTheDocument()
   })
 
-  it('selects the race optimistically and forwards full details after hydration', async () => {
+  it('selects the race optimistically and forwards full details after loading details', async () => {
     mockClientFetch.mockResolvedValueOnce({
       data: [sampleRace()],
       ok: true,
@@ -276,10 +281,10 @@ describe('OfficeSelectionStep', () => {
     await waitFor(() => {
       expect(onSelect).toHaveBeenLastCalledWith(
         expect.objectContaining({
-          // After hydration, raceId is the BallotReady race hash returned by
+          // After loading details, raceId is the BallotReady race hash returned by
           // /race-by-position (no longer overridden by the lean search row's id).
           // positionId prefers brPositionId to stay aligned with `rowKey` so the
-          // radio's selected key matches the row's key after hydration.
+          // radio's selected key matches the row's key after loading details.
           raceId: 'race-server',
           positionId: 'br-pos-1',
           positionName: 'City Council',
@@ -297,22 +302,22 @@ describe('OfficeSelectionStep', () => {
     })
   })
 
-  it('signals hydration via onHydratingChange across the request lifecycle', async () => {
+  it('signals loading details via onLoadingDetailsChange across the request lifecycle', async () => {
     mockClientFetch.mockResolvedValueOnce({
       data: [sampleRace()],
       ok: true,
     } as unknown as Awaited<ReturnType<typeof clientFetch>>)
 
-    let resolveHydrate: (value: unknown) => void = () => undefined
+    let resolveDetails: (value: unknown) => void = () => undefined
     mockClientRequest.mockImplementationOnce(
       () =>
         new Promise<unknown>((resolve) => {
-          resolveHydrate = resolve
+          resolveDetails = resolve
         }) as ReturnType<typeof clientRequest>,
     )
 
-    const onHydratingChange = vi.fn()
-    renderStep({ onHydratingChange })
+    const onLoadingDetailsChange = vi.fn()
+    renderStep({ onLoadingDetailsChange })
     fireEvent.change(screen.getByLabelText(/zip code/i), {
       target: { value: '82001' },
     })
@@ -324,10 +329,10 @@ describe('OfficeSelectionStep', () => {
     fireEvent.click(raceButton)
 
     await waitFor(() => {
-      expect(onHydratingChange).toHaveBeenCalledWith(true)
+      expect(onLoadingDetailsChange).toHaveBeenCalledWith(true)
     })
 
-    resolveHydrate({
+    resolveDetails({
       data: {
         id: 'race-server',
         brPositionId: 'br-pos-1',
@@ -344,11 +349,11 @@ describe('OfficeSelectionStep', () => {
     })
 
     await waitFor(() => {
-      expect(onHydratingChange).toHaveBeenLastCalledWith(false)
+      expect(onLoadingDetailsChange).toHaveBeenLastCalledWith(false)
     })
   })
 
-  it('reverts the optimistic selection and signals an error when hydration fails', async () => {
+  it('reverts the optimistic selection and signals an error when loading details fails', async () => {
     mockClientFetch.mockResolvedValueOnce({
       data: [sampleRace()],
       ok: true,
@@ -379,8 +384,61 @@ describe('OfficeSelectionStep', () => {
         'Could not load office details. Please try again.',
       )
     })
+    // A transient failure keeps the retry message and is reported as not stale.
+    expect(mockReportClientError).toHaveBeenCalledWith(
+      expect.any(Error),
+      expect.objectContaining({
+        context: 'onboarding.officeSelection.fetchRaceDetails',
+        stale: false,
+      }),
+    )
 
-    // Hydration failure rolls the selection back.
+    // A details failure rolls the selection back.
+    expect(onSelect).toHaveBeenLastCalledWith(undefined)
+  })
+  it('reverts the optimistic selection and signals an error when loading details fails (404: the race left BallotReady)', async () => {
+    mockClientFetch.mockResolvedValueOnce({
+      data: [sampleRace()],
+      ok: true,
+    } as unknown as Awaited<ReturnType<typeof clientFetch>>)
+
+    mockClientRequest.mockRejectedValueOnce(
+      Object.assign(new FetchError('Not Found'), { status: 404 }),
+    )
+
+    const onSelect = vi.fn()
+    renderStep({ onSelect })
+    fireEvent.change(screen.getByLabelText(/zip code/i), {
+      target: { value: '82001' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /search/i }))
+
+    const raceButton = await screen.findByRole('radio', {
+      name: /city council election date/i,
+    })
+    onSelect.mockClear()
+    fireEvent.click(raceButton)
+
+    // Optimistic select fires immediately so the radio reflects the click.
+    expect(onSelect).toHaveBeenCalledWith(
+      expect.objectContaining({ raceId: 'race-1' }),
+    )
+
+    await waitFor(() => {
+      expect(mockErrorSnackbar).toHaveBeenCalledWith(
+        'This office isn\'t available right now. Pick another, or choose "I don\'t see my office".',
+      )
+    })
+    // The failure reaches Faro with what is needed to find the stale row.
+    expect(mockReportClientError).toHaveBeenCalledWith(
+      expect.any(FetchError),
+      expect.objectContaining({
+        context: 'onboarding.officeSelection.fetchRaceDetails',
+        stale: true,
+      }),
+    )
+
+    // A details failure rolls the selection back.
     expect(onSelect).toHaveBeenLastCalledWith(undefined)
   })
 

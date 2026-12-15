@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { formatISO, subDays, subMinutes } from 'date-fns'
+import { formatISO, subDays, subHours, subMinutes } from 'date-fns'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
   PrioritySource,
@@ -7,14 +7,19 @@ import {
   SynthesisScope,
   type FeedbackSynthesisRun,
 } from '@/generated/prisma'
+import { FeaturesService } from '@/features/services/features.service'
+import { JobsService } from '@/jobs/jobs.service'
 import { LlmService } from '@/llm/services/llm.service'
 import { useTestService } from '@/test-service'
 import { S3Service } from '@/vendors/aws/services/s3.service'
 import { MockSynthesisEngine } from '../services/mockSynthesisEngine'
 import { PipelineSynthesisEngine } from '../services/pipelineSynthesisEngine'
+import type { SynthesisMemo } from '../services/synthesisEngine'
 import {
   createServeOrg,
   seedKnockMemo,
+  seedReply,
+  seedTextEffort,
   seedTurfEffort,
 } from './issueCaptureFixtures'
 
@@ -47,7 +52,7 @@ describe('feedback synthesis workers', () => {
 
   describe('the pipeline engine', () => {
     let run: FeedbackSynthesisRun
-    let memos: Array<{ id: string; text: string; occurredAt: Date }>
+    let memos: SynthesisMemo[]
 
     beforeEach(async () => {
       vi.stubEnv('SERVE_ANALYSIS_BUCKET_NAME', 'serve-analyze-test')
@@ -75,6 +80,7 @@ describe('feedback synthesis workers', () => {
           id: memo.id,
           text: memo.transcript!,
           occurredAt: memo.occurredAt,
+          question: 'STAY or SWITCH?',
         },
       ]
     })
@@ -101,9 +107,9 @@ describe('feedback synthesis workers', () => {
       expect(upload).toHaveBeenCalledWith(
         'serve-analyze-test',
         [
-          'respondent_id,message_text,sent_at',
+          'respondent_id,message_text,sent_at,question',
           `"${memos[0]!.id}","She said ""fix the drain"", and soon.",` +
-            `"${formatISO(memos[0]!.occurredAt)}"`,
+            `"${formatISO(memos[0]!.occurredAt)}","STAY or SWITCH?"`,
           '',
         ].join('\n'),
         key,
@@ -150,6 +156,7 @@ describe('feedback synthesis workers', () => {
           id: memo.id,
           text: memo.transcript!,
           occurredAt: memo.occurredAt,
+          question: null,
         })
       }
       const completion = vi
@@ -231,6 +238,10 @@ describe('feedback synthesis workers', () => {
           personId: target.personId,
         })
       }
+      await service.prisma.constituentFeedback.updateMany({
+        where: { outreachId },
+        data: { confirmedAt: subHours(new Date(), 3) },
+      })
     }
 
     const failedRun = (minutesAgo: number) =>
@@ -291,6 +302,17 @@ describe('feedback synthesis workers', () => {
       expect(await effortRuns()).toHaveLength(3)
     })
 
+    it('tries again a day after the third failure', async () => {
+      await confirmFiveNotes()
+      await failedRun(60 * 26)
+      await failedRun(60 * 25)
+      await failedRun(60 * 24 + 30)
+
+      await service.jobs.runSchedule('feedbackSynthesisStaleRuns')
+
+      expect(await effortRuns()).toHaveLength(4)
+    })
+
     const settledRun = (createdAt: Date) =>
       service.prisma.feedbackSynthesisRun.create({
         data: {
@@ -317,11 +339,90 @@ describe('feedback synthesis workers', () => {
 
     it('runs again for a note confirmed after the last run', async () => {
       await confirmFiveNotes()
-      await settledRun(subMinutes(new Date(), 20))
+      await settledRun(subHours(new Date(), 4))
 
       await service.jobs.runSchedule('feedbackSynthesisStaleRuns')
 
       expect(await effortRuns()).toHaveLength(2)
+    })
+
+    it('waits while notes are still being confirmed', async () => {
+      await confirmFiveNotes()
+      await settledRun(subHours(new Date(), 4))
+      await service.prisma.constituentFeedback.updateMany({
+        where: { outreachId },
+        data: { confirmedAt: subMinutes(new Date(), 30) },
+      })
+
+      await service.jobs.runSchedule('feedbackSynthesisStaleRuns')
+
+      expect(await effortRuns()).toHaveLength(1)
+    })
+
+    it('sends nothing for an org the flag is off for', async () => {
+      await confirmFiveNotes()
+      await failedRun(20)
+      const flag = vi
+        .spyOn(service.app.get(FeaturesService), 'isFeatureEnabled')
+        .mockResolvedValue(false)
+      const sendMany = vi.spyOn(service.app.get(JobsService), 'sendMany')
+      onTestFinished(() => {
+        flag.mockRestore()
+        sendMany.mockRestore()
+      })
+
+      await service.jobs.runSchedule('feedbackSynthesisStaleRuns')
+
+      expect(sendMany).toHaveBeenCalledWith('feedbackSynthesisEffortRun', [])
+      expect(sendMany).toHaveBeenCalledWith('feedbackSynthesisPriorityRun', [])
+      expect(await effortRuns()).toHaveLength(1)
+    })
+
+    const textSendWithReplies = async (repliedAt: Date) => {
+      const send = await seedTextEffort(service, slug)
+      outreachId = send.id
+      for (let i = 0; i < 6; i++) {
+        await seedReply(service, { outreachId, content: `reply ${i}` })
+      }
+      await service.prisma.pollIndividualMessage.updateMany({
+        where: { outreachId },
+        data: { createdAt: repliedAt },
+      })
+    }
+
+    it('runs a text send again for replies that landed after its run', async () => {
+      await textSendWithReplies(subHours(new Date(), 3))
+      await settledRun(subHours(new Date(), 6))
+
+      await service.jobs.runSchedule('feedbackSynthesisStaleRuns')
+
+      expect(await effortRuns()).toHaveLength(2)
+    })
+
+    it('waits while replies to a text send are still landing', async () => {
+      await textSendWithReplies(subMinutes(new Date(), 30))
+      await settledRun(subHours(new Date(), 6))
+
+      await service.jobs.runSchedule('feedbackSynthesisStaleRuns')
+
+      expect(await effortRuns()).toHaveLength(1)
+    })
+
+    it('starts the first run of a text send whose replies came in quietly', async () => {
+      await textSendWithReplies(subHours(new Date(), 3))
+
+      await service.jobs.runSchedule('feedbackSynthesisStaleRuns')
+
+      expect(await effortRuns()).toHaveLength(1)
+    })
+
+    it('leaves a text send alone once its run has read every reply', async () => {
+      await textSendWithReplies(subHours(new Date(), 6))
+      await settledRun(subHours(new Date(), 3))
+
+      await service.jobs.runSchedule('feedbackSynthesisStaleRuns')
+
+      expect(await effortRuns()).toHaveLength(1)
     })
 
     it('leaves an effort alone whose notes and run are past the window', async () => {

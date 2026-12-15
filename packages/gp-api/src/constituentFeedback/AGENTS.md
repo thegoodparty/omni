@@ -274,8 +274,13 @@ rows minus opt-outs and empty bodies (`textRepliesWhere` in
 `feedbackReport.service.ts`, the one predicate the floor, the run and the
 denominators share), each keyed by the reply row's id so the ingest can
 find it again; a reply is the constituent's own words and needs no
-confirming. Three ways in: the synthesize route (`trigger: 'button'`, which
-no webapp surface calls today), which is also refused inside `SYNTHESIS_COOLDOWN_MS` (10 minutes since the last
+confirming. Each memo carries the question it answered (a reply's is the
+send's `message`; a note's is its `effortQuestion`, else the turf's or
+list's `communityInputQuestion`), sent as the CSV's `question` column: the
+pipeline reads a one-word answer such as `STAY` against it, where on its
+own it would be dropped as saying nothing. Three ways in: the synthesize
+route (`trigger: 'button'`, which no webapp surface calls today), which is
+also refused inside `SYNTHESIS_COOLDOWN_MS` (10 minutes since the last
 completed run), the stale-run sweep (below), and the effort completing (a turf's Done in
 `doorKnockingTurf.service.ts`, a list's last call in
 `phoneBankingCall.service.ts`, a text send's committed results upload in
@@ -314,14 +319,23 @@ from its `CampaignPosition`s first.
   product, the same sweep sends one `feedbackSynthesisEffortRun` job per
   effort owed a run, grouped by the effort, which goes through the
   completion path (floor, then flag) and then re-pools the effort's
-  priority: an effort whose latest run failed, until `MAX_FAILED_RUNS` (3)
-  in a row have, and an effort at the floor with a note confirmed in the
+  priority: an effort whose latest run failed, every sweep until
+  `MAX_FAILED_RUNS` (3) in a row have and then once a
+  `RETRY_BACKOFF_HOURS` (24), since there is no retry button, and an effort at the floor with a note confirmed in the
   last 30 days after its latest completed run started, or with no run at
-  all, most often offline memos that synced after the turf's Done. A run
+  all, most often offline memos that synced after the turf's Done. Late
+  notes wait until none has been confirmed for two hours, so an effort
+  still being walked or called is not re-run every sweep, and an org the
+  flag is off for is filtered out before anything is sent. A text send
+  at the floor with no run, or whose latest settled run started before its
+  newest reply arrived (`PollIndividualMessage.createdAt`), is owed one
+  too, on the same two-hour quiet rule: replies the panel's agent took in,
+  or an upload refused while a run was in flight, have no trigger of their
+  own. A run
   reads every confirmed note when it starts, so the next sweep finds
   nothing newer. It also sends one `feedbackSynthesisPriorityRun` job per
-  priority whose pooled run failed, under the same cap, grouped by the
-  priority.
+  priority whose pooled run failed, under the same cap and backoff, grouped
+  by the priority.
 
 ### Priority runs
 

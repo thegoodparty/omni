@@ -3,7 +3,6 @@
 import { useClerk } from '@clerk/nextjs'
 import { useIsImpersonating } from '@shared/hooks/useIsImpersonating'
 import { useUser } from '@shared/hooks/useUser'
-import { BanIcon } from '@styleguide/components/ui/icons'
 import { Button } from '@styleguide/components/ui/button'
 import { stopImpersonatingAndReturnToAdmin } from '@shared/user/stopImpersonating'
 
@@ -25,20 +24,16 @@ export default function ImpersonationBanner() {
 
   return (
     <>
-      <div className="bg-amber-400 text-black px-4 py-2 text-center text-xs font-medium flex flex-col items-center gap-2">
-        <span>
-          You are impersonating <strong>{user?.email ?? 'this user'}</strong>
-        </span>
-        <div className="flex items-center gap-2">
-          <Button
-            variant="destructive"
-            size="small"
-            onClick={handleStopImpersonating}
-          >
-            <BanIcon />
-            Stop Impersonating
-          </Button>
-        </div>
+      <div className="bg-white text-black border-b border-gray-200 px-4 py-1 text-center text-sm font-medium">
+        You are impersonating <strong>{user?.email ?? 'this user'}</strong>
+        <Button
+          variant="ghostDestructive"
+          size="inline"
+          onClick={handleStopImpersonating}
+          className="ml-1"
+        >
+          Stop
+        </Button>
       </div>
     </>
   )

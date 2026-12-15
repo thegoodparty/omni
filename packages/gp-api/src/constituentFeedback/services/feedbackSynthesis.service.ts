@@ -336,6 +336,7 @@ export class FeedbackSynthesisService extends createPrismaBase(
         id,
         text: content,
         occurredAt: sentAt,
+        question: effort.message,
       }))
     }
     const rows = await this.client.constituentFeedback.findMany({
@@ -346,10 +347,28 @@ export class FeedbackSynthesisService extends createPrismaBase(
         transcript: { not: null },
       },
       orderBy: { occurredAt: Prisma.SortOrder.asc },
-      select: { id: true, transcript: true, occurredAt: true },
+      select: {
+        id: true,
+        transcript: true,
+        occurredAt: true,
+        effortQuestion: true,
+      },
     })
-    return rows.flatMap(({ id, transcript, occurredAt }) =>
-      transcript === null ? [] : [{ id, text: transcript, occurredAt }],
+    const effortQuestion =
+      effort.doorKnockingTurf?.communityInputQuestion ??
+      effort.phoneBankingList?.communityInputQuestion ??
+      null
+    return rows.flatMap(({ id, transcript, occurredAt, ...memo }) =>
+      transcript === null
+        ? []
+        : [
+            {
+              id,
+              text: transcript,
+              occurredAt,
+              question: memo.effortQuestion ?? effortQuestion,
+            },
+          ],
     )
   }
 
@@ -443,7 +462,7 @@ export class FeedbackSynthesisService extends createPrismaBase(
     })
   }
 
-  private async rolledOutFor(organizationSlug: string): Promise<boolean> {
+  async rolledOutFor(organizationSlug: string): Promise<boolean> {
     const { ownerId } = await this.client.organization.findUniqueOrThrow({
       where: { slug: organizationSlug },
       select: { ownerId: true },

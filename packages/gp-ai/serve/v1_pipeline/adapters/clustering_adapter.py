@@ -68,6 +68,7 @@ class ClusteringAdapter:
                     "Send Direction": "INBOUND",
                     "Message Text": msg.message_text,
                     "round": msg.round or "Unknown",
+                    **({"Question": msg.question} if msg.question else {}),
                 },
             )
             raw_messages.append(raw_message)
