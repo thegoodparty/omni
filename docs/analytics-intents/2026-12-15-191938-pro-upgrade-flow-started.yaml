@@ -1,0 +1,4 @@
+event: Pro Upgrade - Flow Started
+intent: changed
+reason: The automatic Pro popup sent its priced button text ("Join Pro for $299") as cta, so its checkouts were not counted with the other Pro picks. It now sends "Join Pro".
+date: '2026-12-15'
