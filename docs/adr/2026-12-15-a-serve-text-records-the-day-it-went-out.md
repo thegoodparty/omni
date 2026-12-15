@@ -3,7 +3,7 @@ title: A Serve text records the day it went out in its own column
 status: active
 decided_by: [bryclevgp, agent]
 date: 2026-12-15
-code: ['#PR']
+code: ['#4569']
 scope:
   - packages/gp-api/src/outreach/services/outreachSendDate.service.ts
   - packages/gp-api/prisma/schema/outreach.prisma
