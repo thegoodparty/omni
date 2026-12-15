@@ -140,7 +140,7 @@ const AddOpponentsForm = ({
   }
 
   return (
-    <Card className="mx-auto flex w-full min-w-0 max-w-[560px] flex-col gap-6 p-6 sm:p-8">
+    <Card className="mx-auto flex w-full min-w-0 max-w-[560px] flex-col gap-6 p-6 lg:p-8">
       <Alert variant="info" icon={<InfoIcon aria-hidden />}>
         <AlertTitle role="heading" aria-level={2}>
           No opponents found
