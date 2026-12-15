@@ -622,6 +622,46 @@ describe('SmsFlow serve send path', () => {
     })
   })
 
+  // CaS counts sends to a civic panel off this, so it cannot be the
+  // hardcoded `savedList` Serve used to send.
+  it('reports a panel-only list as civicPanel on the campaign created event', async () => {
+    api.mock('GET /v1/voters/voter-file/filters', {
+      status: 200,
+      data: [{ id: 41, name: 'Northside residents', civicPanelMember: true }],
+    })
+    api.mock('POST /v1/outreach/serve/sms', {
+      status: 200,
+      data: {
+        outreachId: 91,
+        recipientCount: 1180,
+        excludedOptedOutCount: 0,
+        excludedDuplicateCount: 0,
+      },
+    })
+    vi.mocked(trackEvent).mockClear()
+    openServeFlow()
+    await runServeToReview()
+
+    await waitFor(() =>
+      expect(
+        vi
+          .mocked(trackEvent)
+          .mock.calls.find(
+            ([name]) => name === EVENTS.Dashboard.VoterContact.CampaignCreated,
+          ),
+      ).toBeDefined(),
+    )
+    const [, props] = vi
+      .mocked(trackEvent)
+      .mock.calls.find(
+        ([name]) => name === EVENTS.Dashboard.VoterContact.CampaignCreated,
+      )!
+    expect(props).toMatchObject({
+      product: 'serve',
+      audienceSource: 'civicPanel',
+    })
+  })
+
   it('checks out as SERVE_TEXT', async () => {
     api.mock('POST /v1/outreach/serve/sms', {
       status: 200,

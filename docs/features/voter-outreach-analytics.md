@@ -238,10 +238,13 @@ recommendation is selected as a plain list; only door knocking reported
 `recommended`. For earlier rows, join `listId` to `voter_file_filter.recommended_variant`.
 A list built inside the flow still reads `savedList`; its `List Created` event
 (`source: outreachBuilder`, same `listId`) says it was made there.
-A list only civic panel members can be on (contracts' `isCivicPanelOnlyList`:
-"Your civic panel", or any list filtered to members) reads `civicPanel`
-whatever it is named, from 2026-12-15. For earlier rows, join `listId` to the
-list's civic panel criteria.
+On the flows that use `useOutreachAudience` (text, robocall, phone banking,
+email and polls), a list only civic panel members can be on (contracts'
+`isCivicPanelOnlyList`: "Your civic panel", or any list filtered to members)
+reads `civicPanel` whatever it is named, from 2026-12-15. Door knocking does
+not: its picker rows carry no civic panel criteria, so a panel-only list still
+reads `savedList` there. For earlier rows, and for door knocking, join `listId`
+to `voter_file_filter`'s civic panel columns.
 
 A poll's Completed also carries what the official picked while setting it up.
 These are poll-only and sit beside the shared properties, not in

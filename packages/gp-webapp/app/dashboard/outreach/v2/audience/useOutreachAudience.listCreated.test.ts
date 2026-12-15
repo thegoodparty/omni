@@ -17,7 +17,6 @@ const FLOWS = [
   '../robocall/RobocallFlow.tsx',
   '../phone-banking/PhoneBankingFlow.tsx',
   '../poll/PollFlow.tsx',
-  '../sms/useServeSmsSend.ts',
 ].map((path) => [path, readFileSync(join(__dirname, path), 'utf8')] as const)
 
 const bodyOf = (name: string): string => {
