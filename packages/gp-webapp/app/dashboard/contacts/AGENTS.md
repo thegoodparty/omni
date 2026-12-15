@@ -99,9 +99,11 @@ pads `var(--chat-dock-height)` plus 8rem so the last card clears the bar.
   line writes them: "Fulshear Lake Trce (southwest)"), then "People in some parts of your district" for unnamed ones,
   then the groups, each on its seats row with Knock doors and Call stacked
   under it at every width, whatever the stage. A gap with no seats row, and
-  the unnamed areas, are named with no buttons. Back goes to the
-  priority's What we heard. A priority the office does not hold (both
-  reads 404), a failed read or no gaps leave the page as it is.
+  the unnamed areas, are named with no buttons. A gap whose seats row is
+  already full (have at or over need) is left out (`civicPanelFocusRows`).
+  Back goes to the priority's What we heard. A priority the office does not
+  hold (both reads 404), a failed read, no gaps, or gaps that are all full
+  leave the page as it is.
 - **Your members by age, gender and race** (`CivicPanelMakeup`, in `CivicPanelNext.tsx`)
   with a composition once the stage is `ready`, in place of Who we're
   inviting next: every age, gender and race group of the composition (never

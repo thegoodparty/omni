@@ -1,7 +1,7 @@
 ---
 title: A priority's read is named by its Strong, Some or Low signal, from the results overview's rule
 status: active
-decided_by: [agent]
+decided_by: [bryclevgp]
 date: 2026-12-15
 code: ['#4564']
 scope:
