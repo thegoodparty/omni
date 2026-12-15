@@ -243,6 +243,9 @@ export const OutreachResultsUploadRequestSchema = z.object({
   dryRun: z.boolean(),
   // Who produced the file, for the ingest audit trail.
   sourceLabel: z.string().min(1).max(255),
+  // True when this is the send's last file: every reply is in, so the
+  // official is told their results are ready. Ignored on a dry run.
+  final: z.boolean().optional(),
 })
 export type OutreachResultsUploadRequest = z.infer<
   typeof OutreachResultsUploadRequestSchema
