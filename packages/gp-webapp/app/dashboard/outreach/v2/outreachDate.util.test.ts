@@ -45,6 +45,26 @@ describe('outreachRowDate', () => {
     expect(shortOutreachDate(shown!.raw)).toBe('Dec 15')
   })
 
+  it('shows a send no later than its first reply', () => {
+    const shown = outreachRowDate({
+      scheduledLocalDate: '2026-12-15',
+      date: null,
+      createdAt: '2026-12-10T15:00:00.000Z',
+      firstReplyAt: '2026-12-10T19:00:00.000Z',
+    })
+    expect(shown).toEqual({ raw: '2026-12-10T19:00:00.000Z', dayOnly: false })
+    expect(shortOutreachDate(shown!.raw)).toBe('Dec 10')
+  })
+
+  it('keeps the scheduled day when the first reply came on or after it', () => {
+    expect(
+      outreachRowDate({
+        scheduledLocalDate: '2026-12-15',
+        firstReplyAt: '2026-12-16T19:00:00.000Z',
+      }),
+    ).toEqual({ raw: '2026-12-15', dayOnly: true })
+  })
+
   it("keeps a paid draft's planned day first", () => {
     expect(
       outreachRowDate({

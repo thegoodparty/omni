@@ -23,17 +23,28 @@ export const shortOutreachDate = (
 // The day a row is shown under: a paid draft's planned day, then the day a
 // text goes out, then its send instant, then when it was made. A Serve text
 // has no instant, so without its day it read as the day it was bought, days
-// before it went out.
+// before it went out. Fulfilment can text before the scheduled day, so a
+// first reply on an earlier day dates the send instead: no row reads as sent
+// after someone answered it.
 export const outreachRowDate = (row: {
   plannedSendAt?: Date | string | null
   scheduledLocalDate?: string | null
   date?: Date | string | null
   createdAt?: Date | string
+  firstReplyAt?: Date | string | null
 }): { raw: Date | string; dayOnly: boolean } | null => {
   if (row.plannedSendAt) return { raw: row.plannedSendAt, dayOnly: false }
-  if (row.scheduledLocalDate) {
-    return { raw: row.scheduledLocalDate, dayOnly: true }
-  }
   const raw = row.date ?? row.createdAt
-  return raw ? { raw, dayOnly: false } : null
+  const shown = row.scheduledLocalDate
+    ? { raw: row.scheduledLocalDate, dayOnly: true }
+    : raw
+      ? { raw, dayOnly: false }
+      : null
+  if (!shown || !row.firstReplyAt) return shown
+  const shownDay = shown.dayOnly
+    ? String(shown.raw)
+    : format(new Date(shown.raw), 'yyyy-MM-dd')
+  return format(new Date(row.firstReplyAt), 'yyyy-MM-dd') < shownDay
+    ? { raw: row.firstReplyAt, dayOnly: false }
+    : shown
 }

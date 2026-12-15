@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common'
 import { formatInTimeZone } from 'date-fns-tz'
 import { outreachHasGoneOut } from '@goodparty_org/contracts'
-import { Prisma } from '@/generated/prisma'
+import { PollIndividualMessageSender, Prisma } from '@/generated/prisma'
 import { MAX_RESOLVED_ID_SET_SIZE } from '@/contactInteraction/resolvedIdSetCap.const'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
 import { isUniqueConstraintError } from '@/prisma/util/prismaErrors.util'
@@ -30,30 +30,59 @@ export class ContactInteractionTextService extends createPrismaBase(
     return this.model.createMany({ data, skipDuplicates: true })
   }
 
-  // The day each send went out, as its outreach row holds it, for the
-  // person feed. A text interaction's own time is the hand-off, days before.
-  // A send that has not gone out yet has no day here.
-  async sendDaysFor(outreachIds: number[]): Promise<Map<number, string>> {
+  // The day each send was set to go out, as its outreach row holds it, and
+  // when its first reply came in, for the person feed. A text interaction's
+  // own time is the hand-off, days before. Fulfilment can send before the
+  // scheduled day, so the feed shows the earlier of the two: a reply is
+  // proof the text was out. A send that has not gone out has no entry.
+  async sendDaysFor(
+    outreachIds: number[],
+  ): Promise<Map<number, { sentOn: string; firstReplyAt: Date | null }>> {
     if (outreachIds.length === 0) return new Map()
-    const rows = await this.client.outreach.findMany({
-      where: { id: { in: [...new Set(outreachIds)] } },
-      select: { id: true, scheduledLocalDate: true, status: true },
-    })
+    const ids = [...new Set(outreachIds)]
+    const [rows, firstReplies] = await Promise.all([
+      this.client.outreach.findMany({
+        where: { id: { in: ids } },
+        select: { id: true, scheduledLocalDate: true, status: true },
+      }),
+      this.client.pollIndividualMessage.groupBy({
+        by: ['outreachId'],
+        where: {
+          outreachId: { in: ids },
+          sender: PollIndividualMessageSender.CONSTITUENT,
+        },
+        _min: { sentAt: true },
+      }),
+    ])
+    const firstReplyAt = new Map(
+      firstReplies.flatMap((group) =>
+        group.outreachId !== null && group._min.sentAt
+          ? [[group.outreachId, group._min.sentAt]]
+          : [],
+      ),
+    )
     const today = formatInTimeZone(
       new Date(),
       DEFAULT_SEND_WINDOW_TIMEZONE,
       'yyyy-MM-dd',
     )
     return new Map(
-      rows.flatMap((row) =>
-        row.scheduledLocalDate &&
-        outreachHasGoneOut(
-          { status: row.status, scheduledFor: row.scheduledLocalDate },
-          today,
-        )
-          ? [[row.id, row.scheduledLocalDate]]
-          : [],
-      ),
+      rows.flatMap((row) => {
+        const replied = firstReplyAt.get(row.id) ?? null
+        return row.scheduledLocalDate &&
+          (replied !== null ||
+            outreachHasGoneOut(
+              { status: row.status, scheduledFor: row.scheduledLocalDate },
+              today,
+            ))
+          ? [
+              [
+                row.id,
+                { sentOn: row.scheduledLocalDate, firstReplyAt: replied },
+              ],
+            ]
+          : []
+      }),
     )
   }
 
