@@ -222,12 +222,13 @@ The campaign reached voters. One event, every channel.
 | `listId`               | number                                                                        | the parent list — the turf, the call list, or the audience list                     |
 | `trackerTaskId`        | string (cuid)                                                                 | when launched from a tracker task                                                   |
 | `phase`                | `preLaunch \| launch \| active \| gotv`                                       | with `trackerTaskId`, never alone                                                   |
-| `audienceSource`       | `'recommended' \| 'savedList' \| 'civicPanel' \| 'sample'`                    | when the audience step ran; `sample` is a poll's random sample. See below           |
+| `audienceSource`       | `'recommended' \| 'savedList' \| 'sample'`                                    | when the audience step ran; `sample` is a poll's random sample. See below           |
 | `campaignName`         | string                                                                        | the name the candidate gave it; **omitted** where nothing is named                  |
 | `method`               | `'manual' \| 'turf' \| 'campaign'`                                            | on the paths that need disambiguating                                               |
 | `purpose`              | purpose slug (`introduce_myself`, `build_citizens_panel`, `report_back`, ...) | every channel's Created and Completed, when the picker set one                      |
 | `priorityId`           | string (cuid)                                                                 | when a priority's chat card opened the flow                                         |
 | `asksToJoinCivicPanel` | boolean                                                                       | Serve texts only                                                                    |
+| `sentToCivicPanel`     | boolean                                                                       | text, robocall, phone banking, email and polls; never door knocking. See below      |
 | `launchSource`         | agent surface slug, below                                                     | when an agent surface launched it; never on robocall                                |
 | `outreachType`         | `'poll'`                                                                      | Serve polls only; omitted on every other send                                       |
 
@@ -238,13 +239,13 @@ recommendation is selected as a plain list; only door knocking reported
 `recommended`. For earlier rows, join `listId` to `voter_file_filter.recommended_variant`.
 A list built inside the flow still reads `savedList`; its `List Created` event
 (`source: outreachBuilder`, same `listId`) says it was made there.
-On the flows that use `useOutreachAudience` (text, robocall, phone banking,
-email and polls), a list only civic panel members can be on (contracts'
-`isCivicPanelOnlyList`: "Your civic panel", or any list filtered to members)
-reads `civicPanel` whatever it is named, from 2026-12-15. Door knocking does
-not: its picker rows carry no civic panel criteria, so a panel-only list still
-reads `savedList` there. For earlier rows, and for door knocking, join `listId`
-to `voter_file_filter`'s civic panel columns.
+
+`sentToCivicPanel` is true when the picked list can only hold civic panel
+members (contracts' `isCivicPanelOnlyList`: "Your civic panel", or any list
+filtered to members), whatever it is named. It comes from
+`useOutreachAudience`, from 2026-12-15. Door knocking does not send it: its
+picker rows carry no civic panel criteria. For earlier rows, and for door
+knocking, join `listId` to `voter_file_filter`'s civic panel columns.
 
 A poll's Completed also carries what the official picked while setting it up.
 These are poll-only and sit beside the shared properties, not in

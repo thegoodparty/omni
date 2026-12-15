@@ -619,12 +619,12 @@ describe('SmsFlow serve send path', () => {
       trackerTaskId: 'task_42',
       phase: 'gotv',
       audienceSource: 'savedList',
+      sentToCivicPanel: false,
     })
   })
 
-  // CaS counts sends to a civic panel off this, so it cannot be the
-  // hardcoded `savedList` Serve used to send.
-  it('reports a panel-only list as civicPanel on the campaign created event', async () => {
+  // CaS counts sends to a civic panel off this.
+  it('marks a send to a panel-only list as sentToCivicPanel', async () => {
     api.mock('GET /v1/voters/voter-file/filters', {
       status: 200,
       data: [{ id: 41, name: 'Northside residents', civicPanelMember: true }],
@@ -658,7 +658,8 @@ describe('SmsFlow serve send path', () => {
       )!
     expect(props).toMatchObject({
       product: 'serve',
-      audienceSource: 'civicPanel',
+      audienceSource: 'savedList',
+      sentToCivicPanel: true,
     })
   })
 

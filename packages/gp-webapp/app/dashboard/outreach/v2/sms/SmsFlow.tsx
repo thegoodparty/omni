@@ -1012,6 +1012,7 @@ export const SmsFlow = ({
             ? { listId: audience.selectedListId }
             : {}),
           audienceSource: audience.audienceSource,
+          sentToCivicPanel: audience.sentToCivicPanel,
           ...(tracker ? { tracker } : {}),
           ...(launchSource ? { launchSource } : {}),
           ...(purpose ? { purpose } : {}),
@@ -1079,6 +1080,7 @@ export const SmsFlow = ({
             ? { listId: audience.selectedListId }
             : {}),
           audienceSource: audience.audienceSource,
+          sentToCivicPanel: audience.sentToCivicPanel,
           ...(tracker ? { tracker } : {}),
           ...(launchSource ? { launchSource } : {}),
           ...(purpose ? { purpose } : {}),
@@ -2695,6 +2697,7 @@ export const SmsFlow = ({
                   ? { listId: audience.selectedListId }
                   : {}),
                 audienceSource: audience.audienceSource,
+                sentToCivicPanel: audience.sentToCivicPanel,
                 ...(tracker ? { tracker } : {}),
                 ...(launchSource ? { launchSource } : {}),
                 ...(purpose ? { purpose } : {}),
@@ -2779,6 +2782,7 @@ export const SmsFlow = ({
           ? { listId: audience.selectedListId }
           : {}),
         audienceSource: audience.audienceSource,
+        sentToCivicPanel: audience.sentToCivicPanel,
         ...(tracker ? { tracker } : {}),
         ...(launchSource ? { launchSource } : {}),
         ...(purpose ? { purpose } : {}),

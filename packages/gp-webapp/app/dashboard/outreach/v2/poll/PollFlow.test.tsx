@@ -824,6 +824,7 @@ describe('PollFlow', () => {
         price: 0,
         outreachCampaignId: 91,
         audienceSource: 'sample',
+        sentToCivicPanel: false,
         pollTopic: 'public_safety',
         pollTone: 'Neutral',
         sampleSize: 2767,

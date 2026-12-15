@@ -2287,6 +2287,7 @@ describe('EmailFlow analytics', () => {
           outreachCampaignId: 11,
           listId: 1,
           audienceSource: 'savedList',
+          sentToCivicPanel: false,
           purpose: 'introduce_myself',
         },
       ],
@@ -2333,6 +2334,7 @@ describe('EmailFlow analytics', () => {
       outreachCampaignId: 11,
       listId: 1,
       audienceSource: 'savedList',
+      sentToCivicPanel: false,
       purpose: 'introduce_myself',
     })
   })
