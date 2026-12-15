@@ -1088,7 +1088,6 @@ export {
   READ_REPRESENTATIVENESS_LABELS,
   DISTRICT_GRID_CELL_DEGREES,
   PLACE_BUBBLE_CELL_DEGREES,
-  PLACE_BUBBLE_MIN_PEOPLE,
   PlaceBubbleSchema,
   type PlaceBubble,
   PriorityThemeSchema,

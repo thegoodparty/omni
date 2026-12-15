@@ -189,23 +189,22 @@ export const READ_REPRESENTATIVENESS_LABELS: Record<
 // it, and the area of a district not reached yet is drawn from it.
 export const DISTRICT_GRID_CELL_DEGREES = 0.004
 
-// Squares about 800m (half a mile) on a side at US latitudes, for the
-// bubble maps of where people are: coarse enough that a bubble stands for a
-// neighborhood, never a street.
-export const PLACE_BUBBLE_CELL_DEGREES = 0.008
+// Cells about 170m (a tenth of a mile) on a side at US latitudes, for the
+// bubble maps of where people are: fine enough that a bubble can stand for
+// one person, coarse enough that it covers a block or so of homes, never
+// one. The map clusters cells where they are dense and stops zooming in
+// before one cell is wider than a few houses.
+export const PLACE_BUBBLE_CELL_DEGREES = 0.0015
 
-// A square with fewer people than this is never drawn, and the API never
-// sends it, so no bubble can point at one or two homes.
-export const PLACE_BUBBLE_MIN_PEOPLE = 3
-
-// One square of a bubble map, at the square's center, never a person's
-// point. `people` is how many of the people mapped live in it, `share` their
-// share of all of them, `districtShare` the square's share of the
-// district's residents. Shares are fractions.
+// One cell of a bubble map, at the cell's center, never a person's point or
+// id. `people` is how many of the people mapped live in it, one or more,
+// `share` their share of all of them, `districtShare` the cell's share of
+// the district's residents. Shares are fractions, so a cluster of cells
+// sums them to compare its people with its residents.
 export const PlaceBubbleSchema = z.object({
   lat: z.number(),
   lng: z.number(),
-  people: z.number().int().min(PLACE_BUBBLE_MIN_PEOPLE),
+  people: z.number().int().positive(),
   share: z.number(),
   districtShare: z.number(),
 })
@@ -399,7 +398,7 @@ export const PriorityResultsSchema = z.object({
   // Each major tract or area, the same way. Empty when the district could
   // not be read.
   places: z.array(PriorityResultsPlaceSchema),
-  // Where respondents live, as bubbles on squares of the district. Empty
+  // Where respondents live, as bubbles on cells of the district. Empty
   // while the counts are being worked out, or when the district could not
   // be read. Absent from results served before it existed.
   bubbles: z.array(PlaceBubbleSchema).optional(),

@@ -1936,52 +1936,60 @@ describe('GET /v1/priorities/:id/results places', () => {
 })
 
 describe('GET /v1/priorities/:id/results bubbles', () => {
-  it('draws where respondents live from stored squares, never one under three', async () => {
+  it('draws each tenth-mile cell respondents live in, one person included, never an id or a point', async () => {
     const source = service.app.get<CensusCompositionSource>(
       CENSUS_COMPOSITION_SOURCE,
     )
     vi.mocked(source.placeBubbles).mockRestore()
-    const squares = vi
+    const cells = vi
       .spyOn(service.app.get(StatsService), 'findPlaceBubbles')
       .mockResolvedValue([
-        { row: 4400, col: -10300, people: 5, share: 0.5, districtShare: 0.2 },
-        { row: 4401, col: -10300, people: 2, share: 0.2, districtShare: 0.1 },
+        { row: 23470, col: -54930, people: 9, share: 0.9, districtShare: 0.2 },
+        { row: 23471, col: -54930, people: 1, share: 0.1, districtShare: 0.1 },
       ])
-    onTestFinished(() => squares.mockRestore())
+    onTestFinished(() => cells.mockRestore())
     const { respondents } = await createTextSend(10, 0)
 
     const res = await results()
 
     expect(res.data.bubbles).toEqual([
       {
-        lat: 35.204,
-        lng: -82.396,
-        people: 5,
-        share: 0.5,
+        lat: 35.20575,
+        lng: -82.39425,
+        people: 9,
+        share: 0.9,
         districtShare: 0.2,
       },
+      {
+        lat: 35.20725,
+        lng: -82.39425,
+        people: 1,
+        share: 0.1,
+        districtShare: 0.1,
+      },
     ])
-    expect(squares).toHaveBeenCalledWith(
+    expect(cells).toHaveBeenCalledWith(
       'd-1',
       { base: 'voters' },
       expect.arrayContaining(respondents),
-      0.008,
-      3,
+      0.0015,
     )
+    const sent = JSON.stringify(res.data.bubbles)
+    for (const id of respondents) expect(sent).not.toContain(id)
 
-    squares.mockClear()
+    cells.mockClear()
     const again = await getResults()
 
-    expect(again.data.bubbles).toHaveLength(1)
-    expect(squares).not.toHaveBeenCalled()
+    expect(again.data.bubbles).toHaveLength(2)
+    expect(cells).not.toHaveBeenCalled()
   })
 
-  it('asks for no squares with fewer than three respondents', async () => {
+  it('asks for no cells with no respondents', async () => {
     const bubbles = vi.mocked(
       service.app.get<CensusCompositionSource>(CENSUS_COMPOSITION_SOURCE)
         .placeBubbles,
     )
-    await createTextSend(2, 0)
+    await createTextSend(0, 3)
 
     const res = await results()
 

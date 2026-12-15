@@ -85,10 +85,6 @@ export const READ_STATUS_COPY = {
     }
     return shortLine(read)
   },
-  // The results page's heading over what was heard: whether it is a good
-  // read, never whether it can be seen.
-  readQuality: (read: PriorityReadStatus): string =>
-    read.good ? 'This is a good read' : 'Not a good read yet',
   earlyCaveat: (place: string | null): string =>
     `What people said so far may not reflect all of ${place ?? 'your district'}.`,
   // A follow-up text paid for with the first: when it goes and to whom.

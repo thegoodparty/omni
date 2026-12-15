@@ -262,20 +262,20 @@ contacted in the last 30 days" holds. The same read carries `progress`,
 page and the Constituents section draw their seats and milestones from it.
 
 `bubbles` is where the members live, for the Constituents section's bubble
-map: one per `PLACE_BUBBLE_CELL_DEGREES` (0.008°, about half a mile)
-square at its center, never a member's point, with the members in it and
-their share against the square's share of residents
-(`CensusCompositionSource.placeBubbles`, `buildPlaceBubblesSql`). A square
-with fewer than `PLACE_BUBBLE_MIN_PEOPLE` (3) members is dropped in the
-warehouse and again in `mapPlaceBubbles` and `placeBubbles`, so it is
-never sent; the shares still divide by every member. The summary never
+map: one per `PLACE_BUBBLE_CELL_DEGREES` (0.0015°, about a tenth of a
+mile) cell holding at least one member, at the cell's center, with the
+members in it and their share against the cell's share of residents
+(`CensusCompositionSource.placeBubbles`, `buildPlaceBubblesSql`). A cell
+of one member is sent; a member's id or point never is: the warehouse
+returns cell indexes and counts only, and `mapPlaceBubbles` keeps only
+whole indexes. The webapp clusters the cells. The summary never
 reads the warehouse for them: the `civicPanelBubblesRefresh` job counts
 them and stores them in `civic_panel_bubbles`, stamped with a hash of the
 member ids and `BUBBLES_VERSION`. A view whose row is under another key,
 or older than 20 hours (an hour when the warehouse gave nothing), serves
 the last stored bubbles (none before the first count) and queues the job.
-Under 3 members, or a test office, it reads nothing and sends none
-(`docs/adr/2026-12-15-places-show-as-a-bubble-map.md`).
+With no members, or a test office, it reads nothing and sends none
+(`docs/adr/2026-12-15-bubbles-cluster-on-tenth-mile-cells.md`).
 
 The built-in panel list's outreach history
 (`ContactsService.civicPanelOutreachHistory`) is every send of the org that

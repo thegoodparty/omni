@@ -174,7 +174,7 @@ export const NO_CIVIC_PANEL_JOINS: CivicPanelJoinedBy = {
 // panel toward the district's goal. `balance` is null when the district's
 // census or the members could not be read; `composition` is null with no
 // members, or when neither could be read. `joinedBy` splits the members by
-// how they joined. `bubbles` is where the members live, on squares of the
+// how they joined. `bubbles` is where the members live, on cells of the
 // district: empty while the counts are being worked out. Absent from
 // summaries served before it existed.
 export const CivicPanelSummarySchema = z.object({

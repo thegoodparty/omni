@@ -5,15 +5,21 @@ decided_by: [agent]
 date: 2026-12-15
 code: ['#TBD']
 scope:
+  - packages/gp-webapp/app/dashboard/priorities/[priorityId]/**
+  - packages/gp-webapp/app/dashboard/issue-capture/**
+  - packages/gp-webapp/app/dashboard/outreach/v2/OutreachDetailsDrawer.tsx
+  - packages/gp-webapp/app/dashboard/contacts/citizens-panel/**
+  - packages/gp-api/src/priorities/services/priorityResults.service.ts
   - packages/gp-api/src/priorities/util/priorityGroupRead.util.ts
   - packages/gp-api/src/priorities/util/priorityOutcome.util.ts
   - packages/gp-api/src/chats/general/priority-flow/priorityFlow.prompt.ts
+  - packages/gp-api/src/chats/general/priority-flow/priorityFlow.handler.ts
+  - packages/gp-api/src/chats/general/chat-tools/readOutreachFeedback.tool.ts
   - packages/gp-api/src/chats/general/chief-of-staff/services/chiefOfStaffPrompt.ts
   - packages/gp-api/src/dashboardCards/services/dashboardCards.service.ts
   - packages/contracts/src/priorities/PriorityResults.schema.ts
-  - packages/gp-webapp/app/dashboard/priorities/[priorityId]/components/**
 supersedes:
-  - 2026-12-14-priority-chat-leads-with-what-was-heard.md
+  - 2026-12-15-priority-results-page-leads-with-the-outcome.md
 superseded_by:
 ---
 
@@ -21,10 +27,10 @@ superseded_by:
 
 ## Decision
 
-Everything in `2026-12-14-priority-chat-leads-with-what-was-heard.md`
-stands (what was heard shows at any read, the chat leads with the themes
-and the trade-off, then stops), except how the read is named. The priority
-page, the home report back card, the priority chat and the Chief of Staff
+Everything in `2026-12-15-priority-results-page-leads-with-the-outcome.md`
+stands (the results page leads with the outcome and its signal, the chat
+leads with the themes and the trade-off, then stops), except how the read
+is named everywhere else. The priority page, the home report back card, the priority chat and the Chief of Staff
 name the results overview's signal (Strong, Some or Low, from
 `signalOf` in `priorityOutcome.util.ts`), never a good read or not. The
 chat's last line is the signal line (`PRIORITY_SIGNAL_LINES`).

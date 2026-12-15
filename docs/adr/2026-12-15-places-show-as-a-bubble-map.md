@@ -1,6 +1,6 @@
 ---
 title: Places show as a bubble map of half-mile squares, never under three people
-status: active
+status: superseded
 decided_by: [bryclevgp]
 date: 2026-12-15
 code: ['#4552']
@@ -14,7 +14,7 @@ scope:
   - packages/gp-webapp/app/dashboard/contacts/citizens-panel/components/BubbleShareMap.tsx
   - packages/gp-webapp/app/dashboard/priorities/[priorityId]/results/**
 supersedes: [2026-12-15-places-show-as-a-census-tract-map.md]
-superseded_by:
+superseded_by: 2026-12-15-bubbles-cluster-on-tenth-mile-cells.md
 ---
 
 # Places show as a bubble map of half-mile squares, never under three people

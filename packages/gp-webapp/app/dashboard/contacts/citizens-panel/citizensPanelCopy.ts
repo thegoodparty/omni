@@ -105,7 +105,8 @@ export const SERVE_CITIZENS_PANEL_COPY = {
       "Each precinct's share of members, against its share of residents.",
   } satisfies Record<CivicPanelPlaceKind, string>,
   placesMapLabel: 'Map of your district by share of members',
-  bubbleMembers: (members: number) => `${members} members`,
+  bubbleMembers: (members: number) =>
+    members === 1 ? '1 member' : `${members.toLocaleString()} members`,
   bloomAtShare: (atShare: number, total: number) => `${atShare} of ${total}`,
   // Two lines, so each fits inside the flower's center.
   bloomAtShareLabel: ['at least', 'their share'],
@@ -113,10 +114,16 @@ export const SERVE_CITIZENS_PANEL_COPY = {
     `${atShare} of ${total} groups have at least their share of members.`,
   aboutShare: 'About its share',
   percentOfShare: (percent: number) => `${percent}% of its share`,
+  bloomLegend: {
+    low: 'Under half their share',
+    short: 'Half to most of their share',
+    met: 'At least their share',
+  },
+  legendRing: 'Their share of your district',
+  // The bubble map's legend.
   legendOver: 'More than their share',
   legendUnder: 'Fewer than their share',
   legendEven: 'About even',
-  legendRing: 'Their share of your district',
   everyGroupShare: 'Every group has its share.',
   // A petal's name, short enough to sit around the flower.
   groupLabel: {

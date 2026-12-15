@@ -222,7 +222,7 @@ naming starts after the response through `fillMissing`), an area "Around"
 its first named tract, else no `label`. Never a tract number: the page
 names an unlabeled place "A part of {place}". The places never carry a coordinate; where people
 live is the bubbles' job, below
-(`docs/adr/2026-12-15-places-show-as-a-bubble-map.md`).
+(`docs/adr/2026-12-15-bubbles-cluster-on-tenth-mile-cells.md`).
 `groupReadStatus` names in `underrepresented` the first two major groups
 short of three answers, largest share first (`batchTargets`), and also
 returns `unheard`, the named groups with no coded answer
@@ -338,21 +338,21 @@ ADR: `docs/adr/2026-12-15-priority-results-outcome-from-stored-answers.md`.
 ## Where answers came from
 
 The results response's `bubbles` are where the respondents live, for the
-bubble map: one per `PLACE_BUBBLE_CELL_DEGREES` (about half a mile)
-square at its center, never a respondent's point, with how many of them
-live there and their share against the square's share of residents
-(`CensusCompositionSource.placeBubbles`). A square with fewer than
-`PLACE_BUBBLE_MIN_PEOPLE` (3) is dropped in the warehouse
-(`buildPlaceBubblesSql`) and again on the way out, so it is never sent.
+bubble map: one per `PLACE_BUBBLE_CELL_DEGREES` (0.0015°, about a tenth
+of a mile) cell holding any of them, at its center, with how many of them
+live there and their share against the cell's share of residents
+(`CensusCompositionSource.placeBubbles`). A cell of one respondent is
+sent; an id or a point never is: `buildPlaceBubblesSql` returns cell
+indexes and counts only, and `mapPlaceBubbles` keeps only whole indexes.
+The webapp clusters the cells.
 The same `priorityResultsCensusRefresh` job counts them and stores them in
 `priority_results_census.bubbles`, on their own `bubblesKey` (the
 respondents' ids, hashed, and `BUBBLES_VERSION`) and `bubblesComputedAt`,
 so new respondents recount only the bubbles and a moved read only the
 cells: the job counts again just the part that is stale. A view serves
-the last stored bubbles while a refresh is queued. Under 3
-respondents, or a test org, reads none. `places` names the read's major
-tracts for the list under the map
-(`docs/adr/2026-12-15-places-show-as-a-bubble-map.md`).
+the last stored bubbles while a refresh is queued. No respondents, or a
+test org, reads none. `places` names the read's major tracts for the list
+under the map (`docs/adr/2026-12-15-bubbles-cluster-on-tenth-mile-cells.md`).
 
 ## Theme responses and download
 

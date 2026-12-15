@@ -17,7 +17,7 @@ they see the whole path rather than only the step they are on.
 | `components/ReadStatus.tsx`         | The read strip (phone) and rail block (desktop), behind `serve-citizen-panels`      |
 | `components/ReadSignal.tsx`         | The read's Strong, Some or Low signal badge and its info tooltip                    |
 | `components/CivicPanelStanding.tsx` | Where the managed civic panel stands, under the read, behind `serve-citizen-panels` |
-| `readStatusCopy.ts`                 | Good read copy and links, shared with `results/`                                    |
+| `readStatusCopy.ts`                 | Read status copy and links, shared with `results/`                                  |
 | `data/statusUpdates.ts`             | The `update_priority_status` merge, mirrored from the server, and the marker diff   |
 | `data/statusReplay.ts`              | Replays the transcript's status calls so a reloaded thread shows the same markers   |
 | `data/chat-api.ts`                  | `createAgentChatClient('priority_flow', ...)`                                       |
@@ -432,8 +432,8 @@ results page loads its results with `PriorityResultsLoader`.
   (`GET_ANSWERS_BLOCK` in `priorityFlow.prompt.ts`), never starts the civic
   panel, offers no text while the follow-up is scheduled or after it went
   out, and ends on one line back to the step it was on without changing any
-  step. Nothing sends from the button. The results page's Get answers shows on
-  the same terms and links back with `?getAnswers=1`, which `page.tsx` reads
+  step. Nothing sends from the button. The results page's Get answers (only
+  on results served before `overview`) shows on the same terms and links back with `?getAnswers=1`, which `page.tsx` reads
   and the workspace turns into the same turn once, then drops from the
   address. Because it queues, the button is held only while its own turn is
   queued or streaming, never for other turns, the load or an awaited reply:
@@ -489,18 +489,44 @@ panel members, where answers came from, and who you're hearing from
 against the district. The response also carries reach and answers per send; the page
 does not list sends, since the answered line gives those counts.
 
-Whatever the read, the page leads with the title, "N people have answered
-so far" with the channels (`RESULTS_COPY.answeredLine`) and Download all
-responses as its primary action on the right, then the read as a label
-(`results-read-quality`): the status dot, "This is a good read" or "Not a
-good read yet", the status line, and before a good read "What people said so
-far may not reflect all of {place}." (`READ_STATUS_COPY.earlyCaveat`) with
-Get answers. Then everything below: themes, where people answered from and
-who you're hearing from. A read with `shortCivicPanel` (every send asked a
-civic panel that ran out of texts, short of its goal) shows its info
-`Alert` with the civic panel page's `shortOfGoal` words and Get answers in
-place of the label. `Results Viewed` sends `heldBack` false and `themes`
-always.
+The page top reads the response's `overview` (gp-api
+`packages/gp-api/src/priorities/AGENTS.md`, "The page top"; rules in
+`docs/adr/2026-12-15-priority-results-outcome-rules.md`), in this order:
+
+- **Header**: the title, then `overview.question` (the send's stored
+  paraphrase; left out when null), with Download all responses as the
+  primary action on the right.
+- **Stats**: the outreach results card (`OutreachResultsCard`, the
+  channels' own words): "Based on N people asked", Responded and Opted out,
+  each with its share of those asked. A null `optedOut` (calls and doors
+  only) leaves the row out, never a placeholder.
+- **Outcome** (`results-outcome`): `clear` reads `outcome.headline`,
+  `split` "People are split", `not_enough` "Not enough answers yet to call
+  it" with no numbers. Beside it the overall `signal` as the theme cards'
+  own badge and info tooltip (`some` and `low` read as Some and Low signal);
+  a null signal shows no badge, a null outcome (themes still being written)
+  no headline. A choice question's `answers` follow as a `BarList` of each
+  option's share, on any outcome but `not_enough`; it has no winner
+  styling, so a split reads level.
+- **Gaps**: under any outcome, "Still need to hear from" the `gaps` areas,
+  the unnamed ones as "N other areas", then the groups, joined with
+  `joinGroupNames` (`RESULTS_COPY.stillNeed`). No gaps, no line.
+- **Grow your civic panel** (outline), on every outcome, in place of Get
+  answers on this page: it opens the civic panel page with
+  `?priority=<priorityId>`, which focuses that page on the priority's gaps.
+
+The page shows no good-read label: the signal badge is the measure here
+(`docs/adr/2026-12-15-priority-results-page-leads-with-the-outcome.md`).
+Results served before `overview` existed fall back to "N people have
+answered so far" with the channels (`RESULTS_COPY.answeredLine`) and the
+read as a line (`results-read-quality`): the status dot and status line,
+before a good read "What people said so far may not reflect all of
+{place}." (`READ_STATUS_COPY.earlyCaveat`), and Get answers. A read with
+`shortCivicPanel` (every send asked a civic panel that ran out of texts,
+short of its goal) shows its info `Alert` with the civic panel page's
+`shortOfGoal` words and Get answers in its place. Then everything below:
+themes, where people answered from and who you're hearing from.
+`Results Viewed` sends `heldBack` false and `themes` always.
 
 - **Behind `serve-citizen-panels`.** The link renders only with the flag on,
   the page reads the flag server-side (`getFlagVariants`) and 404s when off,
@@ -510,19 +536,21 @@ always.
   was logged under (`ContactInteractionDoorKnock.outreachId`), never by the
   turf's stops, since a person can sit in two turfs.
 - **Where answers came from is a bubble map, never a point.**
-  `bubbles` is where the respondents live, one per half-mile square at its
-  center, never a square under 3 (`PLACE_BUBBLE_MIN_PEOPLE`), counted in
-  the background and stored by gp-api; `places` is each major tract of the
+  `bubbles` is where the respondents live, one per tenth-mile cell holding
+  any at its center (a cell of one included), never an id or a point,
+  counted in the background and stored by gp-api; `places` is each major tract of the
   read (an area of tracts in a large district) with its share of the
   district and of the coded answers and an optional `label`: the tract's
   stored name, or "Around {name}" for an area. A place with no label reads
   "A part of {place}" (`unnamedTract`), never a number. Drawn
-  with `BubbleShareMap` (`contacts/citizens-panel/components/`): bubbles
-  sized by respondents and colored blue over, orange under, gray about
-  even, a legend, and the places listed by name under it, furthest under
-  first. No bubbles yet shows the list alone; no places and no bubbles
-  says it shows up as people reply
-  (`docs/adr/2026-12-15-places-show-as-a-bubble-map.md`).
+  with `BubbleShareMap` (`contacts/citizens-panel/components/`): close
+  cells cluster into one bubble with a count that unfolds on zoom or a
+  click, sized by respondents and colored from their summed shares blue
+  over, orange under, darker gray about even, a legend, and the places
+  listed by name under it, furthest under first ("1 person answered" /
+  "N people answered" on hover or tap, `bubblePeople`). No bubbles yet
+  shows the list alone; no places and no bubbles says it shows up as
+  people reply (`docs/adr/2026-12-15-bubbles-cluster-on-tenth-mile-cells.md`).
 - **Who you're hearing from is the read's own groups**, drawn as petals
   (`CivicPanelBloom`, from the civic panel's components, reused with `showNext` off and a
   `summary` that speaks of answers). `groups` on the response is each major
@@ -530,7 +558,9 @@ always.
   (no neighborhoods, no housing): its share of the district and of the coded
   answers on that dimension (gp-api `answerGroups`). It is empty when the
   district could not be read, and the page says the figures are not
-  available.
+  available. A petal is red under half its share, yellow from half up to
+  about even, and green about even or more (`petalReach`); the center counts
+  the green ones. The bubble map keeps blue, orange and gray (`petalBucket`).
 - **Themes are pooled across every send.** "Top themes" reads the
   priority's latest completed `priority`-scope synthesis run (gp-api
   `FeedbackSynthesisService.requestPriorityRun`): text replies, door notes
