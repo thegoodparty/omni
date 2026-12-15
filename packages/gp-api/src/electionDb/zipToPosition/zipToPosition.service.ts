@@ -94,9 +94,6 @@ export class ZipToPositionService extends createElectionDbBase(
       where: {
         positionId: { in: [...metaByPositionId.keys()] },
         ...(electionDate && { electionDate }),
-        // Listed offices must be selectable: a race BallotReady no longer
-        // returns cannot be loaded when it is clicked.
-        isMissingUpstream: false,
       },
       select: {
         id: true,
