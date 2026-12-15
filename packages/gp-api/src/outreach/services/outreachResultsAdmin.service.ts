@@ -21,6 +21,8 @@ import {
   PollIndividualMessageSender,
 } from '@/generated/prisma'
 import { AnalyticsService } from '@/analytics/analytics.service'
+import type { JobRun } from '@/jobs/jobs.registry'
+import { JobsService } from '@/jobs/jobs.service'
 import { textRepliesWhere } from '@/constituentFeedback/services/feedbackReport.service'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
 import { EVENTS } from '@/vendors/segment/segment.types'
@@ -147,6 +149,7 @@ export class OutreachResultsAdminService extends createPrismaBase(
     private readonly s3Service: S3Service,
     private readonly moduleRef: ModuleRef,
     private readonly analytics: AnalyticsService,
+    private readonly jobs: JobsService,
   ) {
     super()
   }
@@ -603,7 +606,7 @@ export class OutreachResultsAdminService extends createPrismaBase(
       send.organizationSlug &&
       send.campaign === null
     ) {
-      await this.markResultsFinal(outreachId, send.organizationSlug)
+      await this.markResultsFinal(outreachId)
     }
 
     // A row the parse threw out (a blank phone cell, an unreadable
@@ -629,57 +632,54 @@ export class OutreachResultsAdminService extends createPrismaBase(
   }
 
   // Claimed on the column, so a second final file tells nobody twice. The
-  // event is what HubSpot sends the official's email and text from. The
-  // reads come first so only the send itself can fail inside the claim.
-  private async markResultsFinal(
-    outreachId: number,
-    organizationSlug: string,
-  ): Promise<void> {
-    const [send, owner, people] = await Promise.all([
-      this.model.findUniqueOrThrow({
-        where: { id: outreachId },
-        select: { priorityId: true, resultsFinalAt: true },
-      }),
-      this.client.organization.findUniqueOrThrow({
-        where: { slug: organizationSlug },
-        select: { ownerId: true },
-      }),
-      this.client.pollIndividualMessage.findMany({
-        where: textRepliesWhere(outreachId),
-        distinct: ['personId'],
-        select: { personId: true },
-      }),
-    ])
-    if (send.resultsFinalAt) return
-    const claimedAt = new Date()
-    const { count } = await this.model.updateMany({
-      where: { id: outreachId, resultsFinalAt: null },
-      data: { resultsFinalAt: claimedAt },
-    })
-    if (count === 0) return
-    try {
-      await this.analytics.track(
-        owner.ownerId,
-        EVENTS.ServeOutreach.ResultsReady,
-        {
-          outreachId,
-          priorityId: send.priorityId,
-          path: send.priorityId
-            ? `/dashboard/priorities/${send.priorityId}/results`
-            : `/dashboard/issue-capture/${outreachId}`,
-          peopleCount: people.length,
-        },
-        undefined,
-        `serve-outreach-results-ready:${outreachId}`,
-      )
-    } catch (err) {
-      // Unclaimed, so uploading the final file again sends it.
-      await this.model.updateMany({
-        where: { id: outreachId, resultsFinalAt: claimedAt },
-        data: { resultsFinalAt: null },
+  // event is what HubSpot sends the official's email and text from, and it
+  // goes out from a job queued with the claim: Segment delivers in the
+  // background, so the job waits for delivery and retries until it lands.
+  private async markResultsFinal(outreachId: number): Promise<void> {
+    await this.client.$transaction(async (tx) => {
+      const { count } = await tx.outreach.updateMany({
+        where: { id: outreachId, resultsFinalAt: null },
+        data: { resultsFinalAt: new Date() },
       })
-      throw err
+      if (count === 0) return
+      await this.jobs.send('serveOutreachResultsReady', { outreachId }, { tx })
+    })
+  }
+
+  // The serveOutreachResultsReady job's worker. The fixed messageId makes a
+  // retry after a lost acknowledgement one event downstream.
+  async sendResultsReady(job: JobRun<{ outreachId: number }>): Promise<void> {
+    const { outreachId } = job.data
+    const send = await this.model.findUniqueOrThrow({
+      where: { id: outreachId },
+      select: {
+        priorityId: true,
+        organization: { select: { ownerId: true } },
+      },
+    })
+    if (!send.organization) {
+      throw new Error(`Outreach ${outreachId} has no organization`)
     }
+    const people = await this.client.pollIndividualMessage.findMany({
+      where: textRepliesWhere(outreachId),
+      distinct: ['personId'],
+      select: { personId: true },
+    })
+    await this.analytics.track(
+      send.organization.ownerId,
+      EVENTS.ServeOutreach.ResultsReady,
+      {
+        outreachId,
+        priorityId: send.priorityId,
+        path: send.priorityId
+          ? `/dashboard/priorities/${send.priorityId}/results`
+          : `/dashboard/issue-capture/${outreachId}`,
+        peopleCount: people.length,
+      },
+      undefined,
+      `serve-outreach-results-ready:${outreachId}`,
+      { awaitDelivery: true },
+    )
   }
 
   /**

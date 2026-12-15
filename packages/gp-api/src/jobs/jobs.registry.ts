@@ -17,6 +17,7 @@ import { AnnotationAttachmentService } from '@/annotations/services/annotationAt
 import { ChatAttachmentsService } from '@/chats/services/chatAttachments.service'
 import { FeedbackSynthesisIngestService } from '@/constituentFeedback/services/feedbackSynthesisIngest.service'
 import { OutreachPanelRepliesService } from '@/outreach/services/outreachPanelReplies.service'
+import { OutreachResultsAdminService } from '@/outreach/services/outreachResultsAdmin.service'
 import { PollAnalysisCompleteService } from '@/polls/services/pollAnalysisComplete.service'
 import { PollAnalysisCompleteEventSchema } from '@/queue/queue.types'
 import { CampaignStrategyService } from '@/campaignStrategy/services/campaignStrategy.service'
@@ -805,6 +806,15 @@ export const JOBS = {
     // A large saved list resolves for minutes before the handoff.
     timeoutMinutes: 30,
     concurrency: 4,
+  }),
+  // Tells the official a Serve text send's results are in: the Segment
+  // event HubSpot emails and texts them from, queued with the claim on
+  // Outreach.resultsFinalAt when staff mark the last results file.
+  serveOutreachResultsReady: defineJob({
+    schema: z.object({ outreachId: z.number().int().positive() }),
+    worker: (job, { get }) =>
+      get(OutreachResultsAdminService).sendResultsReady(job),
+    alertAfterWaitingMinutes: 30,
   }),
   // The automated review of a paid Win text, after finalize and after every
   // edit of an unapproved one. messageHash is not an id: it lets the worker
