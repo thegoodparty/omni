@@ -67,6 +67,8 @@ const SUMMARY: CivicPanelSummary = {
       { group: 'women', districtShare: 0.52, memberShare: 0.4 },
       { group: 'men', districtShare: 0.48, memberShare: 0.6 },
       { group: 'age18to24', districtShare: 0.1, memberShare: 0.02 },
+      // 8 of 5 seats: already full.
+      { group: 'age65plus', districtShare: 0.05, memberShare: 0.5 },
     ],
   },
 }
@@ -196,6 +198,30 @@ describe('CitizensPanelView opened on a priority', () => {
     for (const name of ['Riverside', 'People in some parts of your district']) {
       expect(within(rowOf(name)).queryByRole('button')).not.toBeInTheDocument()
     }
+  })
+
+  it('leaves out a gap whose seats are already full', async () => {
+    openOn('priority=p1')
+    mockPriority({ ...GAPS, groups: ['people 18 to 24', 'people 65 and over'] })
+
+    render(<CitizensPanelView summary={SUMMARY} />)
+
+    const card = await screen.findByTestId('civic-panel-focus')
+    expect(card).toHaveTextContent('People 18 to 24')
+    expect(card).not.toHaveTextContent('People 65 and over')
+  })
+
+  it('is the usual page when every gap is already full', async () => {
+    openOn('priority=p1')
+    mockPriority({ areas: [], unnamedAreas: 0, groups: ['people 65 and over'] })
+
+    render(<CitizensPanelView summary={SUMMARY} />)
+
+    expect(await screen.findByTestId('civic-panel-next')).toBeInTheDocument()
+    expect(screen.queryByTestId('civic-panel-focus')).not.toBeInTheDocument()
+    expect(
+      screen.getByRole('link', { name: 'Back to constituents' }),
+    ).toHaveAttribute('href', '/dashboard/contacts')
   })
 
   it('goes back to what was heard on the priority', async () => {
