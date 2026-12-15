@@ -20,7 +20,7 @@ const askWhenever = (place: string | null): string =>
 // The petals and the bubble map compare two shares, side by side: a
 // group's or an area's share of the district's residents, and its share of
 // whoever the chart counts. The civic panel counts members; a priority's
-// results count answers (RESULTS_COPY.shareCharts).
+// results count answers (ANSWER_SHARE_COPY in resultsCopy.ts).
 export interface ShareChartCopy {
   groupsCaption: string
   areasCaption: Record<CivicPanelPlaceKind, string>
