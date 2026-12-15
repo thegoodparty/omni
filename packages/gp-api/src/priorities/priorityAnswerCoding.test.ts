@@ -28,6 +28,7 @@ import {
   CODING_SYSTEM_PROMPT,
   PriorityAnswerCodingService,
 } from './services/priorityAnswerCoding.service'
+import { PARAPHRASE_SYSTEM_PROMPT } from './services/priorityQuestionParaphrase.service'
 
 const service = useTestService({ jobs: true })
 
@@ -60,12 +61,23 @@ const isCoding = (
   options: Parameters<LlmService['jsonCompletion']>[0],
 ): boolean => options.messages[0]?.content === CODING_SYSTEM_PROMPT
 
+const isParaphrase = (
+  options: Parameters<LlmService['jsonCompletion']>[0],
+): boolean => options.messages[0]?.content === PARAPHRASE_SYSTEM_PROMPT
+
+const paraphraseCalls = (
+  completion: MockInstance<LlmService['jsonCompletion']>,
+) => completion.mock.calls.filter(([options]) => isParaphrase(options))
+
 const codingCalls = (completion: MockInstance<LlmService['jsonCompletion']>) =>
   completion.mock.calls.filter(([options]) => isCoding(options))
 
 const extractionCalls = (
   completion: MockInstance<LlmService['jsonCompletion']>,
-) => completion.mock.calls.filter(([options]) => !isCoding(options))
+) =>
+  completion.mock.calls.filter(
+    ([options]) => !isCoding(options) && !isParaphrase(options),
+  )
 
 const userPromptOf = (
   completion: MockInstance<LlmService['jsonCompletion']>,
@@ -88,6 +100,15 @@ const mockClassifier = () =>
     .spyOn(service.app.get(LlmService), 'jsonCompletion')
     .mockImplementation(async (options) => {
       const prompt = options.messages[1]?.content
+      if (isParaphrase(options)) {
+        return {
+          object: { question: 'Would renters pay a small drain fee?' },
+          model: 'claude-test',
+          tokens: 0,
+          inputTokens: 0,
+          outputTokens: 0,
+        }
+      }
       if (!isCoding(options)) {
         return {
           object: {
@@ -311,6 +332,56 @@ describe('coding a text send when its results land', () => {
     completion.mockRestore()
     completion = mockClassifier()
     expect(await coding.codeOutreach(send.id)).toBe(2)
+  })
+
+  const paraphraseOf = async (outreachId: number) =>
+    (
+      await service.prisma.outreach.findUniqueOrThrow({
+        where: { id: outreachId },
+      })
+    ).questionParaphrase
+
+  it('paraphrases what the send asked once, from the text that went out', async () => {
+    const send = await createSend({ priorityId })
+
+    await upload(send.id)
+    await vi.waitFor(async () => {
+      expect(await answersOn(send.id)).toHaveLength(2)
+    })
+
+    expect(await paraphraseOf(send.id)).toBe(
+      'Would renters pay a small drain fee?',
+    )
+    expect(paraphraseCalls(completion)).toHaveLength(1)
+    expect(paraphraseCalls(completion)[0]![0].messages[1]?.content).toContain(
+      'Hi from the Mayor. Reply STOP to opt out.',
+    )
+
+    completion.mockClear()
+    await service.app.get(PriorityAnswerCodingService).codeOutreach(send.id)
+    expect(paraphraseCalls(completion)).toHaveLength(0)
+  })
+
+  it('codes the answers when the paraphrase fails, and paraphrases next pass', async () => {
+    const send = await createSend({ priorityId })
+    const classify = completion.getMockImplementation()!
+    completion.mockImplementation(async (options) => {
+      if (isParaphrase(options)) throw new Error('upstream 529')
+      return classify(options)
+    })
+    const coding = service.app.get(PriorityAnswerCodingService)
+
+    await upload(send.id)
+    await vi.waitFor(async () => {
+      expect(await answersOn(send.id)).toHaveLength(2)
+    })
+    expect(await paraphraseOf(send.id)).toBeNull()
+
+    completion.mockImplementation(classify)
+    await coding.codeOutreach(send.id)
+    expect(await paraphraseOf(send.id)).toBe(
+      'Would renters pay a small drain fee?',
+    )
   })
 
   // A reply to a priority's check also goes through issue capture, so it

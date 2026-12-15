@@ -689,6 +689,307 @@ describe('GET /v1/priorities/:id/results', () => {
   })
 })
 
+describe('GET /v1/priorities/:id/results overview', () => {
+  // A completed pooled run whose themes each hold the replies of the people
+  // given, grouped by `answer` on a choice question.
+  const completedRun = async (
+    outreachId: number,
+    themes: Array<{ title: string; people: string[]; answer?: string }>,
+  ) => {
+    const replies = await service.prisma.pollIndividualMessage.findMany({
+      where: { outreachId },
+      select: { id: true, personId: true },
+    })
+    const replyOf = new Map(replies.map((r) => [r.personId, r.id]))
+    const run = await service.prisma.feedbackSynthesisRun.create({
+      data: {
+        organizationSlug: eoOrgSlug,
+        scope: SynthesisScope.priority,
+        priorityId,
+        status: SynthesisRunStatus.completed,
+        completedAt: new Date(),
+        conversations: 5,
+        memos: 5,
+        confirmed: 5,
+        engine: 'test',
+      },
+    })
+    for (const [index, theme] of themes.entries()) {
+      await service.prisma.feedbackTheme.create({
+        data: {
+          runId: run.id,
+          rank: index + 1,
+          title: theme.title,
+          summary: `${theme.title} summary`,
+          details: '',
+          answer: theme.answer ?? null,
+          members: {
+            create: theme.people.map((personId) => ({
+              textReplyId: replyOf.get(personId)!,
+            })),
+          },
+        },
+      })
+    }
+  }
+
+  const overview = async () => {
+    const res = await results()
+    expect(res.status).toBe(HttpStatus.OK)
+    return res.data.overview!
+  }
+
+  it('counts the people asked, who answered and who opted out', async () => {
+    const { outreach } = await createTextSend(12, 8)
+    const optedOut = uuidv7()
+    await service.prisma.contactInteractionText.create({
+      data: {
+        organizationSlug: eoOrgSlug,
+        personId: optedOut,
+        outreachId: outreach.id,
+        occurredAt: new Date(),
+        respondedAt: new Date(),
+      },
+    })
+    // Two STOPs from one person count as one person.
+    await service.prisma.pollIndividualMessage.createMany({
+      data: ['STOP', 'stop'].map((content) => ({
+        id: uuidv7(),
+        personId: optedOut,
+        outreachId: outreach.id,
+        electedOfficeId: eoId,
+        sender: PollIndividualMessageSender.CONSTITUENT,
+        sentAt: new Date(),
+        content,
+        isOptOut: true,
+      })),
+    })
+
+    expect((await overview()).counts).toEqual({
+      sentTo: 21,
+      responded: 12,
+      optedOut: 1,
+    })
+  })
+
+  it('has no opt-out count when no send could carry an opt-out reply', async () => {
+    await service.prisma.outreach.create({
+      data: {
+        outreachType: OutreachType.socialMedia,
+        organizationSlug: eoOrgSlug,
+        campaignId: null,
+        status: OutreachStatus.completed,
+        priorityId,
+      },
+    })
+
+    expect((await overview()).counts).toEqual({
+      sentTo: 0,
+      responded: 0,
+      optedOut: null,
+    })
+  })
+
+  it('shows the most recent paraphrase of what was asked', async () => {
+    const first = await createTextSend(2, 0)
+    const second = await createTextSend(2, 0)
+    await service.prisma.outreach.update({
+      where: { id: first.outreach.id },
+      data: { questionParaphrase: 'Should Fulshear switch providers?' },
+    })
+    await service.prisma.outreach.update({
+      where: { id: second.outreach.id },
+      data: {
+        questionParaphrase:
+          'Should Fulshear keep its current waste provider or switch?',
+      },
+    })
+
+    expect((await overview()).question).toBe(
+      'Should Fulshear keep its current waste provider or switch?',
+    )
+  })
+
+  it('has no question until one is written', async () => {
+    await createTextSend(2, 0)
+
+    expect((await overview()).question).toBeNull()
+  })
+
+  it('reads a choice question clear at 60% or more, with its split', async () => {
+    const { outreach, respondents } = await createCodedSend(16, 4)
+    await completedRun(outreach.id, [
+      {
+        title: 'Keep the current provider',
+        people: respondents.slice(4, 16).slice(0, 9),
+        answer: 'Keep current provider',
+      },
+      {
+        title: 'Switch providers',
+        people: [...respondents.slice(0, 4), ...respondents.slice(13, 15)],
+        answer: 'Switch providers',
+      },
+    ])
+
+    const top = await overview()
+
+    expect(top.questionType).toBe('choice')
+    expect(top.answers).toEqual([
+      {
+        label: 'Keep current provider',
+        people: 9,
+        share: expect.closeTo(0.6),
+      },
+      { label: 'Switch providers', people: 6, share: expect.closeTo(0.4) },
+    ])
+    expect(top.outcome).toEqual({
+      kind: 'clear',
+      headline: 'Keep current provider',
+    })
+    expect(top.signal).toBe('strong')
+    expect(top.gaps).toEqual({ areas: [], unnamedAreas: 0, groups: [] })
+  })
+
+  it('reads a choice question split below 60%', async () => {
+    const { outreach, respondents } = await createCodedSend(16, 4)
+    await completedRun(outreach.id, [
+      { title: 'Keep', people: respondents.slice(0, 9), answer: 'Keep' },
+      { title: 'Switch', people: respondents.slice(9), answer: 'Switch' },
+    ])
+
+    expect((await overview()).outcome).toEqual({ kind: 'split' })
+  })
+
+  it('pools an option two groups share by its label', async () => {
+    const { outreach, respondents } = await createCodedSend(16, 4)
+    await completedRun(outreach.id, [
+      { title: 'Keep', people: respondents.slice(0, 5), answer: 'Keep' },
+      { title: 'Keep too', people: respondents.slice(5, 10), answer: 'keep' },
+      { title: 'Switch', people: respondents.slice(10), answer: 'Switch' },
+      { title: 'Trucks are loud', people: respondents.slice(0, 3) },
+    ])
+
+    expect((await overview()).answers).toEqual([
+      { label: 'Keep', people: 10, share: expect.closeTo(10 / 16) },
+      { label: 'Switch', people: 6, share: expect.closeTo(6 / 16) },
+    ])
+  })
+
+  it('reads an open-ended question clear when a third raised one theme', async () => {
+    const { outreach, respondents } = await createCodedSend(15, 4)
+    await completedRun(outreach.id, [
+      { title: 'Missed pickups', people: respondents.slice(0, 5) },
+      { title: 'Cost', people: respondents.slice(5, 9) },
+    ])
+
+    const top = await overview()
+
+    expect(top.questionType).toBe('open_ended')
+    expect(top.answers).toEqual([])
+    expect(top.outcome).toEqual({ kind: 'clear', headline: 'Missed pickups' })
+  })
+
+  it('reads an open-ended question split when no theme has a third', async () => {
+    const { outreach, respondents } = await createCodedSend(16, 4)
+    await completedRun(outreach.id, [
+      { title: 'Missed pickups', people: respondents.slice(0, 5) },
+      { title: 'Cost', people: respondents.slice(5, 10) },
+    ])
+
+    expect((await overview()).outcome).toEqual({ kind: 'split' })
+  })
+
+  it('has no outcome while enough answers wait for their first themes', async () => {
+    await createCodedSend(16, 4)
+
+    const top = await overview()
+
+    expect(top.outcome).toBeNull()
+    expect(top.signal).toBe('strong')
+  })
+
+  it('is not enough under the floor however the answers split, with no signal', async () => {
+    const { outreach, respondents } = await createCodedSend(10, 3)
+    await completedRun(outreach.id, [
+      { title: 'Keep', people: respondents, answer: 'Keep' },
+    ])
+
+    const top = await overview()
+
+    expect(top.outcome).toEqual({ kind: 'not_enough' })
+    expect(top.signal).toBeNull()
+  })
+
+  it('reads some signal with half the groups heard, and names who is missing', async () => {
+    const { outreach, respondents } = await createCodedSend(16, 2)
+    await completedRun(outreach.id, [
+      { title: 'Keep', people: respondents.slice(0, 12), answer: 'Keep' },
+      { title: 'Switch', people: respondents.slice(12), answer: 'Switch' },
+    ])
+
+    const top = await overview()
+
+    // The gap never moves the outcome.
+    expect(top.outcome).toEqual({ kind: 'clear', headline: 'Keep' })
+    expect(top.signal).toBe('some')
+    expect(top.gaps).toEqual({
+      areas: [],
+      unnamedAreas: 0,
+      groups: ['people 65 and over'],
+    })
+  })
+
+  it('reads low signal with fewer than half the groups heard', async () => {
+    // Six major groups (four ages, two genders); everyone answered from one
+    // cell, so two are heard.
+    readInputs.mockImplementation(async ({ answers }) => ({
+      frame: [
+        { count: 250, values: { age: '18to24', gender: 'female' } },
+        { count: 250, values: { age: '25to34', gender: 'male' } },
+        { count: 250, values: { age: '45to54', gender: 'female' } },
+        { count: 250, values: { age: '65plus', gender: 'male' } },
+      ],
+      answers: [
+        {
+          answers: answers.length,
+          values: { age: '18to24', gender: 'female' },
+        },
+      ],
+      raceNameable: false,
+    }))
+    await createCodedSend(16, 0)
+
+    const top = await overview()
+
+    expect(top.signal).toBe('low')
+    expect(top.gaps.groups).toEqual([
+      'men',
+      'people 25 to 34',
+      'people 45 to 54',
+      'people 65 and over',
+    ])
+  })
+
+  it('names every group still missing, not just two', async () => {
+    readInputs.mockImplementation(async () => ({
+      frame: ['18to24', '25to34', '45to54', '65plus'].map((age) => ({
+        count: 250,
+        values: { age },
+      })),
+      answers: [],
+      raceNameable: false,
+    }))
+    await createTextSend(3, 0)
+
+    expect((await overview()).gaps.groups).toEqual([
+      'people 18 to 24',
+      'people 25 to 34',
+      'people 45 to 54',
+      'people 65 and over',
+    ])
+  })
+})
+
 describe('GET /v1/priorities/:id/read-status', () => {
   it('is too early while a major group has no answer, and names it', async () => {
     await createCodedSend(8, 0)
@@ -1575,6 +1876,43 @@ describe('GET /v1/priorities/:id/results places', () => {
       { districtId: 'd-1', dataset: { base: 'voters' } },
       TRACTS,
     )
+  })
+
+  it('names the parts still missing by name, counting the unnamed', async () => {
+    vi.spyOn(
+      service.app.get(CensusTractNameService),
+      'fillMissing',
+    ).mockResolvedValue()
+    const three = [...TRACTS, '37021000300']
+    readInputs.mockImplementation(async ({ answers }) => ({
+      frame: three.map((tract) => ({ count: 300, values: { tract } })),
+      answers: answers.map((_answer, i) => ({
+        answers: 1,
+        values: { tract: three[i < 4 ? 0 : i < 6 ? 1 : 2]! },
+      })),
+      raceNameable: false,
+    }))
+    await createCodedSend(7, 0)
+    await service.prisma.censusTractName.createMany({
+      data: [
+        {
+          tractGeoid: TRACTS[0]!,
+          name: 'West Asheville',
+          source: CensusTractNameSource.neighborhood,
+        },
+        {
+          tractGeoid: TRACTS[1]!,
+          name: 'Biltmore Village',
+          source: CensusTractNameSource.neighborhood,
+        },
+      ],
+    })
+
+    expect((await results()).data.overview?.gaps).toEqual({
+      areas: ['Biltmore Village'],
+      unnamedAreas: 1,
+      groups: [],
+    })
   })
 })
 

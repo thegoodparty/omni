@@ -70,6 +70,10 @@ model FeedbackTheme {
   title     String
   summary   String               @db.Text
   details   String               @db.Text
+  // The listed answer this theme holds, when the pipeline grouped a choice
+  // question's replies by answer ("Keep current provider"). Null for a theme
+  // clustered by meaning.
+  answer    String?
   // The tag this theme matched or proposed, linked at ingest. A proposed tag
   // becomes accepted through curation; the link does not change.
   tagId     String?              @map("tag_id")

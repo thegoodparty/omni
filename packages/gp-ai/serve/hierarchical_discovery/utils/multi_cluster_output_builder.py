@@ -2,6 +2,8 @@
 
 from shared.logger import get_logger
 
+from ..models import ANSWER_CLUSTERING
+
 logger = get_logger(__name__)
 
 def create_single_message_output(analyzed_message, pipeline_state, data_source):
@@ -112,7 +114,8 @@ def create_multi_cluster_output(multi_results, embedded_messages, pipeline_state
             'cluster_unique_respondents': {},
             'cluster_total_mentions': {},
             'cluster_avg_mentions_per_respondent': {},
-            'cluster_respondent_coverage_pct': {}
+            'cluster_respondent_coverage_pct': {},
+            'cluster_answers': {}
         }
 
         for n_clusters_str, result in multi_results.items():
@@ -197,6 +200,11 @@ def create_multi_cluster_output(multi_results, embedded_messages, pipeline_state
 
                 msg_data['cluster_assignments'][n_clusters_str] = cluster_id
                 msg_data['cluster_themes'][n_clusters_str] = theme
+                assignment = clustered_msg.cluster_assignment
+                msg_data['cluster_answers'][n_clusters_str] = (
+                    assignment.clustering_parameters.get('answer')
+                    if assignment.clustering_algorithm == ANSWER_CLUSTERING else None
+                )
 
         consolidated_messages.append(msg_data)
 

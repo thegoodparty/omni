@@ -346,3 +346,45 @@ export const themeVoices = (
   if (enough === groups.length) return 'strong'
   return enough * 2 >= groups.length ? 'fair' : 'thin'
 }
+
+// The fewest answers in all the read calls enough: the district's floor, or
+// with no major group to read it by, answersNeeded of the smallest major
+// group a district can have, as groupReadStatus decides it.
+export const answerFloor = (read: PriorityGroupRead | null): number => {
+  const dimensions = dimensionsOf(read?.raceNameable ?? false)
+  const majors = (read?.result.groups ?? []).filter((group) =>
+    isTargeted(group, dimensions),
+  )
+  return majors.length === 0 || read === null
+    ? answersNeeded()
+    : read.answersNeeded
+}
+
+// Every major group and tract short of three answers, largest share first:
+// who the read still needs to hear from. Unlike `underrepresented`, none is
+// left out. Tracts (areas, in a district read by areas) come back as keys
+// for the caller to name.
+export const shortMajorGroups = (
+  read: PriorityGroupRead | null,
+): { groups: UnderrepresentedGroup[]; tracts: string[] } => {
+  const dimensions = dimensionsOf(read?.raceNameable ?? false)
+  const short = (read?.result.groups ?? [])
+    .filter((group) => isTargeted(group, dimensions) && isShort(group))
+    .sort((a, b) => b.share - a.share)
+  const groups: UnderrepresentedGroup[] = []
+  for (const group of short) {
+    if (group.dimension === 'tract') continue
+    const named = underrepresentedGroupOf(
+      group.dimension,
+      group.value,
+      read?.raceNameable ?? false,
+    )
+    if (named !== null && !groups.includes(named)) groups.push(named)
+  }
+  return {
+    groups,
+    tracts: short
+      .filter((group) => group.dimension === 'tract')
+      .map((group) => group.value),
+  }
+}

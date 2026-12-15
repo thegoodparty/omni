@@ -67,6 +67,10 @@ model Outreach {
   // after the create that carried them.
   priorityStepId                    String?                            @map("priority_step_id")
   priorityCheckSide                 String?                            @map("priority_check_side")
+  // A short plain paraphrase of what a priority send asked, written once by
+  // a model from the send's own text, for the results page. Null until the
+  // answer coding pass writes it.
+  questionParaphrase                String?                            @map("question_paraphrase")
   // Set at create when the message carries the civic panel JOIN line, so the
   // reply ingest reads JOIN replies off this send and nothing else.
   asksToJoinCivicPanel              Boolean                            @default(false) @map("asks_to_join_civic_panel")

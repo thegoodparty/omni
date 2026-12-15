@@ -91,6 +91,8 @@ Keep `campaignId: null` on the Serve branch (ENG-10976).
   scope. A `priority` run sets `priorityId` and leaves `outreachId` null.
   Superseded runs are kept as history.
 - `FeedbackTheme`: one ranked grouping a run produced, linked to a tag.
+  `answer` is the option a choice question's group holds, from the event's
+  issue `answer` (null for a theme clustered by meaning).
 - `FeedbackThemeMember`: a memo in a theme, or on a text send a reply
   (`PollIndividualMessage`). Exactly one of `feedbackId` / `textReplyId`
   is set (DB CHECK `feedback_theme_member_source_check`), under a surrogate

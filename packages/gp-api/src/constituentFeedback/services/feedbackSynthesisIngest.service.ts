@@ -143,6 +143,7 @@ export class FeedbackSynthesisIngestService extends createPrismaBase(
             title: issue.theme,
             summary: issue.summary,
             details: issue.analysis,
+            answer: issue.answer?.trim() || null,
             tagId,
           },
         })

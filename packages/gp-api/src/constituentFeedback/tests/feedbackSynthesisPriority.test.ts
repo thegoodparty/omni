@@ -210,6 +210,43 @@ describe('feedback synthesis across a priority', () => {
     ).toBe(0)
   })
 
+  it("keeps each theme's answer and splits the results by it", async () => {
+    const texted = await replies(5)
+    const started = await run()
+
+    await ingest().handle(
+      completionEvent(started.id, [
+        {
+          theme: 'Keep the drains crew',
+          memberIds: texted.slice(0, 4).map((r) => r.id),
+          answer: 'Keep current crew',
+        },
+        {
+          theme: 'Hire a contractor',
+          memberIds: [texted[4]!.id],
+          answer: 'Hire a contractor',
+        },
+        { theme: 'Street closes', memberIds: [texted[0]!.id] },
+      ]),
+    )
+
+    const themes = await service.prisma.feedbackTheme.findMany({
+      where: { runId: started.id },
+      orderBy: { rank: 'asc' },
+    })
+    expect(themes.map((theme) => theme.answer)).toEqual([
+      'Keep current crew',
+      'Hire a contractor',
+      null,
+    ])
+    const overview = (await results()).data.overview
+    expect(overview?.questionType).toBe('choice')
+    expect(overview?.answers).toEqual([
+      { label: 'Keep current crew', people: 4, share: 0.8 },
+      { label: 'Hire a contractor', people: 1, share: 0.2 },
+    ])
+  })
+
   it('replaces the last pooled run and shows its themes in the results', async () => {
     const texted = await replies(4)
     await service.prisma.pollIndividualMessage.create({

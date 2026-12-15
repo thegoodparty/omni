@@ -14,10 +14,12 @@ import {
   type GeoJsonShape,
   type PriorityReadStatus,
   type PriorityResults,
+  type PriorityResultsOverview,
   type PriorityResultsPlace,
   type PriorityResultsChannel,
   type PriorityResultsSend,
   type PriorityTheme,
+  UNDERREPRESENTED_GROUP_NAMES,
 } from '@goodparty_org/contracts'
 import {
   CivicPanelStatus,
@@ -49,13 +51,16 @@ import { TRACT_GEOID_LENGTH } from '@/peopleDb/databricks/districtCensusSql.util
 import { fixtureCells } from '@/testMode/util/fixtureCensus.util'
 import { PRIORITY_UNSENT_STATUSES } from '../util/priorityRespondents.util'
 import {
+  answerFloor,
   answerGroups,
   answerPlaces,
   groupReadStatus,
   holdingBackTracts,
+  shortMajorGroups,
   themeVoices,
   type PriorityGroupRead,
 } from '../util/priorityGroupRead.util'
+import { answerSplit, outcomeOf, signalOf } from '../util/priorityOutcome.util'
 import type { WeightingCensus } from '../util/censusWeighting.util'
 
 const CHANNEL_BY_TYPE: Partial<Record<OutreachType, PriorityResultsChannel>> = {
@@ -106,7 +111,12 @@ interface SendRespondents {
   civicPanelOnly?: boolean
 }
 
-type ThemePeople = PriorityTheme & { personIds: string[] }
+// `answer` is the listed option the pipeline grouped the theme by, on a
+// choice question.
+type ThemePeople = PriorityTheme & {
+  personIds: string[]
+  answer: string | null
+}
 
 interface StoredCensus {
   themeCells: PrismaJson.PriorityThemeCells | null
@@ -259,6 +269,9 @@ export class PriorityResultsService extends createPrismaBase(MODELS.Priority) {
       ids,
     )
 
+    const places = await this.placesFor(organization, read, census.areaTracts)
+    const sends = perSend.map(({ send }) => send)
+
     return {
       priorityId,
       readStatus: {
@@ -275,13 +288,22 @@ export class PriorityResultsService extends createPrismaBase(MODELS.Priority) {
           ),
         ),
       },
-      sends: perSend.map(({ send }) => send),
+      sends,
       respondents: { total: ids.length, byChannel, joinedCivicPanel },
       themes: this.withVoices(organization, read, themes, census.themeCells),
       summarizing,
       groups: answerGroups(read),
-      places: await this.placesFor(organization, read, census.areaTracts),
+      places,
       bubbles: census.bubbles ?? [],
+      overview: await this.overviewOf({
+        organizationSlug,
+        sends,
+        answered: ids.length,
+        read,
+        groupRead,
+        themes,
+        places,
+      }),
       points: [],
     }
   }
@@ -569,6 +591,7 @@ export class PriorityResultsService extends createPrismaBase(MODELS.Priority) {
               id: true,
               title: true,
               summary: true,
+              answer: true,
               members: {
                 where: {
                   OR: [
@@ -622,10 +645,143 @@ export class PriorityResultsService extends createPrismaBase(MODELS.Priority) {
                   summary: theme.summary,
                   people: personIds.length,
                   personIds,
+                  answer: theme.answer,
                 },
               ]
         })
         .sort((a, b) => b.people - a.people),
+    }
+  }
+
+  // The page top: what was asked, how many answered and opted out, what the
+  // answers came to, how far it can be leaned on, and who is still missing.
+  private async overviewOf(input: {
+    organizationSlug: string
+    sends: PriorityResultsSend[]
+    answered: number
+    read: PriorityGroupRead | null
+    groupRead: PriorityReadStatus
+    themes: ThemePeople[]
+    places: PriorityResultsPlace[]
+  }): Promise<PriorityResultsOverview> {
+    const { sends, answered, read, groupRead, themes, places } = input
+    const [question, counts] = await Promise.all([
+      this.paraphraseOf(sends),
+      this.askedCounts(input.organizationSlug, sends),
+    ])
+    const split = answerSplit(themes)
+    const outcome = outcomeOf({
+      answered,
+      floor: answerFloor(read),
+      split,
+      themes,
+    })
+    const short = shortMajorGroups(read)
+    const labelOf = new Map(places.map(({ key, label }) => [key, label]))
+    const areas = short.tracts.flatMap((key) => {
+      const label = labelOf.get(key)
+      return label ? [label] : []
+    })
+    return {
+      question,
+      questionType: split.length > 0 ? 'choice' : 'open_ended',
+      counts: { ...counts, responded: answered },
+      answers: split,
+      outcome,
+      signal: signalOf(outcome, groupRead),
+      gaps: {
+        areas,
+        unnamedAreas: short.tracts.length - areas.length,
+        groups: short.groups.map(
+          (group) => UNDERREPRESENTED_GROUP_NAMES[group],
+        ),
+      },
+    }
+  }
+
+  // The most recent send's paraphrase that has been written.
+  private async paraphraseOf(
+    sends: PriorityResultsSend[],
+  ): Promise<string | null> {
+    if (sends.length === 0) return null
+    const latest = await this.client.outreach.findFirst({
+      where: {
+        id: { in: sends.map(({ outreachId }) => outreachId) },
+        questionParaphrase: { not: null },
+      },
+      orderBy: [
+        { createdAt: Prisma.SortOrder.desc },
+        { id: Prisma.SortOrder.desc },
+      ],
+      select: { questionParaphrase: true },
+    })
+    return latest?.questionParaphrase ?? null
+  }
+
+  // Distinct people the sends asked, the same rows each send's `reached`
+  // counts, and the people who replied to a text only to opt out. Calls and
+  // doors carry no opt-out reply, so with no text send it is unknown.
+  private async askedCounts(
+    organizationSlug: string,
+    sends: PriorityResultsSend[],
+  ): Promise<{ sentTo: number; optedOut: number | null }> {
+    const idsOn = (channel: PriorityResultsChannel): number[] =>
+      sends
+        .filter((send) => send.channel === channel)
+        .map(({ outreachId }) => outreachId)
+    const texts = idsOn('text')
+    const calls = idsOn('phoneBanking')
+    const walks = idsOn('doorKnocking')
+    const lists =
+      calls.length === 0
+        ? []
+        : (
+            await this.client.outreach.findMany({
+              where: { id: { in: calls }, phoneBankingListId: { not: null } },
+              select: { phoneBankingListId: true },
+            })
+          ).flatMap(({ phoneBankingListId }) =>
+            phoneBankingListId === null ? [] : [phoneBankingListId],
+          )
+    const [texted, called, knocked, optedOut] = await Promise.all([
+      texts.length === 0
+        ? []
+        : this.client.contactInteractionText.findMany({
+            where: { outreachId: { in: texts } },
+            select: { personId: true },
+            distinct: ['personId'],
+          }),
+      lists.length === 0
+        ? []
+        : this.client.contactInteractionPhoneBanking.findMany({
+            where: { phoneBankingListId: { in: lists } },
+            select: { personId: true },
+            distinct: ['personId'],
+          }),
+      walks.length === 0
+        ? []
+        : this.client.contactInteractionDoorKnock.findMany({
+            where: { organizationSlug, outreachId: { in: walks } },
+            select: { personId: true },
+            distinct: ['personId'],
+          }),
+      texts.length === 0
+        ? null
+        : this.client.pollIndividualMessage.findMany({
+            where: {
+              outreachId: { in: texts },
+              sender: PollIndividualMessageSender.CONSTITUENT,
+              isOptOut: true,
+            },
+            select: { personId: true },
+            distinct: ['personId'],
+          }),
+    ])
+    return {
+      sentTo: new Set(
+        [...texted, ...called, ...knocked].map(({ personId }) => personId),
+      ).size,
+      optedOut: optedOut === null ? null : optedOut.length,
     }
   }
 

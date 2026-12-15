@@ -152,6 +152,13 @@ invisible, so it is not flag-gated.
 - **The model.** `LlmService.jsonCompletion`, 20 replies a call, each sent
   under its position in the batch, never a person id. A failed call or an
   off-vocabulary code leaves those replies uncoded for the next pass.
+- **The question, paraphrased.** Each pass first writes the send's
+  `Outreach.questionParaphrase` if it has none
+  (`services/priorityQuestionParaphrase.service.ts`, prompt in that file):
+  one short plain question, in the model's words, from what went out (the
+  text's `message`, or the turf's or list's `communityInputQuestion`, else
+  the check's question). Once per send; a failed call is logged and leaves it
+  null for the next pass, and never stops the coding.
 - **Where it shows.** On the constituent's record (`contactEngagement/`): each coded text, call or knock in the activity feed names its priority and the answer, and `GET /v1/contact-engagement/:id/priority-answers` lists them all.
 - **A text reply's issues too.** On a text send, each pass first hands every
   respondent's joined words to issue capture
@@ -292,6 +299,36 @@ key, or older than 20 hours (an hour when the warehouse gave nothing),
 serves the themes without `voices` and queues the job; the last area
 tracts still name the places meanwhile, since they follow the district.
 A test org's cells are made up on the request.
+
+## The page top
+
+The results response's `overview` (`PriorityResultsOverviewSchema`,
+`overviewOf`; rules in `util/priorityOutcome.util.ts`):
+
+- `question`: the newest send's stored paraphrase (Answer coding, above).
+  No model call on a read.
+- `counts`: `sentTo` is distinct people with a text, call or knock row on
+  the sends, `responded` is `respondents.total`, `optedOut` distinct people
+  with an `isOptOut` reply to a text send, null when no text went out (calls
+  and doors carry no opt-out reply).
+- `answers` and `questionType`: on a choice question gp-ai groups replies by
+  the option they give and names it on each issue (`FeedbackTheme.answer`,
+  `packages/gp-ai/serve/v1_pipeline/README.md` § Themes). The split is
+  distinct people per option over everyone who gave one, pooled by label.
+  `choice` when the latest run has an answer theme, else `open_ended`.
+- `outcome`: `not_enough` under `answerFloor` (the read's `answersNeeded`,
+  the same floor as the read status); else on a choice question `clear` at
+  60% or more for the top option, on an open-ended one `clear` when a theme
+  holds a third of respondents; else `split`. Null with enough answers and
+  no themes yet. Gaps never change it.
+- `signal`: `groupsHeard` of `groupsTotal` from the read status: all is
+  `strong`, at least half `some`, fewer `low`; null on `not_enough` or with
+  no read.
+- `gaps`: `shortMajorGroups`, every major group and place short of three
+  answers, largest first. Places by their `places` label, never a number;
+  an unnamed one is counted in `unnamedAreas`.
+
+ADR: `docs/adr/2026-12-15-priority-results-outcome-from-stored-answers.md`.
 
 ## Where answers came from
 

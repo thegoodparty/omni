@@ -262,6 +262,7 @@ class TestFeedbackSource:
                             {"quote": 'She said "fix the road", twice\nand then left', "respondent_id": ROADS_B},
                         ],
                         "memberIds": sorted([ROADS_A, ROADS_B, ROADS_C]),
+                        "answer": None,
                     },
                     {
                         "rank": 2,
@@ -274,6 +275,7 @@ class TestFeedbackSource:
                             {"quote": "The park closes too early", "respondent_id": PARKS_B},
                         ],
                         "memberIds": sorted([PARKS_A, PARKS_B]),
+                        "answer": None,
                     },
                 ],
             },
