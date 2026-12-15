@@ -4,7 +4,6 @@ import { addMinutes, isAfter } from 'date-fns'
 import {
   DISTRICT_GRID_CELL_DEGREES,
   PLACE_BUBBLE_CELL_DEGREES,
-  PLACE_BUBBLE_MIN_PEOPLE,
   type GeoJsonShape,
   type PlaceBubble,
 } from '@goodparty_org/contracts'
@@ -139,9 +138,9 @@ export interface CensusCompositionSource {
     personIds: string[]
   }): Promise<{ cells: RespondentCell[]; census: WeightingCensus } | null>
   // Where these people live, one bubble per PLACE_BUBBLE_CELL_DEGREES
-  // square at its center, beside the square's share of the residents.
-  // Squares with fewer than PLACE_BUBBLE_MIN_PEOPLE of them are never
-  // returned. Null when the warehouse could not be read.
+  // cell holding any of them, at the cell's center, beside the cell's share
+  // of the residents. Never a person's id or point. Null when the warehouse
+  // could not be read.
   placeBubbles(input: {
     districtId: string
     dataset: PeopleDataset
@@ -441,19 +440,16 @@ export class DistrictCensusComposition implements CensusCompositionSource {
         input.dataset,
         input.personIds,
         PLACE_BUBBLE_CELL_DEGREES,
-        PLACE_BUBBLE_MIN_PEOPLE,
       )
       const center = (index: number): number =>
         Number(((index + 0.5) * PLACE_BUBBLE_CELL_DEGREES).toFixed(5))
-      return cells
-        .filter(({ people }) => people >= PLACE_BUBBLE_MIN_PEOPLE)
-        .map(({ row, col, people, share, districtShare }) => ({
-          lat: center(row),
-          lng: center(col),
-          people,
-          share,
-          districtShare,
-        }))
+      return cells.map(({ row, col, people, share, districtShare }) => ({
+        lat: center(row),
+        lng: center(col),
+        people,
+        share,
+        districtShare,
+      }))
     } catch (err) {
       this.logger.warn(
         { err, districtId: input.districtId },

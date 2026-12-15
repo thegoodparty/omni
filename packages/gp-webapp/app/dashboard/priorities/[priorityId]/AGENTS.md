@@ -501,19 +501,21 @@ always.
   was logged under (`ContactInteractionDoorKnock.outreachId`), never by the
   turf's stops, since a person can sit in two turfs.
 - **Where answers came from is a bubble map, never a point.**
-  `bubbles` is where the respondents live, one per half-mile square at its
-  center, never a square under 3 (`PLACE_BUBBLE_MIN_PEOPLE`), counted in
-  the background and stored by gp-api; `places` is each major tract of the
+  `bubbles` is where the respondents live, one per tenth-mile cell holding
+  any at its center (a cell of one included), never an id or a point,
+  counted in the background and stored by gp-api; `places` is each major tract of the
   read (an area of tracts in a large district) with its share of the
   district and of the coded answers and an optional `label`: the tract's
   stored name, or "Around {name}" for an area. A place with no label reads
   "A part of {place}" (`unnamedTract`), never a number. Drawn
-  with `BubbleShareMap` (`contacts/citizens-panel/components/`): bubbles
-  sized by respondents and colored blue over, orange under, gray about
-  even, a legend, and the places listed by name under it, furthest under
-  first. No bubbles yet shows the list alone; no places and no bubbles
-  says it shows up as people reply
-  (`docs/adr/2026-12-15-places-show-as-a-bubble-map.md`).
+  with `BubbleShareMap` (`contacts/citizens-panel/components/`): close
+  cells cluster into one bubble with a count that unfolds on zoom or a
+  click, sized by respondents and colored from their summed shares blue
+  over, orange under, darker gray about even, a legend, and the places
+  listed by name under it, furthest under first ("1 person answered" /
+  "N people answered" on hover or tap, `bubblePeople`). No bubbles yet
+  shows the list alone; no places and no bubbles says it shows up as
+  people reply (`docs/adr/2026-12-15-bubbles-cluster-on-tenth-mile-cells.md`).
 - **Who you're hearing from is the read's own groups**, drawn as petals
   (`CivicPanelBloom`, from the civic panel's components, reused with `showNext` off and a
   `summary` that speaks of answers). `groups` on the response is each major
