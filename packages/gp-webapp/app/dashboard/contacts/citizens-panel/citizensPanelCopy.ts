@@ -22,6 +22,13 @@ const askWhenever = (place: string | null): string =>
 export const capitalizeFirst = (words: string): string =>
   words.charAt(0).toUpperCase() + words.slice(1)
 
+// How many have joined, against the goal until they pass it: never "234 of
+// 178". gp-api's home card (managedPanelProgressCardContent) says the same.
+const joinedOfGoal = (members: number, goal: number): string =>
+  members >= goal
+    ? `${count(members)} ${members === 1 ? 'resident has' : 'residents have'} joined`
+    : `${count(members)} of ${count(goal)} residents have joined`
+
 export const CITIZENS_PANEL_PATH = '/dashboard/contacts/citizens-panel'
 
 // Where the official came to the panel page from, for its Civic Panel Viewed event.
@@ -57,29 +64,10 @@ export const SERVE_CITIZENS_PANEL_COPY = {
     `Showing the first ${count(shown)} of ${count(total)}.`,
   listTitle: 'Civic panel',
   listFilter: 'On your civic panel.',
-  // The seats' places in the words of what the district was split by.
-  seatPlaces: {
-    tract: {
-      title: "Who's on your civic panel, by census tract",
-      name: (name: string) => `Tract ${name}`,
-      one: 'tract',
-      many: 'tracts',
-    },
-    precinct: {
-      title: "Who's on your civic panel, by precinct",
-      name: (name: string) => `Precinct ${name}`,
-      one: 'precinct',
-      many: 'precincts',
-    },
-  } satisfies Record<
-    CivicPanelPlaceKind,
-    {
-      title: string
-      name: (name: string) => string
-      one: string
-      many: string
-    }
-  >,
+  // Where the members live, over the map and the list of places.
+  placesTitle: 'Where your civic panel members live',
+  // A precinct as filed. A tract goes by its label, else `unnamedTract`.
+  precinctName: (name: string) => `Precinct ${name}`,
   milestone: {
     firstYes: () => 'First yes',
     canCompare: (at: number) => `${at} members`,
@@ -104,14 +92,16 @@ export const SERVE_CITIZENS_PANEL_COPY = {
   placesMapCaption:
     'Bigger bubbles mean more members, colored by how each area compares with its residents.',
   placesCaption: {
-    tract: "Each tract's share of members, against its share of residents.",
+    tract:
+      "Each part of your district's share of members, against its share of residents.",
     precinct:
       "Each precinct's share of members, against its share of residents.",
   } satisfies Record<CivicPanelPlaceKind, string>,
   placesMapLabel: 'Map of your district by share of members',
   bubbleMembers: (members: number) => `${members} members`,
   bloomAtShare: (atShare: number, total: number) => `${atShare} of ${total}`,
-  bloomAtShareLabel: 'at least their share',
+  // Two lines, so each fits inside the flower's center.
+  bloomAtShareLabel: ['at least', 'their share'],
   bloomSummary: (atShare: number, total: number) =>
     `${atShare} of ${total} groups have at least their share of members.`,
   aboutShare: 'About its share',
@@ -154,7 +144,7 @@ export const SERVE_CITIZENS_PANEL_COPY = {
       line: (members: number, goal: number) =>
         members === 0
           ? 'Nobody has joined yet. Resume invites to start filling it.'
-          : `${count(members)} of ${count(goal)} residents have joined. Resume invites to keep filling it.`,
+          : `${joinedOfGoal(members, goal)}. Resume invites to keep filling it.`,
     },
     ready: {
       title: 'Your civic panel is ready',
@@ -164,7 +154,7 @@ export const SERVE_CITIZENS_PANEL_COPY = {
     exhausted: {
       title: 'Every resident we can text has an invite',
       line: (members: number, goal: number) =>
-        `${count(members)} of ${count(goal)} residents have joined your civic panel.`,
+        `${joinedOfGoal(members, goal)} your civic panel.`,
     },
   } satisfies Record<
     CivicPanelStage,
@@ -174,8 +164,7 @@ export const SERVE_CITIZENS_PANEL_COPY = {
     }
   >,
   // The hero's bar below lg, in place of the seats.
-  joinedOfGoal: (members: number, goal: number) =>
-    `${count(members)} of ${count(goal)} residents have joined`,
+  joinedOfGoal: (members: number, goal: number) => joinedOfGoal(members, goal),
   firstJoinTitle: 'Who joins first',
   firstJoinLine: (firstInvites: string | null, place: string) =>
     `${firstInvites ? `Your first invites go out ${firstInvites}. ` : ''}As residents reply, they take their seats here, and you'll see which parts of ${place} we still need to hear from.`,

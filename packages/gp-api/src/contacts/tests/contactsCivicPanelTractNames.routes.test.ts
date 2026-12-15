@@ -15,6 +15,7 @@ import {
 } from '@goodparty_org/contracts'
 import { useTestService } from '@/test-service'
 import {
+  CensusTractNameSource,
   CivicPanelStatus,
   ContactStatusField,
   ContactStatusSource,
@@ -240,7 +241,7 @@ describe('census tract names on the civic panel', () => {
     })
   })
 
-  it('leaves the tract number when there is no neighborhood and no street', async () => {
+  it('leaves a tract unnamed when there is no neighborhood and no street', async () => {
     const roadOnly = newTract()
     const empty = newTract()
     stubPlaces([place(roadOnly, 35.63, null)])
@@ -259,7 +260,7 @@ describe('census tract names on the civic panel', () => {
     expect(rows.map((row) => row.source)).toEqual(['none', 'none'])
   })
 
-  it('tells apart tracts in one neighborhood by street, then by number', async () => {
+  it('tells apart tracts in one neighborhood by street, then by direction', async () => {
     const a = newTract()
     const b = newTract()
     const c = newTract()
@@ -280,10 +281,33 @@ describe('census tract names on the civic panel', () => {
     const { res } = await namedDistrict([a, b, c])
 
     expect(labels(res)).toEqual({
-      [a]: `West Asheville, around Haywood Rd (Tract ${tractNumber(a)})`,
+      [a]: 'West Asheville, around Haywood Rd, to the north',
       [b]: 'West Asheville, around State St',
-      [c]: `West Asheville, around Haywood Rd (Tract ${tractNumber(c)})`,
+      [c]: 'West Asheville, around Haywood Rd, to the south',
     })
+  })
+
+  it('places tracts named before points were kept, then tells them apart', async () => {
+    const a = newTract()
+    const b = newTract()
+    await service.prisma.censusTractName.createMany({
+      data: [a, b].map((tractGeoid) => ({
+        tractGeoid,
+        name: 'around Fulshear Lake Trce',
+        source: CensusTractNameSource.street,
+        street: 'Fulshear Lake Trce',
+      })),
+    })
+    stubPlaces([place(a, 29.7, 'FULSHEAR LAKE', 'TRCE'), place(b, 29.69, null)])
+    const fetchSpy = stubGeocoder(new Map())
+
+    const { res } = await namedDistrict([a, b])
+
+    expect(labels(res)).toEqual({
+      [a]: 'around Fulshear Lake Trce, to the north',
+      [b]: 'around Fulshear Lake Trce, to the south',
+    })
+    expect(geocodeCalls(fetchSpy)).toBe(0)
   })
 
   it('names the district on approval, so the first read has names', async () => {

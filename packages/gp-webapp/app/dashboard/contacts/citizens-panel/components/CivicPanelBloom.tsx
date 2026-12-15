@@ -109,9 +109,11 @@ const Flower = ({
         strokeWidth={2}
         className="stroke-foreground"
       />
+      {/* Everything in the center stays inside the hole (BLOOM_R0), so no
+          petal covers it. */}
       <text
         x={CX}
-        y={CY + 2}
+        y={CY - 4}
         textAnchor="middle"
         className="fill-foreground text-lg font-semibold"
       >
@@ -119,11 +121,15 @@ const Flower = ({
       </text>
       <text
         x={CX}
-        y={CY + 18}
+        y={CY + 11}
         textAnchor="middle"
         className="fill-muted-foreground text-[11px]"
       >
-        {COPY.bloomAtShareLabel}
+        {COPY.bloomAtShareLabel.map((line, index) => (
+          <tspan key={line} x={CX} dy={index === 0 ? 0 : 13}>
+            {line}
+          </tspan>
+        ))}
       </text>
       {labeled
         ? labeledPetals(bloom).map((petal) => {

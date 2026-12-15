@@ -55,6 +55,20 @@ describe('neighborhoodOf', () => {
   })
 })
 
+const row = (
+  tractGeoid: string,
+  name: string | null,
+  point: { lat: number; lng: number } | null = null,
+  street: string | null = null,
+) => ({
+  tractGeoid,
+  name,
+  source: name === null ? ('none' as const) : ('street' as const),
+  street,
+  lat: point?.lat ?? null,
+  lng: point?.lng ?? null,
+})
+
 describe('tractLabels', () => {
   it('leaves unnamed tracts out and keeps distinct names', () => {
     const labels = tractLabels([
@@ -63,14 +77,11 @@ describe('tractLabels', () => {
         name: 'Hawthorne',
         source: 'neighborhood',
         street: 'Haywood Rd',
+        lat: null,
+        lng: null,
       },
-      {
-        tractGeoid: '37021000200',
-        name: 'around State St',
-        source: 'street',
-        street: 'State St',
-      },
-      { tractGeoid: '37021000300', name: null, source: 'none', street: null },
+      row('37021000200', 'around State St', null, 'State St'),
+      row('37021000300', null),
     ])
     expect([...labels]).toEqual([
       ['37021000100', 'Hawthorne'],
@@ -78,24 +89,51 @@ describe('tractLabels', () => {
     ])
   })
 
-  it('adds the tract number when two street names collide', () => {
+  it('tells apart two alike street names by which way each lies', () => {
     const labels = tractLabels([
-      {
-        tractGeoid: '37021002503',
-        name: 'around Haywood Rd',
-        source: 'street',
-        street: 'Haywood Rd',
-      },
-      {
-        tractGeoid: '37021002600',
-        name: 'around Haywood Rd',
-        source: 'street',
-        street: 'Haywood Rd',
-      },
+      row('48157673401', 'around Fulshear Lake Trce', {
+        lat: 29.7,
+        lng: -95.9,
+      }),
+      row('48157673402', 'around Fulshear Lake Trce', {
+        lat: 29.69,
+        lng: -95.88,
+      }),
     ])
     expect([...labels.values()]).toEqual([
-      'around Haywood Rd (Tract 25.03)',
-      'around Haywood Rd (Tract 26)',
+      'around Fulshear Lake Trce, to the northwest',
+      'around Fulshear Lake Trce, to the southeast',
     ])
+  })
+
+  it('names each of three alike tracts by direction', () => {
+    const labels = tractLabels([
+      row('1', 'around Haywood Rd', { lat: 35.6, lng: -82.6 }),
+      row('2', 'around Haywood Rd', { lat: 35.6, lng: -82.5 }),
+      row('3', 'around Haywood Rd', { lat: 35.7, lng: -82.55 }),
+    ])
+    expect([...labels.values()]).toEqual([
+      'around Haywood Rd, to the southwest',
+      'around Haywood Rd, to the southeast',
+      'around Haywood Rd, to the north',
+    ])
+  })
+
+  it('never falls back to a number: alike tracts with no point go unlabeled', () => {
+    const labels = tractLabels([
+      row('48157673401', 'around Haywood Rd', { lat: 35.6, lng: -82.5 }),
+      row('48157673402', 'around Haywood Rd'),
+      row('48157673403', 'Hawthorne'),
+    ])
+    expect([...labels]).toEqual([['48157673403', 'Hawthorne']])
+    expect([...labels.values()].join(' ')).not.toMatch(/\d/)
+  })
+
+  it('leaves out alike tracts that lie the same way', () => {
+    const labels = tractLabels([
+      row('1', 'around Haywood Rd', { lat: 35.6, lng: -82.5 }),
+      row('2', 'around Haywood Rd', { lat: 35.6, lng: -82.5 }),
+    ])
+    expect(labels.size).toBe(0)
   })
 })

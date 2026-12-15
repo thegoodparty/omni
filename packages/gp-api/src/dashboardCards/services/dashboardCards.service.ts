@@ -203,7 +203,12 @@ export const managedPanelProgressCardContent = (
   place: string | null = null,
 ): CardWords => {
   const { members, goalMembers, nextWaveAt } = panel.progress
-  const joined = `${members} of ${goalMembers} residents have joined`
+  // Past the goal the count stands alone: never "234 of 178". The civic
+  // panel page's joinedOfGoal says the same.
+  const joined =
+    members >= goalMembers
+      ? `${members} ${members === 1 ? 'resident has' : 'residents have'} joined`
+      : `${members} of ${goalMembers} residents have joined`
   const see = {
     ctaLabel: MANAGED_CIVIC_PANEL_PROGRESS_CARD_CTA,
     ctaHref: CIVIC_PANEL_PAGE_HREF,

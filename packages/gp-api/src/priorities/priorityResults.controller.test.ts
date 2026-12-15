@@ -1465,7 +1465,7 @@ describe('GET /v1/priorities/:id/read-status for a one-county district', () => {
     expect(
       res.data.places
         .filter((place) => place.key !== '37119:1')
-        .every((place) => /^Area \d+$/.test(place.label)),
+        .every((place) => place.label === undefined),
     ).toBe(true)
     expect(
       res.data.places.reduce((sum, place) => sum + place.answerShare, 0),
@@ -1532,7 +1532,7 @@ describe('GET /v1/priorities/:id/read-status for a one-county district', () => {
 describe('GET /v1/priorities/:id/results places', () => {
   const TRACTS = ['37021000100', '37021000200']
 
-  it('names each major tract, by its number until it has a name', async () => {
+  it('names each major tract, and leaves a tract with no name unlabeled', async () => {
     const fillMissing = vi
       .spyOn(service.app.get(CensusTractNameService), 'fillMissing')
       .mockResolvedValue()
@@ -1567,7 +1567,6 @@ describe('GET /v1/priorities/:id/results places', () => {
       },
       {
         key: TRACTS[1],
-        label: 'Tract 2',
         districtShare: 0.4,
         answerShare: 0.25,
       },

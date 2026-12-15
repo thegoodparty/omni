@@ -438,7 +438,7 @@ lengths from them and shows only seats and "X% of its share".
 
 **Tract names** (`CensusTractNameService`, `utils/censusTractName.util.ts`,
 Bryan, 2026-10-22). A tract place carries `label`, its human name, once it
-has one; without it the page shows the number. Names live in
+has one; without it the page says "A part of {place}", never the number. Names live in
 `census_tract_name`, one row per 11-digit GEOID, kept forever (see
 `docs/adr/2026-10-23-census-tract-names-filled-on-managed-approval.md`).
 Every summary read looks them up (one Postgres read). Names are filled in
@@ -448,7 +448,8 @@ district's census tract list, so they are usually ready before the official
 first opens the panel page. As a backstop, a summary read that finds a tract
 with no row names the missing ones after its response. Naming reads each tract's mean resident point and
 top street in one aggregate (peopleDb `findTractPlaces`), writes the street
-name ("around Haywood Rd", source `street`, else `none`) to claim the row,
+name ("around Haywood Rd", source `street`, else `none`) and the point
+(`lat`, `lng`) to claim the row,
 then reverse geocodes the point (`GeoapifyReverseGeocodeService`, one
 credit) and takes the first of `neighbourhood`, `suburb`, `quarter`,
 `district` that is not the city, county or road (source `neighborhood`). A
@@ -456,7 +457,12 @@ failed call deletes the claim, so a later read tries again; a road-only
 answer keeps the street, and is never asked again. Labels are made
 distinct within the district at read time: two tracts in one neighborhood
 add their top street ("West Asheville, around Haywood Rd"), and any still
-alike add "(Tract 25.03)". About 1 credit per tract, once: a city council
+alike add which way each lies from the middle of them, on an eight-point
+compass ("around Haywood Rd, to the north"). Any still alike after that, or
+alike with no point, go without a label. A row named before points were
+kept gets its point on a later `fillMissing` while its label is still
+alike (one `findTractPlaces`, no geocode), so it is retried each read until
+the warehouse gives a point. About 1 credit per tract, once: a city council
 district of 15 to 40 tracts costs 15 to 40 credits, ever.
 
 **Round 1 sizing** (`sizeRoundOne` in `utils/civicPanelAllocation.util.ts`,

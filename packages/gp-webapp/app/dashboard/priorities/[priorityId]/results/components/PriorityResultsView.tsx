@@ -40,7 +40,10 @@ import {
 } from 'app/dashboard/contacts/citizens-panel/components/CivicPanelBloom'
 import { BubbleShareMap } from 'app/dashboard/contacts/citizens-panel/components/BubbleShareMap'
 import { useServePlace } from 'app/dashboard/contacts/citizens-panel/managedPanelCopy'
-import { SERVE_CITIZENS_PANEL_COPY } from 'app/dashboard/contacts/citizens-panel/citizensPanelCopy'
+import {
+  capitalizeFirst,
+  SERVE_CITIZENS_PANEL_COPY,
+} from 'app/dashboard/contacts/citizens-panel/citizensPanelCopy'
 import { PollThemeDetail } from 'app/dashboard/outreach/v2/poll/results/PollThemeDetail'
 import {
   PriorityCommentsDownload,
@@ -151,7 +154,11 @@ export const PriorityResultsView = ({
 
       <ReadQuality priorityId={priorityId} results={results} place={place} />
 
-      <HeardSections results={results} onOpenTheme={setOpenTheme} />
+      <HeardSections
+        results={results}
+        onOpenTheme={setOpenTheme}
+        place={place}
+      />
     </div>
   )
 }
@@ -251,9 +258,11 @@ const ThemeSignal = ({ voices }: { voices: ThemeVoices }) => {
 const HeardSections = ({
   results,
   onOpenTheme,
+  place,
 }: {
   results: PriorityResults
   onOpenTheme: (theme: PriorityTheme) => void
+  place: string | null
 }) => (
   <>
     <Section
@@ -329,7 +338,13 @@ const HeardSections = ({
           items={results.places.map(
             ({ key, label, districtShare, answerShare }) => ({
               key,
-              label,
+              // A place with no name yet is a part of the place, never
+              // its number.
+              label: label
+                ? capitalizeFirst(label)
+                : SERVE_CITIZENS_PANEL_COPY.unnamedTract(
+                    place ?? SERVE_CITIZENS_PANEL_COPY.yourDistrict,
+                  ),
               districtShare,
               memberShare: answerShare,
             }),

@@ -206,9 +206,10 @@ holding them back.
 share of the district against its share of the coded answers, unweighted;
 `answerPlaces` gives the major tracts (areas, in a district read by areas)
 the same way, and `PriorityResultsService.placesFor` names each: a tract
-from `CensusTractNameService.labelsFor` ("Tract 9501.02" until named, and
+from `CensusTractNameService.labelsFor` (no `label` until named, and
 naming starts after the response through `fillMissing`), an area "Around"
-its first named tract. The places never carry a coordinate; where people
+its first named tract, else no `label`. Never a tract number: the page
+names an unlabeled place "A part of {place}". The places never carry a coordinate; where people
 live is the bubbles' job, below
 (`docs/adr/2026-12-15-places-show-as-a-bubble-map.md`).
 `groupReadStatus` names in `underrepresented` the first two major groups

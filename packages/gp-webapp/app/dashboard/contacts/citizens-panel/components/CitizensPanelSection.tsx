@@ -48,7 +48,9 @@ export const CitizensPanelSection = () => {
   const composition = query.data?.composition ?? null
   // Like the panel page, no chart before anyone joins.
   const hasMembers = (query.data?.members ?? 0) > 0
-  const placeItems = composition ? placeMapItems(composition) : []
+  const placeItems = composition
+    ? placeMapItems(composition, place ?? COPY.yourDistrict)
+    : []
   const bubbles = query.data?.bubbles ?? []
   // The bubbles are counted apart from the composition, so they show even
   // when no tract or precinct holds a major share.
@@ -110,7 +112,7 @@ export const CitizensPanelSection = () => {
           data-testid="civic-panel-places"
         >
           <h3 className="text-base font-semibold text-foreground">
-            {COPY.seatPlaces[placeKind].title}
+            {COPY.placesTitle}
           </h3>
           <BubbleShareMap
             items={placeItems}
