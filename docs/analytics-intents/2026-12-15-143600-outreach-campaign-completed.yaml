@@ -1,4 +1,0 @@
-event: Outreach - Campaign Completed
-intent: changed
-reason: audienceSource reads civicPanel when the audience is a civic panel only list, so CaS can count sends to a civic panel in HubSpot without matching campaign names.
-date: '2026-12-15'
