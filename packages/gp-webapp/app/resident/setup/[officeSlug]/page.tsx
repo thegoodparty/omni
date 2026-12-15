@@ -3,7 +3,7 @@ import { auth } from '@clerk/nextjs/server'
 import type { ResidentJoinLookupResponse } from '@goodparty_org/contracts'
 import { unAuthFetch } from 'gpApi/unAuthFetch'
 import { serverRequest } from 'gpApi/server-request'
-import { getCurrentUserOrganizations } from 'helpers/getCurrentUserOrganizations'
+import { getCurrentUserResidentPanels } from 'helpers/getCurrentUserResidentPanels'
 import pageMetaData from 'helpers/metadataHelper'
 import { residentPath } from 'app/join/paths'
 import ResidentSetup from './ResidentSetup'
@@ -24,7 +24,7 @@ export const dynamic = 'force-dynamic'
 // in `PUBLIC_PATH_PREFIXES` — the middleware bounces a visitor with no session
 // to sign in and back. The page then checks the two things the middleware
 // cannot: the office is still open to sign-up, and this account actually holds
-// a `resident` row on it. Either failure is a 404, because a page that would
+// a civic panel seat on it. Either failure is a 404, because a page that would
 // refuse to save anything must not say whether the office exists.
 //
 // The steps live here rather than in the URL because they are one task with one
@@ -62,14 +62,12 @@ export default async function ResidentSetupPage({
   const office = lookup?.office
   if (!office) notFound()
 
-  const membership = (await getCurrentUserOrganizations()).find(
-    (org) => org.slug === officeSlug,
-  )
-  // Somebody who does not hold a `resident` row on this office has no
+  const panels = await getCurrentUserResidentPanels()
+  // Somebody who does not hold a civic panel seat on this office has no
   // onboarding to do here: a manager, a volunteer, the office's own owner and a
   // stranger all get the same 404. There is nowhere useful to send them, and a
   // 404 is what the profile route answers the same caller.
-  if (membership?.role !== 'resident') notFound()
+  if (!panels.some((p) => p.officeSlug === officeSlug)) notFound()
 
   const existing = await serverRequest(
     'GET /v1/resident-join/profile',

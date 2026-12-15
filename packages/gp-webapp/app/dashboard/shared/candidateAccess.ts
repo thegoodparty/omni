@@ -118,14 +118,13 @@ export default async function candidateAccess(): Promise<void> {
   // bounce orgless users away from `/dashboard` where the UI assumes an organization.
   const pathname = (await headers()).get('x-pathname') ?? ''
   if (pathname.startsWith('/dashboard')) {
-    const organizations = await getCurrentUserOrganizations()
-    if (organizations.length === 0) {
-      return redirect('/onboarding/office-selection')
-    }
     // A resident (a civic panel member) has no campaign, no work surface and
     // no manager UI at all; their one product page is their own shell, so a
     // typed /dashboard/* URL goes there instead of rendering a candidate's
     // shell over an account that holds none of it.
+    //
+    // Checked before the zero-org room check: a resident-only account is
+    // zero-org too, and it belongs on its panel page rather than in onboarding.
     //
     // Only when being a resident is all they are. With a campaign, office or
     // volunteer seat alongside it the dashboard is exactly theirs — the panel
@@ -134,6 +133,10 @@ export default async function candidateAccess(): Promise<void> {
     const residentOfficeSlug = await residentOnlyOfficeSlug()
     if (residentOfficeSlug) {
       return redirect(`/resident/${residentOfficeSlug}`)
+    }
+    const organizations = await getCurrentUserOrganizations()
+    if (organizations.length === 0) {
+      return redirect('/onboarding/office-selection')
     }
     // A volunteer's active org gets the reductive /volunteer shell instead
     // of the campaign dashboard (ENG-11052) — enforced here, not just in the

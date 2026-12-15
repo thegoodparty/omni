@@ -43,6 +43,7 @@ model ManagedCivicPanel {
   waves            ManagedPanelWave[]
   milestones       ManagedPanelMilestone[]
   confirmation     Outreach?
+  members          CivicPanelMembership[]
 
   @@map("managed_civic_panel")
 }

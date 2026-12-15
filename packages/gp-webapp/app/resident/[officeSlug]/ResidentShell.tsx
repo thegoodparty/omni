@@ -15,12 +15,10 @@ export default function ResidentShell({
   officeName,
   officialName,
   organizations,
-  activeSlug,
 }: {
   officeName: string | null
   officialName: string | null
   organizations: Organization[]
-  activeSlug: string
 }): React.JSX.Element {
   const office = officeName ?? 'your elected official'
   const official = officialName ?? 'Your elected official'
@@ -34,7 +32,7 @@ export default function ResidentShell({
         <div className="flex items-center gap-2">
           <ResidentOrgSwitcher
             organizations={organizations}
-            activeSlug={activeSlug}
+            label={officialName ?? undefined}
           />
           <SignOutLink />
         </div>

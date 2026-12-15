@@ -197,13 +197,23 @@ describe('POST /v1/outreach/:id/assignments', () => {
     ).toBe(0)
   })
 
-  // A resident is a row on somebody else's office, not a team seat, so it is
-  // not an eligible assignee — and it must answer with the same 422 a
-  // non-member gets, not a 200 that tells a manager which users joined a panel.
-  it('422s assigning a resident, like a non-member', async () => {
+  // A civic panel seat is not an org membership, so a resident is not an
+  // eligible assignee either — the same 422 a non-member gets.
+  it('422s assigning a civic panel member, like a non-member', async () => {
     const outreach = await createOutreach()
+    const panel = await service.prisma.managedCivicPanel.create({
+      data: {
+        organizationSlug: ORG_SLUG,
+        inviteMessage: 'Reply JOIN to hear from me.',
+        consentVersion: 'v1',
+        approvedAt: new Date(),
+        goalMembers: 100,
+      },
+    })
     const resident = await createMemberUser({ email: 'panel@example.com' })
-    await addMembership(resident.id, OrganizationRole.resident)
+    await service.prisma.civicPanelMembership.create({
+      data: { civicPanelId: panel.id, userId: resident.id },
+    })
 
     const result = await service.client.post(
       `/v1/outreach/${outreach.id}/assignments`,
@@ -488,25 +498,12 @@ describe('GET /v1/outreach/:id/assignments', () => {
     ])
   })
 
-  // The list's role fallback reads "userId missing from memberships" as the
-  // OWNER. Filtering a resident out of that map alone would relabel a leftover
-  // assignment as one, so the assignment itself has to be dropped.
-  it('leaves out an assignment whose assignee holds a resident row', async () => {
+  it('lists every assignment whose assignee holds a team membership row', async () => {
     const outreach = await createOutreach()
-    const resident = await createMemberUser({ email: 'panel-list@example.com' })
-    await addMembership(resident.id, OrganizationRole.resident)
     const member = await createMemberUser({
       email: 'list-member-2@example.com',
     })
     await addMembership(member.id, OrganizationRole.volunteer)
-    await service.prisma.outreachAssignment.create({
-      data: {
-        organizationSlug: ORG_SLUG,
-        outreachId: outreach.id,
-        assigneeUserId: resident.id,
-        assignedByUserId: service.user.id,
-      },
-    })
     await service.prisma.outreachAssignment.create({
       data: {
         organizationSlug: ORG_SLUG,

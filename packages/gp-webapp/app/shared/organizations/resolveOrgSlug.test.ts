@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import type { Organization } from 'gpApi/api-endpoints'
-import { canBeAmbientOrg, resolveOrgSlug } from './resolveOrgSlug'
+import { resolveOrgSlug } from './resolveOrgSlug'
 
 const org = (slug: string): Organization => ({
   slug,
@@ -41,39 +41,8 @@ describe('resolveOrgSlug', () => {
   })
 
   it('returns null when the user has no organizations', () => {
+    // A resident-only account holds no organizations at all: their panel seat
+    // is not an org membership, so there is nothing here to resolve.
     expect(resolveOrgSlug([], 'anything')).toBeNull()
-  })
-
-  // A resident membership is a row on somebody else's office, so naming it as
-  // the ambient org makes every /dashboard/* call 403 under that header. The
-  // panel is somewhere you visit, never where the account lives.
-  describe('a resident panel', () => {
-    const panel = { ...org('eo-panel'), role: 'resident' as const }
-
-    it('is never the ambient org', () => {
-      expect(canBeAmbientOrg(panel)).toBe(false)
-      expect(canBeAmbientOrg({ ...org('campaign-1'), role: 'owner' })).toBe(
-        true,
-      )
-      expect(canBeAmbientOrg(undefined)).toBe(true)
-    })
-
-    it('does not win when the cookie names it', () => {
-      expect(resolveOrgSlug([panel, campaign], 'eo-panel')).toBe('campaign-1')
-    })
-
-    it('never falls back to it', () => {
-      // gp-api already ranks it last, but the client rule is what makes the
-      // invariant hold regardless of server order.
-      expect(resolveOrgSlug([panel, campaign], null)).toBe('campaign-1')
-    })
-
-    it('leaves a resident-only account with no ambient org at all', () => {
-      // Nothing to be ambient: they hold no org-scoped surface, and their one
-      // page is /resident/<slug>, which the redirect resolves from the org
-      // list directly rather than from this slug.
-      expect(resolveOrgSlug([panel], null)).toBeNull()
-      expect(resolveOrgSlug([panel], 'eo-panel')).toBeNull()
-    })
   })
 })

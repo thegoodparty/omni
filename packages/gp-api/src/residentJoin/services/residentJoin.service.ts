@@ -1,9 +1,11 @@
 import { Injectable, NotFoundException } from '@nestjs/common'
 import {
+  RESIDENT_JOIN_ROLE,
   SERVE_CIVIC_PANEL_SIGN_UP_FLAG,
   type ResidentJoinOffice,
   type ResidentJoinLookupResponse,
   type ResidentJoinResponse,
+  type ResidentPanelsResponse,
   type ResidentProfileLookupResponse,
   type ResidentProfileUpsertResponse,
   type ResidentProfileWriteRequest,
@@ -22,12 +24,13 @@ import { getUserFullName } from '@/users/util/users.util'
 
 type ResidentJoinableOffice = {
   organization: Organization
+  panelId: string
   office: ResidentJoinOffice
 }
 
 // The address half of a resident's onboarding answers. Spelled out rather than
 // returned whole so the row's id, user id and timestamps never cross. Consent
-// is NOT here: it is per office, and comes off the caller's membership.
+// is NOT here: it is per panel, and comes off the caller's panel membership.
 const RESIDENT_PROFILE_SELECT = {
   addressLine1: true,
   addressLine2: true,
@@ -38,8 +41,8 @@ const RESIDENT_PROFILE_SELECT = {
 } as const
 
 // A resident signs themselves up for an elected official's civic panel. This
-// service resolves which office is open to sign-up and writes the membership;
-// the page and its copy live in gp-webapp.
+// service resolves which office is open to sign-up and writes the panel
+// membership; the page and its copy live in gp-webapp.
 //
 // Everything here fails closed: an unknown slug, a Win org, an office with no
 // approved panel, a stopped panel, a flag read that errors, or a flag that is
@@ -47,7 +50,7 @@ const RESIDENT_PROFILE_SELECT = {
 // panel's members, goal or owner's account crosses to a logged-out visitor.
 @Injectable()
 export class ResidentJoinService extends createPrismaBase(
-  MODELS.OrganizationMembership,
+  MODELS.CivicPanelMembership,
 ) {
   constructor(
     private readonly features: FeaturesService,
@@ -61,11 +64,34 @@ export class ResidentJoinService extends createPrismaBase(
     return { office: resolved?.office ?? null }
   }
 
-  // Idempotent, and additive only: an owner or an existing member of any role
-  // gets their own role back and no row is touched, so joining a panel twice
-  // can never overwrite a manager or a volunteer. There is no path here that
-  // writes any role but `resident`, and none that grants staff or volunteer
-  // access.
+  // The panels this caller holds a seat on. A resident holds no
+  // OrganizationMembership row, so this list is what tells the webapp a
+  // zero-org account is a resident (rather than a brand-new signup) and which
+  // office's shell it belongs in.
+  async panels(user: User): Promise<ResidentPanelsResponse> {
+    const memberships = await this.model.findMany({
+      where: { userId: user.id },
+      include: {
+        civicPanel: {
+          include: { organization: { include: { owner: true } } },
+        },
+      },
+      orderBy: { createdAt: 'asc' },
+    })
+    const panels = await Promise.all(
+      memberships.map(async ({ civicPanel: { organization } }) => ({
+        officeSlug: organization.slug,
+        officeName: await this.resolveOfficeName(organization),
+        officialName: getUserFullName(organization.owner) || null,
+      })),
+    )
+    return { panels }
+  }
+
+  // Idempotent, and additive only: an owner or an existing org member of any
+  // role gets their own role back and no panel seat is touched, so joining a
+  // panel twice can never overwrite a manager or a volunteer. There is no path
+  // here that writes an organization membership or a team role at all.
   async join(officeSlug: string, user: User): Promise<ResidentJoinResponse> {
     // Deliberately the uncached read: this one authorises a real membership
     // row, so it must see a panel the moment it closes rather than up to a
@@ -74,40 +100,14 @@ export class ResidentJoinService extends createPrismaBase(
     // A 404, never a 403: an office that is not open to sign-up must not say
     // whether it exists.
     if (!resolved) throw new NotFoundException('Office not found')
-    const { organization, office } = resolved
+    const { organization, panelId, office } = resolved
 
     if (organization.ownerId === user.id) {
       return { office, role: OrganizationRole.owner, alreadyMember: true }
     }
 
-    const existing = await this.model.findUnique({
-      where: {
-        organizationSlug_userId: {
-          organizationSlug: organization.slug,
-          userId: user.id,
-        },
-      },
-      select: { role: true },
-    })
-    if (existing) return { office, role: existing.role, alreadyMember: true }
-
-    try {
-      const created = await this.model.create({
-        data: {
-          organizationSlug: organization.slug,
-          userId: user.id,
-          role: OrganizationRole.resident,
-        },
-        select: { role: true },
-      })
-      return { office, role: created.role, alreadyMember: false }
-    } catch (err) {
-      // Two submits (a double-click, two tabs) race the read above.
-      // @@unique([organizationSlug, userId]) keeps one row; read back the
-      // winner rather than erroring, so the response is always the persisted
-      // row and never the request.
-      if (!isUniqueConstraintError(err)) throw err
-      const raced = await this.model.findUniqueOrThrow({
+    const existingOrgMembership =
+      await this.client.organizationMembership.findUnique({
         where: {
           organizationSlug_userId: {
             organizationSlug: organization.slug,
@@ -116,17 +116,52 @@ export class ResidentJoinService extends createPrismaBase(
         },
         select: { role: true },
       })
-      return { office, role: raced.role, alreadyMember: true }
+    if (existingOrgMembership) {
+      return {
+        office,
+        role: existingOrgMembership.role,
+        alreadyMember: true,
+      }
+    }
+
+    const existingSeat = await this.model.findUnique({
+      where: {
+        civicPanelId_userId: { civicPanelId: panelId, userId: user.id },
+      },
+      select: { id: true },
+    })
+    if (existingSeat) {
+      return { office, role: RESIDENT_JOIN_ROLE, alreadyMember: true }
+    }
+
+    try {
+      await this.model.create({
+        data: { civicPanelId: panelId, userId: user.id },
+      })
+      return { office, role: RESIDENT_JOIN_ROLE, alreadyMember: false }
+    } catch (err) {
+      // Two submits (a double-click, two tabs) race the read above.
+      // @@unique([civicPanelId, userId]) keeps one row; read back the winner
+      // rather than erroring, so the response is always the persisted row and
+      // never the request.
+      if (!isUniqueConstraintError(err)) throw err
+      await this.model.findUniqueOrThrow({
+        where: {
+          civicPanelId_userId: { civicPanelId: panelId, userId: user.id },
+        },
+        select: { id: true },
+      })
+      return { office, role: RESIDENT_JOIN_ROLE, alreadyMember: true }
     }
   }
 
   // The resident's own onboarding answers, read for one office. Guarded the
-  // same way the membership is: a resident row on a real, still-open Serve
-  // office, or nothing. Uses the cached office resolution because a read
+  // same way the panel seat is: a CivicPanelMembership on a real, still-open
+  // Serve office, or nothing. Uses the cached office resolution because a read
   // authorises no new row, so a repeat visit of this page costs no flag call.
   //
   // Two facts with two owners: the address, which is one per person, and the
-  // consent, which is an agreement with THIS office and lives on this office's
+  // consent, which is an agreement with THIS panel and lives on this panel's
   // membership. A resident who joined a second office reads back the address
   // they already gave with null consent, which is how the page knows to ask
   // them again for the office and not for the address.
@@ -134,20 +169,17 @@ export class ResidentJoinService extends createPrismaBase(
     officeSlug: string,
     user: User,
   ): Promise<ResidentProfileLookupResponse> {
-    const organizationSlug = await this.requireResident(officeSlug, user, {
+    const { panelId } = await this.assertResident(officeSlug, user, {
       cached: true,
     })
-    const [profile, membership] = await Promise.all([
+    const [profile, seat] = await Promise.all([
       this.client.residentProfile.findUnique({
         where: { userId: user.id },
         select: RESIDENT_PROFILE_SELECT,
       }),
       this.model.findUnique({
         where: {
-          organizationSlug_userId: {
-            organizationSlug,
-            userId: user.id,
-          },
+          civicPanelId_userId: { civicPanelId: panelId, userId: user.id },
         },
         select: { consentVersion: true, consentAcceptedAt: true },
       }),
@@ -156,8 +188,8 @@ export class ResidentJoinService extends createPrismaBase(
     return {
       profile: {
         ...profile,
-        consentVersion: membership?.consentVersion ?? null,
-        consentAcceptedAt: membership?.consentAcceptedAt ?? null,
+        consentVersion: seat?.consentVersion ?? null,
+        consentAcceptedAt: seat?.consentAcceptedAt ?? null,
       },
     }
   }
@@ -166,20 +198,18 @@ export class ResidentJoinService extends createPrismaBase(
   // every write re-checks the gate: an office that closed since the resident
   // joined stops accepting new answers. The address is written once per
   // resident, because it is a fact about the person. The consent is stamped on
-  // THIS office's membership, because it is an agreement with this office: the
+  // THIS panel's membership, because it is an agreement with this panel: the
   // timestamp comes from here, never from the caller, and re-saving the address
-  // for one office never touches another office's consent.
+  // for one office never touches another panel's consent.
   async saveProfile(
     input: ResidentProfileWriteRequest,
     user: User,
   ): Promise<ResidentProfileUpsertResponse> {
     // The uncached resolution, for the same reason joining uses it: this
     // writes a real row and must see a panel the moment it closes.
-    const organizationSlug = await this.requireResident(
-      input.officeSlug,
-      user,
-      { cached: false },
-    )
+    const { panelId } = await this.assertResident(input.officeSlug, user, {
+      cached: false,
+    })
 
     const address = {
       addressLine1: input.addressLine1,
@@ -190,7 +220,7 @@ export class ResidentJoinService extends createPrismaBase(
       googlePlaceId: input.googlePlaceId,
     }
     const consentAcceptedAt = new Date()
-    const [profile, membership] = await this.client.$transaction([
+    const [profile, seat] = await this.client.$transaction([
       this.client.residentProfile.upsert({
         where: { userId: user.id },
         create: { userId: user.id, ...address },
@@ -199,7 +229,7 @@ export class ResidentJoinService extends createPrismaBase(
       }),
       this.model.update({
         where: {
-          organizationSlug_userId: { organizationSlug, userId: user.id },
+          civicPanelId_userId: { civicPanelId: panelId, userId: user.id },
         },
         data: { consentVersion: input.consentVersion, consentAcceptedAt },
         select: { consentVersion: true, consentAcceptedAt: true },
@@ -208,40 +238,63 @@ export class ResidentJoinService extends createPrismaBase(
     return {
       profile: {
         ...profile,
-        consentVersion: membership.consentVersion,
-        consentAcceptedAt: membership.consentAcceptedAt,
+        consentVersion: seat.consentVersion,
+        consentAcceptedAt: seat.consentAcceptedAt,
       },
     }
   }
 
-  // The write line for a resident profile: the caller must hold a `resident`
-  // row on an office that still resolves as open. The owner and every team
-  // role are NOT residents of their own office and are refused, as is anyone
-  // with no row at all. A 404, never a 403, matching the join routes: an office
-  // that is not open must not say whether it exists.
-  private async requireResident(
+  // The write line for a resident profile: the caller must hold a
+  // CivicPanelMembership on an office that still resolves as open. The owner
+  // and every team role are NOT residents of their own office and are refused,
+  // as is anyone with no seat at all. A 404, never a 403, matching the join
+  // routes: an office that is not open must not say whether it exists.
+  //
+  // Public so a later match route gates on exactly the same predicate rather
+  // than restating it; it returns the resolved office because that step needs
+  // the org to resolve a district.
+  async assertResident(
     officeSlug: string,
     user: User,
-    { cached }: { cached: boolean },
-  ): Promise<string> {
-    const resolved = cached
+    options: { cached: boolean } = { cached: false },
+  ): Promise<ResidentJoinableOffice> {
+    const resolved = options.cached
       ? await this.resolveJoinableOfficeCached(officeSlug)
       : await this.resolveJoinableOffice(officeSlug)
     if (!resolved) throw new NotFoundException('Office not found')
 
-    const membership = await this.model.findUnique({
+    const seat = await this.model.findUnique({
       where: {
-        organizationSlug_userId: {
-          organizationSlug: resolved.organization.slug,
+        civicPanelId_userId: {
+          civicPanelId: resolved.panelId,
           userId: user.id,
         },
       },
-      select: { role: true },
+      select: { id: true },
     })
-    if (membership?.role !== OrganizationRole.resident) {
-      throw new NotFoundException('Office not found')
+    if (!seat) throw new NotFoundException('Office not found')
+    return resolved
+  }
+
+  private async resolveOfficeName(
+    organization: Organization,
+  ): Promise<string | null> {
+    try {
+      const { positionName } =
+        await this.organizations.resolvePositionContextByOrgSlug(
+          organization.slug,
+        )
+      return positionName
+    } catch (err) {
+      // A dangling positionId is a repair job on a private office; listing a
+      // resident's own panels must not fail over it.
+      this.logger.warn({
+        err,
+        officeSlug: organization.slug,
+        msg: 'Resident panel office position did not resolve',
+      })
+      return null
     }
-    return resolved.organization.slug
   }
 
   // The one predicate both routes share: a real Serve office (an `eo-` org
@@ -306,7 +359,7 @@ export class ResidentJoinService extends createPrismaBase(
       }),
       this.client.managedCivicPanel.findUnique({
         where: { organizationSlug: organization.slug },
-        select: { status: true },
+        select: { id: true, status: true },
       }),
     ])
     if (!electedOffice || !panel) return null
@@ -338,6 +391,7 @@ export class ResidentJoinService extends createPrismaBase(
 
     return {
       organization,
+      panelId: panel.id,
       office: {
         officeSlug: organization.slug,
         officeName,

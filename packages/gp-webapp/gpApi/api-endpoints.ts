@@ -87,6 +87,7 @@ import type {
   ResidentJoinLookupResponse,
   ResidentJoinRequest,
   ResidentJoinResponse,
+  ResidentPanelsResponse,
   ResidentProfileLookupResponse,
   ResidentProfileUpsertResponse,
   ResidentProfileWriteRequest,
@@ -1097,24 +1098,32 @@ export type APIEndpoints = {
   }
 
   // Idempotent and additive: a caller who is already an owner, manager or
-  // volunteer gets that role back and no row is touched; only a caller with no
-  // membership gets a new `resident` one.
+  // volunteer gets that role back and no org row is touched; only a caller with
+  // no membership gets a new civic panel seat.
   'POST /v1/resident-join': {
     Request: ResidentJoinRequest
     Response: ResidentJoinResponse
   }
 
-  // The resident's own onboarding answers, on the office they hold a `resident`
-  // row for. `profile` is null until the address step is saved at all; a null
-  // consent inside it means THIS office has no agreement yet, which is what
-  // tells the webapp that step is still owed.
+  // Every civic panel the caller holds a seat on. A resident holds no
+  // organization membership row, so this is what tells a resident-shaped
+  // zero-org account apart from a brand-new signup.
+  'GET /v1/resident-join/panels': {
+    Request: {}
+    Response: ResidentPanelsResponse
+  }
+
+  // The resident's own onboarding answers, on the office whose civic panel they
+  // hold a seat on. `profile` is null until the address step is saved at all; a
+  // null consent inside it means THIS office has no agreement yet, which is
+  // what tells the webapp that step is still owed.
   'GET /v1/resident-join/profile': {
     Request: ResidentJoinRequest
     Response: ResidentProfileLookupResponse
   }
 
   // Upsert of the one profile row: a revisit (a corrected address) replaces it
-  // rather than adding a second. The consent is stamped on this office's
+  // rather than adding a second. The consent is stamped on this office's panel
   // membership, and `consentAcceptedAt` is set by gp-api, so it is not part of
   // the request.
   'PUT /v1/resident-join/profile': {

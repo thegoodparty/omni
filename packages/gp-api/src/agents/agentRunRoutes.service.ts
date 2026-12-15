@@ -200,8 +200,7 @@ export class AgentRunRoutesService extends createPrismaBase(MODELS.AgentRun) {
   // Owner or a staff membership, resolved the way the org guards resolve it —
   // these routes carry no @UseOrganization() chain of their own, so this is the
   // only role line they have. A caller who is not staff gets the same 404 the
-  // guards give, which includes a resident: a civic panel membership opens no
-  // agent, and production would not answer these at all.
+  // guards give, and production would not answer these at all.
   private async requireMembership(
     organizationSlug: string,
     user: User,

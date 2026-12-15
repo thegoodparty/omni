@@ -2,8 +2,8 @@
 /// later matching resolves to a civics Person (written to
 /// `User.residentPersonId`). The ADDRESS is a fact about the person, so it is
 /// stored once and reused for every office they join. CONSENT is an agreement
-/// with a specific office, so it lives on that office's
-/// `OrganizationMembership` row, not here.
+/// with a specific office, so it lives on that panel's `CivicPanelMembership`
+/// row, not here.
 model ResidentProfile {
   id            String   @id @default(uuid(7))
   createdAt     DateTime @default(now()) @map("created_at")

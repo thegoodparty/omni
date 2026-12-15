@@ -2,21 +2,30 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import JoinLandingPage from './page'
 
-const { unAuthFetch, auth, getCurrentUserOrganizations, ExitSignal } =
-  vi.hoisted(() => {
-    class ExitSignal extends Error {}
-    return {
-      unAuthFetch: vi.fn(),
-      auth: vi.fn(),
-      getCurrentUserOrganizations: vi.fn(),
-      ExitSignal,
-    }
-  })
+const {
+  unAuthFetch,
+  auth,
+  getCurrentUserOrganizations,
+  getCurrentUserResidentPanels,
+  ExitSignal,
+} = vi.hoisted(() => {
+  class ExitSignal extends Error {}
+  return {
+    unAuthFetch: vi.fn(),
+    auth: vi.fn(),
+    getCurrentUserOrganizations: vi.fn(),
+    getCurrentUserResidentPanels: vi.fn(),
+    ExitSignal,
+  }
+})
 
 vi.mock('gpApi/unAuthFetch', () => ({ unAuthFetch }))
 vi.mock('@clerk/nextjs/server', () => ({ auth }))
 vi.mock('helpers/getCurrentUserOrganizations', () => ({
   getCurrentUserOrganizations,
+}))
+vi.mock('helpers/getCurrentUserResidentPanels', () => ({
+  getCurrentUserResidentPanels,
 }))
 // `notFound()` and `redirect()` both throw in real Next.js to halt rendering.
 vi.mock('next/navigation', () => ({
@@ -58,8 +67,10 @@ beforeEach(() => {
   unAuthFetch.mockReset()
   auth.mockReset()
   getCurrentUserOrganizations.mockReset()
+  getCurrentUserResidentPanels.mockReset()
   auth.mockResolvedValue({ userId: null })
   getCurrentUserOrganizations.mockResolvedValue([])
+  getCurrentUserResidentPanels.mockResolvedValue([])
   unAuthFetch.mockResolvedValue({ office })
 })
 
@@ -98,9 +109,7 @@ describe('JoinLandingPage', () => {
   // somebody who joined and never finished.
   it('sends a resident who is already signed up to their onboarding', async () => {
     auth.mockResolvedValue({ userId: 'user_1' })
-    getCurrentUserOrganizations.mockResolvedValue([
-      { slug: office.officeSlug, role: 'resident' },
-    ])
+    getCurrentUserResidentPanels.mockResolvedValue([office])
 
     expect(await renderPage()).toBe('/resident/setup/eo-city-council')
   })

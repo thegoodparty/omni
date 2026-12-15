@@ -1,6 +1,7 @@
 import { cookies } from 'next/headers'
 import type { Organization } from 'gpApi/api-endpoints'
 import { getCurrentUserOrganizations } from 'helpers/getCurrentUserOrganizations'
+import { getCurrentUserResidentPanels } from 'helpers/getCurrentUserResidentPanels'
 import { ORG_SLUG_COOKIE } from './constants'
 
 // Mirrors useSelectedOrgSlug's pickSlug: the cookie's org if it's still one
@@ -37,32 +38,25 @@ export const isActiveOrgVolunteer = async (): Promise<boolean> =>
   (await activeOrg())?.role === 'volunteer'
 
 /**
- * The office to send the user to when being a resident is all they are — every
- * organization they hold is a `resident` membership.
+ * The office to send the user to when being a resident is all they are: they
+ * hold no organization membership at all, and they hold at least one civic
+ * panel seat.
+ *
+ * A resident has no organization membership row, so a resident-only account is
+ * a zero-org account. A brand-new signup is also zero-org, so the panel seat is
+ * the signal that tells them apart: no organizations and at least one panel
+ * means resident-only; no organizations and no panels means a brand-new user.
  *
  * Both resident redirects (the post-auth resolver and the `/dashboard` gate)
- * use this rather than the active org: a panel membership must never decide
- * where somebody who also has their own campaign, office or volunteer seat
- * starts their session or lands when they type a dashboard URL. Those users
- * reach the panel from the resident shell's switcher, as their own pick.
+ * use this: an account that also holds a campaign, office or volunteer seat is
+ * NOT resident-only — they reach the panel from the resident shell's switcher,
+ * as their own pick.
  */
 export const residentOnlyOfficeSlug = async (): Promise<string | null> => {
-  const [organizations, cookieStore] = await Promise.all([
+  const [organizations, panels] = await Promise.all([
     getCurrentUserOrganizations(),
-    cookies(),
+    getCurrentUserResidentPanels(),
   ])
-  // Every org this user holds is a panel (the org list never promotes one to
-  // the head — gp-api's `sortOrganizations` ranks it last), so the resolved
-  // slug is the panel to open. Any real org anywhere means the normal routing
-  // applies and the panel is only reachable from the shell's switcher.
-  if (!organizations.length) return null
-  if (!organizations.every((org) => org.role === 'resident')) return null
-  // The cookie's pick if it names one of their panels, else the first: panels
-  // are never the ambient org, so `resolveOrgSlug` cannot answer this one.
-  const cookieSlug = cookieStore.get(ORG_SLUG_COOKIE)?.value
-  return (
-    organizations.find((org) => org.slug === cookieSlug)?.slug ??
-    organizations[0]?.slug ??
-    null
-  )
+  if (organizations.length > 0 || panels.length === 0) return null
+  return panels[0]?.officeSlug ?? null
 }

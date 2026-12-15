@@ -6,7 +6,7 @@ import ResidentSetupPage from './page'
 const {
   auth,
   unAuthFetch,
-  getCurrentUserOrganizations,
+  getCurrentUserResidentPanels,
   serverRequest,
   ExitSignal,
 } = vi.hoisted(() => {
@@ -14,7 +14,7 @@ const {
   return {
     auth: vi.fn(),
     unAuthFetch: vi.fn(),
-    getCurrentUserOrganizations: vi.fn(),
+    getCurrentUserResidentPanels: vi.fn(),
     serverRequest: vi.fn(),
     ExitSignal,
   }
@@ -23,8 +23,8 @@ const {
 vi.mock('@clerk/nextjs/server', () => ({ auth }))
 vi.mock('gpApi/unAuthFetch', () => ({ unAuthFetch }))
 vi.mock('gpApi/server-request', () => ({ serverRequest }))
-vi.mock('helpers/getCurrentUserOrganizations', () => ({
-  getCurrentUserOrganizations,
+vi.mock('helpers/getCurrentUserResidentPanels', () => ({
+  getCurrentUserResidentPanels,
 }))
 // `redirect()` and `notFound()` both throw in real Next.js to halt rendering.
 vi.mock('next/navigation', () => ({
@@ -82,13 +82,11 @@ const renderPage = async (): Promise<string | null> => {
 beforeEach(() => {
   auth.mockReset()
   unAuthFetch.mockReset()
-  getCurrentUserOrganizations.mockReset()
+  getCurrentUserResidentPanels.mockReset()
   serverRequest.mockReset()
   auth.mockResolvedValue({ userId: 'user_1' })
   unAuthFetch.mockResolvedValue({ office })
-  getCurrentUserOrganizations.mockResolvedValue([
-    { slug: SLUG, role: 'resident' },
-  ])
+  getCurrentUserResidentPanels.mockResolvedValue([office])
   serverRequest.mockResolvedValue({ ok: true, data: { profile: null } })
 })
 
@@ -130,18 +128,17 @@ describe('ResidentSetupPage', () => {
     expect(await renderPage()).toBe('not-found')
   })
 
-  it.each([['campaignAdmin'], ['volunteer'], ['owner']])(
-    '404s a %s member of the office, who has no onboarding here',
-    async (role) => {
-      getCurrentUserOrganizations.mockResolvedValue([{ slug: SLUG, role }])
+  it('404s a visitor with a seat on a different office only', async () => {
+    getCurrentUserResidentPanels.mockResolvedValue([
+      { ...office, officeSlug: 'eo-other-office' },
+    ])
 
-      expect(await renderPage()).toBe('not-found')
-      expect(serverRequest).not.toHaveBeenCalled()
-    },
-  )
+    expect(await renderPage()).toBe('not-found')
+    expect(serverRequest).not.toHaveBeenCalled()
+  })
 
-  it('404s a signed-in visitor with no membership at all', async () => {
-    getCurrentUserOrganizations.mockResolvedValue([])
+  it('404s a signed-in visitor with no panel seat at all', async () => {
+    getCurrentUserResidentPanels.mockResolvedValue([])
 
     expect(await renderPage()).toBe('not-found')
     expect(serverRequest).not.toHaveBeenCalled()

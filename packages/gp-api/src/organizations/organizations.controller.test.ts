@@ -92,13 +92,10 @@ describe('GET /v1/organizations', () => {
     )
   })
 
-  // A resident membership is a row on somebody else's office, and that office
-  // carries its own term dates. Without a role-aware order a resident who also
-  // holds their own campaign would find the panel first in this list, become
-  // their default org (the webapp picks organizations[0] when the cookie is
-  // missing or stale), and lose their dashboard. Ranked last, their own org
-  // stays the default.
-  it('never puts a resident membership ahead of the viewer own campaign', async () => {
+  // A resident belongs to a civic panel, not to the organization, so holding a
+  // panel seat never puts that office in the viewer's org list. Their own
+  // campaign is the whole list.
+  it('never lists an office whose civic panel the viewer holds a seat on', async () => {
     const official = await service.prisma.user.create({
       data: {
         clerkId: `user_${randomUUID()}`,
@@ -112,25 +109,18 @@ describe('GET /v1/organizations', () => {
         customPositionName: 'City Council',
       },
     })
-    await service.prisma.electedOffice.create({
+    const panel = await service.prisma.managedCivicPanel.create({
       data: {
         organizationSlug: 'eo-resident-panel',
-        userId: official.id,
-        termStartDate: new Date('2025-01-01'),
-        termEndDate: new Date('2029-01-01'),
-        onboardingCompletedAt: new Date('2025-01-02'),
+        inviteMessage: 'Reply JOIN to hear from me.',
+        consentVersion: 'v1',
+        approvedAt: new Date(),
+        goalMembers: 100,
       },
     })
-    await service.prisma.organizationMembership.create({
-      data: {
-        organizationSlug: 'eo-resident-panel',
-        userId: service.user.id,
-        role: OrganizationRole.resident,
-      },
+    await service.prisma.civicPanelMembership.create({
+      data: { civicPanelId: panel.id, userId: service.user.id },
     })
-    // Newer than the panel, so the query's newest-first order alone would put
-    // the panel behind it only by luck; the rank is what makes it hold even
-    // when the panel is the newer row.
     await service.prisma.organization.create({
       data: { slug: 'campaign-mine', ownerId: service.user.id },
     })
@@ -140,7 +130,7 @@ describe('GET /v1/organizations', () => {
     expect(result.status).toBe(200)
     expect(
       result.data.organizations.map((o: { slug: string }) => o.slug),
-    ).toEqual(['campaign-mine', 'eo-resident-panel'])
+    ).toEqual(['campaign-mine'])
   })
 
   it('carries the owner display name (ENG-11041)', async () => {

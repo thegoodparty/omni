@@ -15,73 +15,29 @@ volunteer shell), `app/dashboard/outreach/` (assign UI).
 
 ## Roles and membership
 
-`OrganizationRole` (Prisma enum): `owner | campaignAdmin | volunteer |
-resident`. The owner is `Organization.ownerId` — it never gets an
-`OrganizationMembership` row, only a fallback. Everyone else's role lives in
-`OrganizationMembership` (`@@unique([organizationSlug, userId])`).
+`OrganizationRole` (Prisma enum): `owner | campaignAdmin | volunteer`. The owner
+is `Organization.ownerId` — it never gets an `OrganizationMembership` row, only a
+fallback. Everyone else's role lives in `OrganizationMembership`
+(`@@unique([organizationSlug, userId])`).
 
-**`resident` is not a team role.** A resident signed up on a Serve office's
-public `/join/<officeSlug>` page to hear from that official (`src/residentJoin/`,
-ADR `2026-12-10-public-resident-signup-writes-a-resident-role.md`). They hold no
-seat, no assignment, no campaign and no dashboard: their home page is
-`/resident/<officeSlug>`. Membership rows are still created only by the
-invite/accept paths plus `POST /v1/resident-join`, and the resident-join route
-can write no role but `resident`.
+**A resident is not an organization member at all.** A resident who signed up on
+a Serve office's public `/join/<officeSlug>` page belongs to that office's civic
+panel: their seat is a `CivicPanelMembership` on the `ManagedCivicPanel`
+(`src/residentJoin/`, ADR
+`2026-12-15-resident-membership-lives-on-the-civic-panel.md`). They hold no
+`OrganizationMembership` row, no seat, no assignment, no campaign and no
+dashboard: their home page is `/resident/<officeSlug>`. Organization membership
+rows are created only by the invite/accept paths.
 
-**A resident is not convertible to staff or a volunteer from the team UI, by
-decision.** The row sits on the `(organizationSlug, userId)` unique key but
-`listTeam` hides it, so `POST team/invites` returns the ordinary 409 "already a
-member" for a resident, `POST team/invites/accept` refuses a resident row with a
-409, and `changeMemberRole` / `removeMember` 404 them as "not a member". The team
-view and the team operations describe the same set of people, and a panel member
-is not in it. `syncRemovalToHubspot` counts only non-resident rows, so a panel
-membership cannot keep `team_role` alive on a removed member's contact.
+Because a resident holds no org membership, no guard, filter or list in this
+module knows about them: `resolveRole` answers null for a panel office, and every
+org, campaign and volunteer route denies them exactly as a stranger. The webapp's
+org list never contains a panel office either — the resident's panel seats come
+from `GET /v1/resident-join/panels`, which is what tells a resident-shaped
+zero-org account apart from a brand-new signup (`residentOnlyOfficeSlug`).
 
-**A resident row carries its office's consent.** `consentVersion` and
-`consentAcceptedAt` are null for every team role and for a resident who has not
-finished setup; they are written only by `PUT /v1/resident-join/profile`, for
-the caller's own row. The address stays on `ResidentProfile`, one per user (ADR
-`2026-12-12-resident-address-per-user-consent-per-office.md`).
-
-**The active-org cookie never names a panel.** The org-slug cookie is the
-ambient organization for every request's `X-Organization-Slug`, and a resident
-row opens no org-scoped route, so naming it 403s the whole dashboard. The webapp
-enforces this with `canBeAmbientOrg` (`app/shared/organizations/resolveOrgSlug.ts`):
-`resolveOrgSlug` skips a panel even when the cookie names one, `OrganizationProvider`
-resolves and writes only an org that can be ambient, and both switchers
-(`OrganizationPicker` and the resident shell's) navigate to
-`/resident/<officeSlug>` without calling `setSelectedSlug`. Every elected-office
-predicate filters with it too — a panel is an `eo-` org carrying an
-`electedOfficeId`, so an unfiltered `find((o) => o.electedOfficeId)` picks it and
-writes its slug on a serve deep link (`post-auth-redirect`, `serveAccess`,
-`serve/onboarding`). A panel is somewhere you visit, never where the account
-lives.
-
-**A resident-only account skips the phone step and, if its invite can be
-accepted, still gets that invite.** Residents sign up at `/join/<officeSlug>`
-with no phone by design, so `needsPhoneStep` is exempted for an account that
-actually holds a panel — every org `resident` AND at least one
-(`post-auth-redirect`). A brand-new zero-org account is also "every org is
-resident" but holds none, so it still collects a phone. The `/team/invites/mine`
-probe uses the zero-org-inclusive test instead, so it runs for both cohorts — a
-resident has one panel membership, so a `length === 0` test would skip exactly
-the people an invite can still apply to. gp-api answers `null` for an invite
-naming the org the caller is already a resident of (see Team endpoints), so that
-probe can no longer send a resident to an accept screen that must fail.
-
-**A resident membership never becomes the ambient org of an account that has
-anything else.** The row lives on somebody else's office, so
-`sortOrganizations` ranks it behind every other org in `listOrganizations`: the
-webapp selects the first entry when the org-slug cookie is missing or stale, and
-promoting the panel there is what once redirected a candidate, volunteer or
-official away from their own dashboard with no way back. Building on that, the
-webapp only treats "resident" as the whole account when **every** org the user
-holds is `resident` (`residentOnlyOfficeSlug`) — both the post-auth resolver and
-the `/dashboard` gate read that, and the resident shell carries an org switcher
-(`ResidentOrgSwitcher`, the shared picker's rule in `orgHomePath`) so a
-multi-org person can move between the panel and their own home.
-`OrganizationMembershipService.resolveRole(slug, userId)` is the one place
-that knows both shapes: owner match first, else a membership lookup.
+`OrganizationMembershipService.resolveRole(slug, userId)` is the one place that
+knows the org authz shape: owner match first, else a membership lookup.
 
 Guards (in `guards/` + `decorators/`), chained in this order by
 `@UseOrganization()`:
@@ -94,10 +50,9 @@ Guards (in `guards/` + `decorators/`), chained in this order by
 2. `OrganizationRoleGuard` — reads `request.organizationRole` and enforces
    the team-role line: default posture is owner-or-campaignAdmin;
    `@OwnerOnly()` restricts to the owner; `@AllowVolunteer()` admits owner,
-   `campaignAdmin` or `volunteer` — an explicit allow-list, so `resident` is
-   denied. Never widen it to "any resolved role": a role added to the enum
-   would otherwise open every volunteer surface at once (see "Adding a
-   role" below).
+   `campaignAdmin` or `volunteer`. Never widen it to "any resolved role": a
+   role added to the enum would otherwise open every volunteer surface at once
+   (see "Adding a role" below).
 
 `UseCampaignGuard` (chained by `@UseCampaign()`) follows the same division:
 it resolves and attaches, `OrganizationRoleGuard` enforces. Two other
@@ -121,11 +76,9 @@ same labels.
 
 ## Team endpoints (`team.controller.ts` + `services/organizationTeam.service.ts`)
 
-Membership rows are created in exactly three places: the invite endpoint (for
-an email with an existing account), the accept endpoint (everyone else, via a
-Clerk invitation), and `POST /v1/resident-join` (`src/residentJoin/`, which
-writes only `resident`, never overwrites an existing role, and is idempotent).
-No other code path may create one.
+Membership rows are created in exactly two places: the invite endpoint (for
+an email with an existing account) and the accept endpoint (everyone else, via
+a Clerk invitation). No other code path may create one.
 
 ## Adding a role to `OrganizationRole`
 
@@ -159,10 +112,7 @@ role, audit these and decide each one explicitly:
   from all three, or the owner gets controls and CRM labels that do not apply.
 - `OrganizationsService.viewerRole` / `listOrganizations` — the org list is the
   webapp's one source for a viewer's own role, so a new role shows up there
-  first. `sortOrganizations` ranks by that role: a `resident` membership
-  (a row on somebody else's office, carrying that office's term dates) ranks
-  last so it can never become the user's default org and strand them on a page
-  that is not their account.
+  first.
 - `ROLE_LABELS` in `gp-webapp/app/dashboard/team/team.util.ts` is the one UI
   vocabulary for team roles; a non-team role needs no label there.
 
@@ -314,15 +264,9 @@ fallback-accept also revokes the invitation object after the DB commit,
 best-effort, so it can't be re-consumed or linger as pending.
 `@@unique([organizationSlug, userId])` makes a double-accept a Prisma unique-constraint conflict; that's caught and turned
 into a 200 with the _persisted_ row, never the request body — response
-source is always the DB, not request input. That read-back is a double-accept
-recovery only: when the row it finds is a `resident` one, the invitee joined the
-office's civic panel after being invited, so accept throws a 409 and the
-invitation stays pending. Because such an invite can never be accepted,
-`resolvePendingInvite` (`GET team/invites/mine` and accept alike) resolves it to
-no invite whenever the user already holds a `resident` row on the org it names —
-reporting it would route them into that 409 on every sign-in, with no way to
-decline and no manager-side exit. The invitation itself is left pending for the
-admin. The Clerk metadata clear runs
+source is always the DB, not request input. A civic panel seat is a separate
+row on the panel, so an invite for the office whose panel an invitee joined is
+accepted normally and the panel seat is untouched. The Clerk metadata clear runs
 _after_ the DB commit; a failed clear just means the next accept retries it.
 
 **Owner has no membership row**, so `:userId === Organization.ownerId` is a

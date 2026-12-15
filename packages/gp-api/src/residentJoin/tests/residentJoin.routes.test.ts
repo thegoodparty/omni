@@ -1,4 +1,5 @@
 import { randomUUID } from 'crypto'
+import jwt from 'jsonwebtoken'
 import { useTestService } from '@/test-service'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
@@ -57,8 +58,9 @@ const seedOffice = async (options: OfficeOptions = {}) => {
       data: { userId: ownerId, organizationSlug: slug },
     })
   }
+  let panelId: string | undefined
   if (options.panelStatus !== null) {
-    await service.prisma.managedCivicPanel.create({
+    const panel = await service.prisma.managedCivicPanel.create({
       data: {
         organizationSlug: slug,
         status: options.panelStatus ?? ManagedCivicPanelStatus.building,
@@ -68,8 +70,49 @@ const seedOffice = async (options: OfficeOptions = {}) => {
         goalMembers: 100,
       },
     })
+    panelId = panel.id
   }
-  return { slug, ownerId }
+  return { slug, ownerId, panelId }
+}
+
+const authHeaderFor = (clerkId: string) => ({
+  Authorization: `Bearer ${jwt.sign(
+    { sub: clerkId },
+    process.env.AUTH_SECRET!,
+    {
+      expiresIn: '1h',
+    },
+  )}`,
+})
+
+// A resident's seat is a CivicPanelMembership on the office's panel row, never
+// an OrganizationMembership on the office.
+const addSeat = async (
+  office: { slug: string; panelId?: string },
+  userId: number,
+) => {
+  const panelId =
+    office.panelId ??
+    (
+      await service.prisma.managedCivicPanel.findUniqueOrThrow({
+        where: { organizationSlug: office.slug },
+        select: { id: true },
+      })
+    ).id
+  return service.prisma.civicPanelMembership.create({
+    data: { civicPanelId: panelId, userId },
+  })
+}
+
+const seatsFor = async (slug: string, userId = service.user.id) => {
+  const panel = await service.prisma.managedCivicPanel.findUnique({
+    where: { organizationSlug: slug },
+    select: { id: true },
+  })
+  if (!panel) return []
+  return service.prisma.civicPanelMembership.findMany({
+    where: { civicPanelId: panel.id, userId },
+  })
 }
 
 const seedWinOrg = async () => {
@@ -88,11 +131,6 @@ const lookup = (officeSlug: string, session = true) =>
 
 const residentJoin = (officeSlug: string) =>
   service.client.post('/v1/resident-join', { officeSlug })
-
-const residentMemberships = (slug: string) =>
-  service.prisma.organizationMembership.findMany({
-    where: { organizationSlug: slug, userId: service.user.id },
-  })
 
 describe('GET /v1/resident-join', () => {
   it('names an office whose approved panel is open, with no session', async () => {
@@ -236,23 +274,28 @@ describe('GET /v1/resident-join', () => {
 })
 
 describe('POST /v1/resident-join', () => {
-  it('writes a resident membership once and is idempotent', async () => {
+  it('writes a civic panel membership once and is idempotent, with no organization membership row', async () => {
     pinFlag(true)
-    const { slug } = await seedOffice()
+    const { slug, panelId } = await seedOffice()
 
     const first = await residentJoin(slug)
     const second = await residentJoin(slug)
 
     expect(first.status).toBe(200)
-    expect(first.data.role).toBe(OrganizationRole.resident)
+    expect(first.data.role).toBe('resident')
     expect(first.data.alreadyMember).toBe(false)
     expect(second.status).toBe(200)
-    expect(second.data.role).toBe(OrganizationRole.resident)
+    expect(second.data.role).toBe('resident')
     expect(second.data.alreadyMember).toBe(true)
 
-    const rows = await residentMemberships(slug)
-    expect(rows).toHaveLength(1)
-    expect(rows[0]?.role).toBe(OrganizationRole.resident)
+    const seats = await seatsFor(slug)
+    expect(seats).toHaveLength(1)
+    expect(seats[0]?.civicPanelId).toBe(panelId)
+    expect(
+      await service.prisma.organizationMembership.count({
+        where: { organizationSlug: slug, userId: service.user.id },
+      }),
+    ).toBe(0)
   })
 
   it.each([OrganizationRole.campaignAdmin, OrganizationRole.volunteer])(
@@ -269,7 +312,17 @@ describe('POST /v1/resident-join', () => {
       expect(res.status).toBe(200)
       expect(res.data.role).toBe(role)
       expect(res.data.alreadyMember).toBe(true)
-      expect((await residentMemberships(slug))[0]?.role).toBe(role)
+      expect(
+        await service.prisma.organizationMembership.findUniqueOrThrow({
+          where: {
+            organizationSlug_userId: {
+              organizationSlug: slug,
+              userId: service.user.id,
+            },
+          },
+        }),
+      ).toMatchObject({ role })
+      expect(await seatsFor(slug)).toHaveLength(0)
     },
   )
 
@@ -287,6 +340,7 @@ describe('POST /v1/resident-join', () => {
         where: { organizationSlug: slug },
       }),
     ).toBe(0)
+    expect(await seatsFor(slug)).toHaveLength(0)
   })
 
   it('404s an office the flag closes and writes nothing', async () => {
@@ -301,6 +355,7 @@ describe('POST /v1/resident-join', () => {
         where: { organizationSlug: slug },
       }),
     ).toBe(0)
+    expect(await seatsFor(slug)).toHaveLength(0)
   })
 
   it('404s a stopped panel', async () => {
@@ -330,31 +385,46 @@ describe('POST /v1/resident-join', () => {
         where: { organizationSlug: slug },
       }),
     ).toBe(0)
+    expect(await seatsFor(slug)).toHaveLength(0)
   })
 })
 
-describe('a resident is denied every staff and volunteer surface', () => {
+describe('a resident is not an organization member and reaches no organization surface', () => {
   const asResident = async (office = {}) => {
     pinFlag(true)
     const seeded = await seedOffice(office)
-    await service.prisma.organizationMembership.create({
-      data: {
-        organizationSlug: seeded.slug,
-        userId: service.user.id,
-        role: OrganizationRole.resident,
-      },
-    })
+    await addSeat(seeded, service.user.id)
     return seeded
   }
 
-  it('is denied the default manager posture on an org route', async () => {
+  it('appears in no organization list', async () => {
+    await asResident()
+
+    const res = await service.client.get('/v1/organizations')
+
+    expect(res.status).toBe(200)
+    expect(res.data.organizations).toEqual([])
+  })
+
+  it('holds no OrganizationMembership row anywhere', async () => {
+    const { slug } = await asResident()
+
+    expect(
+      await service.prisma.organizationMembership.count({
+        where: { userId: service.user.id },
+      }),
+    ).toBe(0)
+    expect(await seatsFor(slug)).toHaveLength(1)
+  })
+
+  it('is denied an organization route', async () => {
     const { slug } = await asResident()
 
     const res = await service.client.get('/v1/contacts/civic-panel/managed', {
       headers: { [ORG_SLUG_HEADER]: slug },
     })
 
-    expect(res.status).toBe(403)
+    expect(res.status).toBe(404)
   })
 
   it('is denied an @AllowVolunteer route', async () => {
@@ -364,7 +434,17 @@ describe('a resident is denied every staff and volunteer surface', () => {
       headers: { [ORG_SLUG_HEADER]: slug },
     })
 
-    expect(res.status).toBe(403)
+    expect(res.status).toBe(404)
+  })
+
+  it('is denied a campaign route', async () => {
+    const { slug } = await asResident()
+
+    const res = await service.client.get('/v1/campaigns/mine', {
+      headers: { [ORG_SLUG_HEADER]: slug },
+    })
+
+    expect(res.status).toBe(404)
   })
 
   it('is denied the voter file', async () => {
@@ -375,6 +455,17 @@ describe('a resident is denied every staff and volunteer surface', () => {
     })
 
     expect(res.status).toBe(403)
+  })
+
+  it('is denied the CRM engagement context', async () => {
+    const { slug } = await asResident()
+
+    const res = await service.client.get(
+      '/v1/contact-engagement/person-1/activities',
+      { headers: { [ORG_SLUG_HEADER]: slug } },
+    )
+
+    expect(res.status).toBe(404)
   })
 
   it('is denied the team list and its own stats row', async () => {
@@ -389,27 +480,23 @@ describe('a resident is denied every staff and volunteer surface', () => {
       }),
     ])
 
-    expect(team.status).toBe(403)
-    expect(stats.status).toBe(403)
+    expect(team.status).toBe(404)
+    expect(stats.status).toBe(404)
   })
 })
 
 describe('residents stay out of the team list', () => {
   it('is not listed as a member and has no stats row for the owner', async () => {
     pinFlag(true)
-    const { slug } = await seedOffice({ ownerId: service.user.id })
+    const { slug, panelId } = await seedOffice({ ownerId: service.user.id })
     const resident = await service.prisma.user.create({
       data: {
         clerkId: `user_${randomUUID()}`,
         email: `${slug}-resident@example.com`,
       },
     })
-    await service.prisma.organizationMembership.create({
-      data: {
-        organizationSlug: slug,
-        userId: resident.id,
-        role: OrganizationRole.resident,
-      },
+    await service.prisma.civicPanelMembership.create({
+      data: { civicPanelId: panelId!, userId: resident.id },
     })
 
     const [team, stats] = await Promise.all([
@@ -432,6 +519,59 @@ describe('residents stay out of the team list', () => {
   })
 })
 
+describe('GET /v1/resident-join/panels', () => {
+  it('lists the panels the caller holds a seat on, and nothing for a non-resident', async () => {
+    pinFlag(true)
+    const office = await seedOffice()
+    await residentJoin(office.slug)
+    const otherUser = await service.prisma.user.create({
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'non-resident-panels@example.com',
+      },
+    })
+
+    const asResident = await service.client.get('/v1/resident-join/panels')
+    const asOther = await service.client.get('/v1/resident-join/panels', {
+      headers: authHeaderFor(otherUser.clerkId),
+    })
+
+    expect(asResident.status).toBe(200)
+    expect(asResident.data.panels).toEqual([
+      {
+        officeSlug: office.slug,
+        officeName: 'City Council',
+        officialName: 'Dana Okafor',
+      },
+    ])
+    expect(asOther.status).toBe(200)
+    expect(asOther.data.panels).toEqual([])
+  })
+
+  it('lists every panel a resident holds, oldest seat first', async () => {
+    pinFlag(true)
+    const first = await seedOffice()
+    const second = await seedOffice()
+    await residentJoin(first.slug)
+    await residentJoin(second.slug)
+
+    const res = await service.client.get('/v1/resident-join/panels')
+
+    expect(res.status).toBe(200)
+    expect(
+      (res.data.panels as { officeSlug: string }[]).map((p) => p.officeSlug),
+    ).toEqual([first.slug, second.slug])
+  })
+
+  it('is authenticated', async () => {
+    const res = await service.client.get('/v1/resident-join/panels', {
+      headers: { Authorization: 'Bearer not-a-session' },
+    })
+
+    expect(res.status).toBe(401)
+  })
+})
+
 describe('GET /v1/resident-join/profile', () => {
   const readProfile = (officeSlug: string, session = true) =>
     service.client.get('/v1/resident-join/profile', {
@@ -442,13 +582,7 @@ describe('GET /v1/resident-join/profile', () => {
   const asResident = async () => {
     pinFlag(true)
     const seeded = await seedOffice()
-    await service.prisma.organizationMembership.create({
-      data: {
-        organizationSlug: seeded.slug,
-        userId: service.user.id,
-        role: OrganizationRole.resident,
-      },
-    })
+    await addSeat(seeded, service.user.id)
     return seeded
   }
 
@@ -497,20 +631,8 @@ describe('GET /v1/resident-join/profile', () => {
     pinFlag(true)
     const first = await seedOffice()
     const second = await seedOffice()
-    await service.prisma.organizationMembership.createMany({
-      data: [
-        {
-          organizationSlug: first.slug,
-          userId: service.user.id,
-          role: OrganizationRole.resident,
-        },
-        {
-          organizationSlug: second.slug,
-          userId: service.user.id,
-          role: OrganizationRole.resident,
-        },
-      ],
-    })
+    await addSeat(first, service.user.id)
+    await addSeat(second, service.user.id)
     await service.client.put('/v1/resident-join/profile', {
       officeSlug: first.slug,
       addressLine1: '12 Elm St',
@@ -535,8 +657,8 @@ describe('GET /v1/resident-join/profile', () => {
     })
   })
 
-  // The gate is the resident row plus the office still being open, so an
-  // office that closes after the join takes the profile route with it.
+  // The gate is the panel seat plus the office still being open, so an office
+  // that closes after the join takes the profile route with it.
   it('404s once the panel is stopped', async () => {
     const { slug } = await asResident()
     await service.prisma.managedCivicPanel.update({
@@ -598,35 +720,28 @@ describe('PUT /v1/resident-join/profile', () => {
   const asResident = async () => {
     pinFlag(true)
     const seeded = await seedOffice()
-    await service.prisma.organizationMembership.create({
-      data: {
-        organizationSlug: seeded.slug,
-        userId: service.user.id,
-        role: OrganizationRole.resident,
-      },
-    })
+    await addSeat(seeded, service.user.id)
     return seeded
   }
 
-  it('writes the address and stamps consent on this office', async () => {
-    const { slug } = await asResident()
+  it('writes the address and stamps consent on this panel', async () => {
+    const { slug, panelId } = await asResident()
 
     const res = await writeProfile(slug)
 
     expect(res.status).toBe(200)
     expect(res.data.profile.addressLine1).toBe('12 Elm St')
     expect(res.data.profile.consentVersion).toBe('v1')
-    const membership =
-      await service.prisma.organizationMembership.findUniqueOrThrow({
-        where: {
-          organizationSlug_userId: {
-            organizationSlug: slug,
-            userId: service.user.id,
-          },
+    const seat = await service.prisma.civicPanelMembership.findUniqueOrThrow({
+      where: {
+        civicPanelId_userId: {
+          civicPanelId: panelId!,
+          userId: service.user.id,
         },
-      })
-    expect(membership.consentVersion).toBe('v1')
-    expect(membership.consentAcceptedAt).toBeInstanceOf(Date)
+      },
+    })
+    expect(seat.consentVersion).toBe('v1')
+    expect(seat.consentAcceptedAt).toBeInstanceOf(Date)
   })
 
   // The whole reason consent moved off the profile: a second office must be
@@ -637,26 +752,14 @@ describe('PUT /v1/resident-join/profile', () => {
     pinFlag(true)
     const first = await seedOffice()
     const second = await seedOffice()
-    await service.prisma.organizationMembership.createMany({
-      data: [
-        {
-          organizationSlug: first.slug,
-          userId: service.user.id,
-          role: OrganizationRole.resident,
-        },
-        {
-          organizationSlug: second.slug,
-          userId: service.user.id,
-          role: OrganizationRole.resident,
-        },
-      ],
-    })
+    await addSeat(first, service.user.id)
+    await addSeat(second, service.user.id)
     await writeProfile(first.slug, { consentVersion: 'v1' })
     const firstBefore =
-      await service.prisma.organizationMembership.findUniqueOrThrow({
+      await service.prisma.civicPanelMembership.findUniqueOrThrow({
         where: {
-          organizationSlug_userId: {
-            organizationSlug: first.slug,
+          civicPanelId_userId: {
+            civicPanelId: first.panelId!,
             userId: service.user.id,
           },
         },
@@ -668,20 +771,20 @@ describe('PUT /v1/resident-join/profile', () => {
     expect(res.status).toBe(200)
     expect(res.data.profile.consentVersion).toBe('v2')
     const firstAfter =
-      await service.prisma.organizationMembership.findUniqueOrThrow({
+      await service.prisma.civicPanelMembership.findUniqueOrThrow({
         where: {
-          organizationSlug_userId: {
-            organizationSlug: first.slug,
+          civicPanelId_userId: {
+            civicPanelId: first.panelId!,
             userId: service.user.id,
           },
         },
         select: { consentVersion: true, consentAcceptedAt: true },
       })
     const secondAfter =
-      await service.prisma.organizationMembership.findUniqueOrThrow({
+      await service.prisma.civicPanelMembership.findUniqueOrThrow({
         where: {
-          organizationSlug_userId: {
-            organizationSlug: second.slug,
+          civicPanelId_userId: {
+            civicPanelId: second.panelId!,
             userId: service.user.id,
           },
         },
@@ -788,20 +891,19 @@ describe('PUT /v1/resident-join/profile', () => {
   // field for it: a body that carries one has it stripped, and the stored time
   // is the server's.
   it('ignores a client-supplied consent timestamp', async () => {
-    const { slug } = await asResident()
+    const { slug, panelId } = await asResident()
 
     await writeProfile(slug, { consentAcceptedAt: '2020-01-01T00:00:00.000Z' })
 
-    const membership =
-      await service.prisma.organizationMembership.findUniqueOrThrow({
-        where: {
-          organizationSlug_userId: {
-            organizationSlug: slug,
-            userId: service.user.id,
-          },
+    const seat = await service.prisma.civicPanelMembership.findUniqueOrThrow({
+      where: {
+        civicPanelId_userId: {
+          civicPanelId: panelId!,
+          userId: service.user.id,
         },
-      })
-    expect(membership.consentAcceptedAt?.getUTCFullYear()).toBe(
+      },
+    })
+    expect(seat.consentAcceptedAt?.getUTCFullYear()).toBe(
       new Date().getUTCFullYear(),
     )
   })

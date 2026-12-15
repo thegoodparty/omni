@@ -2,11 +2,6 @@ enum OrganizationRole {
   owner
   campaignAdmin
   volunteer
-  // A resident of an elected official's district who joined that office's
-  // civic panel through POST /v1/join. Carries no team, staff or volunteer
-  // access: every org route denies it unless it opts in, and the vote-
-  // admitted routes (@AllowVolunteer) keep excluding it.
-  resident
 }
 
 model OrganizationMembership {
@@ -20,14 +15,6 @@ model OrganizationMembership {
   role             OrganizationRole
   invitedByUserId  Int?             @map("invited_by_user_id")
   invitedBy        User?            @relation("OrganizationMembershipInvitedBy", fields: [invitedByUserId], references: [id], onDelete: SetNull)
-  /// The agreement a resident gave THIS office: the copy they accepted and
-  /// when. CONSENT is an agreement with a specific office ("share my address
-  /// with the office I joined, and hear from them"), so it lives here, per
-  /// office; the ADDRESS is a fact about the person and stays once on
-  /// `ResidentProfile`. Null for every team role, and for a resident of this
-  /// office who has not finished setup yet.
-  consentVersion   String?          @map("consent_version")
-  consentAcceptedAt DateTime?       @map("consent_accepted_at")
 
   @@unique([organizationSlug, userId])
   @@index([userId])

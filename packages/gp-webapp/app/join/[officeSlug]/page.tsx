@@ -4,6 +4,7 @@ import type { ResidentJoinLookupResponse } from '@goodparty_org/contracts'
 import { GoodPartyOrgLogo } from '@styleguide'
 import { unAuthFetch } from 'gpApi/unAuthFetch'
 import { getCurrentUserOrganizations } from 'helpers/getCurrentUserOrganizations'
+import { getCurrentUserResidentPanels } from 'helpers/getCurrentUserResidentPanels'
 import pageMetaData from 'helpers/metadataHelper'
 import JoinPanel from './JoinPanel'
 import { residentSetupPath } from '../paths'
@@ -52,10 +53,14 @@ export default async function JoinLandingPage({
   // a resident who joined and never finished. A team member goes to the
   // dashboard they already have, and a volunteer to their own home.
   if (userId) {
-    const existing = (await getCurrentUserOrganizations()).find(
-      (org) => org.slug === officeSlug,
-    )
-    if (existing?.role === 'resident') redirect(residentSetupPath(officeSlug))
+    const [organizations, panels] = await Promise.all([
+      getCurrentUserOrganizations(),
+      getCurrentUserResidentPanels(),
+    ])
+    if (panels.some((panel) => panel.officeSlug === officeSlug)) {
+      redirect(residentSetupPath(officeSlug))
+    }
+    const existing = organizations.find((org) => org.slug === officeSlug)
     if (existing?.role === 'volunteer') redirect('/volunteer')
     if (existing) redirect('/dashboard')
   }
