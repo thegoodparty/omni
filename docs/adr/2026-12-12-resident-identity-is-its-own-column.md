@@ -19,8 +19,18 @@ superseded_by:
 
 A resident's address is stored on a new `ResidentProfile` row (1:1 with `User`),
 and the civics Person a later match resolves it to is written to a new
-`User.residentPersonId` column. `User.personId` is untouched, and nothing in
-this record's scope writes either one yet.
+`User.residentPersonId` column. `User.personId` is untouched.
+
+That later match exists now: `POST /v1/resident-join/match` (see 2026-12-12,
+"A resident's match runs inline, shows one candidate, and never blocks
+onboarding") writes `residentPersonId`. It writes it on ONE answer: an explicit
+reject of a candidate the resident was shown ("that's not me"), which mints
+them a uuid v7 of their own under the write-once guard. Confirming is refused
+until a second channel can corroborate it
+(`2026-12-13-confirm-needs-a-second-channel`), and a first run that finds
+nobody writes nothing. The column is on `User`, so it is one identity across
+every office the resident joined, and once it is recorded a second office reads
+`settled` instead of asking again.
 
 `User.personId` is the election-api `gp_candidate_id` of the **officeholder or
 candidate the account is**. It is written only by the data team's reverse-ETL

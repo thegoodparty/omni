@@ -19,6 +19,8 @@ import {
 // the same way the statement computes them for people: names lowercased to
 // letters only, street name lowercased to letters and digits.
 // firstAliases is the first name's nickname set (firstNameAliases).
+// streetNameKey and houseKey are only sent on the resident path (see
+// `strictAddress` below).
 export type ContactUploadMatchInputRow = {
   rowIndex: number
   firstKey: string
@@ -29,6 +31,8 @@ export type ContactUploadMatchInputRow = {
   house: string | null
   streetKey: string | null
   zip: string | null
+  houseKey?: string | null
+  streetNameKey?: string | null
 }
 
 // How a candidate's first name relates to the row's, strongest first.
@@ -55,10 +59,13 @@ export const CONTACT_UPLOAD_MATCH_INPUT_MAX_CHARS = 800_000
 const INPUT_SCHEMA =
   'array<struct<row_index:int,first_key:string,first_aliases:array<string>,' +
   'last_key:string,cell:string,landline:string,house:string,' +
-  'street_key:string,zip:string>>'
+  'street_key:string,zip:string,house_key:string,street_name_key:string>>'
 
 const EMPTY_FILTERS = filtersSchema.parse({})
 
+// `house_key` and `street_name_key` are omitted rather than sent as null when
+// a row has none, so an Import contacts chunk's bound JSON stays byte-for-byte
+// what it was before the resident path needed them.
 const toInputJson = (row: ContactUploadMatchInputRow) => ({
   row_index: row.rowIndex,
   first_key: row.firstKey,
@@ -69,6 +76,8 @@ const toInputJson = (row: ContactUploadMatchInputRow) => ({
   house: row.house,
   street_key: row.streetKey,
   zip: row.zip,
+  ...(row.houseKey ? { house_key: row.houseKey } : {}),
+  ...(row.streetNameKey ? { street_name_key: row.streetNameKey } : {}),
 })
 
 // How many leading rows fit in one statement's bound JSON value. Always at
@@ -95,9 +104,16 @@ export const fitContactUploadMatchRows = (
 // the district's L2 people only. The org's earlier uploads are matched in
 // Postgres before this runs, so reading the org's overlay here would match a
 // row against itself.
+//
+// `strictAddress` swaps the address predicate for an exact, symmetric one.
+// The import path compares a first street token by prefix, which a resident's
+// single row cannot afford: 'Oak St' would agree with 'Oakwood Ave'. It is a
+// flag rather than a second builder so both paths keep one scoring model and
+// one statement, and the import path's existing behaviour is untouched.
 export const buildContactUploadMatchSql = (args: {
   district: DbxDistrict
   rows: ContactUploadMatchInputRow[]
+  strictAddress?: boolean
 }): DbxStatement => {
   const bag = createBag()
   const input = bag.bind(JSON.stringify(args.rows.map(toInputJson)))
@@ -108,6 +124,13 @@ export const buildContactUploadMatchSql = (args: {
   const firstNameMatchPoints = FIRST_NAME_MATCHES.map(
     (match) => ` WHEN '${match}' THEN ${FIRST_NAME_MATCH_POINTS[match]}`,
   ).join('')
+  const addressAgrees = args.strictAddress
+    ? `coalesce(i.house_key = p.house_key` +
+      ` AND p.street_name_key = i.street_name_key` +
+      ` AND (i.zip IS NULL OR i.zip = p.zip), false)`
+    : `coalesce(i.house = p.house` +
+      ` AND p.street_key LIKE concat(i.street_key, '%')` +
+      ` AND (i.zip IS NULL OR i.zip = p.zip), false)`
   const sql =
     `WITH input AS (` +
     `SELECT r.* FROM (SELECT explode(from_json(${input}, '${INPUT_SCHEMA}')) AS r)` +
@@ -117,6 +140,8 @@ export const buildContactUploadMatchSql = (args: {
     ` ${col('VoterTelephones_LandlineFormatted')} AS landline,` +
     ` ${col('Residence_Addresses_HouseNumber')} AS house,` +
     ` regexp_replace(lower(${col('Residence_Addresses_StreetName')}), '[^a-z0-9]', '') AS street_key,` +
+    ` regexp_replace(lower(${col('Residence_Addresses_HouseNumber')}), '[^a-z0-9]', '') AS house_key,` +
+    ` regexp_replace(lower(${col('Residence_Addresses_StreetName')}), '[^a-z0-9]', '') AS street_name_key,` +
     ` left(${col('Residence_Addresses_Zip')}, 5) AS zip,` +
     ` regexp_replace(lower(${col('FirstName')}), '[^a-z]', '') AS first_key,` +
     ` regexp_replace(lower(${col('LastName')}), '[^a-z]', '') AS last_key` +
@@ -132,9 +157,7 @@ export const buildContactUploadMatchSql = (args: {
     ` END AS first_name_match,` +
     ` coalesce(i.cell IN (p.cell, p.landline), false)` +
     ` OR coalesce(i.landline IN (p.cell, p.landline), false) AS phone_agrees,` +
-    ` coalesce(i.house = p.house` +
-    ` AND p.street_key LIKE concat(i.street_key, '%')` +
-    ` AND (i.zip IS NULL OR i.zip = p.zip), false) AS address_agrees` +
+    ` ${addressAgrees} AS address_agrees` +
     ` FROM input i JOIN people p ON p.last_key = i.last_key` +
     `), candidates AS (` +
     `SELECT *, count(*) OVER (PARTITION BY row_index) AS candidate_count` +
