@@ -772,14 +772,13 @@ export class DatabricksVoterService {
     dataset: PeopleDataset,
     personIds: string[],
     cellDegrees: number,
-    minPeople: number,
   ): Promise<PlaceBubbleCell[]> {
-    if (personIds.length < minPeople) return []
+    if (personIds.length === 0) return []
     const district = await this.resolveDistrict(districtId, dataset)
     const { rows } = await this.client.query(
-      buildPlaceBubblesSql(district, personIds, cellDegrees, minPeople),
+      buildPlaceBubblesSql(district, personIds, cellDegrees),
     )
-    return mapPlaceBubbles(rows, minPeople)
+    return mapPlaceBubbles(rows)
   }
 
   async findTractPlaces(

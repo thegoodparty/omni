@@ -141,22 +141,27 @@ pads `var(--chat-dock-height)` plus 8rem so the last card clears the bar.
   reach the goal, so the two never disagree), the
   map, and See your civic panel. Who is behind (Who we're inviting next)
   and the members' numbers live only on this page. The map is the
-  summary's `bubbles`: one bubble per half-mile square
-  (`PLACE_BUBBLE_CELL_DEGREES`) at the square's center, never a member's
-  point, sized by the members in it and colored by their share against the
-  square's share of residents: blue over, orange under, gray about even
-  (`petalBucket`). gp-api never sends a square with fewer than
-  `PLACE_BUBBLE_MIN_PEOPLE` (3) members, and the map drops one if it ever
-  came. The same map draws where answers came from on the priority results
-  page. Under it, the list names the tracts (or precincts) holding
+  summary's `bubbles`: tenth-mile cells (`PLACE_BUBBLE_CELL_DEGREES`) at
+  their centers, a cell of one member included, never a member's id or
+  point. maplibre's GeoJSON source clusters them (`cluster: true`,
+  `clusterProperties` summing people and both shares), so close cells fold
+  into one bubble with a count that unfolds as the map zooms in, and a
+  click on one zooms to where it splits. A bubble is sized by its people
+  and colored by its (summed) share against its share of residents, the
+  `petalBucket` rule as a map expression: blue over, orange under, the
+  darker gray (`grayscale-700`) about even, all fully opaque. The map
+  stops at `BUBBLE_MAX_ZOOM` (15), where one cell is still wider than a
+  bubble. Legend and list text are all `text-foreground`; only the dots
+  carry color. The same map draws where answers came from on the priority
+  results page. Under it, the list names the tracts (or precincts) holding
   `MAJOR_GROUP_SHARE` (3%) or more of the district, furthest under first,
   from `composition`; with no member's place known it lists nothing, and
   the map still shows when there are bubbles. No
   bubbles yet (gp-api counts them in the background) or no WebGL
   (`MAP_UNAVAILABLE_MESSAGE`) leaves the list.
   A tract goes by its human `label` (first letter capitalized), else "A
-  part of {place}" (`unnamedTract`), never its number; a precinct as filed. The map compares shares, never counts, so
-  no number there can disagree with the count above them. The hero's seats (`sourceSeats`) are
+  part of {place}" (`unnamedTract`), never its number; a precinct as filed. A bubble's count is the members
+  in its cells, and the list compares shares, never counts. The hero's seats (`sourceSeats`) are
   the only seat chart left. Geometry and allocation are pure, in
   `components/panelCharts.ts`. Every drawn coordinate goes through
   `roundCoord` or `polar` (hundredths): a float's last digit can print

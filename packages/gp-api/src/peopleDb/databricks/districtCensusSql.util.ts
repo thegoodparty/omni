@@ -519,16 +519,15 @@ export const buildTractGridCellsSql = (
   return { sql, params: bag.params }
 }
 
-// Per grid square of the district: its share of the residents, and how
-// many of the given people live in it, for the bubble maps. Squares with
-// fewer than `minPeople` of them are dropped in the warehouse, so no small
-// count ever leaves it; the totals the shares divide by still count them.
-// Square indexes and counts only, never a person or a point.
+// Per grid cell of the district: its share of the residents, and how many
+// of the given people live in it, for the bubble maps. Only cells holding
+// at least one of them leave the warehouse, as cell indexes and counts: a
+// person's id or point never does. The totals the shares divide by count
+// every cell.
 export const buildPlaceBubblesSql = (
   district: DbxDistrict,
   personIds: string[],
   cellDegrees: number,
-  minPeople: number,
 ): DbxStatement => {
   const bag = createBag()
   const where = buildScopeSql(bag, {
@@ -537,11 +536,10 @@ export const buildPlaceBubblesSql = (
   })
   const lat = `CAST(${col('Residence_Addresses_Latitude')} AS DOUBLE)`
   const lng = `CAST(${col('Residence_Addresses_Longitude')} AS DOUBLE)`
-  // Server constants, never input, so they are written into the statement.
+  // A server constant, never input, so it is written into the statement.
   const size = Number(cellDegrees).toString()
-  const least = Math.trunc(Number(minPeople)).toString()
   const sql =
-    'WITH squares AS (' +
+    'WITH cells AS (' +
     `SELECT floor(${lat} / ${size}) AS grid_row,` +
     ` floor(${lng} / ${size}) AS grid_col, count(*) AS residents,` +
     ` sum(CASE WHEN ${col('id')} IN (${idList(personIds)})` +
@@ -552,9 +550,9 @@ export const buildPlaceBubblesSql = (
     ' GROUP BY 1, 2),' +
     ' totals AS (SELECT grid_row, grid_col, residents, people,' +
     ' sum(residents) OVER () AS all_residents,' +
-    ' sum(people) OVER () AS all_people FROM squares)' +
+    ' sum(people) OVER () AS all_people FROM cells)' +
     ' SELECT grid_row, grid_col, people, residents, all_people,' +
-    ` all_residents FROM totals WHERE people >= ${least}`
+    ' all_residents FROM totals WHERE people > 0'
   return { sql, params: bag.params }
 }
 
@@ -566,11 +564,11 @@ export interface PlaceBubbleCell {
   districtShare: number
 }
 
-// The warehouse already dropped the small squares; this drops them again,
-// so a change to the statement can never send one.
+// Reads only the cell and its counts, by position, and only whole cell
+// indexes, so a changed statement that returned a point or anything else
+// could never send it on.
 export const mapPlaceBubbles = (
   rows: ReadonlyArray<ReadonlyArray<string | null>>,
-  minPeople: number,
 ): PlaceBubbleCell[] =>
   rows.flatMap(([row, column, people, residents, allPeople, allResidents]) => {
     const r = figure(row)
@@ -586,7 +584,9 @@ export const mapPlaceBubbles = (
       here === null ||
       everyone === null ||
       district === null ||
-      count < minPeople ||
+      !Number.isInteger(r) ||
+      !Number.isInteger(c) ||
+      count < 1 ||
       everyone <= 0 ||
       district <= 0
     ) {

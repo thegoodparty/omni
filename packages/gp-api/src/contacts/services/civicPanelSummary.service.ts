@@ -8,7 +8,6 @@ import {
   panelExpectedAnswers,
   panelGoalMembers,
   NO_CIVIC_PANEL_JOINS,
-  PLACE_BUBBLE_MIN_PEOPLE,
   type PlaceBubble,
   type CivicPanelComposition,
   type CivicPanelJoinedBy,
@@ -54,7 +53,7 @@ const MIX_CACHE_MS = 15 * 60 * 1000
 
 // Part of every stored bubbles row's inputsKey. Bump it with any change to
 // how the bubbles are counted, so every office's refreshes on its next view.
-const BUBBLES_VERSION = 1
+const BUBBLES_VERSION = 2
 
 // Stored bubbles a view leaves alone, and how soon one the warehouse did not
 // give is tried again.
@@ -67,14 +66,12 @@ const bubblesKeyOf = (members: string[]): string =>
     .update([...members].sort().join(','))
     .digest('hex')
 
-// A test office's people are not in the warehouse, and fewer members than
-// one square needs draw nothing.
+// A test office's people are not in the warehouse, and no members draw
+// nothing.
 const bubblesWantedFor = (
   organization: Organization,
   members: string[],
-): boolean =>
-  members.length >= PLACE_BUBBLE_MIN_PEOPLE &&
-  organization.testModeCreatedAt === null
+): boolean => members.length > 0 && organization.testModeCreatedAt === null
 
 // Each join source's share of the summary's `joinedBy`. A join from the
 // retired share page came by text.
@@ -230,7 +227,7 @@ export class CivicPanelSummaryService {
   }
 
   // The civicPanelBubblesRefresh job's worker: counts the members in the
-  // district's squares, a warehouse read, which is why no request makes it.
+  // district's cells, a warehouse read, which is why no request makes it.
   async refreshBubbles(
     job: JobRun<{ organizationSlug: string }>,
   ): Promise<void> {
