@@ -56,8 +56,11 @@ export const RESULTS_COPY = {
     }
   },
   mapTitle: 'Where answers came from',
+  placesMapCaption:
+    'Bigger bubbles mean more answers, colored by how each area compares with its residents.',
   placesCaption:
-    'Each part of your district is shaded by its share of answers against its share of residents.',
+    "Each part of your district's share of answers, against its share of residents.",
+  bubblePeople: (people: number) => `${people} people answered`,
   placesMapLabel: 'Map of your district by share of answers',
   mapEmpty: 'Where answers came from shows up here as people reply.',
   mapNotReady: "Where answers came from isn't available yet.",

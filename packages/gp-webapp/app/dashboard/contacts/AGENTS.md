@@ -133,22 +133,25 @@ pads `var(--chat-dock-height)` plus 8rem so the last card clears the bar.
   (`buildSeats`). A record's `Constituent Data - Contact Viewed` carries
   `onCivicPanel`. Every join or leave
   is server truth and fires from gp-api (contacts AGENTS.md).
-- **Who's on your civic panel** (`TractShareMap` with `placeMapItems`)
+- **Who's on your civic panel** (`BubbleShareMap` with `placeMapItems`)
   is the Constituents page section's (`CitizensPanelSection`), not this
   page's. The section is kept short for a phone: this page's count
   (`joinedOfGoal`, members over goal, so the two never disagree), the
   map, and See your civic panel. Who is behind (Who we're inviting next)
-  and the members' numbers live only on this page. Each census tract's
-  outline (`GET /v1/contacts/civic-panel/tract-shapes`) is shaded by its
-  share of the members whose place is known against its share of the
-  district: blue over, orange under, gray about even (`petalBucket`), deeper
-  the further off. The same map draws where answers came from on the
-  priority results page. Only the tracts holding `MAJOR_GROUP_SHARE` (3%) or
-  more of the district are drawn and listed, and with no member's place
-  known yet it draws nothing. A precinct has no outline, so a district with
-  no tract data gets the list alone. The list under the map names every
-  place, furthest under first; with no WebGL the map is
-  `MAP_UNAVAILABLE_MESSAGE` and the list stays.
+  and the members' numbers live only on this page. The map is the
+  summary's `bubbles`: one bubble per half-mile square
+  (`PLACE_BUBBLE_CELL_DEGREES`) at the square's center, never a member's
+  point, sized by the members in it and colored by their share against the
+  square's share of residents: blue over, orange under, gray about even
+  (`petalBucket`). gp-api never sends a square with fewer than
+  `PLACE_BUBBLE_MIN_PEOPLE` (3) members, and the map drops one if it ever
+  came. The same map draws where answers came from on the priority results
+  page. Under it, the list names the tracts (or precincts) holding
+  `MAJOR_GROUP_SHARE` (3%) or more of the district, furthest under first,
+  from `composition`; with no member's place known it lists nothing, and
+  the map still shows when there are bubbles. No
+  bubbles yet (gp-api counts them in the background) or no WebGL
+  (`MAP_UNAVAILABLE_MESSAGE`) leaves the list.
   A tract goes by its human `label` (first letter capitalized), else "Tract
   9501.02"; a precinct as filed. The map compares shares, never counts, so
   no number there can disagree with the count above them. The hero's seats (`sourceSeats`) are

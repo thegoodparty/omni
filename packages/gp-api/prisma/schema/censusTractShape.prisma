@@ -1,8 +1,6 @@
-/// A census tract's outline, keyed by its 11-digit GEOID, for the tract
-/// maps on the priority results page and the Constituents page. Fetched
-/// once from the Census Bureau's TIGERweb service and kept: tract outlines
-/// change only with a new decennial census, and the request path reads
-/// only this table for tracts it already has.
+/// No longer read: the tract maps became bubble maps. Kept one release so
+/// the previous deploy's tasks keep working during the drain; a follow-up
+/// PR drops the table once this release is live in prod.
 model CensusTractShape {
   tractGeoid String   @id @map("tract_geoid")
   /// [GeoJsonShape]

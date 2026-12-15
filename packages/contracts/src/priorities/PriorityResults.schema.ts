@@ -169,6 +169,28 @@ export const READ_REPRESENTATIVENESS_LABELS: Record<
 // it, and the area of a district not reached yet is drawn from it.
 export const DISTRICT_GRID_CELL_DEGREES = 0.004
 
+// Squares about 800m (half a mile) on a side at US latitudes, for the
+// bubble maps of where people are: coarse enough that a bubble stands for a
+// neighborhood, never a street.
+export const PLACE_BUBBLE_CELL_DEGREES = 0.008
+
+// A square with fewer people than this is never drawn, and the API never
+// sends it, so no bubble can point at one or two homes.
+export const PLACE_BUBBLE_MIN_PEOPLE = 3
+
+// One square of a bubble map, at the square's center, never a person's
+// point. `people` is how many of the people mapped live in it, `share` their
+// share of all of them, `districtShare` the square's share of the
+// district's residents. Shares are fractions.
+export const PlaceBubbleSchema = z.object({
+  lat: z.number(),
+  lng: z.number(),
+  people: z.number().int().min(PLACE_BUBBLE_MIN_PEOPLE),
+  share: z.number(),
+  districtShare: z.number(),
+})
+export type PlaceBubble = z.infer<typeof PlaceBubbleSchema>
+
 // Whether a priority has heard from every major group in the district:
 // answers pooled across texts, calls and doors, at least three from each
 // major group (3% or more of the district by age, neighborhood, race when it
@@ -240,14 +262,12 @@ export type PriorityResultsGroup = z.infer<typeof PriorityResultsGroupSchema>
 // A major part of the district the read counts by: a census tract, or in a
 // large district an area of tracts. `label` is its human name ("West
 // Asheville", "Tract 25.03" until it has one). Shares only, like groups, so
-// no one's home is shown. `tracts` are the census tracts it covers (the tract
-// itself, or an area's tracts), which the page's tract map draws.
+// no one's home is shown.
 export const PriorityResultsPlaceSchema = z.object({
   key: z.string(),
   label: z.string(),
   districtShare: z.number(),
   answerShare: z.number(),
-  tracts: z.array(z.string()).optional(),
 })
 export type PriorityResultsPlace = z.infer<typeof PriorityResultsPlaceSchema>
 
@@ -276,6 +296,10 @@ export const PriorityResultsSchema = z.object({
   // Each major tract or area, the same way. Empty when the district could
   // not be read.
   places: z.array(PriorityResultsPlaceSchema),
+  // Where respondents live, as bubbles on squares of the district. Empty
+  // while the counts are being worked out, or when the district could not
+  // be read. Absent from results served before it existed.
+  bubbles: z.array(PlaceBubbleSchema).optional(),
   // Always empty. Kept for one release so a page still on the previous
   // webapp bundle reads no points instead of crashing; remove after.
   points: z.array(z.never()),

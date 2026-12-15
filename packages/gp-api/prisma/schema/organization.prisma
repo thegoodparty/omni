@@ -35,6 +35,7 @@ model Organization {
   feedbackSynthesisRuns             FeedbackSynthesisRun[]
   managedCivicPanel                 ManagedCivicPanel?
   managedCivicPanelPlan             ManagedCivicPanelPlan?
+  civicPanelBubbles                 CivicPanelBubbles?
   priorityAnswers                   PriorityAnswer[]
   outreachEmailSender               OutreachEmailSender?
   outreachEmailSuppressions         OutreachEmailSuppression[]

@@ -222,7 +222,7 @@ describe('PriorityResultsView', () => {
     ).toHaveAttribute('href', '/api/v1/priorities/p1/results/comments/download')
   })
 
-  it('shows where answers came from as a list beside the tract map', () => {
+  it('shows where answers came from as a list under the bubble map', () => {
     renderView(results())
 
     const places = screen.getByTestId('priority-places-map')

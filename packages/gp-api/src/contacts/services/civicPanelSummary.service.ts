@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { BadRequestException, Inject, Injectable } from '@nestjs/common'
+import { PinoLogger } from 'nestjs-pino'
 import {
   answersNeeded,
   CONTACT_REST_DAYS,
@@ -7,18 +8,23 @@ import {
   panelExpectedAnswers,
   panelGoalMembers,
   NO_CIVIC_PANEL_JOINS,
+  PLACE_BUBBLE_MIN_PEOPLE,
+  type PlaceBubble,
   type CivicPanelComposition,
   type CivicPanelJoinedBy,
   type CivicPanelSummary,
 } from '@goodparty_org/contracts'
-import { subDays } from 'date-fns'
+import { getTime, isAfter, subDays, subHours, subMinutes } from 'date-fns'
 import {
   CivicPanelStatus,
   ContactStatusField,
   ContactStatusSource,
   ManagedCivicPanelStatus,
   Organization,
+  Prisma,
 } from '../../generated/prisma'
+import { JobsService } from '@/jobs/jobs.service'
+import type { JobRun } from '@/jobs/jobs.registry'
 import { PrismaService } from '@/prisma/prisma.service'
 import { CivicPanelHistoryService } from '@/contactInteraction/services/civicPanelHistory.service'
 import { ContactStatusService } from '@/contactInteraction/services/contactStatus.service'
@@ -46,6 +52,30 @@ import { CensusTractNameService } from './censusTractName.service'
 // page and the Constituents section do not each re-read the warehouse.
 const MIX_CACHE_MS = 15 * 60 * 1000
 
+// Part of every stored bubbles row's inputsKey. Bump it with any change to
+// how the bubbles are counted, so every office's refreshes on its next view.
+const BUBBLES_VERSION = 1
+
+// Stored bubbles a view leaves alone, and how soon one the warehouse did not
+// give is tried again.
+const BUBBLES_FRESH_HOURS = 20
+const BUBBLES_RETRY_MINUTES = 60
+
+const bubblesKeyOf = (members: string[]): string =>
+  `${BUBBLES_VERSION}:` +
+  createHash('sha256')
+    .update([...members].sort().join(','))
+    .digest('hex')
+
+// A test office's people are not in the warehouse, and fewer members than
+// one square needs draw nothing.
+const bubblesWantedFor = (
+  organization: Organization,
+  members: string[],
+): boolean =>
+  members.length >= PLACE_BUBBLE_MIN_PEOPLE &&
+  organization.testModeCreatedAt === null
+
 // Each join source's share of the summary's `joinedBy`. A join from the
 // retired share page came by text.
 const JOINED_BY_BUCKET: Record<ContactStatusSource, keyof CivicPanelJoinedBy> =
@@ -72,7 +102,11 @@ export class CivicPanelSummaryService {
     private readonly census: CensusCompositionSource,
     private readonly voterQuery: VoterQueryService,
     private readonly tractNames: CensusTractNameService,
-  ) {}
+    private readonly jobs: JobsService,
+    private readonly logger: PinoLogger,
+  ) {
+    this.logger.setContext(CivicPanelSummaryService.name)
+  }
 
   private readonly mixes = new Map<
     string,
@@ -109,6 +143,7 @@ export class CivicPanelSummaryService {
       },
       balance: steering.balance,
       composition,
+      bubbles: await this.storedBubbles(organization, members),
     }
     if (members.length === 0) {
       return {
@@ -147,6 +182,89 @@ export class CivicPanelSummaryService {
         : null,
       ...standing,
     }
+  }
+
+  // Where the members live, as the civicPanelBubblesRefresh job stored it.
+  // Missing or stale bubbles queue a refresh and the last ones stored are
+  // served meanwhile, so no view waits on the warehouse.
+  private async storedBubbles(
+    organization: Organization,
+    members: string[],
+  ): Promise<PlaceBubble[]> {
+    if (!bubblesWantedFor(organization, members)) return []
+    const row = await this.prisma.civicPanelBubbles.findUnique({
+      where: { organizationSlug: organization.slug },
+      select: { inputsKey: true, bubbles: true, computedAt: true },
+    })
+    const inputsKey = bubblesKeyOf(members)
+    const now = new Date()
+    const fresh =
+      row !== null &&
+      row.inputsKey === inputsKey &&
+      isAfter(
+        row.computedAt,
+        row.bubbles === null
+          ? subMinutes(now, BUBBLES_RETRY_MINUTES)
+          : subHours(now, BUBBLES_FRESH_HOURS),
+      )
+    if (!fresh) {
+      // The page is served whether or not the refresh could be queued: the
+      // next view queues it again.
+      await this.jobs
+        .send(
+          'civicPanelBubblesRefresh',
+          { organizationSlug: organization.slug },
+          {
+            group: organization.slug,
+            key: `${organization.slug}:${inputsKey}:${row ? getTime(row.computedAt) : 'none'}`,
+          },
+        )
+        .catch((err: Error) =>
+          this.logger.error(
+            { err, organizationSlug: organization.slug },
+            'Could not queue a civic panel bubbles refresh',
+          ),
+        )
+    }
+    return row?.bubbles ?? []
+  }
+
+  // The civicPanelBubblesRefresh job's worker: counts the members in the
+  // district's squares, a warehouse read, which is why no request makes it.
+  async refreshBubbles(
+    job: JobRun<{ organizationSlug: string }>,
+  ): Promise<void> {
+    const organization = await this.prisma.organization.findUnique({
+      where: { slug: job.data.organizationSlug },
+    })
+    if (organization === null) return
+    const members = await this.memberIds(organization)
+    const wanted = bubblesWantedFor(organization, members)
+    const district = wanted
+      ? await this.contactsService
+          .resolveEligibleDistrict(organization)
+          .catch(() => null)
+      : null
+    const bubbles = district
+      ? await this.census.placeBubbles({ ...district, personIds: members })
+      : wanted
+        ? null
+        : []
+    // Most often a warehouse that did not answer: retried, and stored as
+    // missing only once the attempts are spent.
+    if (district && bubbles === null && job.retryCount < job.retryLimit) {
+      throw new Error('The warehouse could not be read for civic panel bubbles')
+    }
+    const stored = {
+      inputsKey: bubblesKeyOf(members),
+      bubbles: bubbles === null ? Prisma.DbNull : bubbles,
+      computedAt: new Date(),
+    }
+    await this.prisma.civicPanelBubbles.upsert({
+      where: { organizationSlug: organization.slug },
+      create: { organizationSlug: organization.slug, ...stored },
+      update: stored,
+    })
   }
 
   // The members by how they last joined. A member with no join event (a
