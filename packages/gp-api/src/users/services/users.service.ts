@@ -76,9 +76,9 @@ const SIGN_IN_LINK_TTL_SECONDS = 3600
 
 // An impersonation token governs only how long the link stays redeemable; the
 // session it creates is capped separately and Clerk defaults that cap to 30
-// minutes, which staff calls outlast. Two hours keeps a call inside one login.
+// minutes, which staff calls outlast. One hour covers a typical call.
 const IMPERSONATION_LINK_TTL_SECONDS = 3600
-const IMPERSONATION_SESSION_MAX_DURATION_SECONDS = 7200
+const IMPERSONATION_SESSION_MAX_DURATION_SECONDS = 3600
 
 const DELETE_USER_TX_TIMEOUT_MS = 180_000
 
