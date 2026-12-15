@@ -24,9 +24,10 @@ Web Answer connector through an AgentCore Gateway that env owns.
 `components/web-answer-gateway.ts` creates the gateway's service role, the
 gateway (`AWS_IAM` inbound, MCP) and the `web-answer` connector target, in
 **us-east-1** through its own provider, like the Loki export bucket: the
-connector exists in no other Region. Each dev and prod stack owns one; a
-preview gets none, so `AGENTCORE_WEB_ANSWER_GATEWAY_URL` is empty there and
-web research fails 502 instead of reaching another environment's gateway. The
+connector exists in no other Region. Every stack owns one, including one
+ephemeral Gateway per PR preview, named for its PR number. A preview owns its
+own service role, boundary and tags; the preview task role invokes only that
+Gateway, and destroying the stack removes the Gateway, target and role. The
 gateway URL is a stack resource output, not a Pulumi config value, so it never
 needs a human to copy it.
 
@@ -40,10 +41,12 @@ Two grants pair with it, and both are least-privilege:
   drift. That is the whole integration: the gateway authenticates the caller
   with the task role's SigV4 signature, so there is **no new secret**.
 
-The preview role's permissions boundary (`GpApiPreviewRoleBoundary`, owned by
-`thegoodparty/ops`) does not allow `bedrock-agentcore:InvokeGateway`, and a
-preview does not get a gateway anyway. Widening the boundary is only needed if
-a preview ever has to call one.
+The preview permissions boundary (`GpApiPreviewRoleBoundary`, owned by
+`thegoodparty/ops`) allows `bedrock-agentcore:InvokeGateway` only on
+preview-tagged Gateways, and `InvokeWebAnswer` on the AWS-managed Web Answer
+tool. The preview deploy role creates and deletes only preview-tagged Gateways
+and can pass only `gp-pr-*` gateway service roles to AgentCore. Merge the ops
+grant before the omni preview stack that uses it.
 
 `AWS_REGION` stays us-west-2 for everything else; the transport signs with
 `us-east-1` because that is where the gateway is. The gateway's MCP endpoint
@@ -91,7 +94,7 @@ stays invoke-only.
 | `components/email-events.ts`                | Per-email SES events: the `outreach` set's Firehose destination, `ses-events-<env>` stream, `goodparty-ses-events-<env>` bucket (90-day expiry) and the SES and Firehose roles; dev and prod only                                                                                                                                                                                                                                                                         |
 | `components/email-inbound.ts`               | Outreach email replies: per-env SNS topic and webhook, `goodparty-email-inbound-<env>` bucket (30-day expiry), inbound MX, and the account's one receipt rule set (prod stack owns it); dev and prod only                                                                                                                                                                                                                                                                 |
 | `components/panel-replies-ingest.ts`        | Swarm reply export to queue: tevyn bucket EventBridge notification, rule and queue target, queue policy, swarm host `PutObject` bucket policy, bucket-owner-enforced ownership; dev and prod stacks only                                                                                                                                                                                                                                                                  |
-| `components/web-answer-gateway.ts`          | The AgentCore Gateway and `web-answer` connector target gp-api's web research calls, in us-east-1 with its own provider; dev and prod only, and the task role's `bedrock-agentcore:InvokeGateway` grant comes back with it |
+| `components/web-answer-gateway.ts`          | The AgentCore Gateway and `web-answer` connector target gp-api's web research calls, in us-east-1 with its own provider; one per stack including each PR preview, with the task role's `bedrock-agentcore:InvokeGateway` grant returned by the component |
 | `components/election-db.ts`                 | The election Aurora cluster (`election-api-db-develop` / `-prod`) and its RDS-event log copy; dev and prod stacks only                                                                                                                                                                                                                                                                                                                                                    |
 | `components/data-platform-jobs.ts`          | gp-data-platform's in-VPC Airflow jobs: the `data-platform-jobs-<env>` ECS cluster, the tasks' security group, and the cluster. Its 5432 door to the election DB is an entry in `rdsSecurityGroup`'s inline ingress in `index.ts`, because that group is shared with gp-api's Aurora and Pulumi deletes rules added beside an inline list (dev and prod, each to its own environment's DB); dev and prod only (task definition and roles are gp-terraform-dataplatform's) |
 | `components/preview-shared-alb.ts`          | Shared preview ALB (`gp-api-previews`) + `*.preview.goodparty.org`; created by the dev stack                                                                                                                                                                                                                                                                                                                                                                              |

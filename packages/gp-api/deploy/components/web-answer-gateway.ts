@@ -11,25 +11,36 @@ const WEB_ANSWER_CONNECTOR_ID = 'web-answer'
 const WEB_ANSWER_TOOL_ARN =
   'arn:aws:bedrock-agentcore:us-east-1:aws:tool/web-answer.v1'
 
-interface WebAnswerGatewayConfig {
-  environment: 'dev' | 'prod'
-}
+type WebAnswerGatewayConfig =
+  | { environment: 'dev' | 'prod' }
+  | { environment: 'preview'; prNumber: string }
 
-// One gateway and one Web Answer target per environment. The gateway's role
-// is the only identity allowed to call the connector, and the task role is
-// the only identity allowed to call the gateway, so neither can be borrowed
-// by the other environment.
-export const createWebAnswerGateway = ({
-  environment,
-}: WebAnswerGatewayConfig) => {
+export const PREVIEW_WEB_ANSWER_ROLE_BOUNDARY =
+  'arn:aws:iam::333022194791:policy/GpApiPreviewRoleBoundary'
+
+// One gateway and one Web Answer target per stack. A preview's names include
+// its PR number, and its roles carry the preview boundary and tags.
+export const createWebAnswerGateway = (config: WebAnswerGatewayConfig) => {
+  const preview = config.environment === 'preview'
+  const stackName = preview ? config.prNumber : config.environment
+  const tags = preview
+    ? { Environment: 'preview', Project: 'gp-api' }
+    : undefined
   const provider = new aws.Provider('web-answer-provider', {
     region: WEB_ANSWER_REGION,
+    ...(tags ? { defaultTags: { tags } } : {}),
   })
 
   const serviceRole = new aws.iam.Role(
     'web-answer-gateway-role',
     {
-      name: `gp-api-web-answer-gateway-${environment}`,
+      name: preview
+        ? `gp-pr-${stackName}-web-answer-gateway`
+        : `gp-api-web-answer-gateway-${stackName}`,
+      permissionsBoundary: preview
+        ? PREVIEW_WEB_ANSWER_ROLE_BOUNDARY
+        : undefined,
+      ...(tags ? { tags } : {}),
       assumeRolePolicy: JSON.stringify({
         Version: '2012-10-17',
         Statement: [
@@ -62,7 +73,9 @@ export const createWebAnswerGateway = ({
   const gateway = new aws.bedrock.AgentcoreGateway(
     'web-answer-gateway',
     {
-      name: `gp-api-web-answer-${environment}`,
+      name: preview
+        ? `gp-api-web-answer-pr-${stackName}`
+        : `gp-api-web-answer-${stackName}`,
       roleArn: serviceRole.arn,
       authorizerType: 'AWS_IAM',
       protocolType: 'MCP',

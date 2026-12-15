@@ -808,12 +808,11 @@ export = async () => {
   const modelAgreements =
     environment === 'dev' ? await createBedrockModelAgreements(region) : []
 
-  // Web Answer is a managed connector behind an AgentCore Gateway, so it has
-  // no key to hold and no shape a preview can share: one gateway and one
-  // target per deployed environment, each with its own service role.
+  // Each stack owns its Web Answer Gateway and service role, including each
+  // PR preview, so its task role invokes only the gateway in its own stack.
   const webAnswerGateway =
     environment === 'preview'
-      ? undefined
+      ? createWebAnswerGateway({ environment, prNumber: prNumber! })
       : createWebAnswerGateway({ environment })
 
   const service = createService({
