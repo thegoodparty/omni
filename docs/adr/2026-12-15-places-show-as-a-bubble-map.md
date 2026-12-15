@@ -3,7 +3,7 @@ title: Places show as a bubble map of half-mile squares, never under three peopl
 status: active
 decided_by: [bryclevgp]
 date: 2026-12-15
-code: []
+code: ['#4552']
 scope:
   - packages/contracts/src/priorities/PriorityResults.schema.ts
   - packages/contracts/src/people/CivicPanelSummary.schema.ts
