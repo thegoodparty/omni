@@ -3,7 +3,9 @@ import { writeFileSync } from 'node:fs'
 import {
   changedProtectedMetrics,
   evaluateAnalyticsApproval,
+  pushersFrom,
   type AnalyticsReview,
+  type PushActivity,
 } from './analytics-approval'
 import { runCheck } from './governance-guard'
 import { parseAnchors, SEM_DIR } from './guard-inputs'
@@ -36,7 +38,7 @@ type PullRequest = {
   state: string
   user: { login: string } | null
   base: { ref: string; sha: string; repo: { full_name: string } | null }
-  head: { sha: string; repo: { full_name: string } | null }
+  head: { sha: string; ref: string; repo: { full_name: string } | null }
 }
 
 /** The decision as data, for a notification step or job to read without re-deriving it.
@@ -105,6 +107,38 @@ const reviewsOf = (prNumber: string) => {
   throw new Error(
     `PR #${prNumber} has more than 500 reviews; read the reviews API directly before relying on this check.`,
   )
+}
+
+/** Who pushed each change to the PR's branch, newest first, back to the branch's
+ * creation. GitHub records the authenticated pusher, which a commit's author email
+ * cannot stand in for. A fork's branch lives in another repository, and a history with
+ * no creation or not ending at the head is incomplete: either returns nothing, so the
+ * PR gets no author exemption rather than one judged on part of its pushes. */
+const pushersOf = (pr: PullRequest) => {
+  if (pr.head.repo?.full_name !== GITHUB_REPOSITORY) return []
+  const rows: PushActivity[] = gh(
+    '--paginate',
+    '--method',
+    'GET',
+    `repos/${GITHUB_REPOSITORY}/activity`,
+    '-f',
+    `ref=refs/heads/${pr.head.ref}`,
+    '-f',
+    'per_page=100',
+    '--jq',
+    '.[] | {type: .activity_type, actor: .actor.login, after}',
+  )
+    .split('\n')
+    .filter(Boolean)
+    .map(
+      (line) =>
+        JSON.parse(line) as {
+          type: string
+          actor: string | null
+          after: string
+        },
+    )
+  return pushersFrom(rows, HEAD_SHA)
 }
 
 const main = async () => {
@@ -228,16 +262,17 @@ const main = async () => {
   const changedMetrics = baseSemantics.length
     ? changedProtectedMetrics(baseSemantics, semanticLayer(HEAD_SHA))
     : []
-  const reviews =
+  const needsReview =
     changedEvents.some((event) => protectedEvents.has(event)) ||
-    changedMetrics.length
-      ? reviewsOf(PR_NUMBER)
-      : []
+    changedMetrics.length > 0
+  const reviews = needsReview ? reviewsOf(PR_NUMBER) : []
+  const pushers = needsReview ? pushersOf(pr) : []
   const result = evaluateAnalyticsApproval({
     changedEvents,
     changedMetrics,
     protectedEvents,
     author,
+    pushers,
     head: HEAD_SHA,
     approvers: ANALYTICS_APPROVERS.split(/[\s,]+/),
     reviews,
@@ -252,6 +287,10 @@ const main = async () => {
   if (!result.required.length)
     return console.log(
       'No changed event or governed metric needs a designated reviewer.',
+    )
+  if (result.approved && result.reviewer === author)
+    return console.log(
+      `${author} is a designated reviewer and made every push up to ${HEAD_SHA.slice(0, 12)}, so its ${result.required.length} protected change(s) need no second approval.`,
     )
   if (result.approved)
     return console.log(
