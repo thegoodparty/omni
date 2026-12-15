@@ -72,7 +72,15 @@ const viewed = async <T>(view: () => Promise<T>): Promise<T> => {
   return view()
 }
 
-const results = (id = priorityId) => viewed(() => getResults(id))
+// The results page waits on two background jobs: the read, then the
+// warehouse counts it needs from the read (theme cells, the tracts of each
+// area), which a view queues once the read is in.
+const results = async (id = priorityId) =>
+  viewed(async () => {
+    await getResults(id)
+    await service.jobs.settle()
+    return getResults(id)
+  })
 
 const readStatus = (id = priorityId) => viewed(() => getReadStatus(id))
 
@@ -522,6 +530,44 @@ describe('GET /v1/priorities/:id/results', () => {
           expect.arrayContaining([...older.slice(0, 2), younger[0]]),
         ],
       })
+    })
+
+    it('never reads the warehouse on the request, and labels once counted', async () => {
+      const { outreach, respondents } = await createCodedSend(9, 3)
+      await completedRun(outreach.id, [
+        { title: 'Drains', people: respondents },
+      ])
+      await getResults()
+      await service.jobs.settle()
+
+      const beforeCounted = await getResults()
+
+      expect(beforeCounted.data.themes[0]).not.toHaveProperty('voices')
+      expect(themeCells).not.toHaveBeenCalled()
+      await service.jobs.settle()
+      expect(themeCells).toHaveBeenCalledTimes(1)
+      themeCells.mockClear()
+      const counted = await getResults()
+      expect(counted.data.themes[0]).toHaveProperty('voices', 'strong')
+      expect(themeCells).not.toHaveBeenCalled()
+    })
+
+    it('counts again for a new run, labelling the new themes', async () => {
+      const { outreach, respondents } = await createCodedSend(9, 3)
+      await completedRun(outreach.id, [
+        { title: 'Drains', people: respondents },
+      ])
+      await results()
+      await completedRun(outreach.id, [
+        { title: 'Insurance', people: respondents.slice(3) },
+      ])
+
+      const res = await results()
+
+      expect(
+        res.data.themes.map(({ title, voices }) => ({ title, voices })),
+      ).toEqual([{ title: 'Insurance', voices: 'fair' }])
+      expect(themeCells).toHaveBeenCalledTimes(2)
     })
 
     it('leaves the label off when the district cannot be read', async () => {

@@ -5,6 +5,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common'
 import { ModuleRef } from '@nestjs/core'
+import { getTime, isAfter, subHours, subMinutes } from 'date-fns'
 import {
   isCivicPanelOnlyList,
   PANEL_MIN_MEMBERS_FOR_BALANCE,
@@ -31,6 +32,8 @@ import {
   SynthesisScope,
 } from '../../generated/prisma'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
+import { JobsService } from '@/jobs/jobs.service'
+import type { JobRun } from '@/jobs/jobs.registry'
 import { ContactsService } from '@/contacts/services/contacts.service'
 import { CIVIC_PANEL_ONLY_SELECT } from '@/voters/util/civicPanelOnlySelect.util'
 import { MIN_CONFIRMED_FOR_SYNTHESIS } from '@/constituentFeedback/services/feedbackReport.service'
@@ -104,11 +107,41 @@ interface SendRespondents {
 
 type ThemePeople = PriorityTheme & { personIds: string[] }
 
+interface StoredCensus {
+  themeCells: PrismaJson.PriorityThemeCells | null
+  areaTracts: PrismaJson.PriorityAreaTracts | null
+}
+
+// Part of every stored census's themesKey. Bump it with any change to how
+// the cells are counted, so every stored census refreshes on its next view.
+const CENSUS_VERSION = 1
+
+// A stored census the view leaves alone, as the read's refresh does.
+const CENSUS_FRESH_HOURS = 20
+
+// A census the warehouse did not give is tried again on a view this long
+// after.
+const CENSUS_RETRY_MINUTES = 60
+
+// The themes a census was counted for: a new run, or a theme whose people
+// changed, counts again.
+const themesKeyOf = (themes: ThemePeople[]): string =>
+  [
+    CENSUS_VERSION,
+    ...themes.map(({ id, personIds }) => `${id}:${personIds.length}`),
+  ].join(',')
+
+const isTract = (key: string): boolean => key.length === TRACT_GEOID_LENGTH
+
+const wantsAreas = (read: PriorityGroupRead | null): boolean =>
+  answerPlaces(read).some(({ key }) => !isTract(key))
+
 @Injectable()
 export class PriorityResultsService extends createPrismaBase(MODELS.Priority) {
   constructor(
     private readonly moduleRef: ModuleRef,
     private readonly priorityReads: PriorityReadService,
+    private readonly jobs: JobsService,
     @Inject(CENSUS_COMPOSITION_SOURCE)
     private readonly census: CensusCompositionSource,
   ) {
@@ -171,6 +204,12 @@ export class PriorityResultsService extends createPrismaBase(MODELS.Priority) {
       ids.length,
     )
     const groupRead = groupReadStatus({ answers: ids.length, read })
+    const census = await this.storedCensus(
+      organization,
+      priorityId,
+      read,
+      themes,
+    )
 
     return {
       priorityId,
@@ -190,10 +229,10 @@ export class PriorityResultsService extends createPrismaBase(MODELS.Priority) {
       },
       sends: perSend.map(({ send }) => send),
       respondents: { total: ids.length, byChannel, joinedCivicPanel },
-      themes: await this.withVoices(organization, read, themes),
+      themes: this.withVoices(organization, read, themes, census.themeCells),
       summarizing,
       groups: answerGroups(read),
-      places: await this.placesFor(organization, read),
+      places: await this.placesFor(organization, read, census.areaTracts),
       points: [],
     }
   }
@@ -541,14 +580,154 @@ export class PriorityResultsService extends createPrismaBase(MODELS.Priority) {
     }
   }
 
+  // The warehouse counts the page needs, as stored by the
+  // priorityResultsCensusRefresh job. One missing or stale is served as it
+  // is (theme cells only for the themes they were counted for) while a
+  // refresh is queued, so no view waits on the warehouse.
+  private async storedCensus(
+    organization: Organization,
+    priorityId: string,
+    read: PriorityGroupRead | null,
+    themes: ThemePeople[],
+  ): Promise<StoredCensus> {
+    const cellsWanted =
+      read !== null &&
+      themes.length > 0 &&
+      organization.testModeCreatedAt === null
+    const areasWanted = wantsAreas(read)
+    if (!cellsWanted && !areasWanted) {
+      return { themeCells: null, areaTracts: null }
+    }
+    const row = await this.client.priorityResultsCensus.findUnique({
+      where: { priorityId },
+      select: {
+        themesKey: true,
+        themeCells: true,
+        areaTracts: true,
+        computedAt: true,
+      },
+    })
+    const themesKey = themesKeyOf(themes)
+    const cellsCurrent = row?.themesKey === themesKey
+    const now = new Date()
+    const missing =
+      (cellsWanted && row?.themeCells == null) ||
+      (areasWanted && row?.areaTracts == null)
+    const fresh =
+      row !== null &&
+      (cellsCurrent || !cellsWanted) &&
+      isAfter(
+        row.computedAt,
+        missing
+          ? subMinutes(now, CENSUS_RETRY_MINUTES)
+          : subHours(now, CENSUS_FRESH_HOURS),
+      )
+    if (!fresh) {
+      // The page is served whether or not the refresh could be queued: the
+      // next view queues it again.
+      await this.jobs
+        .send(
+          'priorityResultsCensusRefresh',
+          { priorityId },
+          {
+            group: priorityId,
+            key: `${priorityId}:${themesKey}:${row ? getTime(row.computedAt) : 'none'}`,
+          },
+        )
+        .catch((err: Error) =>
+          this.logger.error(
+            { err, priorityId },
+            'Could not queue a priority results census refresh',
+          ),
+        )
+    }
+    return {
+      themeCells: cellsCurrent ? (row?.themeCells ?? null) : null,
+      areaTracts: row?.areaTracts ?? null,
+    }
+  }
+
+  // The priorityResultsCensusRefresh job's worker: counts the latest run's
+  // themes in the read's cells and, for a district read by areas, which
+  // tracts make each area. Both are warehouse reads, which is why no
+  // request makes them.
+  async refreshCensus(job: JobRun<{ priorityId: string }>): Promise<void> {
+    const { priorityId } = job.data
+    const priority = await this.model.findUnique({
+      where: { id: priorityId },
+      select: { electedOffice: { select: { organization: true } } },
+    })
+    if (priority === null) return
+    const { organization } = priority.electedOffice
+    const [read, { themes }] = await Promise.all([
+      this.priorityReads.storedRead(priorityId),
+      this.pooledThemes(organization.slug, priorityId, 0),
+    ])
+    const cellsWanted =
+      read !== null &&
+      themes.length > 0 &&
+      organization.testModeCreatedAt === null
+    const areasWanted = wantsAreas(read)
+    const district = await this.resolveContacts()
+      .resolveEligibleDistrict(organization)
+      .catch(() => null)
+    const cells =
+      district && cellsWanted
+        ? await this.census.themeCells({
+            ...district,
+            themes: themes.map(({ personIds }) => personIds),
+          })
+        : null
+    const areas =
+      district && areasWanted
+        ? await this.census.areaOfEachTract(district).catch((err: Error) => {
+            this.logger.warn({ err }, 'Priority places area read failed')
+            return null
+          })
+        : null
+    // Most often a warehouse that did not answer: retried, and stored
+    // without the counts only once the attempts are spent.
+    if (
+      district &&
+      ((cellsWanted && cells === null) || (areasWanted && areas === null)) &&
+      job.retryCount < job.retryLimit
+    ) {
+      throw new Error('The warehouse could not be read for priority results')
+    }
+    const areaTracts: PrismaJson.PriorityAreaTracts = {}
+    for (const [tract, area] of areas ?? []) {
+      areaTracts[area] = [...(areaTracts[area] ?? []), tract]
+    }
+    const stored = {
+      themesKey: themesKeyOf(themes),
+      themeCells:
+        cells === null
+          ? Prisma.DbNull
+          : cells.map(({ values, themes: counts }) => ({
+              values,
+              people: Object.fromEntries(
+                themes.map(({ id }, index) => [id, counts[index] ?? 0]),
+              ),
+            })),
+      areaTracts: areas === null ? Prisma.DbNull : areaTracts,
+      computedAt: new Date(),
+    }
+    await this.client.priorityResultsCensus.upsert({
+      where: { priorityId },
+      create: { priorityId, ...stored },
+      update: stored,
+    })
+  }
+
   // Each theme with how many of the read's groups have enough of its
-  // people behind it. No read, or a warehouse read that fails, leaves the
-  // themes without one.
-  private async withVoices(
+  // people behind it. No read, or no stored counts for these themes,
+  // leaves the themes without one.
+  private withVoices(
     organization: Organization,
     read: PriorityGroupRead | null,
     themes: ThemePeople[],
-  ): Promise<PriorityTheme[]> {
+    stored: PrismaJson.PriorityThemeCells | null,
+  ): PriorityTheme[] {
     const bare = themes.map(({ id, title, summary, people }) => ({
       id,
       title,
@@ -556,23 +735,21 @@ export class PriorityResultsService extends createPrismaBase(MODELS.Priority) {
       people,
     }))
     if (read === null || themes.length === 0) return bare
-    const district = await this.resolveContacts()
-      .resolveEligibleDistrict(organization)
-      .catch(() => null)
-    if (!district) return bare
     const cells = organization.testModeCreatedAt
-      ? fixtureThemeCells(read, themes)
-      : await this.census.themeCells({
-          ...district,
-          themes: themes.map(({ personIds }) => personIds),
-        })
+      ? fixtureThemeCells(read, themes).map(({ values, themes: counts }) => ({
+          values,
+          people: Object.fromEntries(
+            themes.map(({ id }, index) => [id, counts[index] ?? 0]),
+          ),
+        }))
+      : stored
     if (cells === null) return bare
-    return bare.map((theme, index) => {
+    return bare.map((theme) => {
       const voices = themeVoices(
         read,
-        cells.map(({ values, themes: people }) => ({
+        cells.map(({ values, people }) => ({
           values,
-          people: people[index] ?? 0,
+          people: people[theme.id] ?? 0,
         })),
       )
       return voices ? { ...theme, voices } : theme
@@ -585,13 +762,11 @@ export class PriorityResultsService extends createPrismaBase(MODELS.Priority) {
   private async placesFor(
     organization: Organization,
     read: PriorityGroupRead | null,
+    areaTracts: PrismaJson.PriorityAreaTracts | null,
   ): Promise<PriorityResultsPlace[]> {
     const places = answerPlaces(read)
     if (places.length === 0) return []
-    const isTract = (key: string) => key.length === TRACT_GEOID_LENGTH
-    const byArea = places.every(({ key }) => isTract(key))
-      ? new Map<string, string[]>()
-      : await this.tractsOfAreas(organization)
+    const byArea = new Map(Object.entries(areaTracts ?? {}))
     const tracts = places.flatMap(({ key }) =>
       isTract(key) ? [key] : (byArea.get(key) ?? []),
     )
@@ -620,28 +795,6 @@ export class PriorityResultsService extends createPrismaBase(MODELS.Priority) {
           : `Area ${index + 1}`
       return { ...place, label }
     })
-  }
-
-  // Each area of a district read by areas with its tracts. Empty when the
-  // district or its tracts cannot be read: the areas keep generic names.
-  private async tractsOfAreas(
-    organization: Organization,
-  ): Promise<Map<string, string[]>> {
-    const district = await this.resolveContacts()
-      .resolveEligibleDistrict(organization)
-      .catch(() => null)
-    if (!district) return new Map()
-    const areaOf = await this.census
-      .areaOfEachTract(district)
-      .catch((err: Error) => {
-        this.logger.warn({ err }, 'Priority places area read failed')
-        return null
-      })
-    const byArea = new Map<string, string[]>()
-    for (const [tract, area] of areaOf ?? []) {
-      byArea.set(area, [...(byArea.get(area) ?? []), tract])
-    }
-    return byArea
   }
 
   // Resolved lazily: importing ContactsModule here closes the module cycle

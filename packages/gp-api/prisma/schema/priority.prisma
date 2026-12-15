@@ -45,6 +45,7 @@ model Priority {
   profileIssues     PersonProfileIssue[]
   synthesisRuns     FeedbackSynthesisRun[]
   groupRead         PriorityRead?
+  resultsCensus     PriorityResultsCensus?
   focusChoices      PriorityFocusChoice[]
 
   @@index([electedOfficeId, archivedAt])
