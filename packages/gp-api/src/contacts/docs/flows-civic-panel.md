@@ -268,10 +268,11 @@ members in it and their share against the cell's share of residents
 (`CensusCompositionSource.placeBubbles`, `buildPlaceBubblesSql`). A cell
 of one member is sent; a member's id or point never is: the warehouse
 returns cell indexes and counts only, and `mapPlaceBubbles` keeps only
-whole indexes. The residents of cells with no member come as `people: 0`
-rows on half-mile squares (wider for a big district, at most
-`MAX_UNHEARD_AREAS`), residents only, and each member cell carries its
-half-mile square's shares (`areaShare`, `areaDistrictShare`). The webapp
+whole indexes. Each member cell's `districtShare` takes its part, by
+residents, of the cells in its half-mile square with no member, and it
+carries that square's shares (`areaShare`, `areaDistrictShare`). A square
+with no member comes as a `people: 0` row, residents only (wider for a big
+district, at most `MAX_UNHEARD_AREAS`). The webapp
 clusters the cells with those rows and never draws them
 (`docs/adr/2026-12-15-bubble-clusters-count-unheard-residents.md`). The summary never
 reads the warehouse for them: the `civicPanelBubblesRefresh` job counts

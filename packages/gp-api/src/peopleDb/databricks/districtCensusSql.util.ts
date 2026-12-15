@@ -523,22 +523,23 @@ export const buildTractGridCellsSql = (
 // sums unheard residents on: five tenth-mile cells, about half a mile.
 export const PLACE_AREA_CELLS = 5
 
-// The most squares of unheard residents one map sends. A district wider
-// than this many half-mile squares sends them on squares 2, 4, ... 64
-// times wider, the first that fits, so a statewide district stays a few
-// dozen kilobytes.
+// The most squares of unheard residents one map sends. A district with
+// more half-mile squares nobody was heard in sends them on squares 2, 4,
+// ... 64 times wider, the first that fits, so a statewide district stays a
+// few dozen kilobytes.
 export const MAX_UNHEARD_AREAS = 1000
 const UNHEARD_AREA_SCALES = [1, 2, 4, 8, 16, 32, 64]
 
 // Per grid cell of the district holding any of the given people: how many
-// of them live in it, its residents, and both over the half-mile square
-// around it. Then the residents of the cells holding none of them, summed
-// per square (PLACE_AREA_CELLS cells, widened until at most
-// MAX_UNHEARD_AREAS squares), so a cluster on the map can be weighed
-// against everyone who lives where it sits. `grain` is the row's cells per
-// side. Only cell indexes and counts leave the warehouse: a person's id
-// or point never does, and an unheard square carries residents only. The
-// totals the shares divide by count every cell.
+// of them live in it, and both over the half-mile square (PLACE_AREA_CELLS
+// cells) around it. Its residents include its part, by residents, of the
+// square's cells holding none of them, so any cluster of cells on the map
+// is weighed against everyone who lives where it sits, however the map
+// groups them. A square holding none of them comes as its residents alone
+// (widened until at most MAX_UNHEARD_AREAS squares). `grain` is the row's
+// cells per side. Only cell indexes and counts leave the warehouse: a
+// person's id or point never does, and an unheard square carries
+// residents only. The totals the shares divide by count every cell once.
 export const buildPlaceBubblesSql = (
   district: DbxDistrict,
   personIds: string[],
@@ -570,24 +571,26 @@ export const buildPlaceBubblesSql = (
     ` areas AS (SELECT floor(grid_row / ${area}) AS area_row,` +
     ` floor(grid_col / ${area}) AS area_col,` +
     ' sum(people) AS area_people, sum(residents) AS area_residents,' +
-    ' sum(CASE WHEN people = 0 THEN residents ELSE 0 END) AS unheard' +
-    ' FROM cells GROUP BY 1, 2),' +
+    ' sum(CASE WHEN people > 0 THEN residents ELSE 0 END)' +
+    ' AS heard_residents FROM cells GROUP BY 1, 2),' +
     ' scales AS (SELECT s.f, count(DISTINCT floor(a.area_row / s.f),' +
     ' floor(a.area_col / s.f)) AS squares' +
     ` FROM areas a CROSS JOIN (VALUES ${scales}) AS s(f)` +
-    ' WHERE a.unheard > 0 GROUP BY s.f),' +
+    ' WHERE a.area_people = 0 GROUP BY s.f),' +
     ' scale AS (SELECT coalesce(min(CASE WHEN squares <=' +
     ` ${MAX_UNHEARD_AREAS} THEN f END), max(f)) AS f FROM scales),` +
     ' heard AS (SELECT c.grid_row, c.grid_col, 1 AS grain, c.people,' +
-    ' c.residents, a.area_people, a.area_residents FROM cells c' +
+    ' c.residents * a.area_residents / a.heard_residents AS residents,' +
+    ' a.area_people, a.area_residents FROM cells c' +
     ` JOIN areas a ON a.area_row = floor(c.grid_row / ${area})` +
     ` AND a.area_col = floor(c.grid_col / ${area}) WHERE c.people > 0),` +
     ' unheard AS (SELECT floor(a.area_row / s.f) AS grid_row,' +
     ' floor(a.area_col / s.f) AS grid_col,' +
     ` ${area} * s.f AS grain, 0 AS people,` +
-    ' sum(a.unheard) AS residents, CAST(NULL AS BIGINT) AS area_people,' +
+    ' sum(a.area_residents) AS residents,' +
+    ' CAST(NULL AS BIGINT) AS area_people,' +
     ' CAST(NULL AS BIGINT) AS area_residents' +
-    ' FROM areas a CROSS JOIN scale s WHERE a.unheard > 0' +
+    ' FROM areas a CROSS JOIN scale s WHERE a.area_people = 0' +
     ' GROUP BY 1, 2, 3)' +
     ' SELECT x.grid_row, x.grid_col, x.grain, x.people, x.residents,' +
     ' x.area_people, x.area_residents, t.all_people, t.all_residents' +

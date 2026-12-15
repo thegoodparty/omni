@@ -347,12 +347,14 @@ live there and their share against the cell's share of residents
 sent; an id or a point never is: `buildPlaceBubblesSql` returns cell
 indexes and counts only, and `mapPlaceBubbles` keeps only whole indexes.
 Each cell also carries `areaShare`/`areaDistrictShare`, the same shares
-over the half-mile square (`PLACE_AREA_CELLS` cells) around it. The
-residents of the cells nobody answered from come too, as `people: 0` rows
-summed per half-mile square, widened 2x at a time until there are at most
-`MAX_UNHEARD_AREAS` (1000) of them. The webapp clusters the cells with
-those rows, so a cluster is weighed against everyone who lives where it
-sits, never draws them, and colors a lone cell by its half-mile square
+over the half-mile square (`PLACE_AREA_CELLS` cells) around it, and its
+`districtShare` takes its part, by residents, of that square's cells
+nobody answered from. A square nobody answered in comes as a `people: 0`
+row of residents alone, widened 2x at a time until there are at most
+`MAX_UNHEARD_AREAS` (1000). The webapp clusters the cells with those rows,
+so a cluster is weighed against everyone who lives where it sits however
+the map groups it, never draws them, and colors a lone cell by its
+half-mile square
 (`docs/adr/2026-12-15-bubble-clusters-count-unheard-residents.md`).
 The same `priorityResultsCensusRefresh` job counts them and stores them in
 `priority_results_census.bubbles`, on their own `bubblesKey` (the

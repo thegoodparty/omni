@@ -542,8 +542,9 @@ themes, where people answered from and who you're hearing from.
 - **Where answers came from is a bubble map, never a point.**
   `bubbles` is where the respondents live, one per tenth-mile cell holding
   any at its center (a cell of one included), never an id or a point,
-  plus `people: 0` half-mile squares of the residents nobody answered
-  from, summed into clusters and never drawn, counted in the background
+  each weighed with its part of its half-mile square's unheard residents,
+  plus `people: 0` half-mile squares nobody answered in, summed into
+  clusters and never drawn, counted in the background
   and stored by gp-api; `places` is each major tract of the
   read (an area of tracts in a large district) with its share of the
   district and of the coded answers and an optional `label`: the tract's

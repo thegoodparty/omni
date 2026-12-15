@@ -161,9 +161,11 @@ pads `var(--chat-dock-height)` plus 8rem so the last card clears the bar.
   point. maplibre's GeoJSON source clusters them (`cluster: true`,
   `clusterProperties` summing people and both shares), so close cells fold
   into one bubble with a count that unfolds as the map zooms in, and a
-  click on one zooms to where it splits. The source also holds `people: 0`
-  rows, the residents of the cells nobody mapped lives in on half-mile
-  squares: they add to a cluster's `districtShare` sum only, and the
+  click on one zooms to where it splits. A cell's `districtShare` already
+  holds its part of the residents of its half-mile square nobody mapped
+  lives in, and the source also holds `people: 0` rows, the half-mile
+  squares nobody mapped lives in: they add to a cluster's
+  `districtShare` sum only, and the
   circle layer's filter (`people > 0`) never draws them or a cluster of
   only them. A bubble is sized by its people and colored by the
   `petalBucket` rule as a map expression, blue over, orange under, the

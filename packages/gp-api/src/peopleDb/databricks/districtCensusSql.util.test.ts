@@ -417,12 +417,21 @@ describe('buildPlaceBubblesSql', () => {
     expect(sql).not.toMatch(/FirstName|LastName|Phone|Address_Line/)
   })
 
-  it('sums the residents nobody mapped lives among on half-mile squares, widened to fit', () => {
+  it("folds a square's unheard residents into its cells with people, by their residents", () => {
     const { sql } = buildPlaceBubblesSql(DISTRICT, [], 0.0015)
     expect(sql).toContain(`floor(grid_row / ${PLACE_AREA_CELLS}) AS area_row`)
     expect(sql).toContain(
-      'sum(CASE WHEN people = 0 THEN residents ELSE 0 END) AS unheard',
+      'sum(CASE WHEN people > 0 THEN residents ELSE 0 END)' +
+        ' AS heard_residents',
     )
+    expect(sql).toContain(
+      'c.residents * a.area_residents / a.heard_residents AS residents',
+    )
+  })
+
+  it('sends a square nobody was heard in as its residents alone, widened to fit', () => {
+    const { sql } = buildPlaceBubblesSql(DISTRICT, [], 0.0015)
+    expect(sql).toContain('WHERE a.area_people = 0 GROUP BY 1, 2, 3')
     expect(sql).toContain('(VALUES (1), (2), (4), (8), (16), (32), (64))')
     expect(sql).toContain(`squares <= ${MAX_UNHEARD_AREAS} THEN f END`)
     expect(sql).toContain(`${PLACE_AREA_CELLS} * s.f AS grain, 0 AS people`)
