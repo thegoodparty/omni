@@ -1,8 +1,11 @@
 import { Injectable } from '@nestjs/common'
+import { formatInTimeZone } from 'date-fns-tz'
+import { outreachHasGoneOut } from '@goodparty_org/contracts'
 import { Prisma } from '@/generated/prisma'
 import { MAX_RESOLVED_ID_SET_SIZE } from '@/contactInteraction/resolvedIdSetCap.const'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
 import { isUniqueConstraintError } from '@/prisma/util/prismaErrors.util'
+import { DEFAULT_SEND_WINDOW_TIMEZONE } from '@/shared/util/sendWindowTimeZone.util'
 
 export type InboundTextEventType = 'reply' | 'optout'
 
@@ -25,6 +28,33 @@ export class ContactInteractionTextService extends createPrismaBase(
     data: Prisma.ContactInteractionTextUncheckedCreateInput[],
   ) {
     return this.model.createMany({ data, skipDuplicates: true })
+  }
+
+  // The day each send went out, as its outreach row holds it, for the
+  // person feed. A text interaction's own time is the hand-off, days before.
+  // A send that has not gone out yet has no day here.
+  async sendDaysFor(outreachIds: number[]): Promise<Map<number, string>> {
+    if (outreachIds.length === 0) return new Map()
+    const rows = await this.client.outreach.findMany({
+      where: { id: { in: [...new Set(outreachIds)] } },
+      select: { id: true, scheduledLocalDate: true, status: true },
+    })
+    const today = formatInTimeZone(
+      new Date(),
+      DEFAULT_SEND_WINDOW_TIMEZONE,
+      'yyyy-MM-dd',
+    )
+    return new Map(
+      rows.flatMap((row) =>
+        row.scheduledLocalDate &&
+        outreachHasGoneOut(
+          { status: row.status, scheduledFor: row.scheduledLocalDate },
+          today,
+        )
+          ? [[row.id, row.scheduledLocalDate]]
+          : [],
+      ),
+    )
   }
 
   // Opted-in/out chip on the person record (ENG-10732): the org-scoped max

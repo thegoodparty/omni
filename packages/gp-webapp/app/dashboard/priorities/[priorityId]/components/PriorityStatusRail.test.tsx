@@ -365,6 +365,44 @@ describe('PriorityStatusRail', () => {
     expect(screen.getByText('2 of 7 done')).toBeInTheDocument()
   })
 
+  it('says Results in on the step being worked once people answered', () => {
+    const working = withStep('listen_problem', { state: 'active' })
+    const row = () =>
+      screen.getByRole('button', {
+        name: new RegExp(PRIORITY_STEP_LABELS.listen_problem, 'i'),
+      })
+    const { unmount } = render(
+      <PriorityStatusRail status={working} nextAction={null} answers={122} />,
+    )
+    expect(within(row()).getByText('Results in')).toBeInTheDocument()
+    expect(within(row()).queryByText('Working on it')).not.toBeInTheDocument()
+    expect(
+      within(row()).queryByText(/Waiting to hear back|Waiting on the check/),
+    ).not.toBeInTheDocument()
+    unmount()
+
+    const { unmount: unmountNone } = render(
+      <PriorityStatusRail status={working} nextAction={null} answers={0} />,
+    )
+    expect(within(row()).getByText('Working on it')).toBeInTheDocument()
+    unmountNone()
+
+    render(
+      <PriorityStatusRail
+        status={withStep('method', { state: 'active' })}
+        nextAction={null}
+        answers={122}
+      />,
+    )
+    expect(
+      within(
+        screen.getByRole('button', {
+          name: new RegExp(PRIORITY_STEP_LABELS.method, 'i'),
+        }),
+      ).getByText('Working on it'),
+    ).toBeInTheDocument()
+  })
+
   it('says the listening step is waiting on the check going out', () => {
     render(
       <PriorityStatusRail

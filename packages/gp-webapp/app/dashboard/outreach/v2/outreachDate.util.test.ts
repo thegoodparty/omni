@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { format } from 'date-fns'
-import { shortOutreachDate } from './outreachDate.util'
+import { outreachRowDate, shortOutreachDate } from './outreachDate.util'
 
 describe('shortOutreachDate', () => {
   it('formats a real send instant in the viewer timezone, not +8h', () => {
@@ -31,5 +31,36 @@ describe('shortOutreachDate', () => {
   it('formats Date instances directly', () => {
     const date = new Date(2026, 8, 7, 12, 0)
     expect(shortOutreachDate(date)).toBe('Sep 7')
+  })
+})
+
+describe('outreachRowDate', () => {
+  it('shows a Serve text on the day it goes out, not the day it was bought', () => {
+    const shown = outreachRowDate({
+      scheduledLocalDate: '2026-12-15',
+      date: null,
+      createdAt: '2026-12-10T18:00:00.000Z',
+    })
+    expect(shown).toEqual({ raw: '2026-12-15', dayOnly: true })
+    expect(shortOutreachDate(shown!.raw)).toBe('Dec 15')
+  })
+
+  it("keeps a paid draft's planned day first", () => {
+    expect(
+      outreachRowDate({
+        plannedSendAt: '2026-12-20T16:00:00.000Z',
+        scheduledLocalDate: '2026-12-15',
+      })?.raw,
+    ).toBe('2026-12-20T16:00:00.000Z')
+  })
+
+  it('falls back to the send instant, then to when it was made', () => {
+    expect(outreachRowDate({ date: '2026-12-12T16:00:00.000Z' })?.raw).toBe(
+      '2026-12-12T16:00:00.000Z',
+    )
+    expect(
+      outreachRowDate({ createdAt: '2026-12-10T18:00:00.000Z' })?.raw,
+    ).toBe('2026-12-10T18:00:00.000Z')
+    expect(outreachRowDate({})).toBeNull()
   })
 })

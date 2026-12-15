@@ -44,6 +44,9 @@ export interface Outreach {
   script?: string | null
   message?: string | null
   date?: Date | string | null
+  // The local day a text goes out (yyyy-MM-dd). A Serve text carries its day
+  // only here, with `date` null.
+  scheduledLocalDate?: string | null
   imageUrl?: string | null
   voterFileFilterId?: number | null
   // Set on a priority text's follow-up: the first text it was bought with.

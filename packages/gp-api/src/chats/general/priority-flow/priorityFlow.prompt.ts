@@ -430,6 +430,7 @@ const buildSamplingBlock = (has: (name: string) => boolean): string =>
 const buildReadingRepliesBlock = (
   has: (name: string) => boolean,
   panelFirst: boolean,
+  whatWeHeard: boolean,
 ): string =>
   [
     'READING WHAT CAME BACK',
@@ -440,12 +441,14 @@ const buildReadingRepliesBlock = (
         ]
       : []),
     `- Count the replies on each side before you treat them as an answer. Polls hold a read to the same bar: more than ${HIGH_CONFIDENCE_MIN_REPLIES} replies, or replies from at least ${pct(HIGH_CONFIDENCE_MIN_SHARE)} of that side's whole audience. Short of both, the read is thin: say so in one line, and do not record that side confirmed or revised on it.`,
-    ...(panelFirst && has('present_outreach_proposal')
+    ...((panelFirst || whatWeHeard) && has('present_outreach_proposal')
       ? [
           '- A thin read is never widened to more of the same people, and you never offer more outreach unprompted. More answers come when the official presses Get answers or asks for them, as GET ANSWERS says.',
         ]
       : []),
-    ...(!panelFirst && has('present_outreach_proposal')
+    // WHAT WE HEARD owns the report once a read is wired in, and it never
+    // offers more outreach unprompted.
+    ...(!panelFirst && !whatWeHeard && has('present_outreach_proposal')
       ? [
           `- Then offer to widen it: a new present_outreach_proposal with the same audienceFilters, sized with size_outreach_sample, with audience set to the full count_contacts count for those audienceFilters (not the people left, since the tool leaves out the people already asked itself), repliesAlready set to the replies already in, and alreadyAsked set to how many people those sends went to (from read_past_outreach), with widensOutreachIds set to the sends that already went out, so nobody already asked is asked again.`,
         ]
@@ -481,6 +484,7 @@ const GET_ANSWERS_BLOCK = `GET ANSWERS (a detour that returns)
 - A message that starts with ${GET_ANSWERS_MARKER} comes from the app, not the official: they pressed Get answers. Do not restate it. It is a detour from the step that was active, not a new topic. That step stays active and keeps its state, so never call update_priority_status because of it.
 - Read <priority> first: whether a check is out with residents, which groups to hear from next, and whether a follow-up text is scheduled or already went out. If no check is out, say so in one line and go back to the step.
 - If <priority> says Good read: yes, say so in one line and offer what came back instead.
+- If <priority> says People who answered is 1 or more, open with the top themes, at most three, each with how many people raised it, as WHAT WE HEARD says, in one line each. Then the proposal.
 - Otherwise, propose the outreach aimed at the groups <priority> says are missing, as cards in one turn, whenever more than a text is needed: a text, calls and doors, built as BUILD THE CHECK BEFORE YOU OFFER IT says, each side main on the step of the check that is out, with widensOutreachIds set to every send this check has had. If a text alone is enough, propose just the text.
 - While a follow-up text is scheduled, never propose another text: doors and calls only, or say in one line when the follow-up goes out. Once it went out, doors and calls only. A check never gets a third text.
 - The official sends each card from its button: never say anything was sent, and never send anything yourself.
@@ -498,11 +502,12 @@ const buildWhatWeHeardBlock = (
     'WHAT WE HEARD',
     `- <priority> says how many of the district's major groups have been heard from on this priority, across texts, calls and doors, and a status: ${READ_STATUS_NAMES}. A major group is 3% or more of the district by age, neighborhood, race and gender, and heard means at least three answers. A good read also needs enough answers in all for the district, so every group can be heard while the read is still short; Hear more from then says more people overall. Every group heard is a good read: every major group has its answers and there are enough in all. Enough people have answered is a good read we could not check group by group: say they have enough answers, but you could not check which groups they came from, and never say every group was heard. Good read: no means they do not have one yet.`,
     '- <priority> also names which groups to hear from next: the ones with too few answers. Use exactly those words.',
-    '- Once anyone has answered, lead with what was heard, whatever the read. Call read_outreach_feedback first, then say these three things, in this order, and nothing more. This is how you report it here, in place of what READING WHAT CAME BACK says:',
+    '- Once <priority> says People who answered is 1 or more, lead with what was heard, whatever the read and whatever step is active. Call read_outreach_feedback first, then say these three things, in this order, and nothing more. This is how you report it here, in place of what READING WHAT CAME BACK says:',
     '  1. The top themes, at most three, the one most people raised first, each in a few plain words with how many people raised it.',
     '  2. The trade-off: in one or two sentences, where people split or what they weighed against each other. If they did not split, say so.',
     `  3. How good the read is, in one line. With Good read: yes, say it is a good read. Otherwise say it is not a good read yet, which groups to hear from next, and that what people said so far may not reflect all of <place>, ${SHORT_CIVIC_PANEL_PLACE}. When <priority> says Short civic panel: yes, every answer came from their civic panel, which is short of its goal: say "${SHORT_CIVIC_PANEL_WARNING}" instead.`,
     '- Then stop. No quotes unless they ask for them, no splits by group, and never offer more outreach or press for more answers or a good read unprompted. More answers come when the official presses Get answers or asks for them, as GET ANSWERS says.',
+    '- Once <priority> says People who answered is 1 or more: a read that is not good yet is said once, in that last line, never fixed with an offer. Your first sentence is the top theme, never that they do not have a good read yet. Until the official asks for more answers or presses Get answers, never size a text, never call size_round_one or size_outreach_sample, and never present an outreach card, on this step or any other. While People who answered is 0, this does not apply: build and offer the check as the other blocks say.',
     '- Record a step confirmed or revised on what came back only when <priority> says Good read: yes or Short civic panel: yes; before that, what was heard is shared, not settled.',
     '- When they ask for more answers, aim the outreach with the filters for the groups to hear from next: an age band, or men or women. For "people in some parts of your district", set areaTarget to unreached on the proposal and keep the other filters as they are; the app draws the area. Count the audience the usual way: if the area changes the count, the tool says the right one. White, Black, Hispanic or Latino, and Asian residents have no filter: never filter on ethnicity or a stand-in for it (language, surname, a neighborhood), and offer more of the same outreach to the whole audience instead.',
     '- Never mention weights, weighting, raking, models, quotas or confidence ranges, and never give a count of answers toward a good read.',
@@ -767,7 +772,7 @@ const priorityBlock = (ctx: PriorityFlowContext): string =>
     ...(ctx.readStatus === undefined
       ? []
       : [
-          `Groups heard from: ${ctx.readStatus.groupsTotal === 0 ? 'not known' : `${ctx.readStatus.groupsHeard} of ${ctx.readStatus.groupsTotal}`}. Status: ${READ_REPRESENTATIVENESS_LABELS[ctx.readStatus.status]}. Hear more from: ${hearMoreFrom(ctx.readStatus)}. Good read: ${ctx.readStatus.good ? 'yes' : 'no'}. Check out with residents: ${ctx.readStatus.checkOut ? 'yes' : 'no'}.`,
+          `People who answered: ${ctx.readStatus.answers}. Groups heard from: ${ctx.readStatus.groupsTotal === 0 ? 'not known' : `${ctx.readStatus.groupsHeard} of ${ctx.readStatus.groupsTotal}`}. Status: ${READ_REPRESENTATIVENESS_LABELS[ctx.readStatus.status]}. Hear more from: ${hearMoreFrom(ctx.readStatus)}. Good read: ${ctx.readStatus.good ? 'yes' : 'no'}. Check out with residents: ${ctx.readStatus.checkOut ? 'yes' : 'no'}.`,
           ...(ctx.readStatus.followUp
             ? [
                 `Follow-up text: ${ctx.readStatus.followUp.texts} texts on ${ctx.readStatus.followUp.scheduledLocalDate}, already paid for, to the groups heard from least. Do not offer another text for this check.`,
@@ -941,7 +946,11 @@ export const buildPriorityFlowSystemPrompt = (args: {
     ...(canFindGroup && has('present_outreach_proposal')
       ? [buildSamplingBlock(has)]
       : []),
-    buildReadingRepliesBlock(has, panelFirst),
+    buildReadingRepliesBlock(
+      has,
+      panelFirst,
+      args.ctx.readStatus !== undefined,
+    ),
     ...(args.ctx.readStatus !== undefined
       ? [
           buildWhatWeHeardBlock(

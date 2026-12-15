@@ -137,9 +137,10 @@ export class PriorityFlowHandler implements ChatScopeHandler<PriorityFlowContext
   // exhausts its budget mid-research never presents anything.
   readonly maxSteps = 30
 
-  // The managed civic panel moves at most once a day, so it is read when
-  // the page opens the conversation and reused for the turns after. In
-  // memory: a task that has not seen the conversation reads it again.
+  // The managed civic panel's status and timeline move at most once a day,
+  // so they are read when the page opens the conversation and reused for the
+  // turns after. In memory: a task that has not seen the conversation reads
+  // it again. Its members move any time, so they are read every turn.
   private readonly managedPanelByConversation = new Map<
     string,
     PriorityManagedCivicPanel | null
@@ -300,9 +301,15 @@ export class PriorityFlowHandler implements ChatScopeHandler<PriorityFlowContext
     const civicPanelMembers = outreachFeedbackEnabled
       ? await this.contextService.countCivicPanelMembers(ctx.organizationSlug)
       : undefined
-    const managedCivicPanel = outreachFeedbackEnabled
+    const sessionPanel = outreachFeedbackEnabled
       ? await this.sessionManagedCivicPanel(conversationId, ctx.organization)
       : undefined
+    // The members the civic panel page counts, never the ones cached when
+    // the thread opened, so the chat and the page say the same number.
+    const managedCivicPanel =
+      sessionPanel && civicPanelMembers !== undefined
+        ? { ...sessionPanel, members: civicPanelMembers }
+        : sessionPanel
     const managedCivicPanelReadFailed =
       outreachFeedbackEnabled &&
       this.managedPanels !== undefined &&
