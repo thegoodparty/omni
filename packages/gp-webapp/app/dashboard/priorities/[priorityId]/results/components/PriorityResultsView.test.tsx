@@ -240,13 +240,35 @@ describe('PriorityResultsView', () => {
   })
 
   it('says where answers came from shows up as people reply', () => {
-    renderView(results({ places: [] }))
+    renderView(
+      results({
+        places: [],
+        respondents: {
+          total: 0,
+          byChannel: { text: 0, phoneBanking: 0, doorKnocking: 0 },
+          joinedCivicPanel: 0,
+        },
+      }),
+    )
 
     expect(
       screen.getByText(
         'Where answers came from shows up here as people reply.',
       ),
     ).toBeInTheDocument()
+  })
+
+  it('never says people have yet to reply once they have', () => {
+    renderView(results({ places: [] }))
+
+    expect(
+      screen.getByText("Where answers came from isn't available yet."),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByText(
+        'Where answers came from shows up here as people reply.',
+      ),
+    ).not.toBeInTheDocument()
   })
 
   it('offers no download before anyone has answered', () => {

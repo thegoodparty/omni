@@ -11,7 +11,7 @@ import {
 } from '@goodparty_org/contracts'
 
 // The district as a 100-seat half circle, and the panel's groups as petals:
-// pure geometry and allocation, drawn by CivicPanelSeats and
+// pure geometry and allocation, drawn by CivicPanelHero and
 // CivicPanelBloom.
 
 export const SEAT_COUNT = 100

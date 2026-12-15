@@ -1,6 +1,12 @@
-import type { CivicPanelCompositionGroup } from '@goodparty_org/contracts'
+import type {
+  CivicPanelComposition,
+  CivicPanelCompositionGroup,
+} from '@goodparty_org/contracts'
 import { cn } from '@styleguide/lib/utils'
-import { SERVE_CITIZENS_PANEL_COPY as COPY } from '../citizensPanelCopy'
+import {
+  capitalizeFirst,
+  SERVE_CITIZENS_PANEL_COPY as COPY,
+} from '../citizensPanelCopy'
 import {
   BLOOM_R0,
   BLOOM_RMAX,
@@ -26,6 +32,32 @@ export const groupBloomItems = (
     districtShare,
     memberShare,
   }))
+
+// The composition's places as petals: each place's share of the members
+// whose place is known beside its share of the district. A tract goes by
+// its human name where it has one.
+export const placeBloomItems = ({
+  placeKind,
+  places,
+}: CivicPanelComposition): BloomItem[] => {
+  const placed = places.reduce((sum, place) => sum + place.members, 0)
+  const words = COPY.seatPlaces[placeKind]
+  return places.map((place) => ({
+    key: place.key,
+    label: place.label ? capitalizeFirst(place.label) : words.name(place.name),
+    districtShare: place.districtShare,
+    memberShare: placed === 0 ? 0 : place.members / placed,
+  }))
+}
+
+// A name around the flower has room for about this many characters before
+// it runs into its neighbor or off the frame; the list under it keeps the
+// whole name.
+const LABEL_MAX = 22
+const shortLabel = (label: string): string =>
+  label.length <= LABEL_MAX
+    ? label
+    : `${label.slice(0, LABEL_MAX - 1).trimEnd()}…`
 
 // The flower sits in a 320 square; with names around it the frame widens.
 const FLOWER = 320
@@ -129,6 +161,7 @@ const Flower = ({
                 textAnchor={labelAnchor(cos)}
                 className="text-xs"
               >
+                <title>{petal.label}</title>
                 <tspan
                   x={x}
                   className={
@@ -137,7 +170,7 @@ const Flower = ({
                       : 'fill-foreground font-medium'
                   }
                 >
-                  {petal.label}
+                  {shortLabel(petal.label)}
                 </tspan>
                 <tspan
                   x={x}
@@ -180,6 +213,12 @@ export const CivicPanelBloom = ({
   testId?: string
 }) => {
   const bloom = buildBloom(items)
+  // Past what fits around the flower, the list names every petal, furthest
+  // under its share first, at every width, so no place goes unnamed.
+  const crowded = bloom.petals.length > LABEL_ALL_UP_TO
+  const listed = crowded
+    ? [...bloom.petals].sort((a, b) => a.ratio - b.ratio)
+    : labeledPetals(bloom)
   return (
     <div className="flex flex-col gap-3" data-testid={testId}>
       <p className="text-sm text-muted-foreground">{caption}</p>
@@ -198,8 +237,8 @@ export const CivicPanelBloom = ({
         />
       </div>
       {/* Names around the flower do not fit on a phone, so they list here. */}
-      <ul className="flex flex-col gap-1 sm:hidden">
-        {labeledPetals(bloom).map((petal) => {
+      <ul className={cn('flex flex-col gap-1', !crowded && 'sm:hidden')}>
+        {listed.map((petal) => {
           const short = petal.bucket === 'under'
           return (
             <li

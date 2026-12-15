@@ -133,7 +133,7 @@ describe('CitizensPanelSection', () => {
     expect(screen.queryByText('Ready to ask')).not.toBeInTheDocument()
   })
 
-  it('draws the tract chart and leaves who is behind to the civic panel page', async () => {
+  it('draws a petal per tract and leaves who is behind to the civic panel page', async () => {
     api.mock('GET /v1/contacts/civic-panel', {
       status: 200,
       data: summary({
@@ -154,14 +154,20 @@ describe('CitizensPanelSection', () => {
 
     render(<CitizensPanelSection />)
 
-    const seats = await screen.findByTestId('civic-panel-seats')
+    const places = await screen.findByTestId('civic-panel-places')
     expect(
-      within(seats).getByRole('heading', {
+      within(places).getByRole('heading', {
         name: "Who's on your civic panel, by census tract",
       }),
     ).toBeInTheDocument()
-    expect(within(seats).queryByText('Furthest behind')).toBeNull()
-    expect(within(seats).queryByRole('list')).toBeNull()
+    // One petal per tract, compared by share, never a count of seats.
+    expect(
+      within(places).getAllByRole('img', {
+        name: '1 of 2 tracts have at least their share of members.',
+        hidden: true,
+      }).length,
+    ).toBeGreaterThan(0)
+    expect(within(places).queryByText(/seats filled/)).toBeNull()
     // No group count of its own to disagree with the panel page's petals.
     expect(screen.queryByText(/ of 12 groups/)).not.toBeInTheDocument()
     expect(
@@ -169,7 +175,7 @@ describe('CitizensPanelSection', () => {
     ).toBeInTheDocument()
   })
 
-  it("leads with the panel page's count, not the tract chart's", async () => {
+  it("leads with the panel page's count, not a chart's", async () => {
     api.mock('GET /v1/contacts/civic-panel', {
       status: 200,
       data: summary({
@@ -193,15 +199,15 @@ describe('CitizensPanelSection', () => {
     expect(
       await screen.findByTestId('citizens-panel-joined'),
     ).toHaveTextContent('120 of 240 residents have joined')
-    const seats = screen.getByTestId('civic-panel-seats')
+    // The petals compare shares, so no number there can disagree with it.
     expect(
-      within(seats).getByText(
-        /of 100 seats filled, counting each tract only up to its share$/,
+      within(screen.getByTestId('civic-panel-places')).queryByText(
+        /residents have joined/,
       ),
-    ).not.toHaveTextContent(/^50 /)
+    ).toBeNull()
   })
 
-  it('leaves the seats out when the district could not be read', async () => {
+  it('leaves the places out when the district could not be read', async () => {
     api.mock('GET /v1/contacts/civic-panel', {
       status: 200,
       data: summary({ members: 120, reachedRecently: 30, askableNow: 90 }),
@@ -212,7 +218,7 @@ describe('CitizensPanelSection', () => {
     expect(
       await screen.findByTestId('citizens-panel-joined'),
     ).toHaveTextContent('120 of 240 residents have joined')
-    expect(screen.queryByTestId('civic-panel-seats')).toBeNull()
+    expect(screen.queryByTestId('civic-panel-places')).toBeNull()
   })
 
   it('says nobody has joined yet', async () => {
@@ -250,7 +256,7 @@ describe('CitizensPanelSection', () => {
     expect(
       await screen.findByText('Nobody has joined your civic panel yet.'),
     ).toBeInTheDocument()
-    expect(screen.queryByTestId('civic-panel-seats')).toBeNull()
+    expect(screen.queryByTestId('civic-panel-places')).toBeNull()
   })
 
   it('says what to do when the numbers cannot be read', async () => {

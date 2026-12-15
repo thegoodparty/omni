@@ -23,7 +23,7 @@ import {
 } from '../civicPanelSummary.query'
 import { useServePlace } from '../managedPanelCopy'
 import { CitizensPanelEmpty } from './CitizensPanelStats'
-import { CivicPanelSeats } from './CivicPanelSeats'
+import { CivicPanelBloom, placeBloomItems } from './CivicPanelBloom'
 
 export const CitizensPanelSection = () => {
   const { isWinContext, isWinContextReady } = useContactsTable()
@@ -43,9 +43,10 @@ export const CitizensPanelSection = () => {
 
   if (!show) return null
 
-  // The same seats the panel page draws, from the same summary read.
+  // Who is on the panel by place, from the same summary read as the panel
+  // page.
   const composition = query.data?.composition ?? null
-  // Like the panel page, no seats before anyone joins.
+  // Like the panel page, no chart before anyone joins.
   const hasMembers = (query.data?.members ?? 0) > 0
 
   const body =
@@ -79,7 +80,7 @@ export const CitizensPanelSection = () => {
         <p className="text-sm text-muted-foreground">{COPY.caption}</p>
       </div>
       {/* The civic panel page's headline count, so the two never disagree.
-          The tract chart below counts each tract only up to its share. */}
+          The petals below compare shares, never counts. */}
       {hasMembers && query.data ? (
         <p
           className="text-base font-semibold text-foreground"
@@ -99,12 +100,25 @@ export const CitizensPanelSection = () => {
         </Alert>
       ) : null}
       {hasMembers && composition && composition.places.length > 0 ? (
-        <CivicPanelSeats
-          placeKind={composition.placeKind}
-          places={composition.places}
-          members={query.data?.progress.members ?? 0}
-          goal={query.data?.progress.goal ?? 0}
-        />
+        <section
+          className="flex flex-col gap-3 rounded-xl border border-border bg-background p-5"
+          data-testid="civic-panel-places"
+        >
+          <h3 className="text-base font-semibold text-foreground">
+            {COPY.seatPlaces[composition.placeKind].title}
+          </h3>
+          <CivicPanelBloom
+            items={placeBloomItems(composition)}
+            showNext={false}
+            summary={COPY.placesSummary(
+              COPY.seatPlaces[composition.placeKind].many,
+            )}
+            caption={COPY.placesCaption(
+              COPY.seatPlaces[composition.placeKind].one,
+            )}
+            testId="civic-panel-places-bloom"
+          />
+        </section>
       ) : null}
       {body}
     </section>

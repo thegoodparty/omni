@@ -92,35 +92,19 @@ export const SERVE_CITIZENS_PANEL_COPY = {
     upcoming: 'Not yet',
   },
   milestonesLabel: "Your civic panel's milestones",
-  seatsCaption:
-    'Your district as 100 seats, filling as people join your civic panel.',
-  // The tract chart's count: a place's seats fill only up to its share, so
-  // this is never the member total the hero and the section lead with.
-  seatsAtShare: (filled: number, one: string) =>
-    `${filled} of 100 seats filled, counting each ${one} only up to its share`,
-  seatsAtShareSummary: (
-    filled: number,
-    behind: number,
-    one: string,
-    many: string,
-  ) =>
-    `Your district as 100 seats. ${filled} of 100 seats filled, counting each ${one} only up to its share.${
-      behind > 0
-        ? ` ${behind} ${behind === 1 ? `${one} is` : `${many} are`} behind the rest.`
-        : ''
-    }`,
   seatsSummary: (filled: number, behind: number, one: string, many: string) =>
     behind > 0
       ? `Your district as 100 seats. ${filled} of 100 seats filled. ${behind} ${
           behind === 1 ? `${one} is` : `${many} are`
         } behind the rest.`
       : `Your district as 100 seats. ${filled} of 100 seats filled.`,
-  legendMember: 'Someone from your civic panel',
-  legendNotFilled: 'Not filled yet',
-  legendBehind: 'Behind the rest',
   legendEmpty: 'Empty seat',
   bloomCaption:
     'Each petal is a group, and past the ring means more than its share.',
+  placesCaption: (one: string) =>
+    `Each petal is a ${one}, and past the ring means more than its share.`,
+  placesSummary: (many: string) => (atShare: number, total: number) =>
+    `${atShare} of ${total} ${many} have at least their share of members.`,
   bloomAtShare: (atShare: number, total: number) => `${atShare} of ${total}`,
   bloomAtShareLabel: 'at their share',
   bloomSummary: (atShare: number, total: number) =>

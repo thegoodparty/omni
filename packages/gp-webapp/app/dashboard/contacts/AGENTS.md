@@ -133,29 +133,27 @@ pads `var(--chat-dock-height)` plus 8rem so the last card clears the bar.
   (`buildSeats`). A record's `Constituent Data - Contact Viewed` carries
   `onCivicPanel`. Every join or leave
   is server truth and fires from gp-api (contacts AGENTS.md).
-- **The full seats chart** (`CivicPanelSeats`) is the Constituents page
-  section's (`CitizensPanelSection`), not this page's. The section is kept
-  short for a phone: this page's count (`joinedOfGoal`, members over goal,
-  so the two never disagree), the chart, and See your civic panel. Who is
-  behind (Who we're inviting next) and the members' numbers live only on
-  this page. The chart is the goal as 100
-  seats in six rows, split by each place's district share (largest
-  remainder), census tracts or, where the district has no tract data,
-  precincts, named by `placeKind` ("Tract 9501.02", "Precinct 01.1") or a
-  tract's human `label`. A place's members fill seats only up to its share
-  (its count reads "{n} of 100 seats filled, counting each tract only up to
-  its share", never a member total),
-  each place one brand family cycled in arc order (`seatHue`, `seatTint`,
-  fixed by position so server and client agree). From 30 members a place
-  is behind when its progress is under half the panel's, outlined in
-  warning; from 80% of the goal every empty seat is outlined. The chart is
-  one unlabeled arc with a legend, the same at every width: it names and
-  lists no place. The petals
-  (`CivicPanelBloom`) are drawn by the priority results page. Geometry and
-  allocation are pure, in `components/panelCharts.ts`. Every drawn
-  coordinate goes through `roundCoord` or `polar` (hundredths): a float's
-  last digit can print differently on the server and in the browser,
-  which React reports as a hydration mismatch.
+- **Who's on your civic panel** (`CivicPanelBloom` with `placeBloomItems`)
+  is the Constituents page section's (`CitizensPanelSection`), not this
+  page's. The section is kept short for a phone: this page's count
+  (`joinedOfGoal`, members over goal, so the two never disagree), the
+  petals, and See your civic panel. Who is behind (Who we're inviting next)
+  and the members' numbers live only on this page. One petal per census
+  tract or, where the district has no tract data, precinct: its share of
+  the members whose place is known beside its share of the district, the
+  same petals the priority results page draws for where answers came from.
+  A tract goes by its human `label` (first letter capitalized), else "Tract
+  9501.02"; a precinct as filed. The petals compare shares, never counts, so
+  no number there can disagree with the count above them. Past
+  `LABEL_ALL_UP_TO` (12) petals the flower names only the five furthest
+  under, and the list under it names every petal, furthest under first, at
+  every width; a name longer than 22 characters is shortened around the
+  flower and kept whole in the list. The hero's seats (`sourceSeats`) are
+  the only seat chart left. Geometry and allocation are pure, in
+  `components/panelCharts.ts`. Every drawn coordinate goes through
+  `roundCoord` or `polar` (hundredths): a float's last digit can print
+  differently on the server and in the browser, which React reports as a
+  hydration mismatch.
 
 ## Import contacts (`crm/import/`, `uploads/`)
 
