@@ -205,6 +205,33 @@ read, for sends whose `resultsFinalAt` is within the last 14 days, linking
 to the same path (the card builds it the same way; change both together).
 It is not behind the civic panel flag.
 
+**The day a text went out.** Fulfilment sends by hand and can send before
+the scheduled day, and nothing reports the real day back. `Outreach.sentOn`
+(yyyy-MM-dd, Eastern) holds it, `services/outreachSendDate.service.ts`
+writes it, and `scheduledLocalDate` keeps the day the official picked. The
+results upload fills it from the file's earliest outbound row
+(`fillFromResults`): only on a committed upload, only ever earlier, never
+over a day staff set. Staff set it from gp-admin's results page
+(`PUT /outreach/admin/results/sms/:id/send-date`), stamped with
+`sendDateCorrectedAt`, `sendDateCorrectedBy` and `sendDateCorrectedFrom`.
+Readers that put `sentOn` first: the outreach rows and drawer
+(`outreachRowDate`), the contact feed's `sentOn` (`sendDaysFor`), the
+priority flow's `sentOn` (`sendDays`), the report back's `sentOn`, the
+chat's past outreach and proposal cards, the results inbox's `expectedBy`,
+and `outreachHasGoneOut`, so a send with a past `sentOn` counts as sent
+with no status change. A first reply no longer overrides it. A priority
+text's follow-up moves with it while its draw is not due (it stays
+`FOLLOW_UP_BUSINESS_DAYS` after the first send, and no sooner than the day
+after `roundTwoDrawCutoff`, so staff keep their lead); once its draw is due
+it is left alone, since the daily schedule may already have queued it. No
+other job is keyed on the day. A send handed to Scale to Win through its
+API (`OutreachTextHandoff.handler = api`) whose `sentAt` the sweep has set
+is shown with that day, in the hand-off's zone, as `senderRecorded`, and
+neither staff nor an upload can change it; nothing here calls Scale to Win.
+Win texts and other civic panel waves (they record their own send) are
+refused. Decision:
+`docs/adr/2026-12-15-a-serve-text-records-the-day-it-went-out.md`.
+
 **The civic panel ask rides the same ingest.** Only the managed civic
 panel's invite asks people to join: its waves write their rows with
 `asksToJoinCivicPanel` set, without the create route, and `createDraft` 400s

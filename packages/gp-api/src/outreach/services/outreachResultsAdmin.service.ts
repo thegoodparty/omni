@@ -39,6 +39,7 @@ import { FeedbackSynthesisService } from '@/constituentFeedback/services/feedbac
 import { PriorityAnswerCodingService } from '@/priorities/services/priorityAnswerCoding.service'
 import { OutreachTextIngestService } from './outreachTextIngest.service'
 import { OutreachPanelRepliesService } from './outreachPanelReplies.service'
+import { OutreachSendDateService } from './outreachSendDate.service'
 
 /**
  * The staff side of the inbound half: a results inbox and a per-send upload,
@@ -121,6 +122,7 @@ const SEND_SELECT = {
   outreachType: true,
   organizationSlug: true,
   scheduledLocalDate: true,
+  sentOn: true,
   date: true,
   message: true,
   imageUrl: true,
@@ -135,6 +137,7 @@ interface SendRow {
   outreachType: OutreachType
   organizationSlug: string | null
   scheduledLocalDate: string | null
+  sentOn: string | null
   date: Date | null
   message: string | null
   imageUrl: string | null
@@ -153,6 +156,7 @@ export class OutreachResultsAdminService extends createPrismaBase(
     private readonly moduleRef: ModuleRef,
     private readonly analytics: AnalyticsService,
     private readonly jobs: JobsService,
+    private readonly sendDate: OutreachSendDateService,
   ) {
     super()
   }
@@ -309,6 +313,7 @@ export class OutreachResultsAdminService extends createPrismaBase(
       message: send.message,
       imageUrl: send.imageUrl,
       resultsReceivedAt: await this.resultsReceivedAt(outreachId),
+      sendDate: await this.sendDate.readFor(outreachId),
     }
   }
 
@@ -612,6 +617,16 @@ export class OutreachResultsAdminService extends createPrismaBase(
       await this.markResultsFinal(outreachId)
     }
 
+    if (
+      result.committed &&
+      parsed.firstOutboundAt !== null &&
+      send.managedPanelWave === null &&
+      send.organizationSlug &&
+      send.campaign === null
+    ) {
+      await this.sendDate.fillFromResults(outreachId, parsed.firstOutboundAt)
+    }
+
     // A row the parse threw out (a blank phone cell, an unreadable
     // timestamp) never reached the ingest, so the ingest cannot count it.
     // Fold those in here rather than quietly reporting a smaller file than
@@ -806,12 +821,11 @@ export class OutreachResultsAdminService extends createPrismaBase(
   }
 
   private expectedBy(send: SendRow, sentAt: Date | null): Date | null {
-    // The day the send was scheduled for is what fulfilment works from. A
-    // Serve row carries only `scheduledLocalDate`; a Win row carries only
-    // `date`; the handoff timestamp is the last resort.
-    const scheduled = send.scheduledLocalDate
-      ? parseISO(send.scheduledLocalDate)
-      : (send.date ?? sentAt)
+    // The day the send went out (else was scheduled for) is what fulfilment
+    // works from. A Serve row carries `sentOn` or `scheduledLocalDate`; a
+    // Win row carries only `date`; the handoff timestamp is the last resort.
+    const day = send.sentOn ?? send.scheduledLocalDate
+    const scheduled = day ? parseISO(day) : (send.date ?? sentAt)
     if (!scheduled || Number.isNaN(scheduled.getTime())) return null
     return addBusinessDays(scheduled, RESULTS_EXPECTED_BUSINESS_DAYS)
   }

@@ -42,14 +42,15 @@ const PastOutreachChip = ({
     mode,
   )
   // A Serve text carries its day only in scheduledLocalDate, and is paid
-  // for, and listed, days before that day comes.
+  // for, and listed, days before that day comes. `sentOn` is the day it
+  // really went out, once known.
   const scheduledFor = row.scheduledLocalDate ?? null
-  const when = scheduledFor ?? row.date ?? row.createdAt
+  const when = row.sentOn ?? scheduledFor ?? row.date ?? row.createdAt
   const notOutYet =
     mode === 'serve' &&
     scheduledFor !== null &&
     !outreachHasGoneOut(
-      { status: row.status, scheduledFor },
+      { status: row.status, scheduledFor, sentOn: row.sentOn },
       format(new Date(), 'yyyy-MM-dd'),
     )
   const count = row.textCount ?? row.billableTextCount

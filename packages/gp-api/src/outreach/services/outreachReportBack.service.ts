@@ -57,9 +57,11 @@ export interface ReportBackSend {
 }
 
 const sentOnOf = (row: {
+  sentOn: string | null
   scheduledLocalDate: string | null
   date: Date | null
 }): string | null =>
+  row.sentOn ??
   row.scheduledLocalDate ??
   (row.date === null ? null : format(row.date, 'yyyy-MM-dd'))
 
@@ -178,7 +180,12 @@ export class OutreachReportBackService extends createPrismaBase(
         ...(card && { createdAt: { gte: card.createdAt } }),
       },
       orderBy: { createdAt: Prisma.SortOrder.desc },
-      select: { id: true, scheduledLocalDate: true, date: true },
+      select: {
+        id: true,
+        sentOn: true,
+        scheduledLocalDate: true,
+        date: true,
+      },
     })
     return row ? { outreachId: row.id, sentOn: sentOnOf(row) } : null
   }
@@ -220,6 +227,7 @@ export class OutreachReportBackService extends createPrismaBase(
       select: {
         id: true,
         priorityId: true,
+        sentOn: true,
         scheduledLocalDate: true,
         date: true,
         priority: { select: { title: true } },

@@ -53,4 +53,23 @@ describe('outreachHasGoneOut', () => {
       outreachHasGoneOut({ status: null, scheduledFor: '2026-10-20' }, TODAY),
     ).toBe(false)
   })
+
+  it('counts a send with a recorded day on or before today as out', () => {
+    expect(
+      outreachHasGoneOut(
+        { status: 'in_progress', scheduledFor: '2099-01-05', sentOn: TODAY },
+        TODAY,
+      ),
+    ).toBe(true)
+    expect(
+      outreachHasGoneOut(
+        {
+          status: 'in_progress',
+          scheduledFor: '2099-01-05',
+          sentOn: '2099-01-02',
+        },
+        TODAY,
+      ),
+    ).toBe(false)
+  })
 })

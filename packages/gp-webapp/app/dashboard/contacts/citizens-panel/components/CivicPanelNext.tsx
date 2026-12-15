@@ -241,7 +241,7 @@ export const CivicPanelNext = (props: NextProps) =>
     <NextCard {...props} reach={null} />
   )
 
-type FocusRow =
+export type FocusRow =
   | { key: string; seats: ShortGroup; label?: string }
   | { key: string; name: string }
 
@@ -252,23 +252,46 @@ const GROUP_BY_NAME = new Map(
   ]),
 )
 
-// The priority's gaps, areas then groups, each on its seats row when the
-// civic panel has one. A gap with no row is named and offers nothing.
-const focusRows = (
-  gaps: PriorityResultsGaps,
-  seats: ShortGroup[],
+const gapRow = (
+  key: string,
+  name: string,
+  row: ShortGroup | undefined,
+  label?: string,
 ): FocusRow[] => {
-  const areas = gaps.areas.map((area, index): FocusRow => {
-    const row = seats.find(
-      (s) =>
-        s.kind === 'place' &&
-        s.place.label?.toLowerCase() === area.toLowerCase(),
-    )
+  if (!row) return [{ key, name: label ?? capitalizeFirst(name) }]
+  if (row.have >= row.need) return []
+  return [label ? { key, seats: row, label } : { key, seats: row }]
+}
+
+// The priority's gaps, areas then groups, each on its seats row when the
+// civic panel has one. A gap with no row is named and offers nothing; a gap
+// whose row is already full is left out, since there is no one to add.
+export const civicPanelFocusRows = ({
+  gaps,
+  composition,
+  members,
+  goal,
+}: {
+  gaps: PriorityResultsGaps
+  composition: CivicPanelComposition | null
+  members: number
+  goal: number
+}): FocusRow[] => {
+  const seats = composition
+    ? civicPanelSeatRows({ composition, members, goal })
+    : []
+  const areas = gaps.areas.flatMap((area, index) => {
     const short = gaps.areaNames?.[index]
-    const name = capitalizeFirst(short ? shortAreaName(short) : area)
-    return row
-      ? { key: `area-${area}`, seats: row, label: name }
-      : { key: `area-${area}`, name }
+    return gapRow(
+      `area-${area}`,
+      area,
+      seats.find(
+        (s) =>
+          s.kind === 'place' &&
+          s.place.label?.toLowerCase() === area.toLowerCase(),
+      ),
+      capitalizeFirst(short ? shortAreaName(short) : area),
+    )
   })
   const unnamed: FocusRow[] =
     gaps.unnamedAreas > 0
@@ -279,12 +302,13 @@ const focusRows = (
           },
         ]
       : []
-  const groups = gaps.groups.map((name): FocusRow => {
+  const groups = gaps.groups.flatMap((name) => {
     const group = GROUP_BY_NAME.get(name)
-    const row = seats.find((s) => s.kind === 'group' && s.group === group)
-    return row
-      ? { key: `group-${name}`, seats: row }
-      : { key: `group-${name}`, name: capitalizeFirst(name) }
+    return gapRow(
+      `group-${name}`,
+      name,
+      seats.find((s) => s.kind === 'group' && s.group === group),
+    )
   })
   return [...areas, ...unnamed, ...groups]
 }
@@ -293,24 +317,16 @@ const focusRows = (
 // from, each reachable at the door or by phone whatever the panel's stage.
 export const CivicPanelFocus = ({
   priority,
-  gaps,
+  rows,
   composition,
-  members,
-  goal,
   place,
 }: {
   priority: string
-  gaps: PriorityResultsGaps
+  rows: FocusRow[]
   composition: CivicPanelComposition | null
-  members: number
-  goal: number
   place: string | null
 }) => {
   const reach = useReachList()
-  const seats = composition
-    ? civicPanelSeatRows({ composition, members, goal })
-    : []
-  const rows = focusRows(gaps, seats)
   const where = place ?? COPY.yourDistrict
   return (
     <Card

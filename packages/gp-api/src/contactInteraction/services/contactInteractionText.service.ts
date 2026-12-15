@@ -34,7 +34,9 @@ export class ContactInteractionTextService extends createPrismaBase(
   // when its first reply came in, for the person feed. A text interaction's
   // own time is the hand-off, days before. Fulfilment can send before the
   // scheduled day, so the feed shows the earlier of the two: a reply is
-  // proof the text was out. A send that has not gone out has no entry.
+  // proof the text was out. A send with a recorded `sentOn` (set by staff
+  // or the results upload) shows that day alone. A send that has not gone
+  // out has no entry.
   async sendDaysFor(
     outreachIds: number[],
   ): Promise<Map<number, { sentOn: string; firstReplyAt: Date | null }>> {
@@ -43,7 +45,12 @@ export class ContactInteractionTextService extends createPrismaBase(
     const [rows, firstReplies] = await Promise.all([
       this.client.outreach.findMany({
         where: { id: { in: ids } },
-        select: { id: true, scheduledLocalDate: true, status: true },
+        select: {
+          id: true,
+          scheduledLocalDate: true,
+          sentOn: true,
+          status: true,
+        },
       }),
       this.client.pollIndividualMessage.groupBy({
         by: ['outreachId'],
@@ -68,6 +75,11 @@ export class ContactInteractionTextService extends createPrismaBase(
     )
     return new Map(
       rows.flatMap((row) => {
+        if (row.sentOn !== null) {
+          return row.sentOn <= today
+            ? [[row.id, { sentOn: row.sentOn, firstReplyAt: null }]]
+            : []
+        }
         const replied = firstReplyAt.get(row.id) ?? null
         return row.scheduledLocalDate &&
           (replied !== null ||

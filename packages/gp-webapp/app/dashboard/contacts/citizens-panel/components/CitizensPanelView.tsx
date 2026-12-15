@@ -30,6 +30,7 @@ import { CivicPanelHero } from './CivicPanelHero'
 import {
   CivicPanelFirstJoin,
   CivicPanelFocus,
+  civicPanelFocusRows,
   CivicPanelMakeup,
   CivicPanelNext,
 } from './CivicPanelNext'
@@ -74,9 +75,20 @@ export const CitizensPanelView = ({
 
   const params = useSearchParams()
   const source = params?.get(CIVIC_PANEL_ENTRY_PARAM) ?? 'direct'
-  const { pending: focusPending, focus } = usePriorityFocus(
+  const { pending: focusPending, focus: priorityFocus } = usePriorityFocus(
     params?.get(CIVIC_PANEL_PRIORITY_PARAM) || null,
   )
+  const focusRows = priorityFocus
+    ? civicPanelFocusRows({
+        gaps: priorityFocus.gaps,
+        composition,
+        members: summary.members,
+        goal: progress.goal,
+      })
+    : []
+  // A priority whose every gap is already full on the civic panel has no one
+  // left to reach, so the page opens as it does without one.
+  const focus = focusRows.length > 0 ? priorityFocus : null
   // Once per visit, on what the page was given.
   useEffect(() => {
     trackEvent(EVENTS.Contacts.CivicPanelViewed, {
@@ -148,10 +160,8 @@ export const CitizensPanelView = ({
             {focus ? (
               <CivicPanelFocus
                 priority={focus.title}
-                gaps={focus.gaps}
+                rows={focusRows}
                 composition={composition}
-                members={summary.members}
-                goal={progress.goal}
                 place={place}
               />
             ) : focusPending ? null : summary.members === 0 ? (
