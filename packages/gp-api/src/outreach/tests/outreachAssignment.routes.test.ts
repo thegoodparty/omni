@@ -229,6 +229,30 @@ describe('POST /v1/outreach/:id/assignments', () => {
     ).toBe(0)
   })
 
+  // Transitional: a legacy `resident` row from the release before the civic
+  // panel seat existed is not an eligible assignee either — the same 422 a
+  // non-member gets. Dropped with the enum value.
+  it('422s assigning a legacy resident row holder, like a non-member', async () => {
+    const outreach = await createOutreach()
+    const resident = await createMemberUser({
+      email: 'legacy-panel@example.com',
+    })
+    await addMembership(resident.id, OrganizationRole.resident)
+
+    const result = await service.client.post(
+      `/v1/outreach/${outreach.id}/assignments`,
+      { assigneeUserId: resident.id },
+      orgHeaders(),
+    )
+
+    expect(result.status).toBe(HttpStatus.UNPROCESSABLE_ENTITY)
+    expect(
+      await service.prisma.outreachAssignment.count({
+        where: { outreachId: outreach.id, assigneeUserId: resident.id },
+      }),
+    ).toBe(0)
+  })
+
   it('404s assigning against an outreach in another organization, without leaking that it exists', async () => {
     const otherOwner = await createMemberUser({
       email: 'other-owner@example.com',
@@ -504,6 +528,48 @@ describe('GET /v1/outreach/:id/assignments', () => {
       email: 'list-member-2@example.com',
     })
     await addMembership(member.id, OrganizationRole.volunteer)
+    await service.prisma.outreachAssignment.create({
+      data: {
+        organizationSlug: ORG_SLUG,
+        outreachId: outreach.id,
+        assigneeUserId: member.id,
+        assignedByUserId: service.user.id,
+      },
+    })
+
+    const result = await service.client.get(
+      `/v1/outreach/${outreach.id}/assignments`,
+      orgHeaders(),
+    )
+
+    expect(result.status).toBe(HttpStatus.OK)
+    expect(
+      (result.data.assignees as { userId: number }[]).map((a) => a.userId),
+    ).toEqual([member.id])
+  })
+
+  // Transitional: the list's role fallback reads "userId missing from
+  // memberships" as the OWNER. Filtering a legacy `resident` row out of that
+  // map alone would relabel a leftover assignment as one, so the assignment
+  // itself has to be dropped. Dropped with the enum value.
+  it('leaves out an assignment whose assignee holds a legacy resident row', async () => {
+    const outreach = await createOutreach()
+    const resident = await createMemberUser({
+      email: 'legacy-panel-list@example.com',
+    })
+    await addMembership(resident.id, OrganizationRole.resident)
+    const member = await createMemberUser({
+      email: 'list-member-3@example.com',
+    })
+    await addMembership(member.id, OrganizationRole.volunteer)
+    await service.prisma.outreachAssignment.create({
+      data: {
+        organizationSlug: ORG_SLUG,
+        outreachId: outreach.id,
+        assigneeUserId: resident.id,
+        assignedByUserId: service.user.id,
+      },
+    })
     await service.prisma.outreachAssignment.create({
       data: {
         organizationSlug: ORG_SLUG,
