@@ -629,20 +629,16 @@ export class OutreachResultsAdminService extends createPrismaBase(
   }
 
   // Claimed on the column, so a second final file tells nobody twice. The
-  // event is what HubSpot sends the official's email and text from.
+  // event is what HubSpot sends the official's email and text from. The
+  // reads come first so only the send itself can fail inside the claim.
   private async markResultsFinal(
     outreachId: number,
     organizationSlug: string,
   ): Promise<void> {
-    const { count } = await this.model.updateMany({
-      where: { id: outreachId, resultsFinalAt: null },
-      data: { resultsFinalAt: new Date() },
-    })
-    if (count === 0) return
     const [send, owner, people] = await Promise.all([
       this.model.findUniqueOrThrow({
         where: { id: outreachId },
-        select: { priorityId: true },
+        select: { priorityId: true, resultsFinalAt: true },
       }),
       this.client.organization.findUniqueOrThrow({
         where: { slug: organizationSlug },
@@ -654,6 +650,13 @@ export class OutreachResultsAdminService extends createPrismaBase(
         select: { personId: true },
       }),
     ])
+    if (send.resultsFinalAt) return
+    const claimedAt = new Date()
+    const { count } = await this.model.updateMany({
+      where: { id: outreachId, resultsFinalAt: null },
+      data: { resultsFinalAt: claimedAt },
+    })
+    if (count === 0) return
     try {
       await this.analytics.track(
         owner.ownerId,
@@ -671,8 +674,8 @@ export class OutreachResultsAdminService extends createPrismaBase(
       )
     } catch (err) {
       // Unclaimed, so uploading the final file again sends it.
-      await this.model.update({
-        where: { id: outreachId },
+      await this.model.updateMany({
+        where: { id: outreachId, resultsFinalAt: claimedAt },
         data: { resultsFinalAt: null },
       })
       throw err

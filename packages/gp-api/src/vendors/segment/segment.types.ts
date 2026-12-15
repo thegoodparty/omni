@@ -325,7 +325,7 @@ export const EVENTS = {
   },
   // A Serve text send's last results file is in (staff marked the upload
   // final). HubSpot sends the official the "your answers are in" email and
-  // text off it: { outreachId, priorityId, path, replyCount, peopleCount }.
+  // text off it: { outreachId, priorityId, path, peopleCount }.
   ServeOutreach: {
     ResultsReady: 'Serve Outreach - Results Ready',
   },

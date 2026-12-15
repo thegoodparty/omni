@@ -2,7 +2,7 @@ import { addBusinessDays, addDays, parseISO } from 'date-fns'
 import { HttpStatus } from '@nestjs/common'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { FastifyAdapter } from '@nestjs/platform-fastify'
-import { vi } from 'vitest'
+import { onTestFinished, vi } from 'vitest'
 import {
   AUTH_PROVIDER_TOKEN,
   AuthProvider,
@@ -430,6 +430,26 @@ describe('POST /v1/outreach/admin/results/:outreachId — the last file', () => 
       where: { id: outreach.id },
     })
     expect(row.resultsFinalAt).not.toBeNull()
+  })
+  it('can be sent again when a read before it failed', async () => {
+    const track = trackSpy()
+    const organizations = vi
+      .spyOn(service.prisma.organization, 'findUniqueOrThrow')
+      .mockRejectedValueOnce(new Error('connection reset'))
+    onTestFinished(() => organizations.mockRestore())
+
+    const failed = await uploadFinal(true)
+    expect(failed.status).toBe(HttpStatus.INTERNAL_SERVER_ERROR)
+    expect(
+      (
+        await service.prisma.outreach.findUniqueOrThrow({
+          where: { id: outreach.id },
+        })
+      ).resultsFinalAt,
+    ).toBeNull()
+    await uploadFinal(true)
+
+    expect(readyEvents(track)).toHaveLength(1)
   })
 })
 

@@ -79,6 +79,7 @@ export function ResultsUploader({ kind, id, sendLabel }: ResultsUploaderProps) {
     setReport(null)
     setError(null)
     setPhase('idle')
+    setFinal(false)
 
     // Checked before reading as well as inside checkResultsFile, so a file
     // far too large is never pulled into memory to be rejected.
