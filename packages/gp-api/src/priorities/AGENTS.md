@@ -276,7 +276,16 @@ and `themeVoices` (`util/priorityGroupRead.util.ts`) checks each group
 `THEME_VOICES_PER_GROUP` of them: all is `strong`, at least half `fair`,
 fewer `thin`, which the page shows as Strong signal, Some signal and Low
 signal. No read, no district, or a failed theme read leaves `voices` off.
-Only the results route computes it.
+Only the results route shows it, and it never reads the warehouse: the
+`priorityResultsCensusRefresh` job counts the cells and stores them in
+`priority_results_census` (by theme id), alongside each area's tracts for
+a district read by areas (the places' names), stamped with `inputsKey`:
+the read's own `inputsKey`, whether it wanted areas, and the run's themes
+with their people counts. A view whose stored counts are under another
+key, or older than 20 hours (an hour when the warehouse gave nothing),
+serves the themes without `voices` and queues the job; the last area
+tracts still name the places meanwhile, since they follow the district.
+A test org's cells are made up on the request.
 
 ## Theme responses and download
 

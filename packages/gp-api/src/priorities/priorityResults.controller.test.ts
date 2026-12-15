@@ -22,6 +22,7 @@ import {
   OutreachStatus,
   OutreachType,
   PollIndividualMessageSender,
+  Prisma,
   PriorityAnswerCode,
   PriorityAnswerSource,
   PrioritySource,
@@ -72,7 +73,15 @@ const viewed = async <T>(view: () => Promise<T>): Promise<T> => {
   return view()
 }
 
-const results = (id = priorityId) => viewed(() => getResults(id))
+// The results page waits on two background jobs: the read, then the
+// warehouse counts it needs from the read (theme cells, the tracts of each
+// area), which a view queues once the read is in.
+const results = async (id = priorityId) =>
+  viewed(async () => {
+    await getResults(id)
+    await service.jobs.settle()
+    return getResults(id)
+  })
 
 const readStatus = (id = priorityId) => viewed(() => getReadStatus(id))
 
@@ -522,6 +531,58 @@ describe('GET /v1/priorities/:id/results', () => {
           expect.arrayContaining([...older.slice(0, 2), younger[0]]),
         ],
       })
+    })
+
+    it('never reads the warehouse on the request, and labels once counted', async () => {
+      const { outreach, respondents } = await createCodedSend(9, 3)
+      await completedRun(outreach.id, [
+        { title: 'Drains', people: respondents },
+      ])
+      await getResults()
+      await service.jobs.settle()
+
+      const beforeCounted = await getResults()
+
+      expect(beforeCounted.data.themes[0]).not.toHaveProperty('voices')
+      expect(themeCells).not.toHaveBeenCalled()
+      await service.jobs.settle()
+      expect(themeCells).toHaveBeenCalledTimes(1)
+      themeCells.mockClear()
+      const counted = await getResults()
+      expect(counted.data.themes[0]).toHaveProperty('voices', 'strong')
+      expect(themeCells).not.toHaveBeenCalled()
+    })
+
+    it('counts again for a new run, labelling the new themes', async () => {
+      const { outreach, respondents } = await createCodedSend(9, 3)
+      await completedRun(outreach.id, [
+        { title: 'Drains', people: respondents },
+      ])
+      await results()
+      await completedRun(outreach.id, [
+        { title: 'Insurance', people: respondents.slice(3) },
+      ])
+
+      const res = await results()
+
+      expect(
+        res.data.themes.map(({ title, voices }) => ({ title, voices })),
+      ).toEqual([{ title: 'Insurance', voices: 'fair' }])
+      expect(themeCells).toHaveBeenCalledTimes(2)
+    })
+
+    it('counts again once the read moves to new answers', async () => {
+      const { outreach, respondents } = await createCodedSend(9, 3)
+      await completedRun(outreach.id, [
+        { title: 'Drains', people: respondents },
+      ])
+      await results()
+      expect(themeCells).toHaveBeenCalledTimes(1)
+      await createCodedSend(3, 0)
+
+      await results()
+
+      expect(themeCells).toHaveBeenCalledTimes(2)
     })
 
     it('leaves the label off when the district cannot be read', async () => {
@@ -1408,6 +1469,38 @@ describe('GET /v1/priorities/:id/read-status for a one-county district', () => {
       res.data.places.reduce((sum, place) => sum + place.answerShare, 0),
     ).toBeCloseTo(1)
     expect(JSON.stringify(res.data)).not.toMatch(/"lat"|"lng"/)
+  })
+
+  it('reads the tracts of the areas once the read wants them', async () => {
+    vi.spyOn(
+      service.app.get(CensusTractNameService),
+      'fillMissing',
+    ).mockResolvedValue()
+    stubLargeDistrict(TRACTS, (i) => TRACTS[i])
+    await createCodedSend(48, 0)
+    await service.prisma.censusTractName.create({
+      data: {
+        tractGeoid: TRACTS[0]!,
+        name: 'West Asheville',
+        source: CensusTractNameSource.neighborhood,
+      },
+    })
+    // Counted a moment ago for a read that wanted no areas.
+    await service.prisma.priorityResultsCensus.create({
+      data: {
+        priorityId,
+        inputsKey: 'a read by tract',
+        themeCells: Prisma.DbNull,
+        areaTracts: Prisma.DbNull,
+        computedAt: new Date(),
+      },
+    })
+
+    const res = await results()
+
+    expect(
+      res.data.places.find((place) => place.key === '37119:1')?.label,
+    ).toBe('Around West Asheville')
   })
 
   it('says around once for an area named from a street', async () => {
