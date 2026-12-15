@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { fixtureCells, fixturePoints, marginalsOf } from './fixtureCensus.util'
+import { fixtureCells, marginalsOf } from './fixtureCensus.util'
 
 const totals = (
   cells: Array<{ values: Record<string, string>; count: number }>,
@@ -50,20 +50,5 @@ describe('marginalsOf', () => {
         { count: 2, values: { age: '65plus', gender: 'male' } },
       ]),
     ).toEqual({ age: { '65plus': 5 }, gender: { male: 2 } })
-  })
-})
-
-describe('fixturePoints', () => {
-  it('draws points from the centroids by their counts', () => {
-    const points = fixturePoints(
-      [
-        { lat: 1, lng: 1, count: 30 },
-        { lat: 2, lng: 2, count: 10 },
-      ],
-      4,
-    )
-
-    expect(points.filter(({ lat }) => lat === 1)).toHaveLength(3)
-    expect(points.filter(({ lat }) => lat === 2)).toHaveLength(1)
   })
 })

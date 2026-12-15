@@ -32,6 +32,7 @@ import {
 } from './CivicPanelNext'
 import { ManagedPanelControls } from './ManagedPanelControls'
 import { buildBloom, buildSeats } from './panelCharts'
+import { groupBloomItems } from './CivicPanelBloom'
 
 const stageOf = (
   members: number,
@@ -82,7 +83,8 @@ export const CitizensPanelView = ({
       source,
       ...(managed?.status === 'building' && composition
         ? {
-            groupsAtShare: buildBloom(composition.groups).atShare,
+            groupsAtShare: buildBloom(groupBloomItems(composition.groups))
+              .atShare,
             tractsBehind: buildSeats({
               places: composition.places,
               members: summary.members,

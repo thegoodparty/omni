@@ -5,7 +5,7 @@ import type {
   CivicPanelCompositionPlace,
 } from '@goodparty_org/contracts'
 import { CivicPanelSeats } from './CivicPanelSeats'
-import { CivicPanelBloom } from './CivicPanelBloom'
+import { CivicPanelBloom, groupBloomItems } from './CivicPanelBloom'
 import { CivicPanelHero } from './CivicPanelHero'
 
 const GOAL = 240
@@ -236,7 +236,9 @@ describe('CivicPanelSeats by precinct', () => {
 
 describe('CivicPanelBloom', () => {
   it('counts the groups at their share and labels each petal', () => {
-    const { container } = render(<CivicPanelBloom groups={GROUPS} showNext />)
+    const { container } = render(
+      <CivicPanelBloom items={groupBloomItems(GROUPS)} showNext />,
+    )
     expect(
       screen.getAllByRole('img', {
         name: '9 of 12 groups have at least their share of members.',
@@ -262,11 +264,13 @@ describe('CivicPanelBloom', () => {
 
   it('says every group has its share, or nothing when the status names one', () => {
     const even = GROUPS.map((g) => ({ ...g, memberShare: g.districtShare }))
-    const { unmount } = render(<CivicPanelBloom groups={even} showNext />)
+    const { unmount } = render(
+      <CivicPanelBloom items={groupBloomItems(even)} showNext />,
+    )
     expect(screen.getByText('Every group has its share.')).toBeInTheDocument()
     unmount()
 
-    render(<CivicPanelBloom groups={GROUPS} showNext={false} />)
+    render(<CivicPanelBloom items={groupBloomItems(GROUPS)} showNext={false} />)
     expect(screen.queryByText(/^Invite more/)).not.toBeInTheDocument()
   })
 })
@@ -497,7 +501,7 @@ describe('chart coordinates', () => {
 
   it('rounds the petals and their labels', () => {
     const { container } = render(
-      <CivicPanelBloom groups={GROUPS} showNext={false} />,
+      <CivicPanelBloom items={groupBloomItems(GROUPS)} showNext={false} />,
     )
     expectRounded(container)
   })

@@ -56,8 +56,11 @@ export const RESULTS_COPY = {
     }
   },
   mapTitle: 'Where answers came from',
-  mapCaption: 'Darker squares mean more people answered from that area.',
-  mapEmpty: 'Answers show up on the map as people reply.',
+  placesCaption:
+    'Each petal is a part of your district, and past the ring means more than its share.',
+  placesSummary: (atShare: number, total: number) =>
+    `${atShare} of ${total} parts of your district have at least their share of answers.`,
+  mapEmpty: 'Where answers came from shows up here as people reply.',
   representationTitle: "Who you're hearing from",
   groupsSummary: (atShare: number, total: number) =>
     `${atShare} of ${total} groups have at least their share of answers.`,

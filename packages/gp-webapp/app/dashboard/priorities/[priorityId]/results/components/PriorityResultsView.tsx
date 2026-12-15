@@ -34,11 +34,13 @@ import {
   getAnswersHref,
 } from '../../readStatusCopy'
 import { READ_STATUS_PROPERTY } from '../../readStatusProperty'
-import { CivicPanelBloom } from 'app/dashboard/contacts/citizens-panel/components/CivicPanelBloom'
+import {
+  CivicPanelBloom,
+  groupBloomItems,
+} from 'app/dashboard/contacts/citizens-panel/components/CivicPanelBloom'
 import { useServePlace } from 'app/dashboard/contacts/citizens-panel/managedPanelCopy'
 import { SERVE_CITIZENS_PANEL_COPY } from 'app/dashboard/contacts/citizens-panel/citizensPanelCopy'
 import { PollThemeDetail } from 'app/dashboard/outreach/v2/poll/results/PollThemeDetail'
-import { RespondentHeatGrid } from './RespondentHeatGrid'
 import {
   PriorityCommentsDownload,
   PriorityThemeComments,
@@ -314,26 +316,36 @@ const HeardSections = ({
       )}
     </Section>
 
-    <Section
-      title={RESULTS_COPY.mapTitle}
-      caption={results.points.length > 0 ? RESULTS_COPY.mapCaption : undefined}
-    >
-      {results.points.length === 0 ? (
+    <Section title={RESULTS_COPY.mapTitle}>
+      {results.places.length === 0 ? (
         <p className="text-sm text-muted-foreground">{RESULTS_COPY.mapEmpty}</p>
       ) : (
-        <RespondentHeatGrid points={results.points} />
+        <CivicPanelBloom
+          items={results.places.map(
+            ({ key, label, districtShare, answerShare }) => ({
+              key,
+              label,
+              districtShare,
+              memberShare: answerShare,
+            }),
+          )}
+          showNext={false}
+          summary={RESULTS_COPY.placesSummary}
+          caption={RESULTS_COPY.placesCaption}
+          testId="priority-places-bloom"
+        />
       )}
     </Section>
 
     <Section title={RESULTS_COPY.representationTitle}>
       {results.groups.length > 0 ? (
         <CivicPanelBloom
-          groups={results.groups.map(
-            ({ group, districtShare, answerShare }) => ({
+          items={groupBloomItems(
+            results.groups.map(({ group, districtShare, answerShare }) => ({
               group,
               districtShare,
               memberShare: answerShare,
-            }),
+            })),
           )}
           showNext={false}
           summary={RESULTS_COPY.groupsSummary}

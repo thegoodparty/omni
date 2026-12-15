@@ -11,6 +11,7 @@ import {
   type GeoJsonShape,
   type PriorityReadStatus,
   type PriorityResults,
+  type PriorityResultsPlace,
   type PriorityResultsChannel,
   type PriorityResultsSend,
   type PriorityTheme,
@@ -38,11 +39,14 @@ import {
   type CensusCompositionSource,
 } from './censusComposition'
 import { PriorityReadService } from './priorityRead.service'
-import { PersonsService } from '@/electionDb/persons/persons.service'
-import { fixtureCells, fixturePoints } from '@/testMode/util/fixtureCensus.util'
+import { CensusTractNameService } from '@/contacts/services/censusTractName.service'
+import { tractNumber } from '@/contacts/utils/civicPanelSteering.util'
+import { TRACT_GEOID_LENGTH } from '@/peopleDb/databricks/districtCensusSql.util'
+import { fixtureCells } from '@/testMode/util/fixtureCensus.util'
 import { PRIORITY_UNSENT_STATUSES } from '../util/priorityRespondents.util'
 import {
   answerGroups,
+  answerPlaces,
   groupReadStatus,
   holdingBackTracts,
   themeVoices,
@@ -57,7 +61,6 @@ const CHANNEL_BY_TYPE: Partial<Record<OutreachType, PriorityResultsChannel>> = {
   [OutreachType.socialMedia]: 'social',
 }
 
-// ~100m. Enough to see which blocks answered, not enough to find a house.
 // A test org's theme people are Test mode's made-up people: each theme's
 // spread across the read's own group shares instead of looked up.
 const fixtureThemeCells = (
@@ -76,8 +79,14 @@ const fixtureThemeCells = (
   )
 }
 
-const roundCoordinate = (value: number): number =>
-  Math.round(value * 1000) / 1000
+// A tract named from a street is stored as "around <street>", and two tracts
+// sharing a neighborhood as "<neighborhood>, around <street>".
+const aroundLabel = (named: string): string => {
+  const base = named.replace(/, around .*$/i, '')
+  return /^around /i.test(base)
+    ? `Around ${base.slice('around '.length)}`
+    : `Around ${base}`
+}
 
 const UNSENT_STATUSES = PRIORITY_UNSENT_STATUSES
 
@@ -100,7 +109,6 @@ export class PriorityResultsService extends createPrismaBase(MODELS.Priority) {
   constructor(
     private readonly moduleRef: ModuleRef,
     private readonly priorityReads: PriorityReadService,
-    private readonly persons: PersonsService,
     @Inject(CENSUS_COMPOSITION_SOURCE)
     private readonly census: CensusCompositionSource,
   ) {
@@ -152,9 +160,6 @@ export class PriorityResultsService extends createPrismaBase(MODELS.Priority) {
     const organization = await this.client.organization.findUniqueOrThrow({
       where: { slug: organizationSlug },
     })
-    const points = organization.testModeCreatedAt
-      ? await this.fixturePoints(organization, ids.length)
-      : (await this.resolveContacts().pointsForPeople(ids, organization)).points
     const read =
       (await this.priorityReads.readsFor(organizationSlug, [priorityId])).get(
         priorityId,
@@ -187,11 +192,9 @@ export class PriorityResultsService extends createPrismaBase(MODELS.Priority) {
       respondents: { total: ids.length, byChannel, joinedCivicPanel },
       themes: await this.withVoices(organization, read, themes),
       summarizing,
-      points: points.map(({ lat, lng }) => ({
-        lat: roundCoordinate(lat),
-        lng: roundCoordinate(lng),
-      })),
       groups: answerGroups(read),
+      places: await this.placesFor(organization, read),
+      points: [],
     }
   }
 
@@ -576,21 +579,69 @@ export class PriorityResultsService extends createPrismaBase(MODELS.Priority) {
     })
   }
 
-  // A test org's respondents are Test mode's made-up people, who have no
-  // address: points drawn from the district's density centroids instead.
-  private async fixturePoints(
+  // The read's major places, each named for people: a tract by its stored
+  // name (named after the response when it has none), an area of a large
+  // district by its first named tract. Never a point or an address.
+  private async placesFor(
     organization: Organization,
-    respondents: number,
-  ): Promise<Array<{ lat: number; lng: number }>> {
-    if (respondents === 0) return []
+    read: PriorityGroupRead | null,
+  ): Promise<PriorityResultsPlace[]> {
+    const places = answerPlaces(read)
+    if (places.length === 0) return []
+    const isTract = (key: string) => key.length === TRACT_GEOID_LENGTH
+    const byArea = places.every(({ key }) => isTract(key))
+      ? new Map<string, string[]>()
+      : await this.tractsOfAreas(organization)
+    const tracts = places.flatMap(({ key }) =>
+      isTract(key) ? [key] : (byArea.get(key) ?? []),
+    )
+    const tractNames = this.moduleRef.get(CensusTractNameService, {
+      strict: false,
+    })
+    const labels = await tractNames.labelsFor(tracts)
+    if (tracts.some((tract) => !labels.has(tract))) {
+      void this.resolveContacts()
+        .resolveEligibleDistrict(organization)
+        .then((district) => tractNames.fillMissing(district, tracts))
+        .catch((err: Error) =>
+          this.logger.warn({ err }, 'Priority places tract naming failed'),
+        )
+    }
+    return places.map((place, index) => {
+      const named = isTract(place.key)
+        ? labels.get(place.key)
+        : (byArea.get(place.key) ?? [])
+            .map((tract) => labels.get(tract))
+            .find((label) => label !== undefined)
+      const label = isTract(place.key)
+        ? (named ?? `Tract ${tractNumber(place.key)}`)
+        : named
+          ? aroundLabel(named)
+          : `Area ${index + 1}`
+      return { ...place, label }
+    })
+  }
+
+  // Each area of a district read by areas with its tracts. Empty when the
+  // district or its tracts cannot be read: the areas keep generic names.
+  private async tractsOfAreas(
+    organization: Organization,
+  ): Promise<Map<string, string[]>> {
     const district = await this.resolveContacts()
       .resolveEligibleDistrict(organization)
       .catch(() => null)
-    if (!district) return []
-    return fixturePoints(
-      await this.persons.getDistrictVoterDensityCells(district.districtId),
-      respondents,
-    )
+    if (!district) return new Map()
+    const areaOf = await this.census
+      .areaOfEachTract(district)
+      .catch((err: Error) => {
+        this.logger.warn({ err }, 'Priority places area read failed')
+        return null
+      })
+    const byArea = new Map<string, string[]>()
+    for (const [tract, area] of areaOf ?? []) {
+      byArea.set(area, [...(byArea.get(area) ?? []), tract])
+    }
+    return byArea
   }
 
   // Resolved lazily: importing ContactsModule here closes the module cycle
