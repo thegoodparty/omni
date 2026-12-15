@@ -233,9 +233,8 @@ export default function ActivityStep({
         {hasAnySelection && (
           <Button
             type="button"
-            variant="link"
+            variant="ghostPrimary"
             size="small"
-            className="h-auto border-none p-0 text-xs"
             onClick={handleClearFilters}
           >
             Clear filters

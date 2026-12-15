@@ -139,7 +139,7 @@ export const AccountInformationCard = ({
                 <Button
                   type="button"
                   variant="link"
-                  className="h-auto p-0 text-sm"
+                  size="inline"
                   onClick={() => setTeamPitchOpen(true)}
                 >
                   {TEAM_UPGRADE_CTA}
@@ -172,11 +172,7 @@ export const AccountInformationCard = ({
                       Your plan lasts until{' '}
                       {PLAN_PRICING.accessDaysAfterElection / 7} weeks after
                       your election. Need to extend?{' '}
-                      <Button
-                        asChild
-                        variant="link"
-                        className="h-auto p-0 text-sm"
-                      >
+                      <Button asChild variant="link" size="inline">
                         <a href={`mailto:${SUPPORT_EMAIL}`}>Contact support</a>
                       </Button>
                       .

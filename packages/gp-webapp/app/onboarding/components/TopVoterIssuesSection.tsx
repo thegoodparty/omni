@@ -1,7 +1,7 @@
 'use client'
 import { useEffect, useState } from 'react'
 import { queryOptions, useQuery } from '@tanstack/react-query'
-import { Card, CardContent } from '@styleguide'
+import { Button, Card, CardContent } from '@styleguide'
 import { clientRequest } from 'gpApi/typed-request'
 import { reportClientError } from '@shared/observability/reportClientError'
 
@@ -132,17 +132,19 @@ export const TopVoterIssuesSection = ({
               </div>
             ))}
             {additionalCount > 0 ? (
-              <button
+              <Button
                 type="button"
+                variant="ghostPrimary"
+                size="small"
                 onClick={() => setIsExpanded((prev) => !prev)}
-                className="-mb-1 self-center text-sm font-semibold text-primary hover:underline"
+                className="-mb-1 self-center"
               >
                 {isExpanded
                   ? 'Show fewer issues'
                   : `View ${additionalCount} more ${
                       additionalCount === 1 ? 'issue' : 'issues'
                     }`}
-              </button>
+              </Button>
             ) : null}
           </CardContent>
         </Card>

@@ -125,14 +125,17 @@ const ReplyRow = ({
       </p>
       <Button
         type="button"
-        variant="link"
+        variant="ghostPrimary"
+        size="small"
         aria-expanded={expanded}
-        className="h-auto px-0 text-xs no-underline has-[>svg]:px-0"
+        icon={
+          <ChevronDownIcon
+            aria-hidden
+            className={expanded ? 'rotate-180' : undefined}
+          />
+        }
         onClick={() => setExpanded((open) => !open)}
       >
-        <ChevronDownIcon
-          className={expanded ? 'size-3 rotate-180' : 'size-3'}
-        />
         {expanded ? copy.collapse : copy.expand}
       </Button>
       {expanded && (
@@ -254,9 +257,9 @@ export const SmsRepliesSection = ({
       {repliesQuery.hasNextPage && (
         <Button
           type="button"
-          variant="link"
+          variant="ghostPrimary"
+          size="small"
           disabled={repliesQuery.isFetchingNextPage}
-          className="h-auto px-0 no-underline has-[>svg]:px-0"
           onClick={() => {
             void repliesQuery.fetchNextPage()
           }}

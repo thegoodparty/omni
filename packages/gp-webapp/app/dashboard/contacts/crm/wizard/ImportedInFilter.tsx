@@ -115,9 +115,8 @@ const ImportedInFilter = ({
         {options.length > 1 && (
           <Button
             type="button"
-            variant="link"
+            variant="ghostPrimary"
             size="small"
-            className="h-auto border-none p-0 text-xs"
             onClick={() =>
               onChange(
                 allSelected

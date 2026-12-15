@@ -243,9 +243,8 @@ export default function VoterFileStep({
           {field.options.length > 1 && (
             <Button
               type="button"
-              variant="link"
+              variant="ghostPrimary"
               size="small"
-              className="h-auto border-none p-0 text-xs"
               onClick={() =>
                 handleFieldValueChange(
                   field.options,
@@ -288,9 +287,8 @@ export default function VoterFileStep({
         {hasAnySelection && (
           <Button
             type="button"
-            variant="link"
+            variant="ghostPrimary"
             size="small"
-            className="h-auto border-none p-0 text-xs"
             onClick={handleClearFilters}
           >
             Clear filters
@@ -304,9 +302,8 @@ export default function VoterFileStep({
             <h4 className={FILTER_GROUP_LABEL_CLASSNAME}>Source</h4>
             <Button
               type="button"
-              variant="link"
+              variant="ghostPrimary"
               size="small"
-              className="h-auto border-none p-0 text-xs"
               onClick={() =>
                 onSourceChange(
                   source.length === SOURCE_OPTIONS.length
@@ -403,9 +400,8 @@ export default function VoterFileStep({
           <h4 className={FILTER_GROUP_LABEL_CLASSNAME}>Support status</h4>
           <Button
             type="button"
-            variant="link"
+            variant="ghostPrimary"
             size="small"
-            className="h-auto border-none p-0 text-xs"
             onClick={() =>
               onSupportStatusChange(
                 supportStatus.length === SUPPORT_STATUS_OPTIONS.length
@@ -446,9 +442,8 @@ export default function VoterFileStep({
             <h4 className={FILTER_GROUP_LABEL_CLASSNAME}>Voted in election</h4>
             <Button
               type="button"
-              variant="link"
+              variant="ghostPrimary"
               size="small"
-              className="h-auto border-none p-0 text-xs"
               onClick={() =>
                 onVotedStatusChange(
                   votedStatus.length === VOTED_STATUS_OPTIONS.length
