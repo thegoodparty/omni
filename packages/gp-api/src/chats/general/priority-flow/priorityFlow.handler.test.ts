@@ -2168,6 +2168,19 @@ describe('PriorityFlowHandler', () => {
       )
     })
 
+    it('still builds and offers the check before anyone answered', () => {
+      const prompt = withReadStatus().buildSystemPrompt(
+        at({ ...thin, answers: 0, groupsHeard: 0 }),
+      )
+      expect(prompt).toContain('People who answered: 0.')
+      expect(prompt).toContain(
+        'Once <priority> says People who answered is 1 or more: a read that is not good yet',
+      )
+      expect(prompt).toContain(
+        'While People who answered is 0, this does not apply: build and offer the check as the other blocks say.',
+      )
+    })
+
     it('never tells the agent to widen a read once WHAT WE HEARD owns it', () => {
       const prompt = withReadStatus().buildSystemPrompt(at(thin))
       expect(prompt).not.toContain('Then offer to widen it')

@@ -1062,6 +1062,24 @@ describe('ContactEngagement routes', () => {
           manual: true,
         },
       })
+      const upcoming = await service.prisma.outreach.create({
+        data: {
+          organizationSlug: eoOrgSlug,
+          outreachType: OutreachType.text,
+          status: OutreachStatus.in_progress,
+          name: 'Not out yet',
+          scheduledLocalDate: '2099-01-05',
+        },
+      })
+      await service.prisma.contactInteractionText.create({
+        data: {
+          organizationSlug: eoOrgSlug,
+          personId,
+          outreachId: upcoming.id,
+          occurredAt: new Date('2026-12-08T18:00:00Z'),
+          manual: false,
+        },
+      })
 
       const result = await service.client.get(
         `/v1/contact-engagement/${personId}/activities`,
@@ -1069,13 +1087,18 @@ describe('ContactEngagement routes', () => {
       )
 
       expect(result.status).toBe(200)
-      const [sent, manual] = result.data.results
+      const [sent, manual, notOut] = result.data.results
       expect(sent.date).toBe('2026-12-10T18:00:00.000Z')
       expect(sent.data).toMatchObject({
         outreachId: send.id,
         sentOn: '2026-12-15',
       })
       expect(manual.data.sentOn).toBeNull()
+      // Handed off, but its day has not come: nothing says it was sent.
+      expect(notOut.data).toMatchObject({
+        outreachId: upcoming.id,
+        sentOn: null,
+      })
     })
 
     it('does not return another org interactions or notes', async () => {

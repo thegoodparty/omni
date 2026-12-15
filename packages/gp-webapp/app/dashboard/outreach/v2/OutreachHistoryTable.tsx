@@ -44,6 +44,7 @@ import {
   MoreHorizontalIcon,
   SlidersHorizontalIcon,
 } from '@styleguide/components/ui/icons'
+import { parseISO } from 'date-fns'
 import { outreachRowDate, shortOutreachDate } from './outreachDate.util'
 import { OUTREACH_TYPES } from 'app/dashboard/outreach/constants'
 import { ChannelBadge, HistoryStatusText } from './channelMeta'
@@ -605,7 +606,12 @@ type StatusFilterKey =
 const rowTime = (row: HistoryRow): number => {
   const shown = outreachRowDate(row)
   if (!shown) return 0
-  const time = new Date(shown.raw).getTime()
+  // A day is a local calendar day, as it is shown, never UTC midnight.
+  const time = (
+    shown.dayOnly && typeof shown.raw === 'string'
+      ? parseISO(shown.raw)
+      : new Date(shown.raw)
+  ).getTime()
   return Number.isNaN(time) ? 0 : time
 }
 
