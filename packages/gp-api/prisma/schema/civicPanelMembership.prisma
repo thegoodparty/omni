@@ -3,7 +3,6 @@
 /// joined, so a panel that later spans several organizations leaves every
 /// resident untouched.
 model CivicPanelMembership {
-  id                String            @id @default(uuid(7))
   createdAt         DateTime          @default(now()) @map("created_at")
   updatedAt         DateTime          @updatedAt @map("updated_at")
   civicPanelId      String            @map("civic_panel_id")
@@ -19,7 +18,7 @@ model CivicPanelMembership {
   consentVersion    String?           @map("consent_version")
   consentAcceptedAt DateTime?         @map("consent_accepted_at")
 
-  @@unique([civicPanelId, userId])
+  @@id([civicPanelId, userId])
   @@index([userId])
   @@map("civic_panel_membership")
 }

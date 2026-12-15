@@ -1,8 +1,12 @@
 import { cookies } from 'next/headers'
 import type { Organization } from 'gpApi/api-endpoints'
-import { getCurrentUserOrganizations } from 'helpers/getCurrentUserOrganizations'
+import {
+  getCurrentUserOrganizations,
+  getCurrentUserOrganizationsResult,
+} from 'helpers/getCurrentUserOrganizations'
 import { getCurrentUserResidentPanels } from 'helpers/getCurrentUserResidentPanels'
 import { ORG_SLUG_COOKIE } from './constants'
+import { residentOnlyOfficeSlugFrom } from './residentOnly'
 
 // Mirrors useSelectedOrgSlug's pickSlug: the cookie's org if it's still one
 // of the user's, else the first org — the server-side equivalent so a
@@ -47,14 +51,19 @@ export const isActiveOrgVolunteer = async (): Promise<boolean> =>
  * the signal that tells them apart: no organizations and at least one panel
  * means resident-only; no organizations and no panels means a brand-new user.
  *
+ * An org list that could not be read is NOT resident-only: a failed read is
+ * not proof of zero orgs, and an unread answer must never move someone off
+ * their account onto the resident page.
+ *
  * Both resident redirects (the post-auth resolver and the `/dashboard` gate)
  * use this: an account that also holds a campaign, office or volunteer seat is
  * NOT resident-only — they reach the panel from the resident shell's switcher,
  * as their own pick.
  */
 export const residentOnlyOfficeSlug = async (): Promise<string | null> => {
-  const organizations = await getCurrentUserOrganizations()
-  if (organizations.length > 0) return null
-  const panels = await getCurrentUserResidentPanels()
-  return panels[0]?.officeSlug ?? null
+  const result = await getCurrentUserOrganizationsResult()
+  const organizations = result.ok ? result.organizations : null
+  const panels =
+    organizations?.length === 0 ? await getCurrentUserResidentPanels() : []
+  return residentOnlyOfficeSlugFrom(organizations, panels)
 }

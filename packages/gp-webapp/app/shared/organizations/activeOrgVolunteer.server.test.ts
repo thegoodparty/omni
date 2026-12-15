@@ -3,16 +3,20 @@ import type { Organization } from 'gpApi/api-endpoints'
 
 const {
   mockGetCurrentUserOrganizations,
+  mockGetCurrentUserOrganizationsResult,
   mockGetCurrentUserResidentPanels,
   mockCookies,
 } = vi.hoisted(() => ({
   mockGetCurrentUserOrganizations: vi.fn(),
+  mockGetCurrentUserOrganizationsResult: vi.fn(),
   mockGetCurrentUserResidentPanels: vi.fn(),
   mockCookies: vi.fn(),
 }))
 
 vi.mock('helpers/getCurrentUserOrganizations', () => ({
   getCurrentUserOrganizations: () => mockGetCurrentUserOrganizations(),
+  getCurrentUserOrganizationsResult: () =>
+    mockGetCurrentUserOrganizationsResult(),
 }))
 vi.mock('helpers/getCurrentUserResidentPanels', () => ({
   getCurrentUserResidentPanels: () => mockGetCurrentUserResidentPanels(),
@@ -84,15 +88,23 @@ describe('isActiveOrgVolunteer', () => {
 })
 
 describe('residentOnlyOfficeSlug', () => {
+  const mockOrgs = (organizations: Organization[], ok = true) => {
+    mockGetCurrentUserOrganizations.mockResolvedValue(organizations)
+    mockGetCurrentUserOrganizationsResult.mockResolvedValue({
+      ok,
+      organizations,
+    })
+  }
+
   it('names the office when the user holds no org and a panel seat', async () => {
-    mockGetCurrentUserOrganizations.mockResolvedValue([])
+    mockOrgs([])
     mockGetCurrentUserResidentPanels.mockResolvedValue([panel('eo-asheville')])
 
     await expect(residentOnlyOfficeSlug()).resolves.toBe('eo-asheville')
   })
 
   it('names the first panel when the user holds more than one seat', async () => {
-    mockGetCurrentUserOrganizations.mockResolvedValue([])
+    mockOrgs([])
     mockGetCurrentUserResidentPanels.mockResolvedValue([
       panel('eo-first'),
       panel('eo-second'),
@@ -104,9 +116,16 @@ describe('residentOnlyOfficeSlug', () => {
   it('is null when the user also holds a campaign, office or volunteer seat', async () => {
     // A panel seat is not an org membership; an account that also has an org
     // is not resident-only, and the panel is a shell destination only.
-    mockGetCurrentUserOrganizations.mockResolvedValue([
-      org('campaign-1', 'owner'),
-    ])
+    mockOrgs([org('campaign-1', 'owner')])
+    mockGetCurrentUserResidentPanels.mockResolvedValue([panel('eo-asheville')])
+
+    await expect(residentOnlyOfficeSlug()).resolves.toBeNull()
+  })
+
+  // A failed org list is not proof of zero orgs: a panel member whose org read
+  // failed must never be classified resident-only and moved off their account.
+  it('is null when the org list could not be read, even with a panel seat', async () => {
+    mockOrgs([], false)
     mockGetCurrentUserResidentPanels.mockResolvedValue([panel('eo-asheville')])
 
     await expect(residentOnlyOfficeSlug()).resolves.toBeNull()
@@ -114,19 +133,17 @@ describe('residentOnlyOfficeSlug', () => {
 
   it('is null for a brand-new zero-org account with no panel seat', async () => {
     // The cohort a plain "zero orgs" test would misclassify as resident-only.
-    mockGetCurrentUserOrganizations.mockResolvedValue([])
+    mockOrgs([])
     mockGetCurrentUserResidentPanels.mockResolvedValue([])
 
     await expect(residentOnlyOfficeSlug()).resolves.toBeNull()
   })
 
   it('is null for a volunteer, a manager or an owner with no panel', async () => {
-    mockGetCurrentUserOrganizations.mockResolvedValue([org('org-one', 'owner')])
+    mockOrgs([org('org-one', 'owner')])
     await expect(residentOnlyOfficeSlug()).resolves.toBeNull()
 
-    mockGetCurrentUserOrganizations.mockResolvedValue([
-      org('org-two', 'volunteer'),
-    ])
+    mockOrgs([org('org-two', 'volunteer')])
     await expect(residentOnlyOfficeSlug()).resolves.toBeNull()
   })
 })

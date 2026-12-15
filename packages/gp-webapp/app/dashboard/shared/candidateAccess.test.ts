@@ -10,6 +10,7 @@ const {
   mockHeadersGet,
   mockRedirect,
   mockGetCurrentUserOrganizations,
+  mockGetCurrentUserOrganizationsResult,
   mockServerFetch,
   mockGetServerUser,
   mockIsActiveOrgVolunteer,
@@ -19,6 +20,7 @@ const {
   mockHeadersGet: vi.fn(),
   mockRedirect: vi.fn(),
   mockGetCurrentUserOrganizations: vi.fn(),
+  mockGetCurrentUserOrganizationsResult: vi.fn(),
   mockServerFetch: vi.fn(),
   mockGetServerUser: vi.fn(),
   mockIsActiveOrgVolunteer: vi.fn(),
@@ -63,6 +65,8 @@ vi.mock('next/navigation', async (importOriginal) => {
 
 vi.mock('helpers/getCurrentUserOrganizations', () => ({
   getCurrentUserOrganizations: () => mockGetCurrentUserOrganizations(),
+  getCurrentUserOrganizationsResult: () =>
+    mockGetCurrentUserOrganizationsResult(),
 }))
 
 const minimalOrg: Organization = {
@@ -80,6 +84,10 @@ beforeEach(() => {
   vi.clearAllMocks()
   mockRedirect.mockImplementation(() => undefined as never)
   mockGetCurrentUserOrganizations.mockResolvedValue([minimalOrg])
+  mockGetCurrentUserOrganizationsResult.mockResolvedValue({
+    ok: true,
+    organizations: [minimalOrg],
+  })
   mockGetServerUser.mockResolvedValue(null)
   mockServerFetch.mockResolvedValue({ ok: true, status: 200, data: {} })
   mockIsActiveOrgVolunteer.mockResolvedValue(false)
@@ -225,11 +233,41 @@ describe('candidateAccess', () => {
       name === 'x-pathname' ? '/dashboard' : null,
     )
     mockGetCurrentUserOrganizations.mockResolvedValue([])
+    mockGetCurrentUserOrganizationsResult.mockResolvedValue({
+      ok: true,
+      organizations: [],
+    })
 
     await candidateAccess()
 
-    expect(mockGetCurrentUserOrganizations).toHaveBeenCalledOnce()
+    expect(mockGetCurrentUserOrganizationsResult).toHaveBeenCalledOnce()
     expect(mockRedirect).toHaveBeenCalledWith('/onboarding/office-selection')
+  })
+
+  // A failed org read is not zero orgs: never bounce a dashboard user into
+  // onboarding, and never treat a panel member as resident-only, on an answer
+  // we could not read.
+  it('does not redirect to office selection when the org list could not be read', async () => {
+    mockAuth.mockResolvedValue({
+      userId: 'user_2abc',
+      actor: { sub: 'admin' },
+    })
+    mockHeadersGet.mockImplementation((name) =>
+      name === 'x-pathname' ? '/dashboard' : null,
+    )
+    mockGetCurrentUserOrganizationsResult.mockResolvedValue({
+      ok: false,
+      organizations: [],
+    })
+
+    await candidateAccess()
+
+    expect(mockRedirect).not.toHaveBeenCalledWith(
+      '/onboarding/office-selection',
+    )
+    expect(mockRedirect).not.toHaveBeenCalledWith(
+      expect.stringContaining('/resident/'),
+    )
   })
 
   it('does not fetch organizations or redirect for orgless non-dashboard routes', async () => {
@@ -255,11 +293,14 @@ describe('candidateAccess', () => {
     mockHeadersGet.mockImplementation((name) =>
       name === 'x-pathname' ? '/dashboard/campaign-details' : null,
     )
-    mockGetCurrentUserOrganizations.mockResolvedValue([minimalOrg])
+    mockGetCurrentUserOrganizationsResult.mockResolvedValue({
+      ok: true,
+      organizations: [minimalOrg],
+    })
 
     await candidateAccess()
 
-    expect(mockGetCurrentUserOrganizations).toHaveBeenCalledOnce()
+    expect(mockGetCurrentUserOrganizationsResult).toHaveBeenCalledOnce()
     expect(mockRedirect).not.toHaveBeenCalledWith(
       '/onboarding/office-selection',
     )
@@ -274,6 +315,10 @@ describe('candidateAccess', () => {
       name === 'x-pathname' ? '/dashboard/campaign-details' : null,
     )
     mockGetCurrentUserOrganizations.mockResolvedValue([minimalOrg])
+    mockGetCurrentUserOrganizationsResult.mockResolvedValue({
+      ok: true,
+      organizations: [minimalOrg],
+    })
     mockIsActiveOrgVolunteer.mockResolvedValue(true)
 
     await candidateAccess()

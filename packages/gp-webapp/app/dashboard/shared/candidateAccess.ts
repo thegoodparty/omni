@@ -3,7 +3,10 @@ import { headers } from 'next/headers'
 import { redirect, unstable_rethrow } from 'next/navigation'
 import { apiRoutes } from 'gpApi/routes'
 import { serverFetch } from 'gpApi/serverFetch'
-import { getCurrentUserOrganizations } from 'helpers/getCurrentUserOrganizations'
+import {
+  getCurrentUserOrganizations,
+  getCurrentUserOrganizationsResult,
+} from 'helpers/getCurrentUserOrganizations'
 import {
   resolvePostAuthRedirectPath,
   CampaignStatus,
@@ -134,8 +137,8 @@ export default async function candidateAccess(): Promise<void> {
     if (residentOfficeSlug) {
       return redirect(`/resident/${residentOfficeSlug}`)
     }
-    const organizations = await getCurrentUserOrganizations()
-    if (organizations.length === 0) {
+    const organizations = await getCurrentUserOrganizationsResult()
+    if (organizations.ok && organizations.organizations.length === 0) {
       return redirect('/onboarding/office-selection')
     }
     // A volunteer's active org gets the reductive /volunteer shell instead

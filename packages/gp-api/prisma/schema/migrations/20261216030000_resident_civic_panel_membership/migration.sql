@@ -21,7 +21,6 @@
 -- later `migrate deploy`s. The contract migration can audit any such rows.
 
 CREATE TABLE "civic_panel_membership" (
-    "id" TEXT NOT NULL,
     "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updated_at" TIMESTAMP(3) NOT NULL,
     "civic_panel_id" TEXT NOT NULL,
@@ -29,17 +28,15 @@ CREATE TABLE "civic_panel_membership" (
     "consent_version" TEXT,
     "consent_accepted_at" TIMESTAMP(3),
 
-    CONSTRAINT "civic_panel_membership_pkey" PRIMARY KEY ("id")
+    CONSTRAINT "civic_panel_membership_pkey" PRIMARY KEY ("civic_panel_id", "user_id")
 );
 
-CREATE UNIQUE INDEX "civic_panel_membership_civic_panel_id_user_id_key" ON "civic_panel_membership"("civic_panel_id", "user_id");
 CREATE INDEX "civic_panel_membership_user_id_idx" ON "civic_panel_membership"("user_id");
 
 ALTER TABLE "civic_panel_membership" ADD CONSTRAINT "civic_panel_membership_civic_panel_id_fkey" FOREIGN KEY ("civic_panel_id") REFERENCES "managed_civic_panel"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 ALTER TABLE "civic_panel_membership" ADD CONSTRAINT "civic_panel_membership_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "user"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 INSERT INTO "civic_panel_membership" (
-  "id",
   "created_at",
   "updated_at",
   "civic_panel_id",
@@ -48,7 +45,6 @@ INSERT INTO "civic_panel_membership" (
   "consent_accepted_at"
 )
 SELECT
-  gen_random_uuid()::text,
   membership."created_at",
   membership."updated_at",
   panel."id",

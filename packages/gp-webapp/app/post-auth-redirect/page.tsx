@@ -14,6 +14,7 @@ import {
 } from 'helpers/resolvePostAuthRedirectPath.util'
 import { getCookie, setCookie } from 'helpers/cookieHelper'
 import { ORG_SLUG_COOKIE } from '@shared/organizations/constants'
+import { residentOnlyOfficeSlugFrom } from '@shared/organizations/residentOnly'
 import { resolveSlug } from '@shared/hooks/useSelectedOrgSlug'
 import { trackRegistrationCompleted } from 'helpers/analyticsHelper'
 import { getReadyAnalytics } from '@shared/utils/analytics'
@@ -63,6 +64,7 @@ const PostAuthRedirectPage = () => {
         // candidate onboarding instead of /volunteer (ENG-11071) — so retry
         // with backoff a couple of times before giving up.
         let organizations: Organization[] = []
+        let organizationsRead = false
         const ORG_FETCH_RETRY_DELAYS_MS = [500, 1000]
         for (let attempt = 0; ; attempt++) {
           const res = await clientRequest(
@@ -72,6 +74,7 @@ const PostAuthRedirectPage = () => {
           )
           if (res.ok) {
             organizations = res.data.organizations
+            organizationsRead = true
             break
           }
           const delay = ORG_FETCH_RETRY_DELAYS_MS[attempt]
@@ -121,13 +124,15 @@ const PostAuthRedirectPage = () => {
         // so the civic panel seat is the signal that tells them apart. Looked
         // up only when there are no orgs: any org at all means the account is
         // not resident-only and the panel is only reachable from the resident
-        // shell.
+        // shell. An unread org list is not zero orgs: retries exhausted, so
+        // treat the account as an established user rather than sending a
+        // panel member off their account on an unread answer.
         //
         // Computed here, above the phone step, because that step is the same
         // case: residents sign up with no phone by design, so sending them to
         // collect one would gate their only page behind a form for data this
         // account never uses.
-        const isZeroOrgSession = organizations.length === 0
+        const isZeroOrgSession = organizationsRead && organizations.length === 0
         let holdsResidentPanel = false
         if (isZeroOrgSession) {
           const panelsRes = await clientRequest(
@@ -136,7 +141,10 @@ const PostAuthRedirectPage = () => {
             { ignoreResponseError: true },
           )
           const panels = panelsRes.ok ? panelsRes.data.panels : []
-          residentOnlySlug = panels[0]?.officeSlug ?? null
+          residentOnlySlug = residentOnlyOfficeSlugFrom(
+            organizationsRead ? organizations : null,
+            panels,
+          )
           holdsResidentPanel = residentOnlySlug !== null
         }
 

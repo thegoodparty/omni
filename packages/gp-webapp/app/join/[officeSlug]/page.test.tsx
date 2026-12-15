@@ -130,6 +130,38 @@ describe('JoinLandingPage', () => {
     expect(await renderPage()).toBe(destination)
   })
 
+  // Someone who joined the panel and later accepted a team invite holds both.
+  // The org seat on this office outranks the panel seat, so they reach the
+  // account they already have rather than resident setup.
+  it.each([
+    ['campaignAdmin', '/dashboard'],
+    ['owner', '/dashboard'],
+    ['volunteer', '/volunteer'],
+  ])(
+    'sends a dual member (panel + %s) to %s, not resident setup',
+    async (role, destination) => {
+      auth.mockResolvedValue({ userId: 'user_1' })
+      getCurrentUserOrganizations.mockResolvedValue([
+        { slug: office.officeSlug, role },
+      ])
+      getCurrentUserResidentPanels.mockResolvedValue([office])
+
+      expect(await renderPage()).toBe(destination)
+    },
+  )
+
+  // An org seat on a different office is not a seat here: the panel seat on
+  // this office still routes them to its setup.
+  it('sends a panel member whose org is on another office to resident setup', async () => {
+    auth.mockResolvedValue({ userId: 'user_1' })
+    getCurrentUserOrganizations.mockResolvedValue([
+      { slug: 'campaign-elsewhere', role: 'owner' },
+    ])
+    getCurrentUserResidentPanels.mockResolvedValue([office])
+
+    expect(await renderPage()).toBe('/resident/setup/eo-city-council')
+  })
+
   it('falls back to plain words when the office has no name on file', async () => {
     unAuthFetch.mockResolvedValue({
       office: { ...office, officeName: null, officialName: null },

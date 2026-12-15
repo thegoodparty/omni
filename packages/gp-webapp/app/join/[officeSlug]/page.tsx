@@ -46,23 +46,26 @@ export default async function JoinLandingPage({
 
   const { userId } = await auth()
   // A viewer who already holds a seat with this office goes where their own
-  // access lives rather than through a sign-up they do not need. A resident is
-  // sent to their onboarding, not straight to their shell: the setup page is
-  // the one place that asks whether they still owe a step, and forwards anyone
-  // who already answered on to the shell. That also makes this the way back for
-  // a resident who joined and never finished. A team member goes to the
-  // dashboard they already have, and a volunteer to their own home.
+  // access lives rather than through a sign-up they do not need. An
+  // organization seat on this office outranks a panel seat: someone who joined
+  // the panel and later accepted a team invite goes to the dashboard or
+  // volunteer home they already have. A resident is sent to their onboarding,
+  // not straight to their shell: the setup page is the one place that asks
+  // whether they still owe a step, and forwards anyone who already answered on
+  // to the shell. That also makes this the way back for a resident who joined
+  // and never finished. An org on a different office is not a seat here, so the
+  // panel seat on this office still routes them.
   if (userId) {
     const [organizations, panels] = await Promise.all([
       getCurrentUserOrganizations(),
       getCurrentUserResidentPanels(),
     ])
-    if (panels.some((panel) => panel.officeSlug === officeSlug)) {
-      redirect(residentSetupPath(officeSlug))
-    }
     const existing = organizations.find((org) => org.slug === officeSlug)
     if (existing?.role === 'volunteer') redirect('/volunteer')
     if (existing) redirect('/dashboard')
+    if (panels.some((panel) => panel.officeSlug === officeSlug)) {
+      redirect(residentSetupPath(officeSlug))
+    }
   }
 
   const officeLabel = office.officeName ?? 'your elected official'

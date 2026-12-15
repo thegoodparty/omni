@@ -12,7 +12,7 @@ answers one onboarding step. Two resources, one module:
 | `PUT /v1/resident-join/profile` | session | the caller's one `ResidentProfile` row, and this panel's seat consent |
 
 - **A resident belongs to the panel, not the organization.** Their seat is a
-  `CivicPanelMembership` (`@@unique([civicPanelId, userId])`) on
+  `CivicPanelMembership` (`@@id([civicPanelId, userId])`) on
   `ManagedCivicPanel`, keyed on the panel id, never an `OrganizationMembership`
   with a `resident` role (ADR
   `2026-12-15-resident-membership-lives-on-the-civic-panel.md`). `ManagedCivicPanel`

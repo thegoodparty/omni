@@ -25,7 +25,7 @@ superseded_by:
 ## Decision
 
 A resident's seat is a `CivicPanelMembership` row on the office's
-`ManagedCivicPanel` (`@@unique([civicPanelId, userId])`), never an
+`ManagedCivicPanel` (`@@id([civicPanelId, userId])`), never an
 `OrganizationMembership` with a `resident` role. The `resident` role and the
 `OrganizationMembership` consent columns are no longer written; they are dropped
 in the contract release (see below). The `consentVersion` / `consentAcceptedAt`
@@ -50,7 +50,10 @@ the backfill rather than aborting a boot-time migration over it.
 `20261216040000_restore_resident_enum_and_consent_columns` is a no-op on a
 fresh database and restores the enum value and the consent columns on any
 database that took an earlier, destructive cut of that migration (a PR preview
-of this branch did).
+of this branch did). `20261216050000_civic_panel_membership_composite_key` does
+the same for the panel membership's composite primary key: an earlier cut gave
+the table a surrogate `id` and a separate unique index, and a database that
+already applied it never re-runs the rewritten `CREATE TABLE`.
 
 The public resident routes and URLs are unchanged (`/join/<officeSlug>`,
 `/resident/setup/<officeSlug>`, `/resident/<officeSlug>`, and

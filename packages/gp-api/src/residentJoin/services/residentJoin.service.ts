@@ -134,7 +134,7 @@ export class ResidentJoinService extends createPrismaBase(
       where: {
         civicPanelId_userId: { civicPanelId: panelId, userId: user.id },
       },
-      select: { id: true },
+      select: { userId: true },
     })
     if (existingSeat) {
       return { office, role: OrganizationRole.resident, alreadyMember: true }
@@ -147,7 +147,7 @@ export class ResidentJoinService extends createPrismaBase(
       return { office, role: OrganizationRole.resident, alreadyMember: false }
     } catch (err) {
       // Two submits (a double-click, two tabs) race the read above.
-      // @@unique([civicPanelId, userId]) keeps one row; read back the winner
+      // @@id([civicPanelId, userId]) keeps one row; read back the winner
       // rather than erroring, so the response is always the persisted row and
       // never the request.
       if (!isUniqueConstraintError(err)) throw err
@@ -155,7 +155,7 @@ export class ResidentJoinService extends createPrismaBase(
         where: {
           civicPanelId_userId: { civicPanelId: panelId, userId: user.id },
         },
-        select: { id: true },
+        select: { userId: true },
       })
       return { office, role: OrganizationRole.resident, alreadyMember: true }
     }
@@ -276,7 +276,7 @@ export class ResidentJoinService extends createPrismaBase(
           userId: user.id,
         },
       },
-      select: { id: true },
+      select: { userId: true },
     })
     if (!seat) throw new NotFoundException('Office not found')
     return resolved

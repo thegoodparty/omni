@@ -877,6 +877,49 @@ describe('PostAuthRedirectPage', () => {
     )
   })
 
+  // A failed org read is not proof of zero orgs. Every attempt fails while
+  // the panel list still answers with a seat: the panel member must not be
+  // classified resident-only and sent off their account on an unread answer.
+  it('does not send a panel member to the resident page when the org list fails', async () => {
+    api.mockOrdered('GET /v1/organizations', [
+      { status: 500, data: { message: 'boom' } },
+      { status: 500, data: { message: 'boom' } },
+      { status: 500, data: { message: 'boom' } },
+    ])
+    api.mock('GET /v1/resident-join/panels', {
+      status: 200,
+      data: { panels: [residentPanelFixture()] },
+    })
+    api.mock('GET /v1/users/me', {
+      status: 200,
+      data: {
+        roles: [],
+        phone: '5551234567',
+        createdAt: '2025-01-01T00:00:00Z',
+      } as any,
+    })
+    api.mock('GET /v1/campaigns/mine/status', {
+      status: 404,
+      data: { message: 'none' },
+    })
+    api.mock('GET /v1/elected-office/current', {
+      status: 404,
+      data: { message: 'none' },
+    })
+    api.mock('GET /v1/elected-office/mine', { status: 200, data: [] as any })
+
+    render(<PostAuthRedirectPage />)
+
+    await waitFor(
+      () =>
+        expect(replaceSpy).toHaveBeenCalledWith('/onboarding/office-selection'),
+      { timeout: 4000 },
+    )
+    expect(replaceSpy).not.toHaveBeenCalledWith(
+      expect.stringContaining('/resident/'),
+    )
+  })
+
   // ENG-11071 repro (failure mode a): a cold login can race Clerk's
   // cookie/JWT propagation, failing the orgs fetch's single retry and
   // misrouting an established volunteer into candidate onboarding. Two
