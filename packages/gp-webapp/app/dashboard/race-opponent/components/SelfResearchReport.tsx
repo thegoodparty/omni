@@ -47,7 +47,7 @@ const FindingCard = ({
     </div>
 
     {finding.draftedResponse && (
-      <div className="flex flex-col gap-1 rounded-md border border-primary bg-primary/5 p-3">
+      <div className="flex flex-col gap-1 rounded-md bg-muted p-3">
         <span className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-primary">
           <ShieldIcon className="size-3.5" aria-hidden />
           Drafted response
