@@ -245,7 +245,14 @@ const Outcome = ({
   place: string | null
 }) => {
   const { outcome, signal, answers, gaps, counts } = overview
-  const weak = outcome?.kind === 'not_enough' || signal === 'low'
+  // Guidance follows a result: none while the themes are being written, and
+  // no "real feedback" line before anyone has answered.
+  const weak =
+    outcome !== null && (outcome.kind === 'not_enough' || signal === 'low')
+  const showLine =
+    outcome !== null &&
+    counts.responded > 0 &&
+    (signal !== null || outcome.kind === 'not_enough')
   const line = RESULTS_COPY.signalLine({
     signal: outcome?.kind === 'not_enough' ? null : signal,
     responded: counts.responded,
@@ -280,9 +287,7 @@ const Outcome = ({
           className="pt-2"
         />
       )}
-      {(signal || outcome?.kind === 'not_enough') && (
-        <p className="text-sm text-muted-foreground">{line}</p>
-      )}
+      {showLine && <p className="text-sm text-muted-foreground">{line}</p>}
       {weak && (
         <Button asChild variant="outline" size="small" className="self-start">
           <Link href={growCivicPanelHref(priorityId)}>

@@ -823,6 +823,31 @@ describe('PriorityResultsView page top', () => {
     ).toHaveAttribute('href', '/dashboard/contacts/citizens-panel?priority=p1')
   })
 
+  it('gives no guidance before there is a result', () => {
+    renderView(omar({ outcome: null }))
+
+    expect(outcome()).not.toHaveTextContent('act on')
+    expect(outcome()).not.toHaveTextContent('worth weighing')
+    expect(
+      within(outcome()).queryByRole('link', { name: 'Grow your civic panel' }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('claims no feedback before anyone has answered', () => {
+    renderView(
+      omar({
+        outcome: { kind: 'not_enough' },
+        signal: null,
+        counts: { sentTo: 236, responded: 0, optedOut: null },
+      }),
+    )
+
+    expect(outcome()).not.toHaveTextContent('Real feedback')
+    expect(
+      within(outcome()).getByRole('link', { name: 'Grow your civic panel' }),
+    ).toBeInTheDocument()
+  })
+
   it.each([
     ['on a solid signal', {}],
     ['on a strong signal', { signal: 'strong' as const }],

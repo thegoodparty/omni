@@ -521,7 +521,8 @@ The page top reads the response's `overview` (gp-api
   labels; the unnamed ones as "N other areas"); low and not enough call it
   real feedback from N residents, worth weighing, and say to grow the civic
   panel to hear from all of the place, with **Grow your civic panel**
-  (primary) under it. Only those two show the button up top.
+  (outline) under it. Only those two show the button up top. No line and
+  no button while the outcome is null, and no line before anyone answered.
 - **Grow your civic panel card**, under Who you're hearing from, on every
   result with an overview: one centered line (`RESULTS_COPY.growFooter`,
   its strong variant on a strong signal) and the primary button. Both
