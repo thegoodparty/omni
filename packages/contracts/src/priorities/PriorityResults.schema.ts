@@ -274,5 +274,8 @@ export const PriorityResultsSchema = z.object({
   // Each major tract or area, the same way. Empty when the district could
   // not be read.
   places: z.array(PriorityResultsPlaceSchema),
+  // Always empty. Kept for one release so a page still on the previous
+  // webapp bundle reads no points instead of crashing; remove after.
+  points: z.array(z.never()),
 })
 export type PriorityResults = z.infer<typeof PriorityResultsSchema>

@@ -238,6 +238,10 @@ model Outreach {
   // Set when the owning organization archives the row from the history
   // drawer; cleared on restore. Never set at creation.
   archivedAt                        DateTime?                          @map("archived_at")
+  // Set by the staff results upload marked final: every reply is in. Fires
+  // `Serve Outreach - Results Ready` once, which HubSpot turns into the
+  // official's email and text. Null on every send before it existed.
+  resultsFinalAt                    DateTime?                          @map("results_final_at")
   // Groups multiple door-knocking turfs under one campaign — every turf
   // in the group points at the campaign's anchor Outreach (the first
   // turf drawn). NULL means "this outreach is its own campaign" (an

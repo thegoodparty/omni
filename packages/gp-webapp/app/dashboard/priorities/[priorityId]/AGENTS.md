@@ -440,19 +440,15 @@ results page loads its results with `PriorityResultsLoader`.
   idle.
 - The read is re-read on every turn settle, since answers land while the
   official is on the page.
-- **Before a good read the agent shares no results**: no themes, splits,
-  quotes or "most said"; it names the status and the group to hear more
-  from and offers outreach aimed at it, and a direct "what have people said"
-  gets one or two honest sentences and "too early to act on". It never
-  mentions weights, models or counts of answers. The prompt alone did not
-  hold: `read_outreach_feedback` handed it the themes and replies and said
-  to lead with them, so it listed what residents raised. Before a good read
-  the tool returns only who each send went to and how many answered
-  (`goodRead: false` from the handler), and judge case
-  `themes-before-good-read` pins it. A read with `shortCivicPanel` is the
-  one exception: the handler passes `goodRead` true, and the agent shares
-  what came back after saying the civic panel is short of its goal
-  (`SHORT_CIVIC_PANEL_WARNING`).
+- **The agent leads with what was heard, at any read**
+  (`docs/adr/2026-12-14-priority-chat-leads-with-what-was-heard.md`): once
+  anyone answered, it reads `read_outreach_feedback` and says the top
+  themes (at most three, with how many raised each), the trade-off, and one
+  line on how good the read is (the groups to hear from next and that it may
+  not reflect all of the place, or `SHORT_CIVIC_PANEL_WARNING`), then stops.
+  It never presses for more answers or a good read unprompted; Get answers
+  does that. It records a step confirmed or revised only on a good read or a
+  short civic panel. It never mentions weights, models or counts of answers.
 - **Parts not reached yet**: a proposal on a priority can carry
   `areaTarget: 'unreached'`. Saving its list sends `unreachedAreaOfPriorityId`
   to `POST /v1/voters/voter-file/filter`, and gp-api draws the area and saves

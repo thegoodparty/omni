@@ -26,6 +26,7 @@ export interface ResultsUploadInput {
   fileName: string
   csv: string
   sourceLabel: string
+  final?: boolean
 }
 
 // A dry run that comes back `committed: true` means the flag was ignored
@@ -52,13 +53,14 @@ export async function requestParseReport(
 
 export async function commitResults(
   uploader: ResultsUploader,
-  { kind, id, fileName, csv, sourceLabel }: ResultsUploadInput
+  { kind, id, fileName, csv, sourceLabel, final }: ResultsUploadInput
 ): Promise<OutreachResultsParseReport> {
   const report = await uploader.upload(kind, id, {
     fileName,
     csv,
     sourceLabel,
     dryRun: false,
+    final: final ?? false,
   })
   if (!report.committed) {
     throw new Error(

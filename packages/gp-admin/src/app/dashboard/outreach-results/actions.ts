@@ -64,6 +64,7 @@ interface UploadArgs {
   id: string
   fileName: string
   csv: string
+  final?: boolean
 }
 
 // A server action is a public POST endpoint. Whatever the page did before

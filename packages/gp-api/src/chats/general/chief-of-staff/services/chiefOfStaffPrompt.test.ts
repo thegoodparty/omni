@@ -182,7 +182,8 @@ describe('buildChiefOfStaffSystemPrompt', () => {
       expect(prompt).toContain(
         '- Downtown parking, groups heard from: 9 of 12, status: A few groups need more answers, hear more from: people 65 and over and people in some parts of your district, good read: no: Not enough spaces near Main.',
       )
-      expect(prompt).toContain("A PRIORITY'S RESULTS BEFORE A GOOD READ")
+      expect(prompt).toContain('WHAT WE HEARD ON A PRIORITY')
+      expect(prompt).toContain('share what was heard whatever the read')
     })
 
     it('marks a read from a civic panel short of its goal, so it can be shared', () => {
@@ -209,6 +210,7 @@ describe('buildChiefOfStaffSystemPrompt', () => {
       })
       expect(prompt).toContain('good read: no, short civic panel: yes:')
       expect(prompt).toContain('When a priority says short civic panel: yes')
+      expect(prompt).toContain('is short of its goal')
     })
 
     it('says nothing about a good read with the flag off', () => {
@@ -217,7 +219,7 @@ describe('buildChiefOfStaffSystemPrompt', () => {
         toolNames: TOOLS,
       })
       expect(prompt).not.toContain('groups heard from')
-      expect(prompt).not.toContain('BEFORE A GOOD READ')
+      expect(prompt).not.toContain('WHAT WE HEARD ON A PRIORITY')
     })
   })
 

@@ -1409,6 +1409,29 @@ describe('GET /v1/priorities/:id/read-status for a one-county district', () => {
     ).toBeCloseTo(1)
     expect(JSON.stringify(res.data)).not.toMatch(/"lat"|"lng"/)
   })
+
+  it('says around once for an area named from a street', async () => {
+    vi.spyOn(
+      service.app.get(CensusTractNameService),
+      'fillMissing',
+    ).mockResolvedValue()
+    stubLargeDistrict(TRACTS, (i) => TRACTS[i])
+    await createCodedSend(48, 0)
+    await service.prisma.censusTractName.create({
+      data: {
+        tractGeoid: TRACTS[0]!,
+        name: 'around Haywood Rd',
+        source: CensusTractNameSource.street,
+      },
+    })
+
+    const res = await results()
+
+    expect(
+      res.data.places.find((place) => place.key === '37119:1')?.label,
+    ).toBe('Around Haywood Rd')
+    expect(res.data.points).toEqual([])
+  })
 })
 
 describe('GET /v1/priorities/:id/results places', () => {

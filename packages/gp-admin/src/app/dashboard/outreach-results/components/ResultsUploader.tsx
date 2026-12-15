@@ -8,6 +8,7 @@ import {
   Button,
   Callout,
   Card,
+  Checkbox,
   DataList,
   Flex,
   Heading,
@@ -56,6 +57,7 @@ export function ResultsUploader({ kind, id, sendLabel }: ResultsUploaderProps) {
   const [parsed, setParsed] = useState<ParsedResultsCsv | null>(null)
   const [report, setReport] = useState<OutreachResultsParseReport | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [final, setFinal] = useState(false)
 
   const reset = () => {
     // Also abandons any read still in flight.
@@ -66,6 +68,7 @@ export function ResultsUploader({ kind, id, sendLabel }: ResultsUploaderProps) {
     setParsed(null)
     setReport(null)
     setError(null)
+    setFinal(false)
     if (inputRef.current) inputRef.current.value = ''
   }
 
@@ -76,6 +79,7 @@ export function ResultsUploader({ kind, id, sendLabel }: ResultsUploaderProps) {
     setReport(null)
     setError(null)
     setPhase('idle')
+    setFinal(false)
 
     // Checked before reading as well as inside checkResultsFile, so a file
     // far too large is never pulled into memory to be rejected.
@@ -115,7 +119,13 @@ export function ResultsUploader({ kind, id, sendLabel }: ResultsUploaderProps) {
     setBusy(true)
     setError(null)
     try {
-      const next = await commitResultsUpload({ kind, id, fileName, csv })
+      const next = await commitResultsUpload({
+        kind,
+        id,
+        fileName,
+        csv,
+        final: kind === 'sms' && final,
+      })
       setReport(next)
       setPhase('committed')
       showToast(`Results saved — ${describeReport(next)}`)
@@ -291,6 +301,22 @@ export function ResultsUploader({ kind, id, sendLabel }: ResultsUploaderProps) {
         <Callout.Root color="red" mt="3">
           <Callout.Text>{error}</Callout.Text>
         </Callout.Root>
+      )}
+
+      {/* Only a text send: a poll's results arrive in one file and tell
+          the official through its own analysis. */}
+      {phase === 'reported' && kind === 'sms' && (
+        <Text as="label" size="2" mt="3" style={{ display: 'block' }}>
+          <Flex gap="2" align="center">
+            <Checkbox
+              checked={final}
+              onCheckedChange={(checked) => setFinal(checked === true)}
+              disabled={busy}
+            />
+            This is the last file for this send. The official gets an email and
+            a text that their results are in.
+          </Flex>
+        </Text>
       )}
 
       <Flex gap="3" mt="4" align="center">

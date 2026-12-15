@@ -108,6 +108,7 @@ describe('results upload actions', () => {
       fileName: 'results.csv',
       csv: WHOLE,
       dryRun: false,
+      final: false,
       sourceLabel: 'gp-admin upload by staff@goodparty.org',
     })
     expect(mockRevalidate).toHaveBeenCalledWith(

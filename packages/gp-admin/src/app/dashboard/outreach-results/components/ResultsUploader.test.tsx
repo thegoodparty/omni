@@ -117,6 +117,28 @@ describe('ResultsUploader', () => {
     await waitFor(() => expect(mockCommit).toHaveBeenCalledTimes(1))
     expect(mockRefresh).toHaveBeenCalled()
     await screen.findByText('Results saved')
+    expect(mockCommit).toHaveBeenCalledWith(
+      expect.objectContaining({ final: false })
+    )
+  })
+
+  it('marks the last file final when asked', async () => {
+    setup()
+    const user = await upload(GOOD_CSV)
+    await user.click(
+      await screen.findByRole('button', { name: /check this file/i })
+    )
+
+    await user.click(
+      await screen.findByRole('checkbox', { name: /last file for this send/i })
+    )
+    await user.click(screen.getByRole('button', { name: /save 3 rows/i }))
+
+    await waitFor(() =>
+      expect(mockCommit).toHaveBeenCalledWith(
+        expect.objectContaining({ final: true })
+      )
+    )
   })
 
   it('calls nobody when the file has the wrong columns', async () => {

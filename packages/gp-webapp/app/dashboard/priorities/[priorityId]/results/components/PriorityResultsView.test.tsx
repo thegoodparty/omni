@@ -25,6 +25,7 @@ const results = (
   overrides: Partial<PriorityResults> = {},
 ): PriorityResults => ({
   priorityId: 'p1',
+  points: [],
   readStatus: {
     answers: 25,
     needed: 20,

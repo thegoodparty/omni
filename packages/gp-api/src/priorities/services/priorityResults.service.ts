@@ -79,6 +79,15 @@ const fixtureThemeCells = (
   )
 }
 
+// A tract named from a street is stored as "around <street>", and two tracts
+// sharing a neighborhood as "<neighborhood>, around <street>".
+const aroundLabel = (named: string): string => {
+  const base = named.replace(/, around .*$/i, '')
+  return /^around /i.test(base)
+    ? `Around ${base.slice('around '.length)}`
+    : `Around ${base}`
+}
+
 const UNSENT_STATUSES = PRIORITY_UNSENT_STATUSES
 
 interface FollowUpState {
@@ -185,6 +194,7 @@ export class PriorityResultsService extends createPrismaBase(MODELS.Priority) {
       summarizing,
       groups: answerGroups(read),
       places: await this.placesFor(organization, read),
+      points: [],
     }
   }
 
@@ -606,7 +616,7 @@ export class PriorityResultsService extends createPrismaBase(MODELS.Priority) {
       const label = isTract(place.key)
         ? (named ?? `Tract ${tractNumber(place.key)}`)
         : named
-          ? `Around ${named}`
+          ? aroundLabel(named)
           : `Area ${index + 1}`
       return { ...place, label }
     })
