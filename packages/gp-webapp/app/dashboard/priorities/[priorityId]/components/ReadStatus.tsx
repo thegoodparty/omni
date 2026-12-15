@@ -85,13 +85,16 @@ export const ReadStatusStrip = ({
   getAnswersDisabled = false,
 }: ReadStatusProps): React.JSX.Element => {
   const asked = readStatus.good || readStatus.checkOut === true
+  // Answers can come in before a check is out (a social post), and the
+  // signal waits for the check like the rest of the read.
+  const signal = asked ? readStatus.signal : null
   const showGetAnswers = READ_STATUS_COPY.canGetAnswers(readStatus)
   return (
     <>
       <div className="flex flex-col gap-2 px-4 pb-2.5 pt-0.5">
-        {readStatus.signal ? <ReadSignal signal={readStatus.signal} /> : null}
+        {signal ? <ReadSignal signal={signal} /> : null}
         <div className="flex min-w-0 items-start gap-2 text-foreground">
-          {readStatus.signal ? null : <ReadMark readStatus={readStatus} />}
+          {signal ? null : <ReadMark readStatus={readStatus} />}
           <span
             data-testid="read-status-line"
             className="line-clamp-2 text-sm font-semibold"
@@ -131,14 +134,17 @@ export const ReadStatusRailBlock = ({
   getAnswersDisabled = false,
 }: ReadStatusProps): React.JSX.Element => {
   const asked = readStatus.good || readStatus.checkOut === true
+  // Answers can come in before a check is out (a social post), and the
+  // signal waits for the check like the rest of the read.
+  const signal = asked ? readStatus.signal : null
   // With too few answers for a signal the status leads, and its line shows
   // only when it says more than the status does.
   const heading = READ_STATUS_COPY.label(readStatus)
   const line = READ_STATUS_COPY.statusLine(readStatus)
   return (
     <div className="flex flex-col gap-2.5 border-b border-border pb-4">
-      {readStatus.signal ? (
-        <ReadSignal signal={readStatus.signal} />
+      {signal ? (
+        <ReadSignal signal={signal} />
       ) : (
         <div className="flex items-center gap-2">
           <ReadMark readStatus={readStatus} />
@@ -147,7 +153,7 @@ export const ReadStatusRailBlock = ({
           </span>
         </div>
       )}
-      {asked && (readStatus.signal || line !== heading) ? (
+      {asked && (signal || line !== heading) ? (
         <span className="text-sm text-muted-foreground">{line}</span>
       ) : null}
       {asked ? (

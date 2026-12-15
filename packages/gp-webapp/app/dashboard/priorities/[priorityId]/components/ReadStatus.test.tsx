@@ -104,6 +104,34 @@ describe('the rail read before a signal', () => {
   })
 })
 
+describe('the read before a check is out', () => {
+  const early: PriorityReadStatus = {
+    ...READ,
+    checkOut: false,
+    signal: 'some',
+  }
+
+  it('says no one asked yet in the rail, with no signal', () => {
+    renderBlock(early)
+    expect(screen.queryByTestId('read-signal')).not.toBeInTheDocument()
+    expect(screen.getByText('No one asked yet')).toBeInTheDocument()
+  })
+
+  it('says no one asked yet on the phone, with no signal', () => {
+    render(
+      <ReadStatusStrip
+        priorityId="pri-1"
+        readStatus={early}
+        onGetAnswers={vi.fn()}
+      />,
+    )
+    expect(screen.queryByTestId('read-signal')).not.toBeInTheDocument()
+    expect(screen.getByTestId('read-status-line')).toHaveTextContent(
+      'No one asked yet',
+    )
+  })
+})
+
 describe('Get answers', () => {
   const rail = (readStatus: PriorityReadStatus) => renderBlock(readStatus)
   const button = () => screen.queryByRole('button', { name: 'Get answers' })
