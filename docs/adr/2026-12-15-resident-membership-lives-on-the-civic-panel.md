@@ -3,7 +3,7 @@ title: A resident belongs to an office's civic panel, not to the organization
 status: active
 decided_by: [swain, danpelota]
 date: 2026-12-15
-code: ['#TBD']
+code: ['#4575']
 scope:
   - packages/gp-api/src/residentJoin/**
   - packages/gp-api/src/organizations/**
