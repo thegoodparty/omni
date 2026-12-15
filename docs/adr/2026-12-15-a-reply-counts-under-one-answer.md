@@ -3,7 +3,7 @@ title: A reply to a choice question counts under one answer at most, and replies
 status: active
 decided_by: [bryclevgp]
 date: 2026-12-15
-code: ['#PR']
+code: ['#4561']
 scope:
   - packages/gp-ai/serve/hierarchical_discovery/stages/ai_message_processor.py
   - packages/gp-ai/serve/hierarchical_discovery/stages/hierarchical_cluster_engine.py

@@ -3,7 +3,7 @@ title: A reply's one answer comes from the per-reply call, and its other topics 
 status: active
 decided_by: [agent]
 date: 2026-12-15
-code: ['#PR']
+code: ['#4561']
 scope:
   - packages/gp-ai/serve/hierarchical_discovery/stages/ai_message_processor.py
   - packages/gp-ai/serve/hierarchical_discovery/stages/hierarchical_cluster_engine.py
