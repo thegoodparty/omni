@@ -3,7 +3,7 @@ title: Bubbles are tenth-mile cells, one person allowed, clustered in the browse
 status: active
 decided_by: [bryclevgp]
 date: 2026-12-15
-code: ['#PR']
+code: ['#4560']
 scope:
   - packages/contracts/src/priorities/PriorityResults.schema.ts
   - packages/contracts/src/people/CivicPanelSummary.schema.ts
