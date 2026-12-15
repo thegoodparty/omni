@@ -318,7 +318,11 @@ const HeardSections = ({
 
     <Section title={RESULTS_COPY.mapTitle}>
       {results.places.length === 0 ? (
-        <p className="text-sm text-muted-foreground">{RESULTS_COPY.mapEmpty}</p>
+        <p className="text-sm text-muted-foreground">
+          {results.respondents.total > 0
+            ? RESULTS_COPY.mapNotReady
+            : RESULTS_COPY.mapEmpty}
+        </p>
       ) : (
         <CivicPanelBloom
           items={results.places.map(

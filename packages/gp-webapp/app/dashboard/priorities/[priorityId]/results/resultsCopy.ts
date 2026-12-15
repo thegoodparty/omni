@@ -61,6 +61,7 @@ export const RESULTS_COPY = {
   placesSummary: (atShare: number, total: number) =>
     `${atShare} of ${total} parts of your district have at least their share of answers.`,
   mapEmpty: 'Where answers came from shows up here as people reply.',
+  mapNotReady: "Where answers came from isn't available yet.",
   representationTitle: "Who you're hearing from",
   groupsSummary: (atShare: number, total: number) =>
     `${atShare} of ${total} groups have at least their share of answers.`,

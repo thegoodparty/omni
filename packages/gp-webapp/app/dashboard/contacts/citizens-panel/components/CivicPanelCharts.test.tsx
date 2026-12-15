@@ -4,8 +4,11 @@ import type {
   CivicPanelCompositionGroup,
   CivicPanelCompositionPlace,
 } from '@goodparty_org/contracts'
-import { CivicPanelSeats } from './CivicPanelSeats'
-import { CivicPanelBloom, groupBloomItems } from './CivicPanelBloom'
+import {
+  CivicPanelBloom,
+  groupBloomItems,
+  placeBloomItems,
+} from './CivicPanelBloom'
 import { CivicPanelHero } from './CivicPanelHero'
 
 const GOAL = 240
@@ -80,157 +83,120 @@ const expectLabelsInside = (svg: Element, offsetX = 0) => {
   }
 }
 
-const seats = (members: number, count?: number) =>
+const placePetals = (
+  places: CivicPanelCompositionPlace[],
+  placeKind: 'tract' | 'precinct' = 'tract',
+) =>
   render(
-    <CivicPanelSeats
-      placeKind="tract"
-      places={placesAt(members, count)}
-      members={members}
-      goal={GOAL}
+    <CivicPanelBloom
+      items={placeBloomItems({ placeKind, places, groups: [] })}
+      showNext={false}
     />,
   )
 
-describe('CivicPanelSeats', () => {
-  it('fills nothing and waits for 30 members before comparing', () => {
-    seats(0)
-    expect(
-      screen.getByRole('img', {
-        name: 'Your district as 100 seats. 0 of 100 seats filled, counting each tract only up to its share.',
-      }),
-    ).toBeInTheDocument()
-    expect(screen.queryByText('Behind the rest')).not.toBeInTheDocument()
+describe('placeBloomItems', () => {
+  it('draws nothing while no member has a known place', () => {
+    const items = placeBloomItems({
+      placeKind: 'tract',
+      groups: [],
+      places: [
+        { key: 'a', name: '1.01', districtShare: 0.5, members: 0 },
+        { key: 'b', name: '1.02', districtShare: 0.5, members: 0 },
+      ],
+    })
+    expect(items).toEqual([])
   })
 
-  it('fills seats under 30 members without calling anyone behind', () => {
-    seats(20)
-    expect(screen.queryByText('Behind the rest')).not.toBeInTheDocument()
-    expect(
-      screen.getByRole('img', { name: /only up to its share\.$/ }),
-    ).toBeInTheDocument()
+  it('draws only the places that hold a major share of the district', () => {
+    const items = placeBloomItems({
+      placeKind: 'tract',
+      groups: [],
+      places: [
+        { key: 'a', name: '1.01', districtShare: 0.98, members: 30 },
+        { key: 'b', name: '1.02', districtShare: 0.02, members: 10 },
+      ],
+    })
+    expect(items.map((item) => item.key)).toEqual(['a'])
+    expect(items[0]?.memberShare).toBe(0.75)
   })
 
-  // Which places are behind is the civic panel page's to list, so the
-  // chart outlines them and names none.
-  it('outlines the tracts behind the rest without listing them', () => {
-    const { container } = seats(120)
-    expect(screen.getByText('Behind the rest')).toBeInTheDocument()
-    expect(screen.getByText('Not filled yet')).toBeInTheDocument()
-    expect(
-      screen.getByRole('img', { name: /tracts are behind the rest\.$/ }),
-    ).toBeInTheDocument()
-    expect(
-      container.querySelectorAll('circle.stroke-warning').length,
-    ).toBeGreaterThan(0)
-    expect(screen.queryByRole('list')).not.toBeInTheDocument()
-    expect(screen.queryByText('Furthest behind')).not.toBeInTheDocument()
-    expect(screen.queryByText(/^Invite more/)).not.toBeInTheDocument()
+  it("compares each place's share of members with its share of the district", () => {
+    const items = placeBloomItems({
+      placeKind: 'tract',
+      groups: [],
+      places: [
+        { key: 'a', name: '1.01', districtShare: 0.5, members: 30 },
+        {
+          key: 'b',
+          name: '1.02',
+          label: 'west Asheville',
+          districtShare: 0.5,
+          members: 10,
+        },
+      ],
+    })
+    expect(items).toEqual([
+      { key: 'a', label: 'Tract 1.01', districtShare: 0.5, memberShare: 0.75 },
+      {
+        key: 'b',
+        label: 'West Asheville',
+        districtShare: 0.5,
+        memberShare: 0.25,
+      },
+    ])
   })
 
-  it('draws one unlabeled arc near the goal, the same on a phone and a computer', () => {
-    const { container } = seats(200, 12)
-    const arcs = container.querySelectorAll('svg')
-    expect(arcs).toHaveLength(1)
-    expect(arcs[0]?.getAttribute('class')).not.toContain('hidden')
-    expect(arcs[0]?.querySelectorAll('text')).toHaveLength(0)
-    expect(screen.getByText('Empty seat')).toBeInTheDocument()
-    expect(screen.queryByRole('list')).not.toBeInTheDocument()
-    expect(screen.queryByText('Most empty seats')).not.toBeInTheDocument()
-  })
-
-  it('colors filled seats in brand families, outlined, and leaves empty seats plain', () => {
-    const { container } = seats(120)
-    const circles = [...container.querySelectorAll('circle')]
-    const filled = circles.filter((c) =>
-      /fill-brand-/.test(c.getAttribute('class') ?? ''),
-    )
-    const empty = circles.filter((c) =>
-      (c.getAttribute('class') ?? '').includes('fill-background'),
-    )
-    expect(filled.length).toBeGreaterThan(0)
-    expect(filled.length + empty.length).toBe(100)
-    const classes = filled.map((c) => c.getAttribute('class') ?? '')
-    for (const family of ['red', 'blue', 'lavender']) {
-      expect(classes.some((c) => c.includes(`fill-brand-${family}-`))).toBe(
-        true,
-      )
-    }
-    for (const c of classes) {
-      expect(c).toMatch(/stroke-brand-(red|blue|lavender)-\d+/)
-      expect(c).not.toContain('fill-primary')
-    }
-    for (const c of empty) {
-      expect(c.getAttribute('class')).toMatch(/stroke-(border|warning)/)
-    }
-  })
-
-  it('counts every seat once every tract has its share', () => {
-    render(
-      <CivicPanelSeats
-        placeKind="tract"
-        places={SHARES.map((share, i) => ({
-          key: tractName(i),
-          name: tractName(i),
-          districtShare: share,
-          members: Math.ceil(share * GOAL),
-        }))}
-        members={GOAL}
-        goal={GOAL}
-      />,
-    )
-    expect(
-      screen.getByText(
-        '100 of 100 seats filled, counting each tract only up to its share',
-      ),
-    ).toBeInTheDocument()
-    expect(screen.queryByText('Empty seat')).not.toBeInTheDocument()
-    expect(screen.queryByText('Not filled yet')).not.toBeInTheDocument()
-    expect(screen.queryByText('Behind the rest')).not.toBeInTheDocument()
-  })
-
-  it("counts a crowded tract's members only up to its share", () => {
-    render(
-      <CivicPanelSeats
-        placeKind="tract"
-        places={SHARES.map((share, i) => ({
-          key: tractName(i),
-          name: tractName(i),
-          districtShare: share,
-          members: i === 0 ? GOAL : 0,
-        }))}
-        members={GOAL}
-        goal={GOAL}
-      />,
-    )
-    const filled = Math.round((SHARES[0] ?? 0) * 100)
-    expect(
-      screen.getByText(
-        `${filled} of 100 seats filled, counting each tract only up to its share`,
-      ),
-    ).toBeInTheDocument()
+  it('names a precinct as filed and reads no members as none', () => {
+    const [item, empty] = placeBloomItems({
+      placeKind: 'precinct',
+      groups: [],
+      places: [
+        { key: 'p', name: '01.1', districtShare: 0.5, members: 4 },
+        { key: 'q', name: '01.2', districtShare: 0.5, members: 0 },
+      ],
+    })
+    expect(item).toMatchObject({ label: 'Precinct 01.1', memberShare: 1 })
+    expect(empty).toMatchObject({ label: 'Precinct 01.2', memberShare: 0 })
   })
 })
 
-describe('CivicPanelSeats by precinct', () => {
-  it('names the seats by precinct where the district has no tract data', () => {
-    render(
-      <CivicPanelSeats
-        placeKind="precinct"
-        places={placesAt(120).map((place, i) => ({
-          ...place,
-          name: `0${i + 1}.1`,
-        }))}
-        members={120}
-        goal={GOAL}
-      />,
+describe('CivicPanelBloom with places', () => {
+  it('lists every place, furthest under first, when too many fit around it', () => {
+    placePetals(placesAt(200))
+    const list = screen.getByRole('list')
+    const items = within(list).getAllByRole('listitem')
+    // The two tracts under 3% of the district are not drawn.
+    expect(items).toHaveLength(SHARES.length - 2)
+    // The last three tracts trail, so the one still drawn leads the list.
+    expect(items[0]).toHaveTextContent(/Tract 1[345]\.02/)
+    // Listed at every width, not only on a phone.
+    expect(list).not.toHaveClass('sm:hidden')
+  })
+
+  it('keeps the list to phones while every place fits around the flower', () => {
+    placePetals(placesAt(200, 6))
+    expect(screen.getByRole('list')).toHaveClass('sm:hidden')
+  })
+
+  it('shortens a long name around the flower and keeps it whole in the list', () => {
+    const long = 'Around Calm Water Drive and Old Mill Road'
+    const { container } = placePetals([
+      {
+        key: 'a',
+        name: '1.01',
+        label: long,
+        districtShare: 0.5,
+        members: 10,
+      },
+      { key: 'b', name: '1.02', districtShare: 0.5, members: 30 },
+    ])
+    const [labeled] = container.querySelectorAll('svg')
+    const spans = [...(labeled?.querySelectorAll('tspan') ?? [])].map(
+      (span) => span.textContent,
     )
-    expect(
-      screen.getByRole('heading', {
-        name: "Who's on your civic panel, by precinct",
-      }),
-    ).toBeInTheDocument()
-    expect(
-      screen.getByRole('img', { name: /precincts are behind the rest\.$/ }),
-    ).toBeInTheDocument()
+    expect(spans).toContain('Around Calm Water…')
+    expect(within(screen.getByRole('list')).getByText(long)).toBeInTheDocument()
+    if (labeled) expectLabelsInside(labeled)
   })
 })
 
@@ -487,8 +453,8 @@ describe('chart coordinates', () => {
     }
   }
 
-  it('rounds the seats', () => {
-    const { container } = seats(200, 12)
+  it('rounds the place petals', () => {
+    const { container } = placePetals(placesAt(200, 12))
     expectRounded(container)
   })
 
