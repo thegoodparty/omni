@@ -24,12 +24,9 @@ Each folder in gp-ai maps to a Braintrust project. Pass the project name in code
 |--------|-------------------|
 | `serve/hierarchical_discovery` | `hierarchical-discovery` |
 
-Within `hierarchical-discovery`, `ClusterAnalyzer` loads one of two prompt slugs
-to name a cluster's theme, picked by the v1_pipeline orchestrator from the
-run's `SOURCE_TYPE`: `cluster-analysis` for poll runs (SMS poll replies), and
-`feedback-cluster-analysis` for issue-capture feedback runs (canvasser notes,
-product-neutral wording since the run doesn't know Win vs. Serve) -- see
-`serve/v1_pipeline/README.md` § Feedback source.
+`hierarchical-discovery` uses Braintrust for tracing only. Its theme prompts
+live in the repo (`serve/v1_pipeline/README.md` § Themes), not as hosted
+prompts.
 
 ## Usage
 
@@ -61,32 +58,10 @@ result = traced_llm_call(
 # strict mode: a placeholder the variables do not cover raises, and the call
 # falls back to fallback_prompt with a warning instead of sending blanks.
 prompt = load_prompt_from_braintrust(
-    prompt_name="cluster-analysis-v1",
+    prompt_name="example-prompt",
     fallback_prompt="Analyze this: {input}",
     variables={"input": data}
 )
-
-# Which source load_prompt() used for this name ("hosted" or "fallback"),
-# across every call made for it since the client was (re)initialized, or
-# None if it was never called. Sticky to "fallback": one run calls
-# load_prompt() once per cluster, and once any of those calls falls back
-# this stays "fallback" even if a later call for the same name renders
-# hosted. The v1_pipeline orchestrator reads this for "cluster-analysis"
-# and carries it onto the pollAnalysisComplete / feedbackSynthesisComplete
-# completion events as promptSource, so a fallback is visible in gp-api's
-# logs (which reach Grafana, unlike this service's) and pages through the
-# shared-synthesis-prompt-fallback alert there.
-source = get_client().get_prompt_source("cluster-analysis-v1")
-
-# Why it fell back: "mismatch" (the hosted prompt rendered but strict mode
-# refused the variables this code sends) or "unavailable" (the prompt could
-# not be fetched at all -- a rejected API key, a network failure, or a slug
-# that does not exist), or None when it did not fall back. Recorded first-
-# reason-wins, and carried onto the completion events as
-# promptFallbackReason so gp-api's warning line and the
-# shared-synthesis-prompt-fallback alert say which of the two happened
-# instead of sending the reader to compare prompt placeholders every time.
-reason = get_client().get_prompt_fallback_reason("cluster-analysis-v1")
 
 # Flush logs before shutdown
 flush_logs()

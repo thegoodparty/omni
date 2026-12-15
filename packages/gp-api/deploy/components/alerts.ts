@@ -289,37 +289,6 @@ export const GLOBAL_ALERTS: Alert[] = [
       'The usual cause is the swarm host running out of memory: the single-threaded API stalls on disk and logs `[db-client] slow sync statement blocked the event loop` in the `agent-swarm-api-1` stream of CloudWatch Logs `/delegate-swarm/containers` (infrastructure account 394495727159). It normally recovers on its own once the build that caused it is killed. Diagnosis and restart steps are in the ops repo, `agent-swarm/README.md`.',
     ].join('\n\n'),
   },
-  {
-    slug: 'shared-synthesis-prompt-fallback',
-    name: '[Shared] Synthesis fell back to the in-repo theme prompt',
-    type: 'log',
-    // The polls and issue-feedback synthesis pipeline (packages/gp-ai) loads
-    // its cluster-naming prompt from Braintrust in strict mode: a hosted
-    // placeholder the code does not supply raises, and the pipeline falls
-    // back to its in-repo prompt and still completes the run — themes still
-    // land, so nothing on screen looks wrong. gp-api logs this one line
-    // from both the pollAnalysisComplete and feedbackSynthesisComplete jobs,
-    // whichever product the run was for, with `promptFallbackReason` saying
-    // which of the two failures it was.
-    expr: [
-      'sum(count_over_time(',
-      '{service_name="gp-api", deployment_environment_name="$ENV"}',
-      '|= "Synthesis run used the in-repo theme prompt"',
-      '[1m])) or vector(0)',
-    ].join(' '),
-    threshold: 0,
-    for: '0m',
-    // An event rule: see EVENT RULES above GLOBAL_ALERTS.
-    timeRangeSeconds: 60,
-    timeRangeOffsetSeconds: 30,
-    keepFiringFor: '5m',
-    message: [
-      'A polls (Serve) or issue-feedback (Win and Serve) synthesis run named its cluster themes from the in-repo fallback prompt instead of the hosted Braintrust one, in the 60 seconds ending 30 seconds before this check. The run still produced themes from the older in-repo prompt — nothing in the report looks wrong, so this is the only signal.',
-      'Click *View in Grafana* to find the line (search "Synthesis run used the in-repo theme prompt") for the pollId, or the sourceType and sourceId, naming the run, and read its `promptFallbackReason`.',
-      '`mismatch`: the hosted prompt rendered but strict mode refused the variables the code sends. Compare the hosted Braintrust prompt placeholders against the variables `cluster_analyzer.py` (packages/gp-ai/serve/hierarchical_discovery/stages) supplies — a placeholder the hosted prompt asks for that those variables do not cover is what raises.',
-      '`unavailable`: the prompt could not be fetched at all, so no comparison of prompt text will explain it. The usual cause is a revoked or rotated `BRAINTRUST_API_KEY` in `AI_SECRETS_PROD`/`AI_SECRETS_DEV`, which every gp-ai service reads at task start; the pipeline task logs the SDK error (`Invalid API Key [401]`) in CloudWatch `/ecs/serve-analyze-<env>` next to `Failed to load prompt`. A network failure or a slug missing from the `hierarchical-discovery` project look the same way.',
-    ].join('\n\n'),
-  },
   // ------ Serve Alerts ------ //
   {
     slug: 'serve-background-job-failed',

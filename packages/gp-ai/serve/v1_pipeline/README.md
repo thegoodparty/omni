@@ -170,9 +170,9 @@ All atomic messages with multi-cluster assignments (k=5 through k=50):
 
 The pipeline also groups issue-capture memos for gp-api. gp-api uploads `feedback-input/<runId>.csv`, and the bucket notification on that prefix starts the run: the trigger Lambda passes `SOURCE_TYPE` `constituent_feedback`, `SOURCE_ID` from the filename (gp-api's run id) and `PUBLISH_TOP_N` 10. A file under `input/` is always a poll run.
 
-A feedback run doesn't know which product (Win or Serve) it came from, so it names clusters with the hosted Braintrust prompt `feedback-cluster-analysis` instead of `cluster-analysis` (the poll prompt) -- product-neutral wording, canvasser notes instead of survey messages. `ClusterAnalyzer` picks the slug from `SOURCE_TYPE` via the orchestrator; see `shared/docs/braintrust.md`.
+A feedback run doesn't know which product (Win or Serve) it came from, so it names clusters with the feedback theme prompt instead of the poll one -- product-neutral wording, canvasser notes instead of survey messages. `ClusterAnalyzer` picks the prompt from `SOURCE_TYPE` via the orchestrator; see § Themes.
 
-A feedback theme is written from every note in its cluster, so a view only a few people raised is not sampled away; a poll theme still reads a random sample of `analysis.max_example_messages`. The feedback prompt asks for what the notes say, not only what most of them share. Its fallback text in `cluster_analyzer.py` and the hosted prompt must change together.
+A feedback theme is written from every note in its cluster, so a view only a few people raised is not sampled away; a poll theme still reads a random sample of `analysis.max_example_messages`.
 
 To re-run one by hand, POST this body to `/serve/messages/process`:
 
@@ -217,6 +217,22 @@ A published theme needs at least 2 distinct respondents. The run ends with one e
 `memberIds` lists every respondent in the theme, not only the quoted ones, so no response rows go to S3 and `responsesLocation` is `null`. gp-api validates the event with `FeedbackSynthesisCompleteEventSchema` in `packages/contracts/src/constituentFeedback/FeedbackSynthesis.schema.ts`; change both together.
 
 Polls are unchanged. With no `SOURCE_TYPE` the pipeline reads phone numbers, publishes `pollAnalysisComplete` and uploads its response rows exactly as before. `tests/test_feedback_source.py` replays a recorded poll run (`tests/fixtures/poll_golden.json`) that must stay byte-identical.
+
+## Themes
+
+Both theme prompts live in `serve/hierarchical_discovery/stages/cluster_analyzer.py` (`POLL_ANALYSIS_PROMPT`, `FEEDBACK_ANALYSIS_PROMPT`); nothing is fetched from Braintrust, so a prompt change is a reviewed PR with tests in `tests/test_cluster_analyzer_theme_prompt.py`. Both share `_theme_rules`:
+
+- A summary says what most of a theme's replies say. A reason appears only when most give it; when only some do, at most "some mention" it. A bare answer gets no reason.
+- Opposite answers to a question are never written up as one view, and a theme for a choice names that choice plainly.
+
+**Answer-first grouping.** When a reply's `question` offers a fixed set of answers (yes/no, KEEP or CHANGE, A/B/C, up to 6), the themes are built by answer, not by embedding:
+
+1. The message processor makes one call per distinct question to list its choices from the question text (open-ended questions get none). There is no structured option list anywhere upstream: a text send's question is free text.
+2. The existing per-reply call also files each statement under one listed choice, or none (an off-topic remark, a question back, an unclear answer). That goes on the statement's metadata as `_pipeline_answer`.
+3. The cluster engine makes one group per (question, answer) and clusters only the statements with no answer, which alone decide K. The merger never touches an answer group.
+4. The analyzer tells the prompt which answer the group holds, so the theme name names it.
+
+A run with no question, or only open-ended ones, clusters exactly as before. The answer key never leaves the pipeline: the completion events are unchanged.
 
 ## Data Flow
 

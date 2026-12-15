@@ -9,7 +9,14 @@ import scipy.cluster.hierarchy as shc
 from scipy.spatial.distance import pdist
 
 from shared.logger import get_logger
-from ..models import EmbeddedMessage, ClusteredMessage, ClusterAssignment, PipelineConfig
+from ..models import (
+    ANSWER_CLUSTERING,
+    ANSWER_METADATA_KEY,
+    ClusterAssignment,
+    ClusteredMessage,
+    EmbeddedMessage,
+    PipelineConfig,
+)
 
 logger = get_logger(__name__)
 
@@ -84,27 +91,74 @@ class HierarchicalClusterEngine:
             logger.warning("No substantive messages to cluster")
             return clustered_messages
 
-        embeddings = self._extract_embeddings(clusterable_messages)
+        answered = [m for m in clusterable_messages if m.metadata.get(ANSWER_METADATA_KEY)]
+        open_messages = [m for m in clusterable_messages if not m.metadata.get(ANSWER_METADATA_KEY)]
+        if answered:
+            logger.info(f"{len(answered)} statements give a listed answer and are grouped by it; "
+                        f"{len(open_messages)} are clustered by embedding")
 
-        cluster_labels = self._run_hierarchical_clustering(
-            embeddings, self.linkage, self.affinity, self.distance_threshold, self.n_clusters
-        )
+        next_cluster_id = 0
+        if len(open_messages) == 1:
+            clustered_messages.extend(self._create_clustered_messages(
+                open_messages, np.zeros(1, dtype=int), self.linkage, self.affinity, self.n_clusters
+            ))
+            next_cluster_id = 1
+        elif open_messages:
+            embeddings = self._extract_embeddings(open_messages)
+            n_clusters = min(self.n_clusters, len(open_messages)) if self.n_clusters else self.n_clusters
 
-        substantive_clustered = self._create_clustered_messages(
-            clusterable_messages, cluster_labels, self.linkage, self.affinity, self.n_clusters
-        )
-        clustered_messages.extend(substantive_clustered)
+            cluster_labels = self._run_hierarchical_clustering(
+                embeddings, self.linkage, self.affinity, self.distance_threshold, n_clusters
+            )
 
-        n_clusters_found = len(set(cluster_labels))
-        logger.info(f"Clustering complete: {n_clusters_found} clusters found")
+            substantive_clustered = self._create_clustered_messages(
+                open_messages, cluster_labels, self.linkage, self.affinity, self.n_clusters
+            )
+            clustered_messages.extend(substantive_clustered)
 
-        cluster_sizes = [len([l for l in cluster_labels if l == i]) for i in range(n_clusters_found)]
-        cluster_sizes.sort(reverse=True)
-        logger.info(f"Top cluster sizes: {cluster_sizes[:5]}")
-        logger.info(f"Average cluster size: {np.mean(cluster_sizes):.1f}")
+            n_clusters_found = len(set(cluster_labels))
+            logger.info(f"Clustering complete: {n_clusters_found} clusters found")
+
+            cluster_sizes = [len([l for l in cluster_labels if l == i]) for i in range(n_clusters_found)]
+            cluster_sizes.sort(reverse=True)
+            logger.info(f"Top cluster sizes: {cluster_sizes[:5]}")
+            logger.info(f"Average cluster size: {np.mean(cluster_sizes):.1f}")
+            next_cluster_id = int(max(cluster_labels)) + 1
+
+        clustered_messages.extend(self._group_by_answer(answered, next_cluster_id))
 
         return clustered_messages
 
+
+    def _group_by_answer(self, answered: List[EmbeddedMessage], first_cluster_id: int) -> List[ClusteredMessage]:
+        """One group per (question, answer): two questions in one run can share an answer such as "Yes"."""
+        cluster_ids: Dict[Tuple[str, str], int] = {}
+        grouped = []
+        for msg in answered:
+            key = (msg.metadata.get("Question") or "", msg.metadata[ANSWER_METADATA_KEY])
+            if key not in cluster_ids:
+                cluster_ids[key] = first_cluster_id + len(cluster_ids)
+            grouped.append(ClusteredMessage(
+                id=msg.id,
+                embedded_message_id=msg.id,
+                csv_file=msg.csv_file,
+                csv_row_index=msg.csv_row_index,
+                text=msg.text,
+                original_text=msg.original_text,
+                campaign_source=msg.campaign_source,
+                cluster_assignment=ClusterAssignment(
+                    cluster_id=cluster_ids[key],
+                    cluster_confidence=1.0,
+                    clustering_algorithm=ANSWER_CLUSTERING,
+                    clustering_parameters={"answer": key[1]},
+                ),
+                embeddings=msg.embeddings,
+                metadata=msg.metadata,
+                created_at=datetime.now()
+            ))
+        if cluster_ids:
+            logger.info(f"Answer groups: {len(cluster_ids)}")
+        return grouped
 
     def _extract_embeddings(self, embedded_messages: List[EmbeddedMessage]) -> np.ndarray:
         """Extract embeddings for clustering (UMAP 15d, fallback to PCA 50d, then 3072d full)"""

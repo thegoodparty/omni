@@ -69,6 +69,7 @@ LLM-powered message cleaning and splitting.
 - Grammar correction and standardization
 - Compound message splitting ("Fix roads. Also schools." → 2 messages)
 - Keyword anonymization (campaign-specific terms)
+- Answer assignment: when a reply's question offers a fixed set of answers, each statement records the one it gives (see stage 6)
 
 **Batch processing:** 50 messages per LLM call
 
@@ -95,6 +96,8 @@ dimensionality_reduction:
 
 #### 6. Hierarchical Cluster Engine (`stages/hierarchical_cluster_engine.py`)
 Performs hierarchical clustering with optimal K selection.
+
+**Answer-first grouping:** statements that give one of their question's listed answers are not clustered by embedding. Each (question, answer) pair becomes its own group, so a theme never holds opposite answers; only the remaining statements are clustered, and only they size K. The merger never merges an answer group. See `serve/v1_pipeline/README.md` § Themes.
 
 **Algorithm:** Complete linkage with cosine distance
 - Deterministic (no random initialization)

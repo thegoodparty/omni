@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from shared.logger import get_logger
 from shared.llm_gemini_3 import Gemini3Client, GeminiModelType, ThinkingLevel
-from ..models import ClusteredMessage, ClusterTheme, PipelineConfig
+from ..models import ANSWER_CLUSTERING, ClusteredMessage, ClusterTheme, PipelineConfig
 from pydantic import BaseModel, Field
 
 logger = get_logger(__name__)
@@ -78,8 +78,19 @@ class ClusterMerger:
 
         logger.info(f"Starting cluster merge analysis for {len(cluster_themes)} clusters")
 
+        # An answer group holds one answer to one question; merging it would put opposite
+        # answers, or an answer and an unrelated topic, under one theme.
+        answer_cluster_ids = {
+            msg.cluster_assignment.cluster_id for msg in clustered_messages
+            if msg.cluster_assignment.clustering_algorithm == ANSWER_CLUSTERING
+        }
+        mergeable_themes = {cid: theme for cid, theme in cluster_themes.items() if cid not in answer_cluster_ids}
+        if len(mergeable_themes) < 2:
+            logger.info("Fewer than 2 clusters outside answer groups, no merging needed")
+            return clustered_messages, cluster_themes
+
         cluster_centroids = self._compute_cluster_centroids(clustered_messages)
-        merge_map, merge_candidates = await self._identify_mergeable_clusters(cluster_themes, cluster_centroids)
+        merge_map, merge_candidates = await self._identify_mergeable_clusters(mergeable_themes, cluster_centroids)
 
         if not merge_map:
             logger.info("No clusters identified for merging")
