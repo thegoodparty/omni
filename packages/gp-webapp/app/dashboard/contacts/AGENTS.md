@@ -89,6 +89,19 @@ pads `var(--chat-dock-height)` plus 8rem so the last card clears the bar.
   a note to mark a yes, which the knock and call forms' join question
   records as a door or phone join. A 422 says nobody there is left to
   reach that way.
+- **Opened on a priority** (`?priority=<id>`, from that priority's What
+  we heard): `usePriorityFocus` reads `GET /v1/priorities/:id` and its
+  results in the browser, and with `overview.gaps` the focused card
+  (`CivicPanelFocus`, in `CivicPanelNext.tsx`) takes the place of Who we're
+  inviting next, the makeup or Who joins first: "Who we haven't heard from
+  on {priority}", the gaps' areas (matched to the composition's places by
+  label, and written short from `areaNames` as the results page's gaps
+  line writes them: "Fulshear Lake Trce (southwest)"), then "People in some parts of your district" for unnamed ones,
+  then the groups, each on its seats row with Knock doors and Call stacked
+  under it at every width, whatever the stage. A gap with no seats row, and
+  the unnamed areas, are named with no buttons. Back goes to the
+  priority's What we heard. A priority the office does not hold (both
+  reads 404), a failed read or no gaps leave the page as it is.
 - **Your members by age, gender and race** (`CivicPanelMakeup`, in `CivicPanelNext.tsx`)
   with a composition once the stage is `ready`, in place of Who we're
   inviting next: every age, gender and race group of the composition (never

@@ -1,6 +1,6 @@
 ---
 title: The priority results page leads with the outcome and its signal, not the good read
-status: active
+status: superseded
 decided_by: [bryclevgp]
 date: 2026-12-15
 code: ['#4562']
@@ -18,7 +18,7 @@ scope:
   - packages/gp-webapp/app/dashboard/contacts/citizens-panel/**
 supersedes:
   - 2026-12-14-priority-chat-leads-with-what-was-heard.md
-superseded_by:
+superseded_by: 2026-12-15-priority-read-is-named-by-its-signal.md
 ---
 
 # The priority results page leads with the outcome and its signal, not the good read

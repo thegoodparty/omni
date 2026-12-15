@@ -266,6 +266,7 @@ describe('GET /v1/priorities/:id/results', () => {
       status: 'tooEarly',
       underrepresented: ['age35to44', 'age65plus'],
       unheard: ['age35to44', 'age65plus'],
+      signal: null,
     })
   })
 
@@ -739,6 +740,14 @@ describe('GET /v1/priorities/:id/results overview', () => {
     return res.data.overview!
   }
 
+  // The read status the priority page and the agents read carries the
+  // overview's signal, so the two never disagree.
+  const expectReadSignal = async (signal: string | null) => {
+    const res = await readStatus()
+    expect(res.status).toBe(HttpStatus.OK)
+    expect(res.data.signal).toBe(signal)
+  }
+
   it('counts the people asked, who answered and who opted out', async () => {
     const { outreach } = await createTextSend(12, 8)
     const optedOut = uuidv7()
@@ -911,6 +920,7 @@ describe('GET /v1/priorities/:id/results overview', () => {
 
     expect(top.outcome).toBeNull()
     expect(top.signal).toBe('strong')
+    await expectReadSignal('strong')
   })
 
   it('is not enough under the floor however the answers split, with no signal', async () => {
@@ -923,6 +933,7 @@ describe('GET /v1/priorities/:id/results overview', () => {
 
     expect(top.outcome).toEqual({ kind: 'not_enough' })
     expect(top.signal).toBeNull()
+    await expectReadSignal(null)
   })
 
   it('reads some signal with half the groups heard, and names who is missing', async () => {
@@ -937,6 +948,7 @@ describe('GET /v1/priorities/:id/results overview', () => {
     // The gap never moves the outcome.
     expect(top.outcome).toEqual({ kind: 'clear', headline: 'Keep' })
     expect(top.signal).toBe('some')
+    await expectReadSignal('some')
     expect(top.gaps).toEqual({
       areas: [],
       areaNames: [],
@@ -968,6 +980,7 @@ describe('GET /v1/priorities/:id/results overview', () => {
     const top = await overview()
 
     expect(top.signal).toBe('low')
+    await expectReadSignal('low')
     expect(top.gaps.groups).toEqual([
       'men',
       'people 25 to 34',
@@ -1018,6 +1031,7 @@ describe('GET /v1/priorities/:id/read-status', () => {
       // The younger band has its three; only the older one is short.
       underrepresented: ['age65plus'],
       unheard: ['age65plus'],
+      signal: null,
     })
   })
 
@@ -1039,6 +1053,7 @@ describe('GET /v1/priorities/:id/read-status', () => {
       status: 'notYetRepresentative',
       underrepresented: ['age65plus'],
       unheard: [],
+      signal: null,
     })
   })
 
@@ -1076,6 +1091,7 @@ describe('GET /v1/priorities/:id/read-status', () => {
       status: 'representative',
       underrepresented: [],
       unheard: [],
+      signal: 'strong',
     })
   })
 
@@ -1097,6 +1113,7 @@ describe('GET /v1/priorities/:id/read-status', () => {
       status: 'representative',
       underrepresented: [],
       unheard: [],
+      signal: 'strong',
     })
   })
 
@@ -1285,6 +1302,7 @@ describe('GET /v1/priorities/:id/read-status', () => {
       status: 'enoughAnswers',
       underrepresented: [],
       unheard: [],
+      signal: null,
     })
   })
 
@@ -1307,6 +1325,7 @@ describe('GET /v1/priorities/:id/read-status', () => {
       status: 'tooEarly',
       underrepresented: [],
       unheard: [],
+      signal: null,
     })
   })
 

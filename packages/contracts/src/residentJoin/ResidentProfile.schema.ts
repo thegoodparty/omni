@@ -31,7 +31,9 @@ export const ResidentProfileAddressSchema = z.object({
     .nullish()
     .transform((placeId) => placeId || null),
 })
-export type ResidentProfileAddress = z.infer<typeof ResidentProfileAddressSchema>
+export type ResidentProfileAddress = z.infer<
+  typeof ResidentProfileAddressSchema
+>
 
 // What the resident's onboarding step writes. Only the address and the consent
 // version come from the client: `consentAcceptedAt` is stamped server-side,

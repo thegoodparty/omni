@@ -777,6 +777,24 @@ describe('GET /v1/dashboard/cards: the managed panel progress card', () => {
     )
   })
 
+  it('writes counts in the thousands with a separator', async () => {
+    const orgSlug = 'eo-progress-thousands'
+    await seedElectedOffice(orgSlug)
+    await seedEnrollment(orgSlug)
+    await service.prisma.managedCivicPanel.update({
+      where: { organizationSlug: orgSlug },
+      data: { goalMembers: 2500 },
+    })
+    await joinMembers(orgSlug, 1200)
+    await setPanel(orgSlug, { status: ManagedCivicPanelStatus.paused })
+
+    const [card] = await progressCards(orgSlug)
+
+    expect(card?.summary).toBe(
+      '1,200 of 2,500 residents have joined. Resume invites to keep filling it.',
+    )
+  })
+
   it('says a paused panel nobody has joined is paused', async () => {
     const orgSlug = 'eo-progress-paused-empty'
     await seedElectedOffice(orgSlug)

@@ -2,12 +2,12 @@ import Link from 'next/link'
 import { format, parseISO } from 'date-fns'
 import type { PriorityReadStatus } from '@goodparty_org/contracts'
 import { Button } from '@styleguide'
-import { CheckIcon } from '@styleguide/components/ui/icons'
 import {
   READ_STATUS_COPY,
   READ_STATUS_DOT,
   resultsHref,
 } from '../readStatusCopy'
+import { ReadSignal } from './ReadSignal'
 
 type ReadStatusProps = {
   priorityId: string
@@ -15,21 +15,6 @@ type ReadStatusProps = {
   onGetAnswers: () => void
   getAnswersDisabled?: boolean
 }
-
-const GoodReadMark = ({ size }: { size: 'small' | 'medium' }) => (
-  <span
-    className={
-      size === 'small'
-        ? 'flex size-5 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground'
-        : 'flex size-6 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground'
-    }
-  >
-    <CheckIcon
-      className={size === 'small' ? 'size-3' : 'size-3.5'}
-      aria-hidden
-    />
-  </span>
-)
 
 const FollowUpLine = ({ readStatus }: { readStatus: PriorityReadStatus }) =>
   readStatus.followUp ? (
@@ -85,23 +70,14 @@ const SeeWhatWeHeard = ({
   </Button>
 )
 
-const ReadMark = ({
-  readStatus,
-  size,
-}: {
-  readStatus: PriorityReadStatus
-  size: 'small' | 'medium'
-}) =>
-  readStatus.good ? (
-    <GoodReadMark size={size} />
-  ) : (
-    <span className="flex size-5 shrink-0 items-center justify-center">
-      <StatusDot readStatus={readStatus} />
-    </span>
-  )
+const ReadMark = ({ readStatus }: { readStatus: PriorityReadStatus }) => (
+  <span className="flex size-5 shrink-0 items-center justify-center">
+    <StatusDot readStatus={readStatus} />
+  </span>
+)
 
-// Phone: one compact block under the top bar: whether it is a good read and
-// what it is short of, then See what we heard and Get answers.
+// Phone: one compact block under the top bar: the signal and what the read
+// is short of, then See what we heard and Get answers.
 export const ReadStatusStrip = ({
   priorityId,
   readStatus,
@@ -109,12 +85,16 @@ export const ReadStatusStrip = ({
   getAnswersDisabled = false,
 }: ReadStatusProps): React.JSX.Element => {
   const asked = readStatus.good || readStatus.checkOut === true
+  // Answers can come in before a check is out (a social post), and the
+  // signal waits for the check like the rest of the read.
+  const signal = asked ? readStatus.signal : null
   const showGetAnswers = READ_STATUS_COPY.canGetAnswers(readStatus)
   return (
     <>
       <div className="flex flex-col gap-2 px-4 pb-2.5 pt-0.5">
+        {signal ? <ReadSignal signal={signal} /> : null}
         <div className="flex min-w-0 items-start gap-2 text-foreground">
-          <ReadMark readStatus={readStatus} size="small" />
+          {signal ? null : <ReadMark readStatus={readStatus} />}
           <span
             data-testid="read-status-line"
             className="line-clamp-2 text-sm font-semibold"
@@ -154,20 +134,27 @@ export const ReadStatusRailBlock = ({
   getAnswersDisabled = false,
 }: ReadStatusProps): React.JSX.Element => {
   const asked = readStatus.good || readStatus.checkOut === true
+  // Answers can come in before a check is out (a social post), and the
+  // signal waits for the check like the rest of the read.
+  const signal = asked ? readStatus.signal : null
+  // With too few answers for a signal the status leads, and its line shows
+  // only when it says more than the status does.
+  const heading = READ_STATUS_COPY.label(readStatus)
+  const line = READ_STATUS_COPY.statusLine(readStatus)
   return (
     <div className="flex flex-col gap-2.5 border-b border-border pb-4">
-      <div className="flex items-center gap-2">
-        <ReadMark readStatus={readStatus} size="medium" />
-        <span className="text-base font-semibold text-foreground">
-          {asked
-            ? READ_STATUS_COPY.readQuality(readStatus)
-            : READ_STATUS_COPY.noOneAsked}
-        </span>
-      </div>
-      {asked ? (
-        <span className="text-sm text-muted-foreground">
-          {READ_STATUS_COPY.statusLine(readStatus)}
-        </span>
+      {signal ? (
+        <ReadSignal signal={signal} />
+      ) : (
+        <div className="flex items-center gap-2">
+          <ReadMark readStatus={readStatus} />
+          <span className="text-base font-semibold text-foreground">
+            {heading}
+          </span>
+        </div>
+      )}
+      {asked && (signal || line !== heading) ? (
+        <span className="text-sm text-muted-foreground">{line}</span>
       ) : null}
       {asked ? (
         <SeeWhatWeHeard priorityId={priorityId} className="mt-1 self-start" />

@@ -14,9 +14,10 @@ they see the whole path rather than only the step they are on.
 | `components/PriorityWorkspace.tsx`  | The client orchestrator: conversation, rail, live status, cards                     |
 | `components/PriorityStatusRail.tsx` | The seven steps, their states, and a step's detail view                             |
 | `components/StatusChangeMarker.tsx` | The quiet inline line a status move leaves in the conversation                      |
-| `components/ReadStatus.tsx`         | The good read strip (phone) and rail block (desktop), behind `serve-citizen-panels` |
+| `components/ReadStatus.tsx`         | The read strip (phone) and rail block (desktop), behind `serve-citizen-panels`      |
+| `components/ReadSignal.tsx`         | The read's Strong, Some or Low signal badge and its info tooltip                    |
 | `components/CivicPanelStanding.tsx` | Where the managed civic panel stands, under the read, behind `serve-citizen-panels` |
-| `readStatusCopy.ts`                 | Good read copy and links, shared with `results/`                                    |
+| `readStatusCopy.ts`                 | Read status copy and links, shared with `results/`                                  |
 | `data/statusUpdates.ts`             | The `update_priority_status` merge, mirrored from the server, and the marker diff   |
 | `data/statusReplay.ts`              | Replays the transcript's status calls so a reloaded thread shows the same markers   |
 | `data/chat-api.ts`                  | `createAgentChatClient('priority_flow', ...)`                                       |
@@ -379,7 +380,7 @@ share the floor by their part of the district (small groups and the pooled
 `other` hold no seats), a major group's answers count up to its share, the
 dimension furthest behind sets the count, and it never passes the people
 heard. Uncoded answers count toward nothing yet. No screen shows either
-count: the official sees whether it is a good read and what it is short of.
+count: the official sees the signal and what the read is short of.
 `underrepresented` names, in `batchTargets` order (`civicPanelAllocation.util.ts`),
 the one or two groups short of three answers, largest share first; every
 tract reads as `unreachedAreas` (`underrepresentedGroupName` in contracts:
@@ -409,8 +410,8 @@ results page loads its results with `PriorityResultsLoader`.
   counts: those read as a quota to fill before anything shows.
 - **Phone** (below `lg`): a short bar outside the scroll: back, the title on
   one line, and a list button that opens "Where this stands" in the steps
-  sheet. Under it the read mark (a check on a good read, else the status
-  dot) and `READ_STATUS_COPY.statusLine` ("Still need to hear from men",
+  sheet. Under it the signal (`ReadSignal`), or the status dot before
+  there is one, and `READ_STATUS_COPY.statusLine` ("Still need to hear from men",
   "You've heard from every group"), clamped to two lines, then a row with
   See what we heard and Get answers. Before a check is out with residents
   (`readStatus.checkOut`) the line reads "No one asked yet" with no buttons,
@@ -418,9 +419,9 @@ results page loads its results with `PriorityResultsLoader`.
   Nov 3" stands in for Get answers (`READ_STATUS_COPY.canGetAnswers`).
 - **Desktop**: a 56px bar across the chat and the rail holds back and the
   title, so there is no title in the scroll with the flag on. The rail opens
-  with the read mark and `READ_STATUS_COPY.readQuality` ("This is a good
-  read" or "Not a good read yet"; "No one asked yet" before a check is
-  out), the status line, See what we heard, Get answers, then "Where this
+  with the signal, else the status dot and `READ_STATUS_COPY.label`
+  ("Waiting to hear back"; "No one asked yet" before a check is out), the
+  status line, See what we heard, Get answers, then "Where this
   stands". Before the read status loads the rail falls back to the quiet
   "What we heard" link under the steps.
 - **Get answers** queues one hidden `GET_ANSWERS_MESSAGE` turn (contracts,
@@ -438,21 +439,29 @@ results page loads its results with `PriorityResultsLoader`.
   queued or streaming, never for other turns, the load or an awaited reply:
   holding it for every open turn made it look disabled while the chat looked
   idle.
+- **The signal** is `readStatus.signal`, the results overview's own
+  (`gp-api/src/priorities/AGENTS.md`, "The page top"): Strong,
+  Some or Low, null under the district's floor of answers or when the
+  district could not be read. `ReadSignal` draws it as the theme cards do
+  (the same `Badge` tones and info `Tooltip`, `RESULTS_COPY.signalMeaning`).
+  No screen here says a read is good or not.
 - The read is re-read on every turn settle, since answers land while the
   official is on the page.
 - **The agent leads with what was heard, at any read**
-  (`docs/adr/2026-12-15-priority-results-page-leads-with-the-outcome.md`): once
+  (`docs/adr/2026-12-15-priority-read-is-named-by-its-signal.md`): once
   anyone answered, it reads `read_outreach_feedback` and says the top
-  themes (at most three, with how many raised each), the trade-off, and one
-  line on how good the read is (the groups to hear from next and that it may
-  not reflect all of the place, or `SHORT_CIVIC_PANEL_WARNING`), then stops.
-  It never presses for more answers or a good read unprompted; Get answers
-  does that. It records a step confirmed or revised only on a good read or a
-  short civic panel. It never mentions weights, models or counts of answers.
+  themes (at most three, with how many raised each), the trade-off, and
+  last one line naming the signal (`PRIORITY_SIGNAL_LINES`, "Some signal:
+  we've heard from most groups", with the groups to hear from next, or
+  `SHORT_CIVIC_PANEL_WARNING`), then stops. `<priority>` carries "Signal:"
+  and "Heard enough:" (the read's `good`, for the agent only). It never
+  calls a read good or not, and never presses for more answers unprompted;
+  Get answers does that. It records a step confirmed or revised only when
+  heard enough or on a short civic panel. It never mentions weights, models or counts of answers.
   `<priority>` carries "People who answered: N", so the agent never has to
   infer whether anyone answered. Until the official asks or presses Get
   answers, it sizes no text and presents no outreach card, on any step, and
-  a read that is not good yet is its last line, never its opening.
+  the signal is its last line, never its opening.
 - **The rail says Results in** like the list's badge: with
   `readStatus.answers` above 0, the step stored `active` before The path
   reads **Results in** in place of Working on it, and a listening step drops

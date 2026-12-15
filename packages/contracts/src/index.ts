@@ -223,6 +223,7 @@ export {
   allocateSeats,
   placeSeats,
   type PlaceSeats,
+  civicPanelSeatRows,
   civicPanelShortGroups,
   type CivicPanelShortGroup,
 } from './people/CivicPanelShortGroups'
@@ -1111,6 +1112,8 @@ export {
   PriorityOutcomeSchema,
   type PriorityOutcome,
   PrioritySignalSchema,
+  PRIORITY_SIGNAL_LABELS,
+  PRIORITY_SIGNAL_LINES,
   type PrioritySignal,
   PriorityResultsGapsSchema,
   type PriorityResultsGaps,
@@ -1118,6 +1121,7 @@ export {
   type CompassDirection,
   PriorityResultsAreaNameSchema,
   type PriorityResultsAreaName,
+  shortAreaName,
   PriorityResultsOverviewSchema,
   type PriorityResultsOverview,
 } from './priorities/PriorityResults.schema'

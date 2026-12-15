@@ -1,17 +1,8 @@
 import {
   joinGroupNames,
-  type PriorityResultsAreaName,
+  shortAreaName,
   type PriorityResultsGaps,
 } from '@goodparty_org/contracts'
-
-const shortAreaName = ({
-  name,
-  street,
-  direction,
-}: PriorityResultsAreaName): string => {
-  const detail = [street, direction].filter(Boolean).join(', ')
-  return detail ? `${name} (${detail})` : name
-}
 
 export const RESULTS_COPY = {
   pageTitle: (priority: string) => `What we heard on ${priority}`,

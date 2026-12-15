@@ -2,8 +2,11 @@ import { useState } from 'react'
 import {
   CIVIC_PANEL_SEAT_COUNT,
   CIVIC_PANEL_SHORT_GROUPS_SHOWN,
+  civicPanelSeatRows,
   UNDERREPRESENTED_GROUP_NAMES,
+  shortAreaName,
   type CivicPanelComposition,
+  type PriorityResultsGaps,
   type UnderrepresentedGroup,
 } from '@goodparty_org/contracts'
 import { Button } from '@styleguide'
@@ -74,11 +77,16 @@ type Reach = ReturnType<typeof useReachList>
 // 44px targets on a phone, under the group; inline at the row's end from lg.
 const REACH_BUTTON = 'min-h-11 flex-1 lg:min-h-0 lg:flex-none'
 
+// The focused card stacks the buttons under the row at every width.
+const STACKED_REACH_BUTTON = 'min-h-11 flex-1 lg:flex-none'
+
 const Row = ({
   row,
   kind,
   place,
   reach,
+  stacked = false,
+  label,
 }: {
   row: ShortGroup
   kind: PlaceKind
@@ -86,8 +94,11 @@ const Row = ({
   // Once every resident a text can reach has an invite, each row opens a
   // door or call list of its own.
   reach: Reach | null
+  stacked?: boolean
+  // In place of the row's own name, as the focused card writes an area short.
+  label?: string
 }) => {
-  const name = rowName(row, kind, place)
+  const name = label ?? rowName(row, kind, place)
   const group = reach ? reachGroupOf(row, kind) : null
   const seats = (
     <div className="flex min-w-0 flex-1 flex-col gap-1.5">
@@ -115,15 +126,22 @@ const Row = ({
   )
   if (!reach || !group) return <li>{seats}</li>
   const busy = reach.pending !== null
+  const button = stacked ? STACKED_REACH_BUTTON : REACH_BUTTON
   return (
-    <li className="flex flex-col gap-3 lg:flex-row lg:items-center lg:gap-6">
+    <li
+      className={
+        stacked
+          ? 'flex flex-col gap-3'
+          : 'flex flex-col gap-3 lg:flex-row lg:items-center lg:gap-6'
+      }
+    >
       {seats}
       <div className="flex gap-2">
         <Button
           type="button"
           variant="outline"
           size="medium"
-          className={REACH_BUTTON}
+          className={button}
           disabled={busy}
           onClick={() =>
             void reach.reach(group, 'door', COPY.reachListName.door(name))
@@ -137,7 +155,7 @@ const Row = ({
           type="button"
           variant="outline"
           size="medium"
-          className={REACH_BUTTON}
+          className={button}
           disabled={busy}
           onClick={() =>
             void reach.reach(group, 'phone', COPY.reachListName.phone(name))
@@ -222,6 +240,107 @@ export const CivicPanelNext = (props: NextProps) =>
   ) : (
     <NextCard {...props} reach={null} />
   )
+
+type FocusRow =
+  | { key: string; seats: ShortGroup; label?: string }
+  | { key: string; name: string }
+
+const GROUP_BY_NAME = new Map(
+  Object.entries(UNDERREPRESENTED_GROUP_NAMES).map(([group, name]) => [
+    name,
+    group,
+  ]),
+)
+
+// The priority's gaps, areas then groups, each on its seats row when the
+// civic panel has one. A gap with no row is named and offers nothing.
+const focusRows = (
+  gaps: PriorityResultsGaps,
+  seats: ShortGroup[],
+): FocusRow[] => {
+  const areas = gaps.areas.map((area, index): FocusRow => {
+    const row = seats.find(
+      (s) =>
+        s.kind === 'place' &&
+        s.place.label?.toLowerCase() === area.toLowerCase(),
+    )
+    const short = gaps.areaNames?.[index]
+    const name = capitalizeFirst(short ? shortAreaName(short) : area)
+    return row
+      ? { key: `area-${area}`, seats: row, label: name }
+      : { key: `area-${area}`, name }
+  })
+  const unnamed: FocusRow[] =
+    gaps.unnamedAreas > 0
+      ? [
+          {
+            key: 'unnamed-areas',
+            name: capitalizeFirst(UNDERREPRESENTED_GROUP_NAMES.unreachedAreas),
+          },
+        ]
+      : []
+  const groups = gaps.groups.map((name): FocusRow => {
+    const group = GROUP_BY_NAME.get(name)
+    const row = seats.find((s) => s.kind === 'group' && s.group === group)
+    return row
+      ? { key: `group-${name}`, seats: row }
+      : { key: `group-${name}`, name: capitalizeFirst(name) }
+  })
+  return [...areas, ...unnamed, ...groups]
+}
+
+// Opened from a priority's What we heard: who that priority has not heard
+// from, each reachable at the door or by phone whatever the panel's stage.
+export const CivicPanelFocus = ({
+  priority,
+  gaps,
+  composition,
+  members,
+  goal,
+  place,
+}: {
+  priority: string
+  gaps: PriorityResultsGaps
+  composition: CivicPanelComposition | null
+  members: number
+  goal: number
+  place: string | null
+}) => {
+  const reach = useReachList()
+  const seats = composition
+    ? civicPanelSeatRows({ composition, members, goal })
+    : []
+  const rows = focusRows(gaps, seats)
+  const where = place ?? COPY.yourDistrict
+  return (
+    <Card
+      title={COPY.focusTitle(priority)}
+      line={COPY.focusLine}
+      testId="civic-panel-focus"
+    >
+      <ul className="m-0 flex list-none flex-col gap-4 p-0">
+        {rows.map((row) =>
+          'seats' in row && composition ? (
+            <Row
+              key={row.key}
+              row={row.seats}
+              kind={composition.placeKind}
+              place={where}
+              reach={reach}
+              stacked
+              label={row.label}
+            />
+          ) : (
+            <li key={row.key} className="flex text-base text-foreground">
+              {'name' in row ? row.name : null}
+            </li>
+          ),
+        )}
+      </ul>
+      {reach.flow}
+    </Card>
+  )
+}
 
 type MakeupKind = keyof typeof COPY.makeupKinds
 

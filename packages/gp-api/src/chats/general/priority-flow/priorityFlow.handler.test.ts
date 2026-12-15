@@ -13,6 +13,7 @@ import {
   GET_ANSWERS_MARKER,
   MANAGED_CIVIC_PANEL_BACKED_OUT_MESSAGE,
   MANAGED_CIVIC_PANEL_SET_UP_MESSAGE,
+  PRIORITY_SIGNAL_LINES,
   type PriorityReadStatus,
 } from '@goodparty_org/contracts'
 import type { PriorityResultsService } from '@/priorities/services/priorityResults.service'
@@ -2054,7 +2055,7 @@ describe('PriorityFlowHandler', () => {
     })
   })
 
-  describe('behind serve-citizen-panels, before a good read', () => {
+  describe('behind serve-citizen-panels, before every group is heard', () => {
     const thin: PriorityReadStatus = {
       answers: 54,
       needed: 96,
@@ -2063,6 +2064,7 @@ describe('PriorityFlowHandler', () => {
       good: false,
       status: 'notYetRepresentative',
       underrepresented: ['women', 'age65plus'],
+      signal: 'some',
     }
     let readStatuses: ReturnType<typeof vi.fn>
 
@@ -2111,7 +2113,7 @@ describe('PriorityFlowHandler', () => {
     it('tells the agent where the read stands in <priority>', () => {
       const prompt = withReadStatus().buildSystemPrompt(at(thin))
       expect(prompt).toContain(
-        'Groups heard from: 9 of 12. Status: A few groups need more answers. Hear more from: women and people 65 and over. Good read: no.',
+        `Groups heard from: 9 of 12. Status: A few groups need more answers. Hear more from: women and people 65 and over. Signal: ${PRIORITY_SIGNAL_LINES.some}. Heard enough: no.`,
       )
       const good = withReadStatus().buildSystemPrompt(
         at({
@@ -2122,11 +2124,20 @@ describe('PriorityFlowHandler', () => {
           good: true,
           status: 'representative',
           underrepresented: [],
+          signal: 'strong',
         }),
       )
       expect(good).toContain(
-        'Groups heard from: 12 of 12. Status: Every group heard. Hear more from: nobody in particular. Good read: yes.',
+        `Groups heard from: 12 of 12. Status: Every group heard. Hear more from: nobody in particular. Signal: ${PRIORITY_SIGNAL_LINES.strong}. Heard enough: yes.`,
       )
+      const early = withReadStatus().buildSystemPrompt(
+        at({ ...thin, answers: 6, signal: null }),
+      )
+      expect(early).toContain('Signal: not yet.')
+      const unknown = withReadStatus().buildSystemPrompt(
+        at({ ...thin, groupsHeard: 0, groupsTotal: 0, signal: null }),
+      )
+      expect(unknown).toContain('Signal: not known.')
     })
 
     it('lets the agent share what a short civic panel said, with the warning', () => {
@@ -2145,8 +2156,18 @@ describe('PriorityFlowHandler', () => {
       expect(prompt).toContain('lead with what was heard, whatever the read')
       expect(prompt).toContain('The top themes, at most three')
       expect(prompt).toContain('The trade-off')
-      expect(prompt).toContain('How good the read is, in one line')
       expect(prompt).toContain('- Then stop.')
+      // The signal is the last of the three, after the themes.
+      const block = prompt.slice(prompt.indexOf('WHAT WE HEARD'))
+      expect(block.indexOf('  1. The top themes')).toBeGreaterThan(-1)
+      expect(block.indexOf('  1. The top themes')).toBeLessThan(
+        block.indexOf('  3. The signal'),
+      )
+      for (const line of Object.values(PRIORITY_SIGNAL_LINES)) {
+        expect(block).toContain(line)
+      }
+      expect(prompt.toLowerCase()).not.toContain('good read')
+      expect(prompt).not.toMatch(/say[^.\n]*that they have heard enough/)
       expect(prompt).not.toContain('do not share results')
     })
 
@@ -2157,7 +2178,7 @@ describe('PriorityFlowHandler', () => {
         'Once <priority> says People who answered is 1 or more, lead with what was heard, whatever the read and whatever step is active.',
       )
       expect(prompt).toContain(
-        'Your first sentence is the top theme, never that they do not have a good read yet.',
+        'Your first sentence is the top theme, never the signal or who is missing.',
       )
       expect(prompt).toContain(
         'never size a text, never call size_round_one or size_outreach_sample, and never present an outreach card',
@@ -2174,7 +2195,7 @@ describe('PriorityFlowHandler', () => {
       )
       expect(prompt).toContain('People who answered: 0.')
       expect(prompt).toContain(
-        'Once <priority> says People who answered is 1 or more: a read that is not good yet',
+        'Once <priority> says People who answered is 1 or more: the signal is said once',
       )
       expect(prompt).toContain(
         'While People who answered is 0, this does not apply: build and offer the check as the other blocks say.',

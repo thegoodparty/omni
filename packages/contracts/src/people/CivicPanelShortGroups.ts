@@ -107,19 +107,20 @@ export type CivicPanelShortGroup =
       need: number
     }
 
-// Every group with fewer seats than its share of the district, furthest
-// behind first, in seats of the 100: an age, gender or race group's share
-// of the seats beside the seats its members fill, and a place's seats
-// beside the ones filled.
-export const civicPanelShortGroups = ({
-  composition,
-  members,
-  goal,
-}: {
+type SeatInput = {
   composition: CivicPanelComposition
   members: number
   goal: number
-}): CivicPanelShortGroup[] => {
+}
+
+// Every group and place with seats, in seats of the 100: an age, gender or
+// race group's share of the seats beside the seats its members fill, and a
+// place's seats beside the ones filled. Short or not, in composition order.
+export const civicPanelSeatRows = ({
+  composition,
+  members,
+  goal,
+}: SeatInput): CivicPanelShortGroup[] => {
   const fill = members / Math.max(1, goal)
   const groups: CivicPanelShortGroup[] = composition.groups.map((g) => ({
     kind: 'group',
@@ -145,10 +146,17 @@ export const civicPanelShortGroups = ({
         : []
     },
   )
-  return [...groups, ...places]
-    .filter((row) => row.need > 0 && row.have < row.need)
-    .sort((a, b) => a.have / a.need - b.have / b.need || b.need - a.need)
+  return [...groups, ...places].filter((row) => row.need > 0)
 }
+
+// Every group with fewer seats than its share of the district, furthest
+// behind first.
+export const civicPanelShortGroups = (
+  input: SeatInput,
+): CivicPanelShortGroup[] =>
+  civicPanelSeatRows(input)
+    .filter((row) => row.have < row.need)
+    .sort((a, b) => a.have / a.need - b.have / b.need || b.need - a.need)
 
 // How many short groups the civic panel page shows before See every group,
 // and the Chief of Staff offers.
