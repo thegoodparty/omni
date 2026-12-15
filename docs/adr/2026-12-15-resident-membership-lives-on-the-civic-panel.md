@@ -47,6 +47,10 @@ re-runs the backfill (an old task can write a `resident` row during the drain),
 audits any orphaned row, then drops the columns and rebuilds the enum without
 `resident`. A resident row with no `managed_civic_panel` is left untouched by
 the backfill rather than aborting a boot-time migration over it.
+`20261216040000_restore_resident_enum_and_consent_columns` is a no-op on a
+fresh database and restores the enum value and the consent columns on any
+database that took an earlier, destructive cut of that migration (a PR preview
+of this branch did).
 
 The public resident routes and URLs are unchanged (`/join/<officeSlug>`,
 `/resident/setup/<officeSlug>`, `/resident/<officeSlug>`, and
