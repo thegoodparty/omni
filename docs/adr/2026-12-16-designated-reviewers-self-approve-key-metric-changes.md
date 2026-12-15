@@ -3,7 +3,7 @@ title: A designated analytics reviewer's own key-metric PR needs no second appro
 status: active
 decided_by: [datawithtristan]
 date: 2026-12-16
-code: ['#TBD']
+code: ['#4572']
 scope:
   - .github/workflows/analytics-guard*.yml
   - .github/workflows/analytics-approval*.yml
