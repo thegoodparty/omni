@@ -454,7 +454,7 @@ const SERVE_AREAS: ProductArea[] = [
       'An issue from Community Issues can be pulled in as a priority with Make this a priority here, or Add to my priorities on the issue. Either one opens that priority’s conversation',
       'Dismiss on an issue under What your community is raising takes it off this page and Community Issues for good, so the next issue moves up',
       'Issues picked during sign-up, from the campaign or the community, start here as priorities. The sign-up step that asks for them is being rolled out account by account',
-      'Each row shows the step it is on and the next thing to do about it',
+      'Each row shows the step it is on and the next thing to do about it. Where the civic panel is on, once people have answered a priority’s outreach and before its path is picked, the row says Results in in place of the step',
       'Opening a priority works it forward one step at a time',
       'Before a step is done, it offers to check it with the constituents it affects most and least, with the lists and the question ready',
       'Where the civic panel is on, the conversation recommends hearing from people when a step turns on what they think, always on your options, and starts it rather than asking whether you want to. Your civic panel is how it hears from them. With no civic panel yet, it says let’s get you one and sets it up right there, the same way your Chief of Staff does: what a civic panel is, How does it work?, and the invite to review and approve; once you approve it, it says when the first invites go out and the week it should be ready, and comes back to the check then',

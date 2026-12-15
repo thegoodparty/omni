@@ -10,6 +10,9 @@ export const PrioritySchema = z.object({
   sourceCampaignPositionId: z.number().int().nullable(),
   currentStep: z.string().nullable(),
   nextAction: z.string().nullable(),
+  // People who have answered the outreach sent on it, on the list only and
+  // only where results are on. Absent elsewhere.
+  answers: z.number().int().nonnegative().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 })

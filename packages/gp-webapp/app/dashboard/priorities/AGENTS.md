@@ -54,6 +54,11 @@ it is, what to do next, and where it has got to.
   A priority the agent has never worked has no status yet, and gp-api reads
   it as on the first step (`currentStepOf`), so a new one never says Plan
   ready.
+- **Results in.** With `serve-citizen-panels` on, the list carries each
+  priority's `answers` (people who answered its outreach, the read status's
+  count). Once that is above 0 and the step is still before The path, the
+  badge reads **Results in** in place of the step: the agent moves its step
+  only on its next turn, and the answers are the news until then.
 - **The list re-reads itself on mount.** Back renders this page from Next's
   router cache, as it was first loaded, so a priority added since would be
   missing and the row in its place would open an older one. A change made on

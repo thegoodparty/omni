@@ -5,6 +5,10 @@ An elected official's priorities: the record, the agent's seven-step status
 the results page's read of who answered the outreach sent on one
 (`services/priorityResults.service.ts`).
 
+`GET /v1/priorities` adds each priority's `answers` (`readStatuses`, the
+read status's count) with `serve-citizen-panels` on, so the list can say
+results are in without waiting for the agent to move the step.
+
 `nextAction` is shown to the official (the priority rail's "Next" line, the
 home Next steps cards), so it is one sentence to them as "you".
 `PriorityStatusService.applyUpdate` drops it to null and logs a warning when it
