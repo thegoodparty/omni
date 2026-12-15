@@ -1,0 +1,4 @@
+event: Pro Upgrade - Plans Viewed
+intent: added
+reason: Count who opens the plans sheet or page, so the pricing readout can see plan views next to the plan picked (Flow Started cta) and who looks without picking.
+date: '2026-12-15'

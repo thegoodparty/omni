@@ -1,3 +1,5 @@
+import { useEffect } from 'react'
+import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import { usePlan } from '../shared/membership/deriveMembershipState'
 import { PlanCards } from './PlanCards'
 import { PlansTable } from './PlansTable'
@@ -9,15 +11,28 @@ interface PlansContentProps {
   // Where checkout's Back returns: the plans page, or the page the plans
   // sheet was open over with the sheet open again.
   checkoutBackTo: string
+  surface: 'sheet' | 'page'
 }
 
 // The plan comparison itself, shared by the plans page and the plans sheet.
 export const PlansContent = ({
   highlightTeam,
   checkoutBackTo,
+  surface,
 }: PlansContentProps): React.JSX.Element => {
   const { plan: currentPlan, heldPlan, onSubscription } = usePlan()
   const highlighted: PlanKey = highlightTeam ? 'team' : 'pro'
+
+  // The sheet unmounts its content when it closes, so this is once per
+  // opening of the sheet as well as once per page load.
+  useEffect(() => {
+    trackEvent(EVENTS.ProUpgrade.Compliance.PlansViewed, {
+      surface,
+      highlightedPlan: highlighted,
+      currentPlan,
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
   const offerFor = (plan: PlanKey): { href: string | null } | null => {
     const column = planColumnsFor(heldPlan, onSubscription).find(
       (c) => c.plan === plan,

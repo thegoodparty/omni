@@ -41,6 +41,7 @@ const PlansPage = ({
         <PlansContent
           highlightTeam={highlightTeam}
           checkoutBackTo={plansHrefWithBackTo(backTo)}
+          surface="page"
         />
       </div>
     </DashboardLayout>

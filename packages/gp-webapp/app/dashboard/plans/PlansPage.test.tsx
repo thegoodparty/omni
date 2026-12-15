@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, within } from '@testing-library/react'
 import { PLAN_PRICING, PRICE_PER_TEXT } from '@goodparty_org/contracts'
+import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import PlansPage from './PlansPage'
 
 const mockPlan = vi.hoisted(() => ({
@@ -33,8 +34,14 @@ vi.mock('../shared/membership/deriveMembershipState', () => ({
   }),
 }))
 
+vi.mock('helpers/analyticsHelper', async (importActual) => {
+  const actual = await importActual<typeof import('helpers/analyticsHelper')>()
+  return { ...actual, trackEvent: vi.fn() }
+})
+
 describe('PlansPage', () => {
   beforeEach(() => {
+    vi.mocked(trackEvent).mockClear()
     mockPlan.current = 'free'
     mockPlan.held = null
     mockPlan.onSubscription = false
@@ -42,6 +49,17 @@ describe('PlansPage', () => {
 
   const cardOrder = (): string[] =>
     screen.getAllByTestId(/^plan-card-/).map((c) => c.dataset.testid ?? '')
+
+  it('reports the view once, with the surface and plans', () => {
+    mockPlan.current = 'pro'
+    render(<PlansPage highlightTeam backTo={null} />)
+
+    expect(trackEvent).toHaveBeenCalledOnce()
+    expect(trackEvent).toHaveBeenCalledWith(
+      EVENTS.ProUpgrade.Compliance.PlansViewed,
+      { surface: 'page', highlightedPlan: 'team', currentPlan: 'pro' },
+    )
+  })
 
   it('leads with Team when opened from the invite gate', () => {
     render(<PlansPage highlightTeam backTo={null} />)
