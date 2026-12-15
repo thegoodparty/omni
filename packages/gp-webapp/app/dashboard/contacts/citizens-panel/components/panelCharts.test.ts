@@ -266,10 +266,20 @@ describe('petals', () => {
 
   it('counts groups at their share and names the one furthest under', () => {
     const bloom = buildBloom([
-      { group: 'age18to24', districtShare: 0.11, memberShare: 0.03 },
-      { group: 'age65plus', districtShare: 0.21, memberShare: 0.26 },
-      { group: 'women', districtShare: 0.52, memberShare: 0.57 },
-      { group: 'men', districtShare: 0.48, memberShare: 0.3 },
+      {
+        key: 'age18to24',
+        label: 'age18to24',
+        districtShare: 0.11,
+        memberShare: 0.03,
+      },
+      {
+        key: 'age65plus',
+        label: 'age65plus',
+        districtShare: 0.21,
+        memberShare: 0.26,
+      },
+      { key: 'women', label: 'women', districtShare: 0.52, memberShare: 0.57 },
+      { key: 'men', label: 'men', districtShare: 0.48, memberShare: 0.3 },
     ])
     expect(bloom.atShare).toBe(2)
     expect(bloom.furthestUnder).toBe('age18to24')

@@ -78,7 +78,7 @@ const BASELINES = {
   // status tag drops a rounded-full Badge already has.
   // -1: the Applied filters values in the outreach and door-knocking details
   // are plain outline Badges, not badges resized to look like filters.
-  restyledComponents: 419,
+  restyledComponents: 418,
 }
 
 const PACKAGE_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')

@@ -50,10 +50,15 @@ export class SegmentService {
     // messageId, so a replayed milestone (e.g. a robocall hold) resolves to a
     // single downstream email instead of one per retry.
     messageId?: string,
+    // Resolve only once Segment has accepted the event, and reject when its
+    // retries give up. Without it the event is queued and sent on a timer,
+    // so a failed delivery never reaches the caller.
+    { awaitDelivery = false }: { awaitDelivery?: boolean } = {},
   ): Promise<TrackParams> {
     return this.send({ userId: String(userId) }, event, properties, {
       userContext,
       messageId,
+      awaitDelivery,
       subject: `user: ${userId}`,
     })
   }
@@ -96,10 +101,12 @@ export class SegmentService {
     {
       userContext,
       messageId,
+      awaitDelivery = false,
       subject,
     }: {
       userContext?: UserContext
       messageId?: string
+      awaitDelivery?: boolean
       // Only ever used to make the log lines legible.
       subject: string
     },
@@ -136,7 +143,18 @@ export class SegmentService {
         }
       }
 
-      await this.analytics.track(eventConfig)
+      if (awaitDelivery) {
+        const delivered = new Promise<void>((resolve, reject) => {
+          this.analytics.track(eventConfig, (err) =>
+            err
+              ? reject(err instanceof Error ? err : new Error(String(err)))
+              : resolve(),
+          )
+        })
+        await Promise.all([delivered, this.analytics.flush()])
+      } else {
+        await this.analytics.track(eventConfig)
+      }
       this.logger.debug(`[SEGMENT] Event tracked - Event: ${event}, ${subject}`)
       return eventConfig
     } catch (err) {

@@ -305,6 +305,25 @@ export const answerGroups = (
   })
 }
 
+// Each major tract (or area, in a district read by areas) against its share
+// of the coded answers, for the results page's place petals. Unlabeled: the
+// caller names them. Answers with no known tract sit out.
+export const answerPlaces = (
+  read: PriorityGroupRead | null,
+): Array<{ key: string; districtShare: number; answerShare: number }> => {
+  const tracts = (read?.result.groups ?? []).filter(
+    (group) => group.dimension === 'tract',
+  )
+  const total = tracts.reduce((sum, group) => sum + group.answers, 0)
+  return tracts
+    .filter((group) => isTargeted(group, ['tract']))
+    .map((group) => ({
+      key: group.value,
+      districtShare: group.share,
+      answerShare: total > 0 ? group.answers / total : 0,
+    }))
+}
+
 // How many heard groups have THEME_VOICES_PER_GROUP of a theme's people:
 // strong is all of them, fair at least half, thin fewer. `cells` are the
 // theme's people in the read's cells. Undefined with no groups to count,

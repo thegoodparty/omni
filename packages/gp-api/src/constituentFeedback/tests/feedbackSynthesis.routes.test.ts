@@ -1009,6 +1009,7 @@ describe('feedback synthesis routes', () => {
       expect(res.data).toEqual({
         question: 'What should the city fix first?',
         channel: ConstituentFeedbackChannel.door_knock,
+        priorityId: null,
         floor: 5,
         denominators: { conversations: 2, memos: 2, confirmed: 1, pending: 1 },
         run: null,

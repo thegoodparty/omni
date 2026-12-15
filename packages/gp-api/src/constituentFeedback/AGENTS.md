@@ -132,17 +132,17 @@ uploadUrl, fields, expiresAt }`, a presigned POST. `@AllowVolunteer()`.
 - `GET /?personId=`: that person's memos, newest first, with their accepted
   tags. Default posture: owner or campaign manager (a volunteer gets 403),
   since it is the CRM's record of a person.
-- `GET efforts/:outreachId/report`: denominators, the latest run, themes.
+- `GET efforts/:outreachId/report`: denominators, the latest run, themes,
+  and the send's `priorityId` (null when none), so the webapp can open a
+  priority send's What we heard on the priority's results page.
 - `GET efforts/:outreachId/export`: every note on the effort as a CSV
   download, confirmed and pending, not the report's 200-note display cap.
   Same access posture as the report. Generated from the database rows, never
   from the pipeline's S3 input file; `services/feedbackNotesExport.service.ts`.
-  On a text send (Serve or Win) it is one row per person texted instead:
-  one `ContactInteractionText` per recipient, so non-repliers are rows too,
-  paged 1,000 at a time. Columns `Name, Phone, Texted at, Replied, Reply text,
-  Opted out`; several replies share one cell in time order. `Opted out` comes
-  from `ContactInteractionText.optedOutAt` (open question: Peerly's own flag
-  via the opt-out reconcile job is the alternative).
+  On a text send (Serve or Win) it is one row per reply with words instead
+  (`textRepliesWhere`, so no opt-outs or empty bodies), oldest first, paged
+  1,000 at a time. Columns `Replied at, Reply`: nothing that identifies who
+  sent it (`docs/adr/2026-12-14-text-send-download-is-words-only.md`).
 - `POST efforts/:outreachId/synthesize`: start a run. 422
   `{ confirmed, required }` under the floor, 429 in the cooldown, 409 while
   one is in flight.
@@ -278,9 +278,10 @@ confirming. Each memo carries the question it answered (a reply's is the
 send's `message`; a note's is its `effortQuestion`, else the turf's or
 list's `communityInputQuestion`), sent as the CSV's `question` column: the
 pipeline reads a one-word answer such as `STAY` against it, where on its
-own it would be dropped as saying nothing. Two ways in: the report's button (`trigger: 'button'`), which
-is also refused inside `SYNTHESIS_COOLDOWN_MS` (10 minutes since the last
-completed run), and the effort completing (a turf's Done in
+own it would be dropped as saying nothing. Three ways in: the synthesize
+route (`trigger: 'button'`, which no webapp surface calls today), which is
+also refused inside `SYNTHESIS_COOLDOWN_MS` (10 minutes since the last
+completed run), the stale-run sweep (below), and the effort completing (a turf's Done in
 `doorKnockingTurf.service.ts`, a list's last call in
 `phoneBankingCall.service.ts`, a text send's committed results upload in
 `outreach/services/outreachResultsAdmin.service.ts`), which calls
@@ -314,6 +315,27 @@ from its `CampaignPosition`s first.
   `activeKey`. A run whose event never arrives is failed (`error: timeout`)
   after 30 minutes by the stale-run sweep, the `feedbackSynthesisStaleRuns`
   pg-boss schedule, every ten minutes.
+- **The sweep starts the runs nothing else would.** With no button in the
+  product, the same sweep sends one `feedbackSynthesisEffortRun` job per
+  effort owed a run, grouped by the effort, which goes through the
+  completion path (floor, then flag) and then re-pools the effort's
+  priority: an effort whose latest run failed, every sweep until
+  `MAX_FAILED_RUNS` (3) in a row have and then once a
+  `RETRY_BACKOFF_HOURS` (24), since there is no retry button, and an effort at the floor with a note confirmed in the
+  last 30 days after its latest completed run started, or with no run at
+  all, most often offline memos that synced after the turf's Done. Late
+  notes wait until none has been confirmed for two hours, so an effort
+  still being walked or called is not re-run every sweep, and an org the
+  flag is off for is filtered out before anything is sent. A text send
+  at the floor with no run, or whose latest settled run started before its
+  newest reply arrived (`PollIndividualMessage.createdAt`), is owed one
+  too, on the same two-hour quiet rule: replies the panel's agent took in,
+  or an upload refused while a run was in flight, have no trigger of their
+  own. A run
+  reads every confirmed note when it starts, so the next sweep finds
+  nothing newer. It also sends one `feedbackSynthesisPriorityRun` job per
+  priority whose pooled run failed, under the same cap and backoff, grouped
+  by the priority.
 
 ### Priority runs
 
@@ -322,8 +344,8 @@ from its `CampaignPosition`s first.
 send's memos or replies, loaded exactly as its own effort run would load
 them, against the same floor. It has no route and no cooldown of its own.
 `requestRunOnEffortCompleted` starts it alongside the effort's own run
-whenever a send on a priority finishes, and the report's Summarize button
-starts it after the send's own run, so the priority's themes never trail a
+whenever a send on a priority finishes, and the synthesize route starts it
+after the send's own run, so the priority's themes never trail a
 send's. Either way it runs whatever that send's own floor is, so a
 door walk after a text re-pools the same priority and the new run supersedes
 the last. The activeKey is `<org>:priority:<priorityId>`. A send that finishes
@@ -434,8 +456,6 @@ people who sent them, `confirmed` equals `memos` and `pending` is 0, and
 no issues, no actor, `confirmedAt` the moment it arrived). A theme page's
 reply member carries `textReplyId` and a null `feedbackId`. Nothing in the
 report, themes or the memo export ever returns the number a reply came from.
-The text-send export is the one exception: it lists each recipient's name and
-phone, and only an owner or campaign manager can download it.
 
 ## Tags
 

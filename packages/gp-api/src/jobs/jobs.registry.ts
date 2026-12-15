@@ -17,6 +17,7 @@ import { AnnotationAttachmentService } from '@/annotations/services/annotationAt
 import { ChatAttachmentsService } from '@/chats/services/chatAttachments.service'
 import { FeedbackSynthesisIngestService } from '@/constituentFeedback/services/feedbackSynthesisIngest.service'
 import { OutreachPanelRepliesService } from '@/outreach/services/outreachPanelReplies.service'
+import { OutreachResultsAdminService } from '@/outreach/services/outreachResultsAdmin.service'
 import { PollAnalysisCompleteService } from '@/polls/services/pollAnalysisComplete.service'
 import { PollAnalysisCompleteEventSchema } from '@/queue/queue.types'
 import { CampaignStrategyService } from '@/campaignStrategy/services/campaignStrategy.service'
@@ -657,6 +658,28 @@ export const JOBS = {
     worker: (job, { get }) => get(SynthesisStaleRunSweepService).repool(job),
     alertAfterWaitingMinutes: 30,
   }),
+  // Starts a synthesis run for one effort the stale-run sweep found owed
+  // one. Sent grouped by the effort.
+  feedbackSynthesisEffortRun: defineJob({
+    schema: z.object({
+      organizationSlug: z.string(),
+      outreachId: z.number().int(),
+    }),
+    worker: (job, { get }) =>
+      get(SynthesisStaleRunSweepService).runOwedEffort(job),
+    alertAfterWaitingMinutes: 30,
+  }),
+  // Pools a priority's sends again after its last pooled run failed. Sent
+  // by the stale-run sweep, grouped by the priority.
+  feedbackSynthesisPriorityRun: defineJob({
+    schema: z.object({
+      organizationSlug: z.string(),
+      priorityId: z.string(),
+    }),
+    worker: (job, { get }) =>
+      get(SynthesisStaleRunSweepService).runOwedPriority(job),
+    alertAfterWaitingMinutes: 30,
+  }),
   // Starts, polls or restarts one offline memo's Transcribe job. Sent every
   // minute, grouped by the memo.
   feedbackTranscriptionAdvance: defineJob({
@@ -805,6 +828,15 @@ export const JOBS = {
     // A large saved list resolves for minutes before the handoff.
     timeoutMinutes: 30,
     concurrency: 4,
+  }),
+  // Tells the official a Serve text send's results are in: the Segment
+  // event HubSpot emails and texts them from, queued with the claim on
+  // Outreach.resultsFinalAt when staff mark the last results file.
+  serveOutreachResultsReady: defineJob({
+    schema: z.object({ outreachId: z.number().int().positive() }),
+    worker: (job, { get }) =>
+      get(OutreachResultsAdminService).sendResultsReady(job),
+    alertAfterWaitingMinutes: 30,
   }),
   // The automated review of a paid Win text, after finalize and after every
   // edit of an unapproved one. messageHash is not an id: it lets the worker
@@ -1286,8 +1318,10 @@ export const SCHEDULES = {
       get(ContactUploadAbandonedSweepService).fanOut(job),
     alertAfterWaitingMinutes: 30,
   }),
-  // Every 10 minutes. Fails synthesis runs that never reported back, and
-  // sends one feedbackSynthesisRepool job per run owed a re-pool.
+  // Every 10 minutes. Fails synthesis runs that never reported back, sends
+  // one feedbackSynthesisRepool job per run owed a re-pool, one
+  // feedbackSynthesisEffortRun per effort owed a run, and one
+  // feedbackSynthesisPriorityRun per priority whose pooled run failed.
   feedbackSynthesisStaleRuns: defineSchedule({
     cron: '*/10 * * * *',
     worker: (job, { get }) => get(SynthesisStaleRunSweepService).sweep(job),

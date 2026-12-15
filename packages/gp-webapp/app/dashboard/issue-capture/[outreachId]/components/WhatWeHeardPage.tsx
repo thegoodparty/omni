@@ -30,7 +30,6 @@ import { reportQueryOptions } from '../queries'
 import DownloadNotesLink from './DownloadNotesLink'
 import MemoList, { type MemoListItem } from './MemoList'
 import ReportCounts from './ReportCounts'
-import SummarizeButton from './SummarizeButton'
 import SummarizingBanner from './SummarizingBanner'
 import ThemeGrid from './ThemeGrid'
 import UnderFloorList from './UnderFloorList'
@@ -54,12 +53,10 @@ const VISIBLE_NOTES = 10
 const EveryNote = ({
   memos,
   channel,
-  outreachId,
   isServe,
 }: {
   memos: MemoListItem[]
   channel: FeedbackReportResponse['channel']
-  outreachId: number
   isServe: boolean
 }) => {
   const copy = whatWeHeardCopy(isServe)
@@ -71,17 +68,9 @@ const EveryNote = ({
   const hidden = memos.length - shown.length
   return (
     <section aria-labelledby={headingId} className="flex flex-col gap-3">
-      <div className="flex items-center justify-between gap-3">
-        <h2 id={headingId} className="text-lg font-semibold text-foreground">
-          {copy.everyNoteHeading(channel)}
-        </h2>
-        <DownloadNotesLink
-          outreachId={outreachId}
-          hasNotes={memos.length > 0}
-          channel={channel}
-          isServe={isServe}
-        />
-      </div>
+      <h2 id={headingId} className="text-lg font-semibold text-foreground">
+        {copy.everyNoteHeading(channel)}
+      </h2>
       <MemoList memos={shown} channel={channel} isServe={isServe} />
       {hidden > 0 && (
         <div className="mt-1 flex justify-center">
@@ -119,12 +108,7 @@ const ReportBody = ({
     return (
       <>
         <SummarizingBanner isServe={isServe} />
-        <EveryNote
-          memos={memos}
-          channel={report.channel}
-          outreachId={outreachId}
-          isServe={isServe}
-        />
+        <EveryNote memos={memos} channel={report.channel} isServe={isServe} />
       </>
     )
   }
@@ -135,7 +119,6 @@ const ReportBody = ({
         floor={report.floor}
         memos={memos}
         channel={report.channel}
-        outreachId={outreachId}
         isServe={isServe}
       />
     )
@@ -157,12 +140,13 @@ const ReportBody = ({
           isServe={isServe}
         />
       )}
-      <EveryNote
-        memos={memos}
-        channel={report.channel}
-        outreachId={outreachId}
-        isServe={isServe}
-      />
+      {/* Once a text send has themes, the replies are read through them
+          and the download; listing every reply under them buried the
+          themes. A door or phone note is the canvasser's summary with its
+          issues, and stays listed. */}
+      {report.channel === 'text' && report.themes.length > 0 ? null : (
+        <EveryNote memos={memos} channel={report.channel} isServe={isServe} />
+      )}
     </>
   )
 }
@@ -241,14 +225,14 @@ const WhatWeHeardPage = ({ outreachId, isServe }: WhatWeHeardPageProps) => {
           </Link>
         </Button>
         {/* The page's one action sits at the right of the bar, where Voter
-            Data's Create new list sits. */}
-        {report && report.run?.status !== 'running' && (
-          <SummarizeButton
+            Data's Create new list sits: every note or reply as a file.
+            Themes start on their own when an effort finishes. */}
+        {report && (
+          <DownloadNotesLink
             outreachId={outreachId}
-            report={report}
-            reportUpdatedAt={reportQuery.dataUpdatedAt}
+            hasNotes={report.memos.length > 0}
+            channel={report.channel}
             isServe={isServe}
-            underFloor={report.denominators.confirmed < report.floor}
           />
         )}
       </div>

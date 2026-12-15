@@ -153,6 +153,9 @@ export const FeedbackReportResponseSchema = z.object({
   // A turf's envelope is door_knock, a phone list's is phone_bank, a text
   // send's is text, whether or not anything has been recorded on it yet.
   channel: FeedbackReportChannelSchema,
+  // The priority the send was made for, so its report opens the priority's
+  // pooled results. Null for an effort made for no priority.
+  priorityId: z.string().nullable(),
   // The fewest confirmed memos a run accepts. Sent rather than known by the
   // client so the line under the floor cannot drift from the 422.
   floor: z.number().int(),

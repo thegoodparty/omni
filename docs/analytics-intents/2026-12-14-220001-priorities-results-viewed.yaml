@@ -1,0 +1,4 @@
+event: Priorities - Results Viewed
+intent: changed
+reason: "Decided by bryclevgp: the priority results page no longer holds results back before a good read, so heldBack is always false and themes is always sent; readStatus still says how good the read is."
+date: '2026-12-14'

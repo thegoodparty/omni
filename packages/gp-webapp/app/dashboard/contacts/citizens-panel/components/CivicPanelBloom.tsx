@@ -12,8 +12,20 @@ import {
   roundCoord,
   sectorPath,
   type Bloom,
+  type BloomItem,
   type Petal,
 } from './panelCharts'
+
+// The composition's groups as petals, named the way the page names them.
+export const groupBloomItems = (
+  groups: CivicPanelCompositionGroup[],
+): BloomItem[] =>
+  groups.map(({ group, districtShare, memberShare }) => ({
+    key: group,
+    label: COPY.groupLabel[group],
+    districtShare,
+    memberShare,
+  }))
 
 // The flower sits in a 320 square; with names around it the frame widens.
 const FLOWER = 320
@@ -111,7 +123,7 @@ const Flower = ({
             const short = petal.bucket === 'under'
             return (
               <text
-                key={petal.group}
+                key={petal.key}
                 x={x}
                 y={roundCoord(y - 3)}
                 textAnchor={labelAnchor(cos)}
@@ -125,7 +137,7 @@ const Flower = ({
                       : 'fill-foreground font-medium'
                   }
                 >
-                  {COPY.groupLabel[petal.group]}
+                  {petal.label}
                 </tspan>
                 <tspan
                   x={x}
@@ -148,25 +160,29 @@ const Swatch = ({ className }: { className: string }) => (
   <span aria-hidden className={cn('size-2.5 rounded-sm', className)} />
 )
 
-// Each group as a petal sized by its share of the members against its share
-// of the district. Who to invite next is the API's call (the balance's
-// `inviteMore`, what the next draw leans toward), never the petals', so
-// `showNext` only says every group has its share, and is off when the
-// status above names someone. A priority's results draw the same petals
-// from who answered, with their own `summary`.
+// Each group or place as a petal sized by its share of the members against
+// its share of the district. Who to invite next is the API's call (the
+// balance's `inviteMore`, what the next draw leans toward), never the
+// petals', so `showNext` only says every group has its share, and is off
+// when the status above names someone. A priority's results draw the same
+// petals from who answered, with their own `summary` and `caption`.
 export const CivicPanelBloom = ({
-  groups,
+  items,
   showNext,
   summary = COPY.bloomSummary,
+  caption = COPY.bloomCaption,
+  testId = 'civic-panel-bloom',
 }: {
-  groups: CivicPanelCompositionGroup[]
+  items: BloomItem[]
   showNext: boolean
   summary?: Summary
+  caption?: string
+  testId?: string
 }) => {
-  const bloom = buildBloom(groups)
+  const bloom = buildBloom(items)
   return (
-    <div className="flex flex-col gap-3" data-testid="civic-panel-bloom">
-      <p className="text-sm text-muted-foreground">{COPY.bloomCaption}</p>
+    <div className="flex flex-col gap-3" data-testid={testId}>
+      <p className="text-sm text-muted-foreground">{caption}</p>
       <div className="mx-auto w-full max-w-[20rem] sm:max-w-[37.5rem]">
         <Flower
           bloom={bloom}
@@ -187,7 +203,7 @@ export const CivicPanelBloom = ({
           const short = petal.bucket === 'under'
           return (
             <li
-              key={petal.group}
+              key={petal.key}
               className="flex items-center justify-between gap-3 text-sm"
             >
               <span
@@ -195,7 +211,7 @@ export const CivicPanelBloom = ({
                   short ? 'font-semibold text-warning-dark' : 'text-foreground'
                 }
               >
-                {COPY.groupLabel[petal.group]}
+                {petal.label}
               </span>
               <span
                 className={

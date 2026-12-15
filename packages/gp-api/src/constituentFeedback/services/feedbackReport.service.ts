@@ -286,6 +286,7 @@ export class FeedbackReportService extends createPrismaBase(
         name: true,
         outreachType: true,
         phoneBankingListId: true,
+        priorityId: true,
         message: true,
         doorKnockingTurf: { select: { communityInputQuestion: true } },
         phoneBankingList: { select: { communityInputQuestion: true } },
@@ -405,6 +406,7 @@ export class FeedbackReportService extends createPrismaBase(
         effort.phoneBankingList?.communityInputQuestion ??
         null,
       channel: effortChannel(effort),
+      priorityId: effort.priorityId,
       floor: MIN_CONFIRMED_FOR_SYNTHESIS,
       denominators,
       run: latest === null ? null : toRun(latest),
