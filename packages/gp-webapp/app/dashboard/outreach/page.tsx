@@ -4,10 +4,10 @@ import candidateAccess from '../shared/candidateAccess'
 import { fetchUserCampaign } from 'app/onboarding/shared/getCampaign'
 import { parsePositiveListId } from 'app/dashboard/outreach/util/parsePositiveListId.util'
 import { parseRecommendedListVariant } from 'app/dashboard/outreach/util/parseRecommendedListVariant.util'
+import { noCampaignOutreachHref } from 'app/dashboard/shared/outreachRoutes'
 import { serverFetch } from 'gpApi/serverFetch'
 import { apiRoutes } from 'gpApi/routes'
 import { redirect } from 'next/navigation'
-import { getMarketingUrl } from 'helpers/linkhelper'
 import { Outreach } from './hooks/OutreachContext'
 import { TcrCompliance } from 'helpers/types'
 
@@ -45,7 +45,11 @@ export default async function Page({
   const campaign = await fetchUserCampaign()
 
   if (!campaign) {
-    redirect(getMarketingUrl('/run-for-office'))
+    // A Serve org has no campaign by design, so "no campaign" is not the same
+    // answer as "not a customer" (ENG-11900). `?outreachId=` is not carried:
+    // an elected official's sends open from their own hub links.
+    const electedOffice = await serverFetch(apiRoutes.electedOffice.current)
+    redirect(noCampaignOutreachHref(electedOffice.ok))
   }
 
   const { listId, recommended, outreachId } = await searchParams

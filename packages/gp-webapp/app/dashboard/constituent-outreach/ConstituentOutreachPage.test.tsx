@@ -829,6 +829,51 @@ describe('ConstituentOutreachPage — a chat card send', () => {
     expect(await screen.findByRole('dialog')).toBeInTheDocument()
   })
 
+  // ENG-11900: the CRM's "View outreach" link now sends an elected official
+  // here for a text send, so a text row has to open its drawer on arrival the
+  // same way a chat card's send does.
+  const textSend = {
+    ...savedDetail,
+    id: 78,
+    outreachType: 'text' as const,
+    name: 'Weekend reminder',
+    status: 'paid' as const,
+    date: new Date('2026-09-05'),
+    message:
+      'Hello {{first_name}}, early voting is open. Reply STOP to opt out.',
+    voterFileFilterId: 41,
+    social: undefined,
+  }
+
+  const textSendRow = {
+    id: 78,
+    createdAt: '2026-08-30T00:00:00Z',
+    outreachType: 'text' as const,
+    name: 'Weekend reminder',
+    status: 'paid' as const,
+  }
+
+  it('opens a text send on its own row when the CRM links to it', async () => {
+    api.mock('GET /v1/outreach/serve/:id', { status: 200, data: textSend })
+    arriveWith('outreachId=78')
+
+    render(<ConstituentOutreachPage outreaches={[textSendRow]} />)
+
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+  })
+
+  // Path 4 of the fix's verification: an id no row of this hub matches opens
+  // nothing, rather than an error.
+  it('opens nothing when the id matches none of its rows', async () => {
+    api.mock('GET /v1/outreach/serve/:id', { status: 200, data: textSend })
+    arriveWith('outreachId=999')
+
+    render(<ConstituentOutreachPage outreaches={[textSendRow]} />)
+
+    expect(within(desktopTable()).getByText('Weekend reminder')).toBeVisible()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
   it('consumes a later link to the same send again', async () => {
     api.mock('GET /v1/outreach/serve/:id', { status: 200, data: savedDetail })
     const rows: HistoryRow[] = [

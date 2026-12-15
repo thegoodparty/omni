@@ -13,6 +13,7 @@ import {
 } from '@goodparty_org/contracts'
 import { useUser } from '@shared/hooks/useUser'
 import { useWinVoterContext } from '../../../shared/useWinVoterContext'
+import { outreachHubHref } from '../../../shared/outreachRoutes'
 import { PriorityAnswerLine } from './PriorityAnswerLine'
 import {
   getImportContactsCopy,
@@ -106,20 +107,14 @@ const SOURCE_SUBJECTS: Partial<Record<ContactStatusSource, string>> = {
 // No per-outreach detail route exists in this app (app/dashboard/outreach has
 // no [id] page) — link to the outreach hub with ?outreachId= so it opens that
 // campaign's details drawer (ENG-10769; consumed and stripped on mount).
-// Serve has its own hub: the Win one redirects an official with no campaign
-// to the marketing site.
-const outreachHref = (outreachId: number, isWin: boolean): string =>
-  isWin
-    ? `/dashboard/outreach?outreachId=${outreachId}`
-    : `/dashboard/constituent-outreach?outreachId=${outreachId}`
-
+// Serve has its own hub; `outreachRoutes` decides which (ENG-11900).
 const ViewOutreachLink: React.FC<{ outreachId: number }> = ({ outreachId }) => {
   const { isWin, isReady } = useWinVoterContext()
   if (!isReady) return null
   return (
     <Link
       className="text-sm font-medium text-info underline"
-      href={outreachHref(outreachId, isWin)}
+      href={outreachHubHref(outreachId, isWin)}
     >
       View outreach
     </Link>

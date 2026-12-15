@@ -12,6 +12,7 @@ import {
   Spinner,
 } from '@styleguide'
 import DashboardLayout from 'app/dashboard/shared/DashboardLayout'
+import { outreachHubPath } from 'app/dashboard/shared/outreachRoutes'
 import { outreachProduct } from 'app/dashboard/outreach/util/outreachAnalytics'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import { ANALYTICS_CHANNEL } from '../../../../analytics'
@@ -70,9 +71,7 @@ const ThemeDetailPage = ({
 
   return (
     <DashboardLayout
-      pathname={
-        isServe ? '/dashboard/constituent-outreach' : '/dashboard/outreach'
-      }
+      pathname={outreachHubPath(!isServe)}
       showAlert={false}
       // The theme's title, empty until it loads rather than a placeholder
       // that would flash and then change.

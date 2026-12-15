@@ -17,6 +17,10 @@ import {
 } from '@styleguide'
 import DashboardLayout from 'app/dashboard/shared/DashboardLayout'
 import {
+  outreachHubHref,
+  outreachHubPath,
+} from 'app/dashboard/shared/outreachRoutes'
+import {
   fetchOutreachDetail,
   fetchServeOutreachDetail,
   useOutreachDetail,
@@ -186,9 +190,7 @@ const WhatWeHeardPage = ({ outreachId, isServe }: WhatWeHeardPageProps) => {
 
   return (
     <DashboardLayout
-      pathname={
-        isServe ? '/dashboard/constituent-outreach' : '/dashboard/outreach'
-      }
+      pathname={outreachHubPath(!isServe)}
       showAlert={false}
       // Empty until the outreach loads rather than a placeholder that would
       // flash and then change.
@@ -207,17 +209,14 @@ const WhatWeHeardPage = ({ outreachId, isServe }: WhatWeHeardPageProps) => {
             when the link said (a phone list, a turf). Otherwise the hub: the
             Win hub reopens this effort's details when it is named in the
             URL, so the way back lands on the drawer the reader came from.
-            Serve's hub takes no such parameter. */}
+            Serve's is linked on its own, as it always has been. */}
         <Button asChild variant="ghost">
           {/* Reads "Back" like the CRM sheet's, and names the hub it
               returns to for a screen reader. */}
           <Link
             aria-label={from === null ? copy.backToOutreach : copy.backLabel}
             href={
-              from ??
-              (isServe
-                ? '/dashboard/constituent-outreach'
-                : `/dashboard/outreach?outreachId=${outreachId}`)
+              from ?? outreachHubHref(isServe ? null : outreachId, !isServe)
             }
           >
             <ArrowLeftIcon className="size-4" aria-hidden />
