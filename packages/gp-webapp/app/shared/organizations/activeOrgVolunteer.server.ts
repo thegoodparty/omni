@@ -53,10 +53,8 @@ export const isActiveOrgVolunteer = async (): Promise<boolean> =>
  * as their own pick.
  */
 export const residentOnlyOfficeSlug = async (): Promise<string | null> => {
-  const [organizations, panels] = await Promise.all([
-    getCurrentUserOrganizations(),
-    getCurrentUserResidentPanels(),
-  ])
-  if (organizations.length > 0 || panels.length === 0) return null
+  const organizations = await getCurrentUserOrganizations()
+  if (organizations.length > 0) return null
+  const panels = await getCurrentUserResidentPanels()
   return panels[0]?.officeSlug ?? null
 }
