@@ -11,29 +11,48 @@ import { format, parseISO } from 'date-fns'
 //
 // An email row's date is always a real send time, and 7 PM Eastern in winter
 // is exactly midnight UTC, so `instant` skips the date-only reading.
+const DATE_ONLY = /^(\d{4}-\d{2}-\d{2})(?:T00:00:00(?:\.000)?Z)?$/
+
 export const shortOutreachDate = (
   raw: string | Date,
   { instant = false }: { instant?: boolean } = {},
 ): string => {
   if (typeof raw !== 'string' || instant) return format(raw, 'MMM d')
-  const dateOnly = /^(\d{4}-\d{2}-\d{2})(?:T00:00:00(?:\.000)?Z)?$/.exec(raw)
+  const dateOnly = DATE_ONLY.exec(raw)
   return format(parseISO(dateOnly?.[1] ?? raw), 'MMM d')
+}
+
+// The calendar day shortOutreachDate shows for a non-email value.
+const shownDay = (raw: string | Date): string => {
+  if (typeof raw !== 'string') return format(raw, 'yyyy-MM-dd')
+  const dateOnly = DATE_ONLY.exec(raw)
+  return dateOnly?.[1] ?? format(parseISO(raw), 'yyyy-MM-dd')
 }
 
 // The day a row is shown under: a paid draft's planned day, then the day a
 // text goes out, then its send instant, then when it was made. A Serve text
 // has no instant, so without its day it read as the day it was bought, days
-// before it went out.
+// before it went out. Fulfilment can text before the scheduled day, so a
+// first reply on an earlier day dates the send instead: no row reads as sent
+// after someone answered it.
 export const outreachRowDate = (row: {
   plannedSendAt?: Date | string | null
   scheduledLocalDate?: string | null
   date?: Date | string | null
   createdAt?: Date | string
+  firstReplyAt?: Date | string | null
 }): { raw: Date | string; dayOnly: boolean } | null => {
   if (row.plannedSendAt) return { raw: row.plannedSendAt, dayOnly: false }
-  if (row.scheduledLocalDate) {
-    return { raw: row.scheduledLocalDate, dayOnly: true }
-  }
   const raw = row.date ?? row.createdAt
-  return raw ? { raw, dayOnly: false } : null
+  const shown = row.scheduledLocalDate
+    ? { raw: row.scheduledLocalDate, dayOnly: true }
+    : raw
+      ? { raw, dayOnly: false }
+      : null
+  if (!shown || !row.firstReplyAt) return shown
+  // A Date, so an instant at midnight UTC is never read as a UTC day.
+  const replied = new Date(row.firstReplyAt)
+  return format(replied, 'yyyy-MM-dd') < shownDay(shown.raw)
+    ? { raw: replied, dayOnly: false }
+    : shown
 }

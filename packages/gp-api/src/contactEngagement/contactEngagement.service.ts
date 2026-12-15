@@ -363,7 +363,7 @@ export class ContactEngagementService {
             .map((text) => text.outreachId)
             .filter((id): id is number => id !== null),
         )
-      : new Map<number, string>()
+      : new Map<number, { sentOn: string; firstReplyAt: Date | null }>()
     const textActivities: TextConstituentActivity[] = texts.map((activity) => ({
       type: ConstituentActivityType.TEXT,
       date: activity.occurredAt.toISOString(),
@@ -372,7 +372,12 @@ export class ContactEngagementService {
         sentOn:
           activity.outreachId === null
             ? null
-            : (sendDays.get(activity.outreachId) ?? null),
+            : (sendDays.get(activity.outreachId)?.sentOn ?? null),
+        firstReplyAt:
+          activity.outreachId === null
+            ? null
+            : (sendDays.get(activity.outreachId)?.firstReplyAt?.toISOString() ??
+              null),
         respondedAt: activity.respondedAt?.toISOString() ?? null,
         optedOutAt: activity.optedOutAt?.toISOString() ?? null,
         note: activity.note,

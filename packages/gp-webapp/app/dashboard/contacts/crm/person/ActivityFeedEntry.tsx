@@ -39,9 +39,14 @@ export const formatDateTime = (dateStr: string): string => {
 }
 
 // A text's send day, the day its outreach and the chat show. Its activity
-// time is the hand-off, days before it went out.
-const formatSentOn = (day: string): string =>
-  `Sent ${format(parseISO(day), 'EEEE, MMMM d, yyyy')}`
+// time is the hand-off, days before it went out. Fulfilment can text before
+// the scheduled day, so a first reply on an earlier day dates it instead.
+const formatSentOn = (day: string, firstReplyAt?: string | null): string => {
+  const replied = firstReplyAt ? new Date(firstReplyAt) : null
+  const sent =
+    replied && format(replied, 'yyyy-MM-dd') < day ? replied : parseISO(day)
+  return `Sent ${format(sent, 'EEEE, MMMM d, yyyy')}`
+}
 
 const DOOR_KNOCK_OUTCOME_LABELS: Record<DoorKnockOutcome, string> = {
   answered: 'Answered',
@@ -193,7 +198,7 @@ export const TextActivityRow: React.FC<{
     <ActivityNote note={activity.data.note} />
     <p className="text-sm font-normal text-muted-foreground">
       {activity.data.sentOn
-        ? formatSentOn(activity.data.sentOn)
+        ? formatSentOn(activity.data.sentOn, activity.data.firstReplyAt)
         : formatDateTime(activity.date)}
     </p>
     {activity.data.outreachId ? (
