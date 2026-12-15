@@ -30,6 +30,7 @@ import { MeetingBriefingsService } from '@/meetings/services/meetingBriefings.se
 import { OrdinanceDispatchService } from '@/ordinances/services/ordinanceDispatch.service'
 import { PriorityReadService } from '@/priorities/services/priorityRead.service'
 import { PriorityResultsService } from '@/priorities/services/priorityResults.service'
+import { CivicPanelSummaryService } from '@/contacts/services/civicPanelSummary.service'
 import { PriorityRoundTwoDrawService } from '@/priorities/services/priorityRoundTwoDraw.service'
 import { OpponentResearchScheduleService } from '@/raceOpponent/services/opponentResearchSchedule.service'
 import { PollExecutionService } from '@/polls/services/pollExecution.service'
@@ -473,7 +474,8 @@ export const JOBS = {
     alertAfterWaitingMinutes: 15,
   }),
   // The warehouse counts behind a priority's results page: its themes'
-  // people in the read's cells, and the tracts of each area. Queued when a
+  // people in the read's cells, the tracts of each area, and the squares its
+  // respondents live in for the bubble map. Queued when a
   // view finds the stored counts stale. Grouped by priority, so the newest
   // refresh lands last.
   priorityResultsCensusRefresh: defineJob({
@@ -481,6 +483,14 @@ export const JOBS = {
     worker: (job, { get }) => get(PriorityResultsService).refreshCensus(job),
     // The results page shows its themes without a signal label until it
     // lands.
+    alertAfterWaitingMinutes: 15,
+  }),
+  // Counts where an office's civic panel members live for the Constituents
+  // page's bubble map. Queued when a view finds the stored bubbles stale.
+  civicPanelBubblesRefresh: defineJob({
+    schema: z.object({ organizationSlug: z.string().min(1) }),
+    worker: (job, { get }) => get(CivicPanelSummaryService).refreshBubbles(job),
+    // The page shows the list without a map until it lands.
     alertAfterWaitingMinutes: 15,
   }),
   // Samples a new poll's recipients and posts the CSV to Slack for Tevyn to

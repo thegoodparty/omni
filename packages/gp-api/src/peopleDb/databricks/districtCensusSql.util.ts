@@ -519,6 +519,90 @@ export const buildTractGridCellsSql = (
   return { sql, params: bag.params }
 }
 
+// Per grid square of the district: its share of the residents, and how
+// many of the given people live in it, for the bubble maps. Squares with
+// fewer than `minPeople` of them are dropped in the warehouse, so no small
+// count ever leaves it; the totals the shares divide by still count them.
+// Square indexes and counts only, never a person or a point.
+export const buildPlaceBubblesSql = (
+  district: DbxDistrict,
+  personIds: string[],
+  cellDegrees: number,
+  minPeople: number,
+): DbxStatement => {
+  const bag = createBag()
+  const where = buildScopeSql(bag, {
+    district,
+    filters: filtersSchema.parse({}),
+  })
+  const lat = `CAST(${col('Residence_Addresses_Latitude')} AS DOUBLE)`
+  const lng = `CAST(${col('Residence_Addresses_Longitude')} AS DOUBLE)`
+  // Server constants, never input, so they are written into the statement.
+  const size = Number(cellDegrees).toString()
+  const least = Math.trunc(Number(minPeople)).toString()
+  const sql =
+    'WITH squares AS (' +
+    `SELECT floor(${lat} / ${size}) AS grid_row,` +
+    ` floor(${lng} / ${size}) AS grid_col, count(*) AS residents,` +
+    ` sum(CASE WHEN ${col('id')} IN (${idList(personIds)})` +
+    ' THEN 1 ELSE 0 END) AS people' +
+    ` FROM ${district.table} v ${where}` +
+    ` AND ${lat} IS NOT NULL AND ${lng} IS NOT NULL` +
+    ` AND ${lat} <> 0 AND ${lng} <> 0` +
+    ' GROUP BY 1, 2),' +
+    ' totals AS (SELECT grid_row, grid_col, residents, people,' +
+    ' sum(residents) OVER () AS all_residents,' +
+    ' sum(people) OVER () AS all_people FROM squares)' +
+    ' SELECT grid_row, grid_col, people, residents, all_people,' +
+    ` all_residents FROM totals WHERE people >= ${least}`
+  return { sql, params: bag.params }
+}
+
+export interface PlaceBubbleCell {
+  row: number
+  col: number
+  people: number
+  share: number
+  districtShare: number
+}
+
+// The warehouse already dropped the small squares; this drops them again,
+// so a change to the statement can never send one.
+export const mapPlaceBubbles = (
+  rows: ReadonlyArray<ReadonlyArray<string | null>>,
+  minPeople: number,
+): PlaceBubbleCell[] =>
+  rows.flatMap(([row, column, people, residents, allPeople, allResidents]) => {
+    const r = figure(row)
+    const c = figure(column)
+    const count = figure(people)
+    const here = figure(residents)
+    const everyone = figure(allPeople)
+    const district = figure(allResidents)
+    if (
+      r === null ||
+      c === null ||
+      count === null ||
+      here === null ||
+      everyone === null ||
+      district === null ||
+      count < minPeople ||
+      everyone <= 0 ||
+      district <= 0
+    ) {
+      return []
+    }
+    return [
+      {
+        row: r,
+        col: c,
+        people: count,
+        share: count / everyone,
+        districtShare: here / district,
+      },
+    ]
+  })
+
 // Per tract, what its name is worked out from: the mean of its residents'
 // points, rounded to about 100m, and the street most of them live on, from
 // the parsed street name and designator counted per tract. Aggregates only,

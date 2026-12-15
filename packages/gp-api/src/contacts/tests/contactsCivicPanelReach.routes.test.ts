@@ -267,6 +267,7 @@ const SUMMARY = {
       { group: 'men', districtShare: 0.5, memberShare: 1.25 },
     ],
   },
+  bubbles: [],
 } satisfies CivicPanelSummary
 
 const stubOptions = (homesFor: (kind: string) => ReachHomes) => {

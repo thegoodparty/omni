@@ -33,6 +33,9 @@ model PriorityResultsCensus {
   themeCells Json?  @map("theme_cells") @db.JsonB
   /// [PriorityAreaTracts]
   areaTracts Json?  @map("area_tracts") @db.JsonB
+  /// [PlaceBubbles]
+  /// Where the respondents live, as the bubble map draws them.
+  bubbles    Json?  @db.JsonB
 
   computedAt DateTime @map("computed_at")
   createdAt  DateTime @default(now()) @map("created_at")

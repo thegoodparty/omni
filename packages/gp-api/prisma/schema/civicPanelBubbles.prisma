@@ -1,0 +1,18 @@
+/// Where an office's civic panel members live, as the Constituents page's
+/// bubble map draws them. Counted in the warehouse by the
+/// civicPanelBubblesRefresh job and stored, so the page never waits on it.
+model CivicPanelBubbles {
+  organizationSlug String       @id @map("organization_slug")
+  organization     Organization @relation(fields: [organizationSlug], references: [slug], onDelete: Cascade)
+  /// A hash of the members the bubbles were counted for, and the counting's
+  /// version.
+  inputsKey        String       @map("inputs_key")
+  /// [PlaceBubbles]
+  /// Null when the warehouse could not count them.
+  bubbles          Json?        @db.JsonB
+  computedAt       DateTime     @map("computed_at")
+  createdAt        DateTime     @default(now()) @map("created_at")
+  updatedAt        DateTime     @updatedAt @map("updated_at")
+
+  @@map("civic_panel_bubbles")
+}

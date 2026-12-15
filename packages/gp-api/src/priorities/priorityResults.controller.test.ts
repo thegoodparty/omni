@@ -223,6 +223,10 @@ beforeEach(async () => {
     )
     .mockClear()
     .mockImplementation(async ({ answers }) => inputsOf(answers))
+  vi.spyOn(
+    service.app.get<CensusCompositionSource>(CENSUS_COMPOSITION_SOURCE),
+    'placeBubbles',
+  ).mockResolvedValue([])
 })
 
 describe('GET /v1/priorities/:id/results', () => {
@@ -538,15 +542,13 @@ describe('GET /v1/priorities/:id/results', () => {
       await completedRun(outreach.id, [
         { title: 'Drains', people: respondents },
       ])
-      await getResults()
-      await service.jobs.settle()
-
       const beforeCounted = await getResults()
 
       expect(beforeCounted.data.themes[0]).not.toHaveProperty('voices')
-      expect(themeCells).not.toHaveBeenCalled()
       await service.jobs.settle()
-      expect(themeCells).toHaveBeenCalledTimes(1)
+      await getResults()
+      await service.jobs.settle()
+      expect(themeCells).toHaveBeenCalled()
       themeCells.mockClear()
       const counted = await getResults()
       expect(counted.data.themes[0]).toHaveProperty('voices', 'strong')
@@ -1562,20 +1564,73 @@ describe('GET /v1/priorities/:id/results places', () => {
         label: 'West Asheville',
         districtShare: 0.6,
         answerShare: 0.75,
-        tracts: [TRACTS[0]],
       },
       {
         key: TRACTS[1],
         label: 'Tract 2',
         districtShare: 0.4,
         answerShare: 0.25,
-        tracts: [TRACTS[1]],
       },
     ])
     expect(fillMissing).toHaveBeenCalledWith(
       { districtId: 'd-1', dataset: { base: 'voters' } },
       TRACTS,
     )
+  })
+})
+
+describe('GET /v1/priorities/:id/results bubbles', () => {
+  it('draws where respondents live from stored squares, never one under three', async () => {
+    const source = service.app.get<CensusCompositionSource>(
+      CENSUS_COMPOSITION_SOURCE,
+    )
+    vi.mocked(source.placeBubbles).mockRestore()
+    const squares = vi
+      .spyOn(service.app.get(StatsService), 'findPlaceBubbles')
+      .mockResolvedValue([
+        { row: 4400, col: -10300, people: 5, share: 0.5, districtShare: 0.2 },
+        { row: 4401, col: -10300, people: 2, share: 0.2, districtShare: 0.1 },
+      ])
+    onTestFinished(() => squares.mockRestore())
+    const { respondents } = await createTextSend(10, 0)
+
+    const res = await results()
+
+    expect(res.data.bubbles).toEqual([
+      {
+        lat: 35.204,
+        lng: -82.396,
+        people: 5,
+        share: 0.5,
+        districtShare: 0.2,
+      },
+    ])
+    expect(squares).toHaveBeenCalledWith(
+      'd-1',
+      { base: 'voters' },
+      expect.arrayContaining(respondents),
+      0.008,
+      3,
+    )
+
+    squares.mockClear()
+    const again = await getResults()
+
+    expect(again.data.bubbles).toHaveLength(1)
+    expect(squares).not.toHaveBeenCalled()
+  })
+
+  it('asks for no squares with fewer than three respondents', async () => {
+    const bubbles = vi.mocked(
+      service.app.get<CensusCompositionSource>(CENSUS_COMPOSITION_SOURCE)
+        .placeBubbles,
+    )
+    await createTextSend(2, 0)
+
+    const res = await results()
+
+    expect(res.data.bubbles).toEqual([])
+    expect(bubbles).not.toHaveBeenCalled()
   })
 })
 

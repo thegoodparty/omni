@@ -38,7 +38,7 @@ import {
   CivicPanelBloom,
   groupBloomItems,
 } from 'app/dashboard/contacts/citizens-panel/components/CivicPanelBloom'
-import { TractShareMap } from 'app/dashboard/contacts/citizens-panel/components/TractShareMap'
+import { BubbleShareMap } from 'app/dashboard/contacts/citizens-panel/components/BubbleShareMap'
 import { useServePlace } from 'app/dashboard/contacts/citizens-panel/managedPanelCopy'
 import { SERVE_CITIZENS_PANEL_COPY } from 'app/dashboard/contacts/citizens-panel/citizensPanelCopy'
 import { PollThemeDetail } from 'app/dashboard/outreach/v2/poll/results/PollThemeDetail'
@@ -318,25 +318,29 @@ const HeardSections = ({
     </Section>
 
     <Section title={RESULTS_COPY.mapTitle}>
-      {results.places.length === 0 ? (
+      {results.places.length === 0 && (results.bubbles ?? []).length === 0 ? (
         <p className="text-sm text-muted-foreground">
           {results.respondents.total > 0
             ? RESULTS_COPY.mapNotReady
             : RESULTS_COPY.mapEmpty}
         </p>
       ) : (
-        <TractShareMap
+        <BubbleShareMap
           items={results.places.map(
-            ({ key, label, districtShare, answerShare, tracts }) => ({
+            ({ key, label, districtShare, answerShare }) => ({
               key,
               label,
               districtShare,
               memberShare: answerShare,
-              tracts: tracts ?? [],
             }),
           )}
-          caption={RESULTS_COPY.placesCaption}
+          bubbles={results.bubbles ?? []}
+          captions={{
+            map: RESULTS_COPY.placesMapCaption,
+            list: RESULTS_COPY.placesCaption,
+          }}
           label={RESULTS_COPY.placesMapLabel}
+          peopleText={RESULTS_COPY.bubblePeople}
           testId="priority-places-map"
         />
       )}

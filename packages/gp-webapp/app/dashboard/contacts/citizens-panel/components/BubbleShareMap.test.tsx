@@ -1,23 +1,22 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { screen, waitFor, within } from '@testing-library/react'
+import type { PlaceBubble } from '@goodparty_org/contracts'
 import { render } from 'helpers/test-utils/render'
-import { api } from 'helpers/test-utils/api-mocking'
-import {
-  placeMapItems,
-  TractShareMap,
-  type TractShareItem,
-} from './TractShareMap'
+import { BubbleShareMap, placeMapItems } from './BubbleShareMap'
+import type { BloomItem } from './panelCharts'
 
 // The basemap and deck.gl are stood in for, and record what they were given:
 // what this file protects is what is drawn, the list, the legend and what a
 // browser with no WebGL gets, and maplibre refuses one from its constructor.
-interface DrawnTract {
-  petal: { key: string; bucket: string }
-  polygon: number[][][]
+interface DrawnBubble {
+  bubble: PlaceBubble
+  petal: { bucket: string }
+  radius: number
 }
 interface RecordedLayer {
-  data: DrawnTract[]
-  getFillColor: (tract: DrawnTract) => number[]
+  data: DrawnBubble[]
+  getPosition: (bubble: DrawnBubble) => number[]
+  getFillColor: (bubble: DrawnBubble) => number[]
 }
 const construction = vi.hoisted(() => ({
   failure: null as Error | null,
@@ -61,11 +60,13 @@ vi.mock('@deck.gl/mapbox', () => ({
 }))
 
 vi.mock('@deck.gl/layers', () => ({
-  PolygonLayer: class {
-    data: DrawnTract[]
-    getFillColor: (tract: DrawnTract) => number[]
+  ScatterplotLayer: class {
+    data: DrawnBubble[]
+    getPosition: (bubble: DrawnBubble) => number[]
+    getFillColor: (bubble: DrawnBubble) => number[]
     constructor(props: RecordedLayer) {
       this.data = props.data
+      this.getPosition = props.getPosition
       this.getFillColor = props.getFillColor
     }
   },
@@ -76,49 +77,32 @@ vi.mock('appEnv', async (importOriginal) => ({
   NEXT_PUBLIC_GEOAPIFY_TILES_KEY: 'test-key',
 }))
 
-const square = (
-  west: number,
-  south: number,
-): { type: 'Polygon'; coordinates: [number, number][][] } => ({
-  type: 'Polygon',
-  coordinates: [
-    [
-      [west, south],
-      [west + 0.01, south],
-      [west + 0.01, south + 0.01],
-      [west, south + 0.01],
-      [west, south],
-    ],
-  ],
-})
-
-const ITEMS: TractShareItem[] = [
+const ITEMS: BloomItem[] = [
   {
     key: '48157673101',
     label: 'Around Main St',
     districtShare: 0.5,
     memberShare: 0.75,
-    tracts: ['48157673101'],
   },
   {
     key: '48157673102',
     label: 'West Fulshear',
     districtShare: 0.5,
     memberShare: 0.25,
-    tracts: ['48157673102'],
   },
 ]
 
-const mockShapes = () =>
-  api.mock('GET /v1/contacts/civic-panel/tract-shapes', {
-    status: 200,
-    data: {
-      shapes: [
-        { tract: '48157673101', shape: square(-95.9, 29.69) },
-        { tract: '48157673102', shape: square(-95.91, 29.69) },
-      ],
-    },
-  })
+const BUBBLES: PlaceBubble[] = [
+  { lat: 29.692, lng: -95.9, people: 12, share: 0.6, districtShare: 0.3 },
+  { lat: 29.7, lng: -95.908, people: 3, share: 0.15, districtShare: 0.4 },
+]
+
+const props = {
+  captions: { map: 'Bigger bubbles.', list: 'Each tract.' },
+  label: 'Map of your district by share of members',
+  peopleText: (people: number) => `${people} members`,
+  testId: 'bubble-map',
+}
 
 beforeEach(() => {
   construction.failure = null
@@ -127,22 +111,13 @@ beforeEach(() => {
   construction.layers = []
 })
 
-describe('TractShareMap', () => {
-  it('draws the map from the outlines and lists every place, furthest under first', async () => {
-    mockShapes()
-    render(
-      <TractShareMap
-        items={ITEMS}
-        caption="Each tract is shaded."
-        label="Map of your district by share of members"
-        testId="tract-map"
-      />,
-    )
+describe('BubbleShareMap', () => {
+  it('draws the bubbles and lists every place by name, furthest under first', async () => {
+    render(<BubbleShareMap items={ITEMS} bubbles={BUBBLES} {...props} />)
 
     await waitFor(() => expect(construction.built).toBe(1))
-    const list = screen.getByRole('list', {
-      name: 'Map of your district by share of members',
-    })
+    expect(screen.getByText('Bigger bubbles.')).toBeInTheDocument()
+    const list = screen.getByRole('list', { name: props.label })
     const rows = within(list).getAllByRole('listitem')
     expect(rows[0]).toHaveTextContent('West Fulshear50% of its share')
     expect(rows[1]).toHaveTextContent('Around Main St150% of its share')
@@ -150,100 +125,68 @@ describe('TractShareMap', () => {
     expect(screen.getByText('Fewer than their share')).toBeInTheDocument()
   })
 
-  it('shades each tract by its place, blue over its share and orange under', async () => {
-    mockShapes()
-    render(
-      <TractShareMap
-        items={ITEMS}
-        caption="Each tract is shaded."
-        label="Map"
-        testId="tract-map"
-      />,
-    )
+  it('puts each bubble at its square, sized by people, blue over and orange under', async () => {
+    render(<BubbleShareMap items={ITEMS} bubbles={BUBBLES} {...props} />)
 
     await waitFor(() => expect(construction.layers).toHaveLength(1))
     const [layer] = construction.layers
     const drawn = layer?.data ?? []
-    expect(drawn.map((tract) => [tract.petal.key, tract.petal.bucket])).toEqual(
-      [
-        ['48157673101', 'over'],
-        ['48157673102', 'under'],
-      ],
-    )
-    const [over, under] = drawn.map((tract) => layer?.getFillColor(tract))
+    expect(drawn.map((d) => layer?.getPosition(d))).toEqual([
+      [-95.9, 29.692],
+      [-95.908, 29.7],
+    ])
+    expect(drawn[0]!.radius).toBeGreaterThan(drawn[1]!.radius)
+    const [over, under] = drawn.map((d) => layer?.getFillColor(d))
     expect(over?.slice(0, 3)).toEqual([30, 99, 236])
     expect(under?.slice(0, 3)).toEqual([234, 88, 12])
     const [[west, south] = [], [east, north] = []] =
       construction.options[0]?.bounds ?? []
-    expect(west).toBeCloseTo(-95.91)
-    expect(south).toBeCloseTo(29.69)
-    expect(east).toBeCloseTo(-95.89)
-    expect(north).toBeCloseTo(29.7)
+    expect(west).toBeCloseTo(-95.912)
+    expect(south).toBeCloseTo(29.688)
+    expect(east).toBeCloseTo(-95.896)
+    expect(north).toBeCloseTo(29.704)
   })
 
-  it('keeps the map across a re-render with the same places', async () => {
-    mockShapes()
-    const props = {
-      caption: 'Each tract is shaded.',
-      label: 'Map',
-      testId: 'tract-map',
-    }
+  it('never draws a square with fewer than three people', async () => {
+    render(
+      <BubbleShareMap
+        items={ITEMS}
+        bubbles={[
+          ...BUBBLES,
+          { lat: 29.71, lng: -95.9, people: 2, share: 0.1, districtShare: 0.1 },
+        ]}
+        {...props}
+      />,
+    )
+
+    await waitFor(() => expect(construction.layers).toHaveLength(1))
+    expect(construction.layers[0]?.data).toHaveLength(2)
+  })
+
+  it('keeps the map across a re-render with the same bubbles', async () => {
     const { rerender } = render(
-      <TractShareMap items={ITEMS.map((item) => ({ ...item }))} {...props} />,
+      <BubbleShareMap
+        items={ITEMS}
+        bubbles={BUBBLES.map((b) => ({ ...b }))}
+        {...props}
+      />,
     )
     await waitFor(() => expect(construction.built).toBe(1))
 
     rerender(
-      <TractShareMap items={ITEMS.map((item) => ({ ...item }))} {...props} />,
+      <BubbleShareMap
+        items={ITEMS}
+        bubbles={BUBBLES.map((b) => ({ ...b }))}
+        {...props}
+      />,
     )
 
     expect(construction.built).toBe(1)
   })
 
-  it('asks for every tract of a large area, a request at a time', async () => {
-    const tracts = Array.from(
-      { length: 450 },
-      (_, i) => `48157${String(i).padStart(6, '0')}`,
-    )
-    const asked: string[][] = []
-    api.mock('GET /v1/contacts/civic-panel/tract-shapes', ({ query }) => {
-      const batch = query.tracts.split(',')
-      asked.push(batch)
-      return {
-        status: 200,
-        data: {
-          shapes: batch.map((tract, i) => ({
-            tract,
-            shape: square(-95.9 + i * 0.01, 29.69),
-          })),
-        },
-      }
-    })
-    render(
-      <TractShareMap
-        items={[{ ...ITEMS[0]!, tracts }]}
-        caption="Each part is shaded."
-        label="Map"
-        testId="tract-map"
-      />,
-    )
-
-    await waitFor(() => expect(construction.built).toBe(1))
-    expect(asked.map((batch) => batch.length)).toEqual([400, 50])
-    expect(new Set(asked.flat()).size).toBe(450)
-  })
-
   it('says the map could not be drawn instead of throwing', async () => {
     construction.failure = new Error('Failed to initialize WebGL')
-    mockShapes()
-    render(
-      <TractShareMap
-        items={ITEMS}
-        caption="Each tract is shaded."
-        label="Map"
-        testId="tract-map"
-      />,
-    )
+    render(<BubbleShareMap items={ITEMS} bubbles={BUBBLES} {...props} />)
 
     expect(
       await screen.findByText(/could not be drawn on this device/),
@@ -251,35 +194,10 @@ describe('TractShareMap', () => {
     expect(screen.getByText('West Fulshear')).toBeInTheDocument()
   })
 
-  it('keeps the list when the outlines cannot be read', async () => {
-    api.mock('GET /v1/contacts/civic-panel/tract-shapes', {
-      status: 502,
-      data: { message: 'Census tract outlines are unavailable' },
-    })
-    render(
-      <TractShareMap
-        items={ITEMS}
-        caption="Each tract is shaded."
-        label="Map"
-        testId="tract-map"
-      />,
-    )
+  it('lists the places alone while there are no bubbles', () => {
+    render(<BubbleShareMap items={ITEMS} bubbles={[]} {...props} />)
 
-    expect(await screen.findByText(/map couldn't load/)).toBeInTheDocument()
-    expect(screen.getByText('West Fulshear')).toBeInTheDocument()
-    expect(construction.built).toBe(0)
-  })
-
-  it('lists precincts with no map, since they have no outline', () => {
-    render(
-      <TractShareMap
-        items={ITEMS.map((item) => ({ ...item, tracts: [] }))}
-        caption="Each precinct's share."
-        label="Map"
-        testId="tract-map"
-      />,
-    )
-
+    expect(screen.getByText('Each tract.')).toBeInTheDocument()
     expect(screen.getByText('West Fulshear')).toBeInTheDocument()
     expect(construction.built).toBe(0)
   })
@@ -332,19 +250,17 @@ describe('placeMapItems', () => {
         label: 'Tract 1.01',
         districtShare: 0.5,
         memberShare: 0.75,
-        tracts: ['a'],
       },
       {
         key: 'b',
         label: 'West Asheville',
         districtShare: 0.5,
         memberShare: 0.25,
-        tracts: ['b'],
       },
     ])
   })
 
-  it('names a precinct as filed, with no tracts to draw', () => {
+  it('names a precinct as filed', () => {
     const [item, empty] = placeMapItems({
       placeKind: 'precinct',
       groups: [],
@@ -356,7 +272,6 @@ describe('placeMapItems', () => {
     expect(item).toMatchObject({
       label: 'Precinct 01.1',
       memberShare: 1,
-      tracts: [],
     })
     expect(empty).toMatchObject({ label: 'Precinct 01.2', memberShare: 0 })
   })

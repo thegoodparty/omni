@@ -101,15 +101,15 @@ export const SERVE_CITIZENS_PANEL_COPY = {
   legendEmpty: 'Empty seat',
   bloomCaption:
     'Each petal is a group, and past the ring means more than its share.',
+  placesMapCaption:
+    'Bigger bubbles mean more members, colored by how each area compares with its residents.',
   placesCaption: {
-    tract:
-      'Each tract is shaded by its share of members against its share of residents.',
+    tract: "Each tract's share of members, against its share of residents.",
     precinct:
       "Each precinct's share of members, against its share of residents.",
   } satisfies Record<CivicPanelPlaceKind, string>,
   placesMapLabel: 'Map of your district by share of members',
-  tractMapError:
-    "The map couldn't load. The list below names every part of your district.",
+  bubbleMembers: (members: number) => `${members} members`,
   bloomAtShare: (atShare: number, total: number) => `${atShare} of ${total}`,
   bloomAtShareLabel: 'at least their share',
   bloomSummary: (atShare: number, total: number) =>

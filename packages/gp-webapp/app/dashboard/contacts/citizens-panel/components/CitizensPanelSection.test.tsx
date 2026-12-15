@@ -7,7 +7,7 @@ import { useServeCitizenPanelsFlag } from '@shared/experiments/serveCitizenPanel
 import { useContactsTable } from '../../crm/ContactsTableProvider'
 import { CitizensPanelSection } from './CitizensPanelSection'
 
-// The map is the tract map's own test; here it only needs to not draw.
+// The map is the bubble map's own test; here it only needs to not draw.
 vi.mock('maplibre-gl', () => ({
   default: {
     Map: class {
@@ -61,6 +61,7 @@ const summary = (
     },
     balance: null,
     composition: null,
+    bubbles: [],
     ...overrides,
   }
 }
@@ -143,11 +144,7 @@ describe('CitizensPanelSection', () => {
     expect(screen.queryByText('Ready to ask')).not.toBeInTheDocument()
   })
 
-  it('maps the tracts and leaves who is behind to the civic panel page', async () => {
-    api.mock('GET /v1/contacts/civic-panel/tract-shapes', {
-      status: 200,
-      data: { shapes: [] },
-    })
+  it('maps where members live and leaves who is behind to the civic panel page', async () => {
     api.mock('GET /v1/contacts/civic-panel', {
       status: 200,
       data: summary({
@@ -163,6 +160,15 @@ describe('CitizensPanelSection', () => {
           ],
           groups: [],
         },
+        bubbles: [
+          {
+            lat: 35.204,
+            lng: -82.396,
+            people: 9,
+            share: 0.5,
+            districtShare: 0.3,
+          },
+        ],
       }),
     })
 
@@ -182,6 +188,9 @@ describe('CitizensPanelSection', () => {
     ).getAllByRole('listitem')
     expect(rows[0]).toHaveTextContent('Tract 221% of its share')
     expect(rows[1]).toHaveTextContent('Tract 1153% of its share')
+    expect(
+      within(places).getByText(/Bigger bubbles mean more members/),
+    ).toBeInTheDocument()
     expect(within(places).queryByText(/seats filled/)).toBeNull()
     // No group count of its own to disagree with the panel page's petals.
     expect(screen.queryByText(/ of 12 groups/)).not.toBeInTheDocument()

@@ -1,6 +1,9 @@
 import { z } from 'zod'
 import { zDate } from '../shared/Date.schema'
-import { UnderrepresentedGroupSchema } from '../priorities/PriorityResults.schema'
+import {
+  PlaceBubbleSchema,
+  UnderrepresentedGroupSchema,
+} from '../priorities/PriorityResults.schema'
 
 // The built-in `segment` for the panel's members on the contacts list,
 // download and people reads: no saved list behind it, so it is always the
@@ -171,7 +174,9 @@ export const NO_CIVIC_PANEL_JOINS: CivicPanelJoinedBy = {
 // panel toward the district's goal. `balance` is null when the district's
 // census or the members could not be read; `composition` is null with no
 // members, or when neither could be read. `joinedBy` splits the members by
-// how they joined.
+// how they joined. `bubbles` is where the members live, on squares of the
+// district: empty while the counts are being worked out. Absent from
+// summaries served before it existed.
 export const CivicPanelSummarySchema = z.object({
   members: z.number().int(),
   joinedBy: CivicPanelJoinedBySchema.default(NO_CIVIC_PANEL_JOINS),
@@ -181,5 +186,6 @@ export const CivicPanelSummarySchema = z.object({
   progress: CivicPanelProgressSchema,
   balance: CivicPanelBalanceSchema.nullable(),
   composition: CivicPanelCompositionSchema.nullable(),
+  bubbles: z.array(PlaceBubbleSchema).optional(),
 })
 export type CivicPanelSummary = z.infer<typeof CivicPanelSummarySchema>

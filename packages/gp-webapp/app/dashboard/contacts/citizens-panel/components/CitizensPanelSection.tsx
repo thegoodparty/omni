@@ -23,7 +23,7 @@ import {
 } from '../civicPanelSummary.query'
 import { useServePlace } from '../managedPanelCopy'
 import { CitizensPanelEmpty } from './CitizensPanelStats'
-import { placeMapItems, TractShareMap } from './TractShareMap'
+import { BubbleShareMap, placeMapItems } from './BubbleShareMap'
 
 export const CitizensPanelSection = () => {
   const { isWinContext, isWinContextReady } = useContactsTable()
@@ -108,10 +108,15 @@ export const CitizensPanelSection = () => {
           <h3 className="text-base font-semibold text-foreground">
             {COPY.seatPlaces[composition.placeKind].title}
           </h3>
-          <TractShareMap
+          <BubbleShareMap
             items={placeItems}
-            caption={COPY.placesCaption[composition.placeKind]}
+            bubbles={query.data?.bubbles ?? []}
+            captions={{
+              map: COPY.placesMapCaption,
+              list: COPY.placesCaption[composition.placeKind],
+            }}
             label={COPY.placesMapLabel}
+            peopleText={COPY.bubbleMembers}
             testId="civic-panel-places-map"
           />
         </section>

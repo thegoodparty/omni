@@ -4,11 +4,13 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common'
+import { createHash } from 'node:crypto'
 import { ModuleRef } from '@nestjs/core'
 import { getTime, isAfter, subHours, subMinutes } from 'date-fns'
 import {
   isCivicPanelOnlyList,
   PANEL_MIN_MEMBERS_FOR_BALANCE,
+  PLACE_BUBBLE_MIN_PEOPLE,
   type GeoJsonShape,
   type PriorityReadStatus,
   type PriorityResults,
@@ -110,11 +112,12 @@ type ThemePeople = PriorityTheme & { personIds: string[] }
 interface StoredCensus {
   themeCells: PrismaJson.PriorityThemeCells | null
   areaTracts: PrismaJson.PriorityAreaTracts | null
+  bubbles: PrismaJson.PlaceBubbles | null
 }
 
 // Part of every stored census's inputsKey. Bump it with any change to how
 // the cells are counted, so every stored census refreshes on its next view.
-const CENSUS_VERSION = 1
+const CENSUS_VERSION = 2
 
 // A stored census the view leaves alone, as the read's refresh does.
 const CENSUS_FRESH_HOURS = 20
@@ -125,19 +128,33 @@ const CENSUS_RETRY_MINUTES = 60
 
 // What a stored census was counted from: the read it was counted for (its
 // inputsKey, which moves with the answers), whether the read wanted the
-// tracts of its areas, and the themes, so a new run or a theme whose people
-// changed counts again.
+// tracts of its areas, the respondents the bubbles place, and the themes,
+// so a new run or a theme whose people changed counts again.
 const censusKeyOf = (
   readKey: string | null,
   areasWanted: boolean,
+  respondentIds: string[],
   themes: ThemePeople[],
 ): string =>
   [
     CENSUS_VERSION,
     readKey ?? 'none',
     areasWanted ? 'areas' : 'tracts',
+    createHash('sha256')
+      .update([...respondentIds].sort().join(','))
+      .digest('hex')
+      .slice(0, 16),
     ...themes.map(({ id, personIds }) => `${id}:${personIds.length}`),
   ].join(',')
+
+// Bubbles need enough respondents for one square to be drawn, and a test
+// office's people are not in the warehouse.
+const bubblesWantedFor = (
+  organization: Organization,
+  respondentIds: string[],
+): boolean =>
+  respondentIds.length >= PLACE_BUBBLE_MIN_PEOPLE &&
+  organization.testModeCreatedAt === null
 
 const isTract = (key: string): boolean => key.length === TRACT_GEOID_LENGTH
 
@@ -217,6 +234,7 @@ export class PriorityResultsService extends createPrismaBase(MODELS.Priority) {
       priorityId,
       read,
       themes,
+      ids,
     )
 
     return {
@@ -241,6 +259,7 @@ export class PriorityResultsService extends createPrismaBase(MODELS.Priority) {
       summarizing,
       groups: answerGroups(read),
       places: await this.placesFor(organization, read, census.areaTracts),
+      bubbles: census.bubbles ?? [],
       points: [],
     }
   }
@@ -597,14 +616,16 @@ export class PriorityResultsService extends createPrismaBase(MODELS.Priority) {
     priorityId: string,
     read: PriorityGroupRead | null,
     themes: ThemePeople[],
+    respondentIds: string[],
   ): Promise<StoredCensus> {
     const cellsWanted =
       read !== null &&
       themes.length > 0 &&
       organization.testModeCreatedAt === null
     const areasWanted = wantsAreas(read)
-    if (!cellsWanted && !areasWanted) {
-      return { themeCells: null, areaTracts: null }
+    const bubblesWanted = bubblesWantedFor(organization, respondentIds)
+    if (!cellsWanted && !areasWanted && !bubblesWanted) {
+      return { themeCells: null, areaTracts: null, bubbles: null }
     }
     const [row, readKey] = await Promise.all([
       this.client.priorityResultsCensus.findUnique({
@@ -613,19 +634,21 @@ export class PriorityResultsService extends createPrismaBase(MODELS.Priority) {
           inputsKey: true,
           themeCells: true,
           areaTracts: true,
+          bubbles: true,
           computedAt: true,
         },
       }),
       this.readKeyOf(priorityId),
     ])
-    const inputsKey = censusKeyOf(readKey, areasWanted, themes)
+    const inputsKey = censusKeyOf(readKey, areasWanted, respondentIds, themes)
     const current = row?.inputsKey === inputsKey
     const now = new Date()
     // Under the current key, a count the read wanted is null only when the
     // warehouse gave nothing for it.
     const missing =
       (cellsWanted && row?.themeCells == null) ||
-      (areasWanted && row?.areaTracts == null)
+      (areasWanted && row?.areaTracts == null) ||
+      (bubblesWanted && row?.bubbles == null)
     const fresh =
       row !== null &&
       current &&
@@ -655,17 +678,20 @@ export class PriorityResultsService extends createPrismaBase(MODELS.Priority) {
         )
     }
     // An area's tracts follow the district, not the answers, so the last
-    // ones stored still name the places while a refresh is queued.
+    // ones stored still name the places while a refresh is queued. The last
+    // bubbles stored are shown too: a few answers short of the newest is
+    // better than no map.
     return {
       themeCells: current ? (row?.themeCells ?? null) : null,
       areaTracts: row?.areaTracts ?? null,
+      bubbles: bubblesWanted ? (row?.bubbles ?? null) : null,
     }
   }
 
   // The priorityResultsCensusRefresh job's worker: counts the latest run's
-  // themes in the read's cells and, for a district read by areas, which
-  // tracts make each area. Both are warehouse reads, which is why no
-  // request makes them.
+  // themes in the read's cells, the squares the respondents live in and,
+  // for a district read by areas, which tracts make each area. All are
+  // warehouse reads, which is why no request makes them.
   async refreshCensus(job: JobRun<{ priorityId: string }>): Promise<void> {
     const { priorityId } = job.data
     const priority = await this.model.findUnique({
@@ -674,13 +700,22 @@ export class PriorityResultsService extends createPrismaBase(MODELS.Priority) {
     })
     if (priority === null) return
     const { organization } = priority.electedOffice
-    const [storedRead, { themes }] = await Promise.all([
+    const [storedRead, { themes }, perSend] = await Promise.all([
       this.client.priorityRead.findUnique({
         where: { priorityId },
         select: { inputsKey: true, read: true },
       }),
       this.pooledThemes(organization.slug, priorityId, 0),
+      this.sendsFor(organization.slug, [priorityId]),
     ])
+    const respondentIds = [
+      ...new Set(
+        (perSend.get(priorityId) ?? []).flatMap(
+          ({ respondentIds: ids }) => ids,
+        ),
+      ),
+    ]
+    const bubblesWanted = bubblesWantedFor(organization, respondentIds)
     const read = storedRead?.read ?? null
     const readKey = storedRead?.inputsKey ?? null
     const cellsWanted =
@@ -705,11 +740,20 @@ export class PriorityResultsService extends createPrismaBase(MODELS.Priority) {
             return null
           })
         : null
+    const bubbles =
+      district && bubblesWanted
+        ? await this.census.placeBubbles({
+            ...district,
+            personIds: respondentIds,
+          })
+        : null
     // Most often a warehouse that did not answer: retried, and stored
     // without the counts only once the attempts are spent.
     if (
       district &&
-      ((cellsWanted && cells === null) || (areasWanted && areas === null)) &&
+      ((cellsWanted && cells === null) ||
+        (areasWanted && areas === null) ||
+        (bubblesWanted && bubbles === null)) &&
       job.retryCount < job.retryLimit
     ) {
       throw new Error('The warehouse could not be read for priority results')
@@ -719,7 +763,7 @@ export class PriorityResultsService extends createPrismaBase(MODELS.Priority) {
       areaTracts[area] = [...(areaTracts[area] ?? []), tract]
     }
     const stored = {
-      inputsKey: censusKeyOf(readKey, areasWanted, themes),
+      inputsKey: censusKeyOf(readKey, areasWanted, respondentIds, themes),
       themeCells:
         cells === null
           ? Prisma.DbNull
@@ -730,6 +774,7 @@ export class PriorityResultsService extends createPrismaBase(MODELS.Priority) {
               ),
             })),
       areaTracts: areas === null ? Prisma.DbNull : areaTracts,
+      bubbles: bubbles === null ? Prisma.DbNull : bubbles,
       computedAt: new Date(),
     }
     await this.client.priorityResultsCensus.upsert({
@@ -823,10 +868,7 @@ export class PriorityResultsService extends createPrismaBase(MODELS.Priority) {
         : named
           ? aroundLabel(named)
           : `Area ${index + 1}`
-      const placeTracts = isTract(place.key)
-        ? [place.key]
-        : (byArea.get(place.key) ?? [])
-      return { ...place, label, tracts: placeTracts }
+      return { ...place, label }
     })
   }
 

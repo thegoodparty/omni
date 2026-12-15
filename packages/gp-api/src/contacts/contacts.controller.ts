@@ -23,8 +23,6 @@ import {
   type UpdateFollowUpInput,
   CivicPanelStatusResponseSchema,
   CivicPanelSummarySchema,
-  CensusTractShapesQuerySchema,
-  CensusTractShapesResponseSchema,
   UpdateCivicPanelInputSchema,
   type UpdateCivicPanelInput,
   ListDetailContactsResponseSchema,
@@ -70,7 +68,6 @@ import { CivicPanelSummaryService } from './services/civicPanelSummary.service'
 import { ManagedCivicPanelService } from './services/managedCivicPanel.service'
 import { ManagedCivicPanelPlanService } from './services/managedCivicPanelPlan.service'
 import { CivicPanelReachService } from './services/civicPanelReach.service'
-import { CensusTractShapeService } from './services/censusTractShape.service'
 
 @Controller('contacts')
 @UseOrganization()
@@ -83,7 +80,6 @@ export class ContactsController {
     private readonly managedCivicPanel: ManagedCivicPanelService,
     private readonly managedCivicPanelPlan: ManagedCivicPanelPlanService,
     private readonly civicPanelReach: CivicPanelReachService,
-    private readonly tractShapes: CensusTractShapeService,
     private readonly features: FeaturesService,
   ) {}
 
@@ -186,19 +182,6 @@ export class ContactsController {
   ) {
     await this.assertCivicPanelsOn(user)
     return this.civicPanelSummary.summaryFor(organization)
-  }
-
-  // Census tract outlines for the tract maps on the Constituents page and a
-  // priority's results.
-  @Get('civic-panel/tract-shapes')
-  @ResponseSchema(CensusTractShapesResponseSchema)
-  async getCensusTractShapes(
-    @ReqUser() user: User,
-    @Query(new ZodValidationPipe(CensusTractShapesQuerySchema))
-    { tracts }: { tracts: string[] },
-  ) {
-    await this.assertCivicPanelsOn(user)
-    return { shapes: await this.tractShapes.shapesFor(tracts) }
   }
 
   @Get('civic-panel/managed')

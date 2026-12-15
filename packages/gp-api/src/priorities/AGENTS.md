@@ -208,9 +208,9 @@ share of the district against its share of the coded answers, unweighted;
 the same way, and `PriorityResultsService.placesFor` names each: a tract
 from `CensusTractNameService.labelsFor` ("Tract 9501.02" until named, and
 naming starts after the response through `fillMissing`), an area "Around"
-its first named tract, and each carries its `tracts` (the tract, or an
-area's tracts) so the page can draw their outlines. The results never carry
-a coordinate (`docs/adr/2026-12-15-places-show-as-a-census-tract-map.md`).
+its first named tract. The places never carry a coordinate; where people
+live is the bubbles' job, below
+(`docs/adr/2026-12-15-places-show-as-a-bubble-map.md`).
 `groupReadStatus` names in `underrepresented` the first two major groups
 short of three answers, largest share first (`batchTargets`), and also
 returns `unheard`, the named groups with no coded answer
@@ -287,6 +287,23 @@ key, or older than 20 hours (an hour when the warehouse gave nothing),
 serves the themes without `voices` and queues the job; the last area
 tracts still name the places meanwhile, since they follow the district.
 A test org's cells are made up on the request.
+
+## Where answers came from
+
+The results response's `bubbles` are where the respondents live, for the
+bubble map: one per `PLACE_BUBBLE_CELL_DEGREES` (about half a mile)
+square at its center, never a respondent's point, with how many of them
+live there and their share against the square's share of residents
+(`CensusCompositionSource.placeBubbles`). A square with fewer than
+`PLACE_BUBBLE_MIN_PEOPLE` (3) is dropped in the warehouse
+(`buildPlaceBubblesSql`) and again on the way out, so it is never sent.
+The same `priorityResultsCensusRefresh` job counts them and stores them in
+`priority_results_census.bubbles`; the respondents' ids, hashed, are part
+of `inputsKey`, and `CENSUS_VERSION` moves with how they are counted. A
+view serves the last stored bubbles while a refresh is queued. Under 3
+respondents, or a test org, reads none. `places` names the read's major
+tracts for the list under the map
+(`docs/adr/2026-12-15-places-show-as-a-bubble-map.md`).
 
 ## Theme responses and download
 

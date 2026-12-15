@@ -13,6 +13,8 @@ import {
   buildReachPeopleSql,
   buildRespondentCellsSql,
   buildTractGridCellsSql,
+  buildPlaceBubblesSql,
+  mapPlaceBubbles,
   buildTractPlacesSql,
   buildThemeCellsSql,
   CENSUS_TABLE,
@@ -388,6 +390,45 @@ describe('buildTractGridCellsSql', () => {
       '53017950200',
     ])
     expect(sql).not.toMatch(/FirstName|LastName|Phone|Address_Line/)
+  })
+})
+
+describe('buildPlaceBubblesSql', () => {
+  it('counts people per square and drops small squares in the warehouse', () => {
+    const { sql, params } = buildPlaceBubblesSql(
+      DISTRICT,
+      ['00000000-0000-4000-8000-000000000001'],
+      0.008,
+      3,
+    )
+    expect(sql).toContain('/ 0.008) AS grid_row')
+    expect(sql).toContain("IN ('00000000-0000-4000-8000-000000000001')")
+    expect(sql).toContain('sum(people) OVER () AS all_people')
+    expect(sql).toContain('WHERE people >= 3')
+    expect(params.map((p) => p.value)).toEqual(['WA', 'EAST WENATCHEE WATER'])
+    expect(sql).not.toMatch(/FirstName|LastName|Phone|Address_Line/)
+  })
+
+  it('refuses an id it cannot inline safely', () => {
+    expect(() =>
+      buildPlaceBubblesSql(DISTRICT, ["x' OR 1=1 --"], 0.008, 3),
+    ).toThrow()
+  })
+})
+
+describe('mapPlaceBubbles', () => {
+  it('shares each square and never keeps one under the minimum', () => {
+    expect(
+      mapPlaceBubbles(
+        [
+          ['4400', '-10200', '6', '100', '12', '1000'],
+          ['4401', '-10200', '2', '50', '12', '1000'],
+        ],
+        3,
+      ),
+    ).toEqual([
+      { row: 4400, col: -10200, people: 6, share: 0.5, districtShare: 0.1 },
+    ])
   })
 })
 

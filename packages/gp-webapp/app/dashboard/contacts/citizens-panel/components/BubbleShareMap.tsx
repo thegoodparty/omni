@@ -1,19 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
 import maplibregl from 'maplibre-gl'
 import { MapboxOverlay } from '@deck.gl/mapbox'
-import { PolygonLayer } from '@deck.gl/layers'
+import { ScatterplotLayer } from '@deck.gl/layers'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import {
   MAJOR_GROUP_SHARE,
-  MAX_CENSUS_TRACT_SHAPES,
-  shapePolygons,
+  PLACE_BUBBLE_CELL_DEGREES,
+  PLACE_BUBBLE_MIN_PEOPLE,
   type CivicPanelComposition,
-  type GeoJsonShape,
+  type PlaceBubble,
 } from '@goodparty_org/contracts'
 import { cn } from '@styleguide/lib/utils'
 import { NEXT_PUBLIC_GEOAPIFY_TILES_KEY } from 'appEnv'
-import { clientRequest } from 'gpApi/typed-request'
 import {
   createMap,
   MAP_UNAVAILABLE_MESSAGE,
@@ -24,26 +22,20 @@ import {
 } from '../citizensPanelCopy'
 import { buildBloom, type BloomItem, type Petal } from './panelCharts'
 
-// A place on the map: a tract, or an area of a large district, which is
-// the tracts it is made of.
-export interface TractShareItem extends BloomItem {
-  tracts: string[]
-}
-
 // The composition's places: each place's share of the members whose place
-// is known beside its share of the district. A tract goes by its human name
-// where it has one; a precinct has no outline, so it is listed only.
+// is known beside its share of the district, named the way the list names
+// them.
 export const placeMapItems = ({
   placeKind,
   places,
-}: CivicPanelComposition): TractShareItem[] => {
+}: CivicPanelComposition): BloomItem[] => {
   const placed = places.reduce((sum, place) => sum + place.members, 0)
   // With no member's place known there is nothing to compare: every place
   // would read as none of its share.
   if (placed === 0) return []
   const words = COPY.seatPlaces[placeKind]
   // Only the places the read counts as major, as the priority results page
-  // draws them: a district can hold hundreds of tracts, and a list of every
+  // lists them: a district can hold hundreds of tracts, and a list of every
   // one is too long for a phone.
   return places
     .filter((place) => place.districtShare >= MAJOR_GROUP_SHARE)
@@ -54,7 +46,6 @@ export const placeMapItems = ({
         : words.name(place.name),
       districtShare: place.districtShare,
       memberShare: place.members / placed,
-      tracts: placeKind === 'tract' ? [place.key] : [],
     }))
 }
 
@@ -76,65 +67,62 @@ const BUCKET_RGB: Record<Petal['bucket'], Rgb> = {
   even: [115, 115, 115],
 }
 const FIT_PADDING_PX = 40
+// The biggest bubble fills about its square, so neighbors touch but the
+// map still reads as squares of the district.
+const MAX_RADIUS_METERS = 420
+const MIN_RADIUS_PX = 5
 
-// Hue says which way a place leans, opacity how far, so the places furthest
-// from their share stand out over the streets.
+// Hue says which way a square leans, opacity how far, so the squares
+// furthest from their share stand out over the streets.
 const fillFor = (petal: Petal): Rgba => [
   ...BUCKET_RGB[petal.bucket],
   petal.bucket === 'even'
-    ? 70
-    : Math.round(90 + Math.min(Math.abs(petal.ratio - 1), 1) * 130),
+    ? 120
+    : Math.round(130 + Math.min(Math.abs(petal.ratio - 1), 1) * 110),
 ]
 
-interface TractPolygon {
+interface DrawnBubble {
+  bubble: PlaceBubble
   petal: Petal
-  polygon: number[][][]
+  radius: number
 }
 
+const HALF_CELL = PLACE_BUBBLE_CELL_DEGREES / 2
+
 const boundsOf = (
-  polygons: TractPolygon[],
+  bubbles: DrawnBubble[],
 ): [[number, number], [number, number]] | null => {
-  let west = Infinity
-  let south = Infinity
-  let east = -Infinity
-  let north = -Infinity
-  for (const { polygon } of polygons) {
-    for (const [lng, lat] of polygon[0] ?? []) {
-      if (lng === undefined || lat === undefined) continue
-      west = Math.min(west, lng)
-      east = Math.max(east, lng)
-      south = Math.min(south, lat)
-      north = Math.max(north, lat)
-    }
-  }
-  return Number.isFinite(west)
-    ? [
-        [west, south],
-        [east, north],
-      ]
-    : null
+  if (bubbles.length === 0) return null
+  const lats = bubbles.map(({ bubble }) => bubble.lat)
+  const lngs = bubbles.map(({ bubble }) => bubble.lng)
+  return [
+    [Math.min(...lngs) - HALF_CELL, Math.min(...lats) - HALF_CELL],
+    [Math.max(...lngs) + HALF_CELL, Math.max(...lats) + HALF_CELL],
+  ]
 }
 
 const petalText = (petal: Petal) =>
   petal.bucket === 'even' ? COPY.aboutShare : COPY.percentOfShare(petal.percent)
 
 const Swatch = ({ className }: { className: string }) => (
-  <span aria-hidden className={cn('size-2.5 rounded-sm', className)} />
+  <span aria-hidden className={cn('size-2.5 rounded-full', className)} />
 )
 
-const TractCanvas = ({
-  polygons,
+const BubbleCanvas = ({
+  bubbles,
   label,
+  peopleText,
 }: {
-  polygons: TractPolygon[]
+  bubbles: DrawnBubble[]
   label: string
+  peopleText: (people: number) => string
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const overlayRef = useRef<MapboxOverlay | null>(null)
   const [mapUnavailable, setMapUnavailable] = useState(false)
-  // Keyed by value, not identity: callers rebuild their items every render,
-  // and a new map instance would reset the official's pan and zoom.
-  const boundsKey = JSON.stringify(boundsOf(polygons))
+  // Keyed by value, not identity: callers rebuild their bubbles every
+  // render, and a new map instance would reset the official's pan and zoom.
+  const boundsKey = JSON.stringify(boundsOf(bubbles))
 
   useEffect(() => {
     const container = containerRef.current
@@ -149,7 +137,7 @@ const TractCanvas = ({
           ? { bounds, fitBoundsOptions: { padding: FIT_PADDING_PX } }
           : { center: [-98.5, 39.8], zoom: 3 }),
       },
-      'tract-share-map',
+      'bubble-share-map',
     )
     if (!map) {
       setMapUnavailable(true)
@@ -187,23 +175,28 @@ const TractCanvas = ({
   useEffect(() => {
     overlayRef.current?.setProps({
       layers: [
-        new PolygonLayer<TractPolygon>({
-          id: 'tract-share',
-          data: polygons,
-          getPolygon: (tract) => tract.polygon,
-          getFillColor: (tract) => fillFor(tract.petal),
-          getLineColor: [255, 255, 255, 200],
+        new ScatterplotLayer<DrawnBubble>({
+          id: 'bubble-share',
+          data: bubbles,
+          getPosition: ({ bubble }) => [bubble.lng, bubble.lat],
+          getRadius: ({ radius }) => radius,
+          radiusUnits: 'meters',
+          radiusMinPixels: MIN_RADIUS_PX,
+          getFillColor: ({ petal }) => fillFor(petal),
+          getLineColor: [255, 255, 255, 220],
           lineWidthMinPixels: 1,
           stroked: true,
           filled: true,
           pickable: true,
         }),
       ],
-      getTooltip: ({ object }: { object?: TractPolygon | null }) =>
-        object ? `${object.petal.label}: ${petalText(object.petal)}` : null,
+      getTooltip: ({ object }: { object?: DrawnBubble | null }) =>
+        object
+          ? `${peopleText(object.bubble.people)}: ${petalText(object.petal)}`
+          : null,
     })
     // boundsKey: a new map instance has a fresh overlay with no layers on it.
-  }, [polygons, boundsKey])
+  }, [bubbles, boundsKey, peopleText])
 
   if (mapUnavailable) {
     return (
@@ -214,94 +207,13 @@ const TractCanvas = ({
   }
 
   return (
-    <div
-      ref={containerRef}
-      role="img"
-      aria-label={label}
-      className="h-80 w-full overflow-hidden rounded-lg border border-border"
-    />
-  )
-}
-
-// Each place shaded by its share of the members (or a priority's answers)
-// against its share of the district, from the census tract outlines it is
-// made of. Only shares are drawn, never a home. Places with no tracts
-// (precincts) get the list alone.
-export const TractShareMap = ({
-  items,
-  caption,
-  label,
-  testId,
-}: {
-  items: TractShareItem[]
-  caption: string
-  label: string
-  testId: string
-}) => {
-  const bloom = useMemo(() => buildBloom(items), [items])
-  const tracts = useMemo(
-    () => [...new Set(items.flatMap((item) => item.tracts))].sort(),
-    [items],
-  )
-  const { data: shapes, isError } = useQuery({
-    queryKey: ['census-tract-shapes', tracts],
-    // A district read by areas can hold more tracts than one request
-    // takes, and every one of them is shaded.
-    queryFn: async () => {
-      const batches = Array.from(
-        { length: Math.ceil(tracts.length / MAX_CENSUS_TRACT_SHAPES) },
-        (_, i) =>
-          tracts.slice(
-            i * MAX_CENSUS_TRACT_SHAPES,
-            (i + 1) * MAX_CENSUS_TRACT_SHAPES,
-          ),
-      )
-      const responses = await Promise.all(
-        batches.map((batch) =>
-          clientRequest('GET /v1/contacts/civic-panel/tract-shapes', {
-            tracts: batch.join(','),
-          }),
-        ),
-      )
-      return responses.flatMap(({ data }) => data.shapes)
-    },
-    enabled: tracts.length > 0,
-    staleTime: Infinity,
-  })
-  const polygons = useMemo(() => {
-    if (!shapes) return []
-    const shapeOf = new Map<string, GeoJsonShape>(
-      shapes.map(({ tract, shape }) => [tract, shape]),
-    )
-    return items.flatMap((item, index) => {
-      const petal = bloom.petals[index]
-      if (!petal) return []
-      return item.tracts.flatMap((tract) => {
-        const shape = shapeOf.get(tract)
-        return shape
-          ? shapePolygons(shape).map(({ coordinates }) => ({
-              petal,
-              polygon: coordinates,
-            }))
-          : []
-      })
-    })
-  }, [shapes, items, bloom])
-  const listed = [...bloom.petals].sort((a, b) => a.ratio - b.ratio)
-
-  return (
-    <div className="flex flex-col gap-3" data-testid={testId}>
-      <p className="text-sm text-muted-foreground">{caption}</p>
-      {tracts.length === 0 ? null : isError ? (
-        <p className="text-sm text-muted-foreground">{COPY.tractMapError}</p>
-      ) : shapes ? (
-        <TractCanvas polygons={polygons} label={label} />
-      ) : (
-        <div
-          aria-hidden
-          className="h-80 w-full animate-pulse rounded-lg bg-muted"
-        />
-      )}
+    <>
+      <div
+        ref={containerRef}
+        role="img"
+        aria-label={label}
+        className="h-80 w-full overflow-hidden rounded-lg border border-border"
+      />
       <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-xs text-muted-foreground">
         <span className="flex items-center gap-1.5">
           <Swatch className="bg-primary" />
@@ -316,6 +228,68 @@ export const TractShareMap = ({
           {COPY.legendEven}
         </span>
       </div>
+    </>
+  )
+}
+
+// Where people live as bubbles on squares of the district, each at its
+// square's center and never at anyone's home: bigger for more people,
+// colored by the square's share of them against its share of residents.
+// Below it, the major places by name. With no bubbles, the list alone.
+export const BubbleShareMap = ({
+  items,
+  bubbles,
+  captions,
+  label,
+  peopleText,
+  testId,
+}: {
+  items: BloomItem[]
+  bubbles: PlaceBubble[]
+  captions: { map: string; list: string }
+  label: string
+  peopleText: (people: number) => string
+  testId: string
+}) => {
+  const listed = useMemo(
+    () => [...buildBloom(items).petals].sort((a, b) => a.ratio - b.ratio),
+    [items],
+  )
+  const drawn = useMemo(() => {
+    const shown = bubbles.filter(
+      ({ people }) => people >= PLACE_BUBBLE_MIN_PEOPLE,
+    )
+    const most = Math.max(0, ...shown.map(({ people }) => people))
+    const { petals } = buildBloom(
+      shown.map((bubble, index) => ({
+        key: String(index),
+        label: '',
+        districtShare: bubble.districtShare,
+        memberShare: bubble.share,
+      })),
+    )
+    return shown.flatMap((bubble, index) => {
+      const petal = petals[index]
+      return petal
+        ? [
+            {
+              bubble,
+              petal,
+              radius: MAX_RADIUS_METERS * Math.sqrt(bubble.people / most),
+            },
+          ]
+        : []
+    })
+  }, [bubbles])
+
+  return (
+    <div className="flex flex-col gap-3" data-testid={testId}>
+      <p className="text-sm text-muted-foreground">
+        {drawn.length > 0 ? captions.map : captions.list}
+      </p>
+      {drawn.length > 0 ? (
+        <BubbleCanvas bubbles={drawn} label={label} peopleText={peopleText} />
+      ) : null}
       <ul className="flex flex-col gap-1" aria-label={label}>
         {listed.map((petal) => {
           const short = petal.bucket === 'under'

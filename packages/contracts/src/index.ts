@@ -218,16 +218,6 @@ export {
   civicPanelMilestoneAt,
 } from './people/CivicPanelSummary.schema'
 export {
-  CENSUS_TRACT_GEOID_PATTERN,
-  MAX_CENSUS_TRACT_SHAPES,
-  CensusTractShapesQuerySchema,
-  type CensusTractShapesQuery,
-  CensusTractShapeSchema,
-  type CensusTractShape,
-  CensusTractShapesResponseSchema,
-  type CensusTractShapesResponse,
-} from './people/CensusTractShapes.schema'
-export {
   CIVIC_PANEL_SEAT_COUNT,
   CIVIC_PANEL_SHORT_GROUPS_SHOWN,
   allocateSeats,
@@ -1096,6 +1086,10 @@ export {
   joinGroupNames,
   READ_REPRESENTATIVENESS_LABELS,
   DISTRICT_GRID_CELL_DEGREES,
+  PLACE_BUBBLE_CELL_DEGREES,
+  PLACE_BUBBLE_MIN_PEOPLE,
+  PlaceBubbleSchema,
+  type PlaceBubble,
   PriorityThemeSchema,
   PriorityResultsGroupSchema,
   type PriorityResultsGroup,

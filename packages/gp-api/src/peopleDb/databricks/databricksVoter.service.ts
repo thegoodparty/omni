@@ -82,6 +82,7 @@ import {
   buildDistrictCensusSql,
   buildDistrictCompositionSql,
   buildDistrictTractAdultsSql,
+  buildPlaceBubblesSql,
   buildPoolCellsSql,
   buildReachHomesSql,
   buildReachPeopleSql,
@@ -93,6 +94,7 @@ import {
   mapThemeCells,
   mapDistrictCells,
   mapGridCells,
+  mapPlaceBubbles,
   mapReachHomes,
   mapRespondentCells,
   mapTractAdults,
@@ -101,6 +103,7 @@ import {
   type AnswerCell,
   type DistrictCell,
   type DistrictCells,
+  type PlaceBubbleCell,
   type PersonAnswer,
   type ReachChannelCell,
   type ReachGroupCell,
@@ -762,6 +765,21 @@ export class DatabricksVoterService {
       buildTractGridCellsSql(district, tracts, cellDegrees),
     )
     return mapGridCells(result.rows)
+  }
+
+  async findPlaceBubbles(
+    districtId: string,
+    dataset: PeopleDataset,
+    personIds: string[],
+    cellDegrees: number,
+    minPeople: number,
+  ): Promise<PlaceBubbleCell[]> {
+    if (personIds.length < minPeople) return []
+    const district = await this.resolveDistrict(districtId, dataset)
+    const { rows } = await this.client.query(
+      buildPlaceBubblesSql(district, personIds, cellDegrees, minPeople),
+    )
+    return mapPlaceBubbles(rows, minPeople)
   }
 
   async findTractPlaces(

@@ -3,7 +3,10 @@ import { PinoLogger } from 'nestjs-pino'
 import { addMinutes, isAfter } from 'date-fns'
 import {
   DISTRICT_GRID_CELL_DEGREES,
+  PLACE_BUBBLE_CELL_DEGREES,
+  PLACE_BUBBLE_MIN_PEOPLE,
   type GeoJsonShape,
+  type PlaceBubble,
 } from '@goodparty_org/contracts'
 import {
   TRACT_GEOID_LENGTH,
@@ -135,6 +138,15 @@ export interface CensusCompositionSource {
     dataset: PeopleDataset
     personIds: string[]
   }): Promise<{ cells: RespondentCell[]; census: WeightingCensus } | null>
+  // Where these people live, one bubble per PLACE_BUBBLE_CELL_DEGREES
+  // square at its center, beside the square's share of the residents.
+  // Squares with fewer than PLACE_BUBBLE_MIN_PEOPLE of them are never
+  // returned. Null when the warehouse could not be read.
+  placeBubbles(input: {
+    districtId: string
+    dataset: PeopleDataset
+    personIds: string[]
+  }): Promise<PlaceBubble[] | null>
   // The answers a good read of the district needs: frameAnswersNeeded of
   // the frame the read counts against, the same floor the read holds a
   // priority to. Null when the district or its people could not be read.
@@ -416,6 +428,39 @@ export class DistrictCensusComposition implements CensusCompositionSource {
       DISTRICT_GRID_CELL_DEGREES,
     )
     return gridAreaShape(squares, DISTRICT_GRID_CELL_DEGREES)
+  }
+
+  async placeBubbles(input: {
+    districtId: string
+    dataset: PeopleDataset
+    personIds: string[]
+  }): Promise<PlaceBubble[] | null> {
+    try {
+      const cells = await this.stats.findPlaceBubbles(
+        input.districtId,
+        input.dataset,
+        input.personIds,
+        PLACE_BUBBLE_CELL_DEGREES,
+        PLACE_BUBBLE_MIN_PEOPLE,
+      )
+      const center = (index: number): number =>
+        Number(((index + 0.5) * PLACE_BUBBLE_CELL_DEGREES).toFixed(5))
+      return cells
+        .filter(({ people }) => people >= PLACE_BUBBLE_MIN_PEOPLE)
+        .map(({ row, col, people, share, districtShare }) => ({
+          lat: center(row),
+          lng: center(col),
+          people,
+          share,
+          districtShare,
+        }))
+    } catch (err) {
+      this.logger.warn(
+        { err, districtId: input.districtId },
+        'place bubbles read failed',
+      )
+      return null
+    }
   }
 
   async districtAnswersNeeded(input: {
