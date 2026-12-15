@@ -458,7 +458,7 @@ const SERVE_AREAS: ProductArea[] = [
       'An issue from Community Issues can be pulled in as a priority with Make this a priority here, or Add to my priorities on the issue. Either one opens that priority’s conversation',
       'Dismiss on an issue under What your community is raising takes it off this page and Community Issues for good, so the next issue moves up',
       'Issues picked during sign-up, from the campaign or the community, start here as priorities. The sign-up step that asks for them is being rolled out account by account',
-      'During sign-up, the verdict below the selected focus shows an info button when its ratings have source links',
+      'During sign-up, a sourced focus card shows an info button at its top right when its ratings have source links, and the selected focus’s ratings remain in the verdict below the cards',
       'Each row shows the step it is on and the next thing to do about it. Where the civic panel is on, once people have answered a priority’s outreach and before its path is picked, the row says Results in in place of the step, and so does that step under Where this stands when you open it',
       'Opening a priority works it forward one step at a time',
       'Before a step is done, it offers to check it with the constituents it affects most and least, with the lists and the question ready',

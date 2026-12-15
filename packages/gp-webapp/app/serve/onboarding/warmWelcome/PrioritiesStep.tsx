@@ -307,28 +307,47 @@ export const PrioritiesStep = ({
               role="radiogroup"
               aria-label={copy.group(kind)}
             >
-              {cards.map((card, index) => (
-                <Tap
-                  key={card.key}
-                  className={cx('pk ui', picked === card.key && 'on')}
-                  role="radio"
-                  aria-checked={picked === card.key}
-                  style={vars({
-                    '--d': `${cameLate ? LATE_CARD_GAP_MS * index : offset + 1200 + 120 * index}ms`,
-                  })}
-                  onClick={() => {
-                    if (picked && picked !== card.key) {
-                      setVerdictRun((run) => run + 1)
-                    }
-                    onPick(card.key)
-                  }}
-                >
-                  <span className="head">
-                    <span className="t">{card.title}</span>
-                  </span>
-                  {!card.citations?.length && <CardFacts card={card} />}
-                </Tap>
-              ))}
+              {cards.map((card, index) => {
+                const citations = card.citations ?? []
+                const sourced = citations.length > 0
+                return (
+                  <div
+                    key={card.key}
+                    className="pkslot ui"
+                    style={vars({
+                      '--d': `${cameLate ? LATE_CARD_GAP_MS * index : offset + 1200 + 120 * index}ms`,
+                    })}
+                  >
+                    <Tap
+                      className={cx(
+                        'pk',
+                        picked === card.key && 'on',
+                        sourced && 'sourced',
+                      )}
+                      role="radio"
+                      aria-checked={picked === card.key}
+                      onClick={() => {
+                        if (picked && picked !== card.key) {
+                          setVerdictRun((run) => run + 1)
+                        }
+                        onPick(card.key)
+                      }}
+                    >
+                      <span className="head">
+                        <span className="t">{card.title}</span>
+                      </span>
+                      {!sourced && <CardFacts card={card} />}
+                    </Tap>
+                    {sourced ? (
+                      <SourceInfo
+                        className="pksrc"
+                        citations={citations}
+                        label={copy.sources}
+                      />
+                    ) : null}
+                  </div>
+                )
+              })}
             </div>
             <div className={cx('fold', !chosen && 'off')}>
               <div>
@@ -357,13 +376,6 @@ export const PrioritiesStep = ({
                       />
                     ))}
                   </div>
-                  {chosen?.citations?.length ? (
-                    <SourceInfo
-                      className="vsrc"
-                      citations={chosen.citations}
-                      label={copy.sources}
-                    />
-                  ) : null}
                 </div>
               </div>
             </div>

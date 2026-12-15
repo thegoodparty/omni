@@ -35,9 +35,10 @@ opening pages and supporting claims belong in the caller's prompts. Chat is
 capped at five searches per turn; agent runs use their existing step budget.
 
 Focus ratings can still be estimates when no local source supports them.
-No in-flight rating has a placeholder. The user sees the ratings and links
-for the selected priority together; the options stay free of rating icons.
-Keep the existing onboarding job and preserve the facts shown at the pick.
+No in-flight rating has a placeholder. The user sees the ratings in the
+verdict for the selected priority, with each sourced option card carrying
+its linked source popup. Keep the existing onboarding job and preserve the
+facts shown at the pick.
 This changes the previous rule that provenance was hidden in onboarding.
 
 ## Context

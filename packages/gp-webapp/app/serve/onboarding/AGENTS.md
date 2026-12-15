@@ -177,9 +177,11 @@ order:
   changes, the cards on screen stay the same cards, and the verdict someone
   is reading is not rewritten. The save sends `ratedKeys` for the cards
   that had facts on screen. First Focus Completed still sends null for an
-  unrated pick. Web Answer-backed ratings and the small linked source popup
-  are shown in the selected card's verdict, never in the option list.
-  Saved picks keep their original citations. The option list still displays
+  unrated pick. Web Answer-backed ratings stay in the selected card's
+  verdict, and each sourced selectable card carries the small linked source
+  popup at its top right, ordered before the rating so sources read as the
+  first thing to check. No icon appears on an unsourced estimate. Saved
+  picks keep their original citations. The option list still displays
   ratings from older runs that do not have Web Answer citations.
 
 - **Residents**: opens on a tease, "One last thing" and three dots, held
@@ -476,7 +478,11 @@ the label that is the card's selection control, so opening the sources never pic
 the issue. The card reserves that corner (`pr-14` on the label) so a long title
 wraps under the mark rather than colliding with it on a phone. The mark is the
 same hover/click/keyboard popover every other source mark uses, and a card the
-search did not cite has none.
+search did not cite has none. On the warm welcome's Focus cards the same mark
+sits at the top right of each sourced option, in a sibling slot next to the
+radio card (`.pksrc` in `.pkslot`), so opening sources never changes the pick;
+its rating values remain in the selected card's verdict and an unsourced
+estimate shows no icon.
 
 ## The district story
 

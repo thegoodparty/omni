@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { screen } from '@testing-library/react'
+import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { render } from 'helpers/test-utils/render'
@@ -62,49 +62,94 @@ describe('PrioritiesStep sources', () => {
     })) as unknown as typeof window.matchMedia
   })
 
-  it('shows the sources in the selected card\u2019s verdict and nowhere on the unselected cards', async () => {
+  it('shows a source mark at the top right of each sourced card, keeps rating values out of sourced option cards and in the verdict, and never selects a card when a source opens', async () => {
     const user = userEvent.setup()
     renderStep([
       card(),
-      card({ key: 'c2', title: 'The street redesign', citations: [] }),
+      card({
+        key: 'c2',
+        title: 'The street redesign',
+        residentInterest: 'medium',
+        firstWin: 'months',
+        citations: [],
+      }),
+      card({
+        key: 'c3',
+        title: 'A crossing guard at the school',
+        citations: [
+          { url: 'https://example.org/guard', label: 'The crossing guard' },
+        ],
+      }),
     ])
 
-    const unselected = await screen.findByRole('radio', {
+    const sourcedOption = await screen.findByRole('radio', {
+      name: /The flyering rule downtown/,
+    })
+    const estimateOption = screen.getByRole('radio', {
       name: /The street redesign/,
+    })
+    const otherSourcedOption = screen.getByRole('radio', {
+      name: /A crossing guard at the school/,
+    })
+
+    expect(screen.getAllByRole('button', { name: 'Sources' })).toHaveLength(2)
+    const sourcedSlot = sourcedOption.parentElement
+    const estimateSlot = estimateOption.parentElement
+    const otherSourcedSlot = otherSourcedOption.parentElement
+    expect(sourcedSlot).toHaveClass('pkslot')
+    expect(
+      within(sourcedSlot!).getByRole('button', { name: 'Sources' }),
+    ).toBeInTheDocument()
+    expect(
+      within(otherSourcedSlot!).getByRole('button', { name: 'Sources' }),
+    ).toBeInTheDocument()
+    expect(
+      within(estimateSlot!).queryByRole('button', { name: 'Sources' }),
+    ).not.toBeInTheDocument()
+
+    const sources = within(sourcedSlot!).getByRole('button', {
+      name: 'Sources',
+    })
+    expect(sources).toHaveClass('pksrc')
+    expect(sourcedOption).not.toContainElement(sources)
+    expect(sourcedOption).not.toHaveTextContent('High')
+    expect(sourcedOption).not.toHaveTextContent('Weeks')
+    expect(estimateOption).toHaveTextContent('Medium')
+    expect(estimateOption).toHaveTextContent('Months')
+    expect(estimateOption).not.toHaveTextContent('Sources')
+
+    await user.click(sources)
+    expect(sourcedOption).toHaveAttribute('aria-checked', 'false')
+    expect(
+      screen.getByRole('link', { name: /The flyering rule/ }),
+    ).toHaveAttribute('href', 'https://example.com/flyering')
+
+    await user.click(sourcedOption)
+    expect(sourcedOption).toHaveAttribute('aria-checked', 'true')
+    const verdict = await screen.findByRole('status')
+    expect(verdict).toHaveTextContent('High')
+    expect(verdict).toHaveTextContent('Weeks')
+    expect(verdict).not.toContainElement(sources)
+    expect(sourcedOption).not.toContainElement(sources)
+    expect(sourcedSlot).toContainElement(sources)
+  })
+
+  it('puts no source mark on an unsourced estimate and keeps its rating values on the card', async () => {
+    const user = userEvent.setup()
+    renderStep([card({ citations: [] })])
+
+    const estimate = await screen.findByRole('radio', {
+      name: /The flyering rule downtown/,
     })
     expect(
       screen.queryByRole('button', { name: 'Sources' }),
     ).not.toBeInTheDocument()
-    expect(unselected).not.toHaveTextContent('Sources')
-    const sourcedOption = screen.getByRole('radio', {
-      name: /The flyering rule downtown/,
-    })
-    expect(sourcedOption).not.toHaveTextContent('High')
-    expect(sourcedOption).not.toHaveTextContent('Weeks')
+    expect(estimate).toHaveTextContent('High')
+    expect(estimate).toHaveTextContent('Weeks')
 
-    await user.click(sourcedOption)
-
+    await user.click(estimate)
     const verdict = await screen.findByRole('status')
-    expect(verdict).toHaveTextContent('High')
-    expect(verdict).toHaveTextContent('Weeks')
-    const sources = screen.getByRole('button', { name: 'Sources' })
-    expect(verdict).toContainElement(sources)
-
-    await user.click(sources)
-    expect(
-      screen.getByRole('link', { name: /The flyering rule/ }),
-    ).toHaveAttribute('href', 'https://example.com/flyering')
-  })
-
-  it('claims no sources on a rating that came without any', async () => {
-    const user = userEvent.setup()
-    renderStep([card({ citations: [] })])
-
-    await user.click(
-      await screen.findByRole('radio', { name: /The flyering rule downtown/ }),
-    )
-
-    expect(await screen.findByRole('status')).toBeInTheDocument()
+    expect(verdict).toBeInTheDocument()
     expect(
       screen.queryByRole('button', { name: 'Sources' }),
     ).not.toBeInTheDocument()

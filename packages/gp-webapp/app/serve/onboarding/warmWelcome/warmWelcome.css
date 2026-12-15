@@ -2273,6 +2273,21 @@
     min-height: calc(2 * var(--lh-heading) * 1em);
   }
 }
+.ww .pkslot {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.ww .pkslot .pksrc {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 1;
+}
+.ww .pk.sourced .head {
+  padding-right: 24px;
+}
 .ww .pk {
   display: flex;
   flex-direction: column;
@@ -2359,9 +2374,15 @@
     grid-template-rows: auto auto;
     row-gap: 0;
   }
-  .ww .picks .pk {
+  .ww .picks .pkslot {
     display: grid;
     grid-row: span 2;
+    grid-template-rows: subgrid;
+    gap: 0;
+  }
+  .ww .picks .pkslot .pk {
+    display: grid;
+    grid-row: 1 / -1;
     grid-template-rows: subgrid;
     gap: 0;
   }
@@ -2660,11 +2681,6 @@
   font-family: var(--outfit);
   font-weight: 600;
 }
-/* Keep the source button independent of the radio cards below the title. */
-.ww .verdict .vsrc {
-  align-self: flex-start;
-  flex: none;
-}
 .ww .verdict .facts {
   display: flex;
   flex-wrap: wrap;
@@ -2675,10 +2691,6 @@
   display: flex;
   gap: 6px;
   align-items: center;
-}
-.ww .verdict .vsrc svg {
-  width: 15px;
-  height: 15px;
 }
 .ww .recap {
   display: flex;
