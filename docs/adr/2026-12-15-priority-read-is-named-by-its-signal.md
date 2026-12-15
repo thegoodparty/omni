@@ -3,7 +3,7 @@ title: A priority's read is named by its Strong, Some or Low signal, from the re
 status: active
 decided_by: [agent]
 date: 2026-12-15
-code: ['#TBD']
+code: ['#4564']
 scope:
   - packages/gp-webapp/app/dashboard/priorities/[priorityId]/**
   - packages/gp-webapp/app/dashboard/issue-capture/**
