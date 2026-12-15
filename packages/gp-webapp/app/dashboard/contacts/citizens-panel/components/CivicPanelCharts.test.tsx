@@ -82,6 +82,40 @@ describe('CivicPanelBloom', () => {
     if (labeled) expectLabelsInside(labeled)
   })
 
+  it('colors the petals red, yellow and green as they reach their share', () => {
+    const { container } = render(
+      <CivicPanelBloom items={groupBloomItems(GROUPS)} showNext={false} />,
+    )
+    const [labeled] = container.querySelectorAll('svg')
+    const fills = [...(labeled?.querySelectorAll('path') ?? [])]
+      .slice(1)
+      .map((path) => path.getAttribute('class'))
+    expect(fills).toEqual([
+      'fill-destructive',
+      'fill-yellow-500',
+      'fill-success',
+    ])
+
+    // Only the petals carry color: every name and share reads as foreground.
+    const list = screen.getByRole('list')
+    for (const label of ['18 to 24', '25 to 34', '35 to 44']) {
+      expect(within(list).getByText(label)).toHaveClass('text-foreground')
+    }
+    for (const span of labeled?.querySelectorAll('text.text-xs tspan') ?? []) {
+      expect(span).toHaveClass('fill-foreground')
+    }
+
+    for (const entry of [
+      'Under half their share',
+      'Half their share or more',
+      'At least their share',
+      'Their share of your district',
+    ]) {
+      expect(screen.getByText(entry)).toBeInTheDocument()
+    }
+    expect(screen.queryByText('More than their share')).not.toBeInTheDocument()
+  })
+
   it('says every group has its share, or nothing when the status names one', () => {
     const even = GROUPS.map((g) => ({ ...g, memberShare: g.districtShare }))
     const { unmount } = render(

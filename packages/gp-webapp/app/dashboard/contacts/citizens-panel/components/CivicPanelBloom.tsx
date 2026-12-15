@@ -43,11 +43,17 @@ const CX = LABELED.width / 2
 const CY = LABELED.height / 2
 const LABEL_R = BLOOM_RMAX + 14
 
-const PETAL_FILL: Record<Petal['bucket'], string> = {
-  over: 'fill-primary',
-  under: 'fill-warning',
-  even: 'fill-muted-foreground/50',
+const REACH: Record<Petal['reach'], { petal: string; swatch: string }> = {
+  low: { petal: 'fill-destructive', swatch: 'bg-destructive' },
+  short: { petal: 'fill-yellow-500', swatch: 'bg-yellow-500' },
+  met: { petal: 'fill-success', swatch: 'bg-success' },
 }
+
+const REACH_ORDER = ['low', 'short', 'met'] as const
+
+// Color stays on the petals; a group short of its share is named in bold.
+const nameWeight = (petal: Petal) =>
+  petal.reach === 'met' ? 'font-medium' : 'font-semibold'
 
 const petalText = (petal: Petal) =>
   petal.bucket === 'even' ? COPY.aboutShare : COPY.percentOfShare(petal.percent)
@@ -58,7 +64,7 @@ const labeledPetals = (bloom: Bloom): Petal[] =>
   bloom.petals.length <= LABEL_ALL_UP_TO
     ? bloom.petals
     : bloom.petals
-        .filter((petal) => petal.bucket === 'under')
+        .filter((petal) => petal.reach !== 'met')
         .sort((a, b) => a.ratio - b.ratio)
         .slice(0, LIST_SIZE)
 
@@ -91,14 +97,14 @@ const Flower = ({
         d={bloom.petals.map((petal) => sector(petal, BLOOM_RMAX)).join(' ')}
         className="fill-muted stroke-border"
       />
-      {(['over', 'under', 'even'] as const).map((bucket) => (
+      {REACH_ORDER.map((reach) => (
         <path
-          key={bucket}
+          key={reach}
           d={bloom.petals
-            .filter((petal) => petal.bucket === bucket)
+            .filter((petal) => petal.reach === reach)
             .map((petal) => sector(petal, petal.radius))
             .join(' ')}
-          className={PETAL_FILL[bucket]}
+          className={REACH[reach].petal}
         />
       ))}
       <circle
@@ -123,7 +129,7 @@ const Flower = ({
         x={CX}
         y={CY + 11}
         textAnchor="middle"
-        className="fill-muted-foreground text-[11px]"
+        className="fill-foreground text-[11px]"
       >
         {COPY.bloomAtShareLabel.map((line, index) => (
           <tspan key={line} x={CX} dy={index === 0 ? 0 : 13}>
@@ -135,7 +141,6 @@ const Flower = ({
         ? labeledPetals(bloom).map((petal) => {
             const cos = Math.cos(petal.mid)
             const { x, y } = polar(CX, CY, LABEL_R, petal.mid)
-            const short = petal.bucket === 'under'
             return (
               <text
                 key={petal.key}
@@ -147,21 +152,11 @@ const Flower = ({
                 <title>{petal.label}</title>
                 <tspan
                   x={x}
-                  className={
-                    short
-                      ? 'fill-warning-dark font-semibold'
-                      : 'fill-foreground font-medium'
-                  }
+                  className={cn('fill-foreground', nameWeight(petal))}
                 >
                   {shortLabel(petal.label)}
                 </tspan>
-                <tspan
-                  x={x}
-                  dy={16}
-                  className={
-                    short ? 'fill-warning-dark' : 'fill-muted-foreground'
-                  }
-                >
+                <tspan x={x} dy={16} className="fill-foreground">
                   {petalText(petal)}
                 </tspan>
               </text>
@@ -222,43 +217,26 @@ export const CivicPanelBloom = ({
       {/* Names around the flower do not fit on a phone, so they list here. */}
       <ul className={cn('flex flex-col gap-1', !crowded && 'sm:hidden')}>
         {listed.map((petal) => {
-          const short = petal.bucket === 'under'
           return (
             <li
               key={petal.key}
               className="flex items-center justify-between gap-3 text-sm"
             >
-              <span
-                className={
-                  short ? 'font-semibold text-warning-dark' : 'text-foreground'
-                }
-              >
+              <span className={cn('text-foreground', nameWeight(petal))}>
                 {petal.label}
               </span>
-              <span
-                className={
-                  short ? 'text-warning-dark' : 'text-muted-foreground'
-                }
-              >
-                {petalText(petal)}
-              </span>
+              <span className="text-foreground">{petalText(petal)}</span>
             </li>
           )
         })}
       </ul>
-      <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-xs text-muted-foreground">
-        <span className="flex items-center gap-1.5">
-          <Swatch className="bg-primary" />
-          {COPY.legendOver}
-        </span>
-        <span className="flex items-center gap-1.5">
-          <Swatch className="bg-warning" />
-          {COPY.legendUnder}
-        </span>
-        <span className="flex items-center gap-1.5">
-          <Swatch className="bg-muted-foreground/50" />
-          {COPY.legendEven}
-        </span>
+      <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-xs text-foreground">
+        {REACH_ORDER.map((reach) => (
+          <span key={reach} className="flex items-center gap-1.5">
+            <Swatch className={REACH[reach].swatch} />
+            {COPY.bloomLegend[reach]}
+          </span>
+        ))}
         <span className="flex items-center gap-1.5">
           <span aria-hidden className="w-4 border-t-2 border-foreground" />
           {COPY.legendRing}

@@ -521,7 +521,9 @@ always.
   (no neighborhoods, no housing): its share of the district and of the coded
   answers on that dimension (gp-api `answerGroups`). It is empty when the
   district could not be read, and the page says the figures are not
-  available.
+  available. A petal is red under half its share, yellow from half up to
+  about even, and green about even or more (`petalReach`); the center counts
+  the green ones. The bubble map keeps blue, orange and gray (`petalBucket`).
 - **Themes are pooled across every send.** "Top themes" reads the
   priority's latest completed `priority`-scope synthesis run (gp-api
   `FeedbackSynthesisService.requestPriorityRun`): text replies, door notes

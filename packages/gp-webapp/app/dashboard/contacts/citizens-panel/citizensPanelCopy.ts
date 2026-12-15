@@ -106,10 +106,16 @@ export const SERVE_CITIZENS_PANEL_COPY = {
     `${atShare} of ${total} groups have at least their share of members.`,
   aboutShare: 'About its share',
   percentOfShare: (percent: number) => `${percent}% of its share`,
+  bloomLegend: {
+    low: 'Under half their share',
+    short: 'Half their share or more',
+    met: 'At least their share',
+  },
+  legendRing: 'Their share of your district',
+  // The bubble map's legend.
   legendOver: 'More than their share',
   legendUnder: 'Fewer than their share',
   legendEven: 'About even',
-  legendRing: 'Their share of your district',
   everyGroupShare: 'Every group has its share.',
   // A petal's name, short enough to sit around the flower.
   groupLabel: {

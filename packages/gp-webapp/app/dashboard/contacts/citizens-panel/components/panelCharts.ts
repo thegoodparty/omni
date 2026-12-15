@@ -277,6 +277,15 @@ export type PetalBucket = 'over' | 'under' | 'even'
 export const petalBucket = (ratio: number): PetalBucket =>
   Math.abs(ratio - 1) < EVEN_WITHIN ? 'even' : ratio > 1 ? 'over' : 'under'
 
+// The petals' color: under half its share, short of about even, or about
+// even and more. The bubble map keeps `bucket`'s over, under and even.
+export const HALF_SHARE = 0.5
+
+export type PetalReach = 'low' | 'short' | 'met'
+
+export const petalReach = (ratio: number): PetalReach =>
+  petalBucket(ratio) !== 'under' ? 'met' : ratio < HALF_SHARE ? 'low' : 'short'
+
 // One petal's input: a group or a place, its share of the district and of
 // who it is drawn from (members, or a priority's answers).
 export interface BloomItem {
@@ -291,6 +300,7 @@ export interface Petal {
   label: string
   ratio: number
   bucket: PetalBucket
+  reach: PetalReach
   // Whole percent of its share, for the label.
   percent: number
   radius: number
@@ -320,6 +330,7 @@ export const buildBloom = (groups: BloomItem[]): Bloom => {
       label: g.label,
       ratio,
       bucket: petalBucket(ratio),
+      reach: petalReach(ratio),
       percent: Math.round(ratio * 100),
       radius: Math.max(bloomRadius(ratio), BLOOM_R0 + 4),
       a0,
@@ -332,7 +343,7 @@ export const buildBloom = (groups: BloomItem[]): Bloom => {
     .sort((a, b) => a.ratio - b.ratio)
   return {
     petals,
-    atShare: petals.filter((p) => p.bucket !== 'under').length,
+    atShare: petals.filter((p) => p.reach === 'met').length,
     ringRadius: bloomRadius(1),
     furthestUnder: under[0]?.key ?? null,
   }
