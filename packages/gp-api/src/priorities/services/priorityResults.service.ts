@@ -11,6 +11,8 @@ import {
   isCivicPanelOnlyList,
   PANEL_MIN_MEMBERS_FOR_BALANCE,
   type GeoJsonShape,
+  type PriorityAnswerShare,
+  type PriorityOutcome,
   type PriorityReadStatus,
   type PriorityResults,
   type PriorityResultsOverview,
@@ -124,6 +126,46 @@ interface SendRespondents {
 
 // `answer` is the listed option the pipeline grouped the theme by, on a
 // choice question.
+type PooledRunSummary = {
+  id: string
+  resultSummary: string | null
+  topAnswerLabel: string | null
+  topAnswerPhrase: string | null
+}
+
+const residents = (count: number): string =>
+  `${count.toLocaleString('en-US')} ${count === 1 ? 'resident' : 'residents'}`
+
+const askedLine = (sentTo: number, answered: number): string =>
+  `We asked ${residents(sentTo)} and ${answered.toLocaleString('en-US')} answered.`
+
+// A clear outcome reads as a sentence ("71% want to keep the current waste
+// provider") once the run's phrase is written for the answer that leads;
+// until then, or for another answer, it stays the bare label.
+const phrasedOutcome = (input: {
+  outcome: PriorityOutcome | null
+  run: PooledRunSummary | null
+  split: PriorityAnswerShare[]
+  themes: ThemePeople[]
+  answered: number
+}): PriorityOutcome | null => {
+  const { outcome, run, split, themes, answered } = input
+  if (outcome?.kind !== 'clear' || !run?.topAnswerPhrase) return outcome
+  const [topOption] = split
+  const topTheme = themes[0]
+  const lead =
+    topOption !== undefined
+      ? { label: topOption.label, share: topOption.share }
+      : topTheme !== undefined && answered > 0
+        ? { label: topTheme.title, share: topTheme.people / answered }
+        : null
+  if (lead === null || lead.label !== run.topAnswerLabel) return outcome
+  return {
+    kind: 'clear',
+    headline: `${Math.round(lead.share * 100)}% ${run.topAnswerPhrase}`,
+  }
+}
+
 type ThemePeople = PriorityTheme & {
   personIds: string[]
   answer: string | null
@@ -265,7 +307,7 @@ export class PriorityResultsService extends createPrismaBase(MODELS.Priority) {
         priorityId,
       ) ?? null
 
-    const { themes, summarizing } = await this.pooledThemes(
+    const { themes, summarizing, run } = await this.pooledThemes(
       organizationSlug,
       priorityId,
       ids.length,
@@ -316,6 +358,7 @@ export class PriorityResultsService extends createPrismaBase(MODELS.Priority) {
         read,
         groupRead,
         themes,
+        run,
         places,
         areaNames,
       }),
@@ -589,7 +632,11 @@ export class PriorityResultsService extends createPrismaBase(MODELS.Priority) {
     organizationSlug: string,
     priorityId: string,
     answered: number,
-  ): Promise<{ themes: ThemePeople[]; summarizing: boolean }> {
+  ): Promise<{
+    themes: ThemePeople[]
+    summarizing: boolean
+    run: PooledRunSummary | null
+  }> {
     const scope = {
       organizationSlug,
       priorityId,
@@ -600,6 +647,10 @@ export class PriorityResultsService extends createPrismaBase(MODELS.Priority) {
         where: { ...scope, status: SynthesisRunStatus.completed },
         orderBy: { completedAt: Prisma.SortOrder.desc },
         select: {
+          id: true,
+          resultSummary: true,
+          topAnswerLabel: true,
+          topAnswerPhrase: true,
           themes: {
             orderBy: { rank: Prisma.SortOrder.asc },
             select: {
@@ -634,6 +685,15 @@ export class PriorityResultsService extends createPrismaBase(MODELS.Priority) {
         where: { ...scope, status: SynthesisRunStatus.failed },
       })) === 0
     return {
+      run:
+        latest === null
+          ? null
+          : {
+              id: latest.id,
+              resultSummary: latest.resultSummary,
+              topAnswerLabel: latest.topAnswerLabel,
+              topAnswerPhrase: latest.topAnswerPhrase,
+            },
       summarizing: running > 0 || firstPending,
       // Same rule as the agent's read (themesWithPeople in
       // priorityFlowOutreach.service.ts): confirmed notes and replies,
@@ -677,11 +737,16 @@ export class PriorityResultsService extends createPrismaBase(MODELS.Priority) {
     read: PriorityGroupRead | null
     groupRead: PriorityReadStatus
     themes: ThemePeople[]
+    run: PooledRunSummary | null
     places: PriorityResultsPlace[]
     areaNames: Map<string, PriorityResultsAreaName>
   }): Promise<PriorityResultsOverview> {
     const { sends, answered, read, groupRead, themes, places, areaNames } =
       input
+    const { run } = input
+    if (run !== null && run.resultSummary === null) {
+      await this.queueSummary(run.id, input.organizationSlug)
+    }
     const [question, counts] = await Promise.all([
       this.paraphraseOf(sends),
       this.askedCounts(input.organizationSlug, sends),
@@ -702,10 +767,14 @@ export class PriorityResultsService extends createPrismaBase(MODELS.Priority) {
     })
     return {
       question,
+      summary:
+        run?.resultSummary == null
+          ? null
+          : `${askedLine(counts.sentTo, answered)} ${run.resultSummary}`,
       questionType: split.length > 0 ? 'choice' : 'open_ended',
       counts: { ...counts, responded: answered },
       answers: split,
-      outcome,
+      outcome: phrasedOutcome({ outcome, run, split, themes, answered }),
       signal: signalOf(outcome, groupRead),
       gaps: {
         areas: named.map(({ label }) => label),
@@ -716,6 +785,22 @@ export class PriorityResultsService extends createPrismaBase(MODELS.Priority) {
         ),
       },
     }
+  }
+
+  // The page's summary and headline phrase are written by a job, never on a
+  // read. Keyed by run, so a view queues it once per run.
+  private async queueSummary(
+    runId: string,
+    organizationSlug: string,
+  ): Promise<void> {
+    await this.jobs
+      .send('priorityResultsSummary', { runId }, { group: runId, key: runId })
+      .catch((err: Error) =>
+        this.logger.error(
+          { err, runId, organizationSlug },
+          'Could not queue the priority results summary',
+        ),
+      )
   }
 
   // The most recent send's paraphrase that has been written.

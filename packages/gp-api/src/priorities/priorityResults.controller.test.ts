@@ -33,6 +33,8 @@ import { ContactsService } from '@/contacts/services/contacts.service'
 import { CensusTractNameService } from '@/contacts/services/censusTractName.service'
 import { StatsService } from '@/peopleDb/services/stats.service'
 import { FeaturesService } from '@/features/services/features.service'
+import { LlmService } from '@/llm/services/llm.service'
+import { RESULTS_SUMMARY_SYSTEM_PROMPT } from '@/priorities/services/priorityResultsSummary.service'
 import { seedTurfEffort } from '@/constituentFeedback/tests/issueCaptureFixtures'
 import {
   ACS_COUNT_KEYS,
@@ -84,6 +86,30 @@ const results = async (id = priorityId) =>
   })
 
 const readStatus = (id = priorityId) => viewed(() => getReadStatus(id))
+
+let summaryModel: MockInstance<LlmService['jsonCompletion']>
+
+// The results summary job's model: says what the top answer was, so a test
+// can tell which answer the phrase was written for. Any other call goes on
+// to the real client.
+const mockSummaryModel = () => {
+  const llm = service.app.get(LlmService)
+  const real = llm.jsonCompletion.bind(llm)
+  return vi.spyOn(llm, 'jsonCompletion').mockImplementation(async (options) => {
+    if (options.messages[0]?.content !== RESULTS_SUMMARY_SYSTEM_PROMPT) {
+      return real(options)
+    }
+    const prompt = String(options.messages[1]?.content)
+    const top = /The top answer or theme: """(.*)"""/.exec(prompt)?.[1]
+    return {
+      object: options.schema.parse({
+        summary: `Most said ${top}.`,
+        topPhrase: `chose ${top?.toLowerCase()}.`,
+      }),
+      tokens: 0,
+    } as Awaited<ReturnType<LlmService['jsonCompletion']>>
+  })
+}
 
 let readInputs: MockInstance<CensusCompositionSource['readInputs']>
 
@@ -227,6 +253,7 @@ beforeEach(async () => {
     service.app.get<CensusCompositionSource>(CENSUS_COMPOSITION_SOURCE),
     'placeBubbles',
   ).mockResolvedValue([])
+  summaryModel = mockSummaryModel()
 })
 
 describe('GET /v1/priorities/:id/results', () => {
@@ -853,8 +880,11 @@ describe('GET /v1/priorities/:id/results overview', () => {
     ])
     expect(top.outcome).toEqual({
       kind: 'clear',
-      headline: 'Keep current provider',
+      headline: '60% chose keep current provider',
     })
+    expect(top.summary).toBe(
+      'We asked 16 residents and 16 answered. Most said Keep current provider.',
+    )
     expect(top.signal).toBe('strong')
     expect(top.gaps).toEqual({
       areas: [],
@@ -900,7 +930,10 @@ describe('GET /v1/priorities/:id/results overview', () => {
 
     expect(top.questionType).toBe('open_ended')
     expect(top.answers).toEqual([])
-    expect(top.outcome).toEqual({ kind: 'clear', headline: 'Missed pickups' })
+    expect(top.outcome).toEqual({
+      kind: 'clear',
+      headline: '33% chose missed pickups',
+    })
   })
 
   it('reads an open-ended question split when no theme has a third', async () => {
@@ -923,6 +956,68 @@ describe('GET /v1/priorities/:id/results overview', () => {
     await expectReadSignal('strong')
   })
 
+  it('writes the summary once per run, for the answer that leads', async () => {
+    const { outreach, respondents } = await createCodedSend(16, 4)
+    await service.prisma.outreach.update({
+      where: { id: outreach.id },
+      data: { questionParaphrase: 'Keep the provider or switch?' },
+    })
+    await completedRun(outreach.id, [
+      { title: 'Keep', people: respondents.slice(0, 12), answer: 'Keep' },
+      { title: 'Switch', people: respondents.slice(12), answer: 'Switch' },
+    ])
+
+    await overview()
+    await overview()
+
+    const calls = summaryModel.mock.calls.filter(
+      ([options]) =>
+        options.messages[0]?.content === RESULTS_SUMMARY_SYSTEM_PROMPT,
+    )
+    expect(calls).toHaveLength(1)
+    const prompt = String(calls[0]?.[0].messages[1]?.content)
+    expect(prompt).toContain('"""Keep the provider or switch?"""')
+    expect(prompt).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-/)
+  })
+
+  it('keeps the bare answer while the summary is not written', async () => {
+    summaryModel.mockRejectedValue(new Error('model down'))
+    const { outreach, respondents } = await createCodedSend(16, 4)
+    await completedRun(outreach.id, [
+      { title: 'Keep', people: respondents.slice(0, 12), answer: 'Keep' },
+      { title: 'Switch', people: respondents.slice(12), answer: 'Switch' },
+    ])
+
+    await getResults()
+    const { deadLetters } = await service.jobs.settle({
+      allowDeadLetters: true,
+    })
+    const res = await getResults()
+
+    expect(deadLetters.map(({ name }) => name)).toContain(
+      'priorityResultsSummary',
+    )
+    expect(res.data.overview?.summary).toBeNull()
+  })
+
+  it('keeps the bare answer when the phrase was written for another', async () => {
+    const { outreach, respondents } = await createCodedSend(16, 4)
+    await completedRun(outreach.id, [
+      { title: 'Keep', people: respondents.slice(0, 12), answer: 'Keep' },
+      { title: 'Switch', people: respondents.slice(12), answer: 'Switch' },
+    ])
+    await overview()
+    await service.prisma.feedbackSynthesisRun.updateMany({
+      where: { priorityId },
+      data: { topAnswerLabel: 'Switch' },
+    })
+
+    expect((await overview()).outcome).toEqual({
+      kind: 'clear',
+      headline: 'Keep',
+    })
+  })
+
   it('is not enough under the floor however the answers split, with no signal', async () => {
     const { outreach, respondents } = await createCodedSend(10, 3)
     await completedRun(outreach.id, [
@@ -936,7 +1031,7 @@ describe('GET /v1/priorities/:id/results overview', () => {
     await expectReadSignal(null)
   })
 
-  it('reads some signal with half the groups heard, and names who is missing', async () => {
+  it('reads solid signal with half the groups heard, and names who is missing', async () => {
     const { outreach, respondents } = await createCodedSend(16, 2)
     await completedRun(outreach.id, [
       { title: 'Keep', people: respondents.slice(0, 12), answer: 'Keep' },
@@ -946,7 +1041,7 @@ describe('GET /v1/priorities/:id/results overview', () => {
     const top = await overview()
 
     // The gap never moves the outcome.
-    expect(top.outcome).toEqual({ kind: 'clear', headline: 'Keep' })
+    expect(top.outcome).toEqual({ kind: 'clear', headline: '75% chose keep' })
     expect(top.signal).toBe('some')
     await expectReadSignal('some')
     expect(top.gaps).toEqual({

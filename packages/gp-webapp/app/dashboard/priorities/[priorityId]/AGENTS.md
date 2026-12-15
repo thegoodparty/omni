@@ -451,7 +451,7 @@ results page loads its results with `PriorityResultsLoader`.
   (`docs/adr/2026-12-15-priority-read-is-named-by-its-signal.md`): once
   anyone answered, it reads `read_outreach_feedback` and says the top
   themes (at most three, with how many raised each), the trade-off, and
-  last one line naming the signal (`PRIORITY_SIGNAL_LINES`, "Some signal:
+  last one line naming the signal (`PRIORITY_SIGNAL_LINES`, "Solid signal:
   we've heard from most groups", with the groups to hear from next, or
   `SHORT_CIVIC_PANEL_WARNING`), then stops. `<priority>` carries "Signal:"
   and "Heard enough:" (the read's `good`, for the agent only). It never
@@ -496,28 +496,38 @@ The page top reads the response's `overview` (gp-api
 - **Header**: the title, then `overview.question` (the send's stored
   paraphrase; left out when null), with Download all responses as the
   primary action on the right.
+- **Summary**: a card titled Summary above the stats with
+  `overview.summary` ("We asked N residents and M answered." and what
+  they said, written once per run by gp-api), left out while null.
 - **Stats**: the outreach results card (`OutreachResultsCard`, the
   channels' own words): "Based on N people asked", Responded and Opted out,
   each with its share of those asked. A null `optedOut` (calls and doors
   only) leaves the row out, never a placeholder.
-- **Outcome** (`results-outcome`): `clear` reads `outcome.headline`,
-  `split` "People are split", `not_enough` "Not enough answers yet to call
-  it" with no numbers. Beside it the overall `signal` as the theme cards'
-  own badge and info tooltip (`some` and `low` read as Some and Low signal);
-  a null signal shows no badge, a null outcome (themes still being written)
-  no headline. A choice question's `answers` follow as a `BarList` of each
-  option's share, on any outcome but `not_enough`; it has no winner
-  styling, so a split reads level.
-- **Gaps**: under any outcome, "Still need to hear from" the `gaps` areas,
-  the unnamed ones as "N other areas", then ", and from" the groups, each
-  list joined with `joinGroupNames` (`RESULTS_COPY.stillNeed`). Area labels
-  hold commas, so this line writes each short from `areaNames`: no
-  "around", the street and direction in parentheses ("Fulshear Lake Trce
-  (southwest)"); results served before `areaNames` use the labels. The
-  place list under the map keeps the whole label. No gaps, no line.
-- **Grow your civic panel** (outline), on every outcome, in place of Get
-  answers on this page: it opens the civic panel page with
-  `?priority=<priorityId>`, which focuses that page on the priority's gaps.
+- **Outcome** (`results-outcome`): `clear` reads `outcome.headline`, a
+  sentence once gp-api has the phrase ("71% want to keep the current waste
+  provider"), else the top answer's label; `split` "People are split",
+  `not_enough` "Not enough answers yet to call it" with no numbers. Beside
+  it the overall `signal` as the theme cards' own badge and info tooltip
+  (Strong, Solid or Low signal); a null signal shows no badge, a null
+  outcome (themes still being written) no headline. A choice question's
+  `answers` follow as a `BarList` of each option's share and count
+  ("71% (87)"), on any outcome but `not_enough`; it has no winner styling,
+  so a split reads level.
+- **Signal line** under the bars (`RESULTS_COPY.signalLine`): strong says
+  act on it with confidence; solid says it is enough to act on and who to
+  hear from to be more sure, groups then places, each list with an Oxford
+  comma, areas of one street joined ("Fulshear Lake Trce (southwest and
+  northeast)", from `areaNames`; results served before `areaNames` use the
+  labels; the unnamed ones as "N other areas"); low and not enough call it
+  real feedback from N residents, worth weighing, and say to grow the civic
+  panel to hear from all of the place, with **Grow your civic panel**
+  (outline) under it. Only those two show the button up top. No line and
+  no button while the outcome is null, and no line before anyone answered.
+- **Grow your civic panel card**, under Who you're hearing from, on every
+  result with an overview: one centered line (`RESULTS_COPY.growFooter`,
+  its strong variant on a strong signal) and the primary button. Both
+  buttons open the civic panel page with `?priority=<priorityId>`, which
+  focuses that page on the priority's gaps. This page has no Get answers.
 
 The page shows no good-read label: the signal badge is the measure here
 (`docs/adr/2026-12-15-priority-results-page-leads-with-the-outcome.md`).
@@ -529,7 +539,8 @@ before a good read "What people said so far may not reflect all of
 `shortCivicPanel` (every send asked a civic panel that ran out of texts,
 short of its goal) shows its info `Alert` with the civic panel page's
 `shortOfGoal` words and Get answers in its place. Then everything below:
-themes, where people answered from and who you're hearing from.
+themes, where people answered from, who you're hearing from, and the
+Grow your civic panel card.
 `Results Viewed` sends `heldBack` false and `themes` always.
 
 - **Behind `serve-citizen-panels`.** The link renders only with the flag on,
@@ -601,7 +612,7 @@ themes, where people answered from and who you're hearing from.
   from the theme's members in the read's cells (`themeVoices` in
   `priorityGroupRead.util.ts`). Absent when the district could not be read,
   and the page then shows no label. The page shows it as a `Badge` on the
-  status tokens: Strong signal (`success`), Some signal (`warning`), Low
+  status tokens: Strong signal (`success`), Solid signal (`warning`), Low
   signal (`error`), each `-background` tint with `-dark` text for AA
   contrast. The info button beside it opens a `Tooltip` with `openOnClick`,
   so a tap works on a phone, saying that level in one sentence with the

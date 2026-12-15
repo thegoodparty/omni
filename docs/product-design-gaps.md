@@ -3259,6 +3259,18 @@ next free C-ID and status `proposed`.
 - **Priority:** medium · **Status:** approved by Eugene 2026-12-11 · ClickUp: —
 - **Owner:** design
 
+### C-57 BarList count
+
+- **Solves:** an answer bar showed only its share, so an official could not
+  tell 71% of 12 people from 71% of 122.
+- **Job:** `BarListItem` `count`, an optional number shown muted after the
+  value, "71% (87)". Without it the row reads as before.
+- **Replaces today:** nothing; first used by the priority results page's
+  answer bars (`PriorityResultsView`).
+- **Exists in DS?** Added with the results page summary.
+- **Priority:** low · **Status:** approved by Bryan 2026-12-16 · ClickUp: —
+- **Owner:** design
+
 ## Existing DS components to adopt
 
 These exist in the styleguide but aren't used where they should be. Adopt

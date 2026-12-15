@@ -73,7 +73,7 @@ export const PriorityThemeCommentsSchema = z.object({
 export type PriorityThemeComments = z.infer<typeof PriorityThemeCommentsSchema>
 
 // How much the whole read can be leaned on, with the theme cards' labels
-// (Strong signal, Some signal, Low signal): strong when every major group of
+// (Strong signal, Solid signal, Low signal): strong when every major group of
 // the read has at least three answers, some when at least half do, low when
 // fewer.
 export const PrioritySignalSchema = z.enum(['strong', 'some', 'low'])
@@ -81,14 +81,14 @@ export type PrioritySignal = z.infer<typeof PrioritySignalSchema>
 
 export const PRIORITY_SIGNAL_LABELS: Record<PrioritySignal, string> = {
   strong: 'Strong signal',
-  some: 'Some signal',
+  some: 'Solid signal',
   low: 'Low signal',
 }
 
 // The signal said in a line, by the home card and the agents alike.
 export const PRIORITY_SIGNAL_LINES: Record<PrioritySignal, string> = {
   strong: "Strong signal: we've heard from every group",
-  some: "Some signal: we've heard from most groups",
+  some: "Solid signal: we've heard from most groups",
   low: "Low signal: we haven't heard from most groups yet",
 }
 
@@ -399,6 +399,7 @@ export type PriorityResultsGaps = z.infer<typeof PriorityResultsGapsSchema>
 
 export const PriorityResultsOverviewSchema = z.object({
   question: z.string().nullable(),
+  summary: z.string().nullable().optional(),
   questionType: PriorityQuestionTypeSchema,
   counts: z.object({
     // Distinct people the sends asked (texted, called, knocked).

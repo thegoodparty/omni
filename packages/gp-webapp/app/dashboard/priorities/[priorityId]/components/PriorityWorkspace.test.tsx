@@ -1632,10 +1632,10 @@ describe('PriorityWorkspace', () => {
       expect(within(bar).getByText(line)).toBeInTheDocument()
       const rail = screen.getByRole('complementary')
       expect(within(rail).getByTestId('read-signal')).toHaveTextContent(
-        'Some signal',
+        'Solid signal',
       )
       expect(within(bar).getByTestId('read-signal')).toHaveTextContent(
-        'Some signal',
+        'Solid signal',
       )
       expect(within(rail).getByText(line)).toBeInTheDocument()
       expect(within(rail).queryByText(/weight/i)).not.toBeInTheDocument()

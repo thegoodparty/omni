@@ -1,3 +1,4 @@
+import { JobsService } from '@/jobs/jobs.service'
 import { Injectable } from '@nestjs/common'
 import {
   type FeedbackSynthesisCompleteEvent,
@@ -38,6 +39,7 @@ export class FeedbackSynthesisIngestService extends createPrismaBase(
     private readonly s3: S3Service,
     private readonly analytics: AnalyticsService,
     private readonly issueMatch: FeedbackThemeIssueMatchService,
+    private readonly jobs: JobsService,
   ) {
     super()
   }
@@ -196,6 +198,27 @@ export class FeedbackSynthesisIngestService extends createPrismaBase(
     // A priority run's themes are read for their people, never their
     // stances, so only an effort's run is matched.
     if (written && run.scope === SynthesisScope.effort) this.matchIssues(run)
+    if (written && run.scope === SynthesisScope.priority) {
+      await this.summarize(run)
+    }
+  }
+
+  // The results page's summary and headline phrase, written by a job so the
+  // ingest never waits on a model. A failed send is left to the next view,
+  // which queues it again for a run with no summary.
+  private async summarize(run: FeedbackSynthesisRun): Promise<void> {
+    await this.jobs
+      .send(
+        'priorityResultsSummary',
+        { runId: run.id },
+        { group: run.priorityId ?? run.id, key: run.id },
+      )
+      .catch((err: Error) =>
+        this.logger.error(
+          { err, runId: run.id },
+          'Could not queue the priority results summary',
+        ),
+      )
   }
 
   // After the commit and not awaited: the queue consumer awaits handle(),

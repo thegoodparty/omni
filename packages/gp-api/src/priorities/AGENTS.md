@@ -287,7 +287,7 @@ read's cells in one warehouse read (`buildThemeCellsSql`, counts only),
 and `themeVoices` (`util/priorityGroupRead.util.ts`) checks each group
 `answerGroups` shows (major, nameable, no tracts) for
 `THEME_VOICES_PER_GROUP` of them: all is `strong`, at least half `fair`,
-fewer `thin`, which the page shows as Strong signal, Some signal and Low
+fewer `thin`, which the page shows as Strong signal, Solid signal and Low
 signal. No read, no district, or a failed theme read leaves `voices` off.
 Only the results route shows it, and it never reads the warehouse: the
 `priorityResultsCensusRefresh` job counts the cells and stores them in
@@ -307,6 +307,15 @@ The results response's `overview` (`PriorityResultsOverviewSchema`,
 
 - `question`: the newest send's stored paraphrase (Answer coding, above).
   No model call on a read.
+- `summary`: "We asked N residents and M answered." and the run's
+  `resultSummary`, null until it is written. The `priorityResultsSummary`
+  job (`services/priorityResultsSummary.service.ts`, prompt in that file)
+  writes it once per pooled run, with `topAnswerLabel` and
+  `topAnswerPhrase` (the words after a percent, "want to keep the current
+  waste provider"), from the run's themes and the question. Queued when
+  a priority run's themes land (`FeedbackSynthesisIngestService`) and by a
+  view that finds the latest run without one, keyed by run. A failed model
+  call throws, so the job retries and dead-letters.
 - `counts`: `sentTo` is distinct people with a text, call or knock row on
   the sends, `responded` is `respondents.total`, `optedOut` distinct people
   with an `isOptOut` reply to a text send, null when no text went out (calls
@@ -320,9 +329,14 @@ The results response's `overview` (`PriorityResultsOverviewSchema`,
   the same floor as the read status); else on a choice question `clear` at
   60% or more for the top option, on an open-ended one `clear` when a theme
   holds a third of respondents; else `split`. Null with enough answers and
-  no themes yet. Gaps never change it.
+  no themes yet. Gaps never change it. A `clear` headline is the top
+  answer's label until the run's `topAnswerPhrase` is written for that
+  same answer, then a sentence: the top option's share (open-ended: the
+  top theme's people over everyone who answered), rounded, and the phrase
+  ("71% want to keep the current waste provider").
 - `signal`: `groupsHeard` of `groupsTotal` from the read status: all is
-  `strong`, at least half `some`, fewer `low`; null on `not_enough` or with
+  `strong` (Strong signal), at least half `some` (Solid signal), fewer
+  `low` (Low signal); null on `not_enough` or with
   no read. `groupReadStatus` puts the same `signal` on the read status
   (`signalOf` over `outcomeOf` with no themes, which only the floor moves
   between `not_enough` and not), so the priority page, the home report back
