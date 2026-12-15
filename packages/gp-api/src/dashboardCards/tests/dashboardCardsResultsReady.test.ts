@@ -174,12 +174,29 @@ describe("the Chief of Staff's results ready card", () => {
     expect(await listCards(slug, 'skipped')).toHaveLength(1)
   })
 
+  it('appears for a Serve poll too', async () => {
+    const slug = 'eo-results-ready-poll'
+    await seedOffice(slug)
+    const send = await seedSend(slug, {
+      name: 'Library hours poll',
+      outreachType: OutreachType.poll,
+    })
+    await seedReply(send.id, 'person-1', 'Open later')
+
+    const [card] = await listCards(slug)
+
+    expect(card).toMatchObject({
+      title: 'Results are in: Library hours poll',
+      ctaHref: `/dashboard/issue-capture/${send.id}`,
+    })
+  })
+
   it('makes none for a send still waiting on results, or long finished', async () => {
     const slug = 'eo-results-ready-none'
     await seedOffice(slug)
     await seedSend(slug, { resultsFinalAt: null })
     await seedSend(slug, { resultsFinalAt: addDays(new Date(), -15) })
-    await seedSend(slug, { outreachType: OutreachType.poll })
+    await seedSend(slug, { outreachType: OutreachType.socialMedia })
 
     for (const bucket of ['active', 'missed', 'skipped', 'done']) {
       expect(await listCards(slug, bucket)).toHaveLength(0)

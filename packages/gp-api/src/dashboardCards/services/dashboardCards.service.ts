@@ -464,7 +464,9 @@ export class DashboardCardsService extends createPrismaBase(
       where: {
         organizationSlug: electedOffice.organizationSlug,
         campaignId: null,
-        outreachType: OutreachType.text,
+        // The two types the results upload takes (RESULTS_OUTREACH_TYPES),
+        // so every send the Results Ready email covers gets a card too.
+        outreachType: { in: [OutreachType.text, OutreachType.poll] },
         resultsFinalAt: { gte: addDays(now, -RESULTS_READY_CARD_DAYS) },
       },
       select: {
