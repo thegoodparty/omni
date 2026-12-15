@@ -198,7 +198,12 @@ lifecycle workflow sends the email and text from that event. The job waits
 for Segment to accept the event (`awaitDelivery`; a plain track only queues
 it and sends on a timer), so a lost delivery fails the job and pg-boss
 retries it, then dead-letters it and pages. The fixed `messageId` keeps a
-retry one event downstream.
+retry one event downstream. The same claim also puts a `results_ready` card
+on the Chief of Staff home: `DashboardCardsService.syncResultsReadyCards`
+makes one per text send (keyed on the outreach id) when the card list is
+read, for sends whose `resultsFinalAt` is within the last 14 days, linking
+to the same path (the card builds it the same way; change both together).
+It is not behind the civic panel flag.
 
 **The civic panel ask rides the same ingest.** Only the managed civic
 panel's invite asks people to join: its waves write their rows with

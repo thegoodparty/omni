@@ -32,4 +32,6 @@ enum DashboardCardType {
   civic_panel
   // Tell the people a priority's text asked what was heard and what is next.
   report_back
+  // A Serve text's last results file is in; links to where they read them.
+  results_ready
 }

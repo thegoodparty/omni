@@ -53,6 +53,7 @@ export class DashboardCardsController {
       await this.cards.syncCivicPanelCards(electedOffice)
       await this.cards.syncReportBackCards(electedOffice)
     }
+    await this.cards.syncResultsReadyCards(electedOffice)
     const rows = await this.cards.listByBucket(electedOffice.id, bucket, {
       includeCivicPanel,
     })
