@@ -62,7 +62,7 @@ describe('PrioritiesStep sources', () => {
     })) as unknown as typeof window.matchMedia
   })
 
-  it('shows a source mark at the top right of each sourced card, keeps rating values out of sourced option cards and in the verdict, and never selects a card when a source opens', async () => {
+  it('shows a source mark at the top right of each sourced card, keeps its rating values on the card, and never selects a card when a source opens', async () => {
     const user = userEvent.setup()
     renderStep([
       card(),
@@ -112,8 +112,9 @@ describe('PrioritiesStep sources', () => {
     })
     expect(sources).toHaveClass('pksrc')
     expect(sourcedOption).not.toContainElement(sources)
-    expect(sourcedOption).not.toHaveTextContent('High')
-    expect(sourcedOption).not.toHaveTextContent('Weeks')
+    expect(sourcedOption).toHaveTextContent('High')
+    expect(sourcedOption).toHaveTextContent('Weeks')
+    expect(sourcedOption).not.toHaveTextContent('Sources')
     expect(estimateOption).toHaveTextContent('Medium')
     expect(estimateOption).toHaveTextContent('Months')
     expect(estimateOption).not.toHaveTextContent('Sources')
@@ -127,9 +128,8 @@ describe('PrioritiesStep sources', () => {
     await user.click(sourcedOption)
     expect(sourcedOption).toHaveAttribute('aria-checked', 'true')
     const verdict = await screen.findByRole('status')
-    expect(verdict).toHaveTextContent('High')
-    expect(verdict).toHaveTextContent('Weeks')
     expect(verdict).not.toContainElement(sources)
+    expect(verdict).not.toContainElement(within(verdict!).queryByText('High'))
     expect(sourcedOption).not.toContainElement(sources)
     expect(sourcedSlot).toContainElement(sources)
   })

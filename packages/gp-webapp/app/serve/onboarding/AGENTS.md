@@ -177,10 +177,10 @@ order:
   changes, the cards on screen stay the same cards, and the verdict someone
   is reading is not rewritten. The save sends `ratedKeys` for the cards
   that had facts on screen. First Focus Completed still sends null for an
-  unrated pick. Web Answer-backed ratings stay in the selected card's
-  verdict, and each sourced selectable card carries the small linked source
-  popup at its top right, ordered before the rating so sources read as the
-  first thing to check. No icon appears on an unsourced estimate. Saved
+  unrated pick. Each sourced selectable card carries the small linked source
+  popup at its top right. Its rating values stay on the card like any other
+  rated card; the verdict holds only the recommendation. No icon appears on
+  an unsourced estimate. Saved
   picks keep their original citations. The option list still displays
   ratings from older runs that do not have Web Answer citations.
 
