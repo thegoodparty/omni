@@ -504,7 +504,8 @@ export class PriorityFlowOutreachService extends createPrismaBase(
     })
   }
 
-  // When each text was handed off for delivery: its first recipient row.
+  // When each text's first reply arrived, opt-outs and blanks included: any
+  // reply shows the text was delivered.
   private async firstReplyAt(
     outreachIds: number[],
   ): Promise<Map<number, Date>> {

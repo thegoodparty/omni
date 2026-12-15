@@ -532,6 +532,41 @@ describe('PriorityFlowOutreachService.feedbackFor', () => {
     })
   })
 
+  it('counts an in-progress text as out once someone replies', async () => {
+    const flooding = await createPriority('Flooding')
+    const text = await send('Oak Street homeowners', flooding)
+    await service.prisma.outreach.update({
+      where: { id: text.id },
+      data: {
+        status: OutreachStatus.in_progress,
+        scheduledLocalDate: '2099-10-15',
+      },
+    })
+    const quiet = await outreach.feedbackFor(
+      slug,
+      { priorityId: flooding },
+      ZONE,
+    )
+    expect(quiet[0]).toMatchObject({ sentOn: null })
+
+    const said = await reply(text.id, uuidv7(), 'Stay')
+    await service.prisma.pollIndividualMessage.update({
+      where: { id: said.id },
+      data: { sentAt: new Date('2026-10-10T16:00:00Z') },
+    })
+
+    const [feedback] = await outreach.feedbackFor(
+      slug,
+      { priorityId: flooding },
+      ZONE,
+    )
+
+    expect(feedback).toMatchObject({
+      scheduledFor: '2099-10-15',
+      sentOn: '2026-10-10',
+    })
+  })
+
   it('does not date a text by its handoff', async () => {
     const flooding = await createPriority('Flooding')
     const text = await send('Oak Street homeowners', flooding)
