@@ -205,49 +205,58 @@ describe('BubbleShareMap', () => {
 
 describe('placeMapItems', () => {
   it('draws nothing while no member has a known place', () => {
-    const items = placeMapItems({
-      placeKind: 'tract',
-      groups: [],
-      places: [
-        { key: 'a', name: '1.01', districtShare: 0.5, members: 0 },
-        { key: 'b', name: '1.02', districtShare: 0.5, members: 0 },
-      ],
-    })
+    const items = placeMapItems(
+      {
+        placeKind: 'tract',
+        groups: [],
+        places: [
+          { key: 'a', name: '1.01', districtShare: 0.5, members: 0 },
+          { key: 'b', name: '1.02', districtShare: 0.5, members: 0 },
+        ],
+      },
+      'Fulshear',
+    )
     expect(items).toEqual([])
   })
 
   it('keeps only the places that hold a major share of the district', () => {
-    const items = placeMapItems({
-      placeKind: 'tract',
-      groups: [],
-      places: [
-        { key: 'a', name: '1.01', districtShare: 0.98, members: 30 },
-        { key: 'b', name: '1.02', districtShare: 0.02, members: 10 },
-      ],
-    })
+    const items = placeMapItems(
+      {
+        placeKind: 'tract',
+        groups: [],
+        places: [
+          { key: 'a', name: '1.01', districtShare: 0.98, members: 30 },
+          { key: 'b', name: '1.02', districtShare: 0.02, members: 10 },
+        ],
+      },
+      'Fulshear',
+    )
     expect(items.map((item) => item.key)).toEqual(['a'])
     expect(items[0]?.memberShare).toBe(0.75)
   })
 
-  it("compares each tract's share of members with its share of the district", () => {
-    const items = placeMapItems({
-      placeKind: 'tract',
-      groups: [],
-      places: [
-        { key: 'a', name: '1.01', districtShare: 0.5, members: 30 },
-        {
-          key: 'b',
-          name: '1.02',
-          label: 'west Asheville',
-          districtShare: 0.5,
-          members: 10,
-        },
-      ],
-    })
+  it("compares each tract's share of members with its share of the district, naming an unnamed one in words", () => {
+    const items = placeMapItems(
+      {
+        placeKind: 'tract',
+        groups: [],
+        places: [
+          { key: 'a', name: '1.01', districtShare: 0.5, members: 30 },
+          {
+            key: 'b',
+            name: '1.02',
+            label: 'west Asheville',
+            districtShare: 0.5,
+            members: 10,
+          },
+        ],
+      },
+      'Fulshear',
+    )
     expect(items).toEqual([
       {
         key: 'a',
-        label: 'Tract 1.01',
+        label: 'A part of Fulshear',
         districtShare: 0.5,
         memberShare: 0.75,
       },
@@ -261,14 +270,17 @@ describe('placeMapItems', () => {
   })
 
   it('names a precinct as filed', () => {
-    const [item, empty] = placeMapItems({
-      placeKind: 'precinct',
-      groups: [],
-      places: [
-        { key: 'p', name: '01.1', districtShare: 0.5, members: 4 },
-        { key: 'q', name: '01.2', districtShare: 0.5, members: 0 },
-      ],
-    })
+    const [item, empty] = placeMapItems(
+      {
+        placeKind: 'precinct',
+        groups: [],
+        places: [
+          { key: 'p', name: '01.1', districtShare: 0.5, members: 4 },
+          { key: 'q', name: '01.2', districtShare: 0.5, members: 0 },
+        ],
+      },
+      'Fulshear',
+    )
     expect(item).toMatchObject({
       label: 'Precinct 01.1',
       memberShare: 1,

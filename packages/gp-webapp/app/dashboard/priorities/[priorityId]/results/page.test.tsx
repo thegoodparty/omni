@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import Page from './page'
+import Page, { metadata } from './page'
 
 const mocks = vi.hoisted(() => ({
   getFlagVariants: vi.fn(),
@@ -32,6 +32,10 @@ beforeEach(() => {
 })
 
 describe('priority results page', () => {
+  it('names its tab for what the page shows', () => {
+    expect(metadata.title).toBe('What we heard | GoodParty.org')
+  })
+
   it('404s without asking gp-api when serve-citizen-panels is off', async () => {
     mocks.getFlagVariants.mockResolvedValue({
       'serve-citizen-panels': { value: 'off' },

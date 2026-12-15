@@ -496,8 +496,9 @@ always.
   center, never a square under 3 (`PLACE_BUBBLE_MIN_PEOPLE`), counted in
   the background and stored by gp-api; `places` is each major tract of the
   read (an area of tracts in a large district) with its share of the
-  district and of the coded answers and a `label`: the tract's stored name,
-  "Tract 9501.02" until it has one, or "Around {name}" for an area. Drawn
+  district and of the coded answers and an optional `label`: the tract's
+  stored name, or "Around {name}" for an area. A place with no label reads
+  "A part of {place}" (`unnamedTract`), never a number. Drawn
   with `BubbleShareMap` (`contacts/citizens-panel/components/`): bubbles
   sized by respondents and colored blue over, orange under, gray about
   even, a legend, and the places listed by name under it, furthest under

@@ -8,7 +8,7 @@ import DashboardLayout from '../../../shared/DashboardLayout'
 import { PriorityResultsLoader } from './components/PriorityResultsView'
 
 const meta = pageMetaData({
-  title: 'Priorities | GoodParty.org',
+  title: 'What we heard | GoodParty.org',
   description: 'What your outreach on a priority brought back',
   slug: '/dashboard/priorities',
 })

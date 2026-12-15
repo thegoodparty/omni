@@ -68,7 +68,6 @@ const results = (
     },
     {
       key: '37021000200',
-      label: 'Tract 2',
       districtShare: 0.4,
       answerShare: 0.7,
     },
@@ -232,6 +231,9 @@ describe('PriorityResultsView', () => {
       }),
     ).getAllByRole('listitem')
     expect(rows[0]).toHaveTextContent('West Asheville50% of its share')
+    // A place with no name yet is named in words, never by its number.
+    expect(rows[1]).toHaveTextContent('A part of Asheville175% of its share')
+    expect(within(places).queryByText(/Tract/)).toBeNull()
     expect(within(places).queryByText(/at least their share/)).toBeNull()
   })
 

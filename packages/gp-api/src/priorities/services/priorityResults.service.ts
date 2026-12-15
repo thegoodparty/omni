@@ -45,7 +45,6 @@ import {
 } from './censusComposition'
 import { PriorityReadService } from './priorityRead.service'
 import { CensusTractNameService } from '@/contacts/services/censusTractName.service'
-import { tractNumber } from '@/contacts/utils/civicPanelSteering.util'
 import { TRACT_GEOID_LENGTH } from '@/peopleDb/databricks/districtCensusSql.util'
 import { fixtureCells } from '@/testMode/util/fixtureCensus.util'
 import { PRIORITY_UNSENT_STATUSES } from '../util/priorityRespondents.util'
@@ -901,7 +900,8 @@ export class PriorityResultsService extends createPrismaBase(MODELS.Priority) {
 
   // The read's major places, each named for people: a tract by its stored
   // name (named after the response when it has none), an area of a large
-  // district by its first named tract. Never a point or an address.
+  // district by its first named tract. Never a point, an address or a
+  // number: a place with no name yet goes without a label.
   private async placesFor(
     organization: Organization,
     read: PriorityGroupRead | null,
@@ -925,18 +925,15 @@ export class PriorityResultsService extends createPrismaBase(MODELS.Priority) {
           this.logger.warn({ err }, 'Priority places tract naming failed'),
         )
     }
-    return places.map((place, index) => {
-      const named = isTract(place.key)
-        ? labels.get(place.key)
-        : (byArea.get(place.key) ?? [])
-            .map((tract) => labels.get(tract))
-            .find((label) => label !== undefined)
-      const label = isTract(place.key)
-        ? (named ?? `Tract ${tractNumber(place.key)}`)
-        : named
-          ? aroundLabel(named)
-          : `Area ${index + 1}`
-      return { ...place, label }
+    return places.map((place) => {
+      if (isTract(place.key)) {
+        const label = labels.get(place.key)
+        return label ? { ...place, label } : place
+      }
+      const named = (byArea.get(place.key) ?? [])
+        .map((tract) => labels.get(tract))
+        .find((label) => label !== undefined)
+      return named ? { ...place, label: aroundLabel(named) } : place
     })
   }
 

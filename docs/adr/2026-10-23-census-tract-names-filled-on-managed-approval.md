@@ -1,6 +1,6 @@
 ---
 title: Census tract names are filled when a managed civic panel is approved, and after a summary read
-status: active
+status: superseded
 decided_by: [bryclevgp]
 date: 2026-10-23
 code: ['#3196']
@@ -13,7 +13,7 @@ scope:
   - packages/gp-api/prisma/schema/censusTractName.prisma
 supersedes:
   - 2026-10-23-census-tract-names-filled-after-a-read.md
-superseded_by:
+superseded_by: 2026-12-15-census-tracts-named-in-words-only.md
 ---
 
 # Census tract names are filled when a managed civic panel is approved, and after a summary read

@@ -31,41 +31,71 @@ export class CensusTractNameService extends createPrismaBase(
   }
 
   // Each named tract's label among the given ones (a district's tracts),
-  // told apart where two share a name. A tract with no name yet is left
-  // out, so the page shows its number.
+  // told apart where two share a name. A tract with no name yet, or one
+  // that cannot yet be told apart in words, is left out, so the page calls
+  // it a part of the place.
   async labelsFor(tracts: string[]): Promise<Map<string, string>> {
     if (tracts.length === 0) return new Map()
-    const rows = await this.model.findMany({
-      where: { tractGeoid: { in: tracts } },
-      select: { tractGeoid: true, name: true, source: true, street: true },
-    })
-    return tractLabels(rows)
+    return tractLabels(await this.rowsOf(tracts))
   }
 
-  // Names the given tracts that have no row yet. Never throws: a failure
-  // leaves the tract unnamed, to be tried on a later read.
+  private rowsOf(tracts: string[]) {
+    return this.model.findMany({
+      where: { tractGeoid: { in: tracts } },
+      select: {
+        tractGeoid: true,
+        name: true,
+        source: true,
+        street: true,
+        lat: true,
+        lng: true,
+      },
+    })
+  }
+
+  // Names the given tracts that have no row yet, and places the named ones
+  // whose label is still alike another's but have no point, stored before
+  // points were. Never throws: a failure leaves the tract as it was, to be
+  // tried on a later read.
   async fillMissing(
     district: { districtId: string; dataset: PeopleDataset },
     tracts: string[],
   ): Promise<void> {
     try {
-      const known = await this.model.findMany({
-        where: { tractGeoid: { in: tracts } },
-        select: { tractGeoid: true },
-      })
+      const known = await this.rowsOf(tracts)
+      const labels = tractLabels(known)
       const named = new Set(known.map((row) => row.tractGeoid))
       const missing = tracts.filter(
         (tract) => !named.has(tract) && !this.naming.has(tract),
       )
-      if (missing.length === 0) return
-      for (const tract of missing) this.naming.add(tract)
+      const unplaced = known
+        .filter(
+          (row) =>
+            row.name !== null &&
+            row.lat === null &&
+            !labels.has(row.tractGeoid) &&
+            !this.naming.has(row.tractGeoid),
+        )
+        .map((row) => row.tractGeoid)
+      const work = [...missing, ...unplaced]
+      if (work.length === 0) return
+      for (const tract of work) this.naming.add(tract)
       try {
         const places = await this.stats.findTractPlaces(
           district.districtId,
           district.dataset,
-          missing,
+          work,
         )
         const byTract = new Map(places.map((place) => [place.tract, place]))
+        for (const tract of unplaced) {
+          const point = byTract.get(tract)?.point
+          if (point) {
+            await this.model.update({
+              where: { tractGeoid: tract },
+              data: { lat: point.lat, lng: point.lng },
+            })
+          }
+        }
         const queue = [...missing]
         const worker = async () => {
           for (let tract = queue.shift(); tract; tract = queue.shift()) {
@@ -76,7 +106,7 @@ export class CensusTractNameService extends createPrismaBase(
           Array.from({ length: GEOCODE_CONCURRENCY }, () => worker()),
         )
       } finally {
-        for (const tract of missing) this.naming.delete(tract)
+        for (const tract of work) this.naming.delete(tract)
       }
     } catch (error) {
       this.logger.warn(
@@ -101,6 +131,8 @@ export class CensusTractNameService extends createPrismaBase(
             ? CensusTractNameSource.street
             : CensusTractNameSource.none,
           street,
+          lat: place?.point?.lat ?? null,
+          lng: place?.point?.lng ?? null,
         },
       })
     } catch (error) {

@@ -17,6 +17,10 @@ model CensusTractName {
   /// The street most of the tract's residents live on ("Haywood Rd"), kept
   /// to tell apart two tracts that share a neighborhood.
   street     String?
+  /// The mean of the tract's residents' points, kept to tell apart two
+  /// tracts whose names are still alike by which way each lies.
+  lat        Float?
+  lng        Float?
   createdAt  DateTime              @default(now()) @map("created_at")
   updatedAt  DateTime              @updatedAt @map("updated_at")
 

@@ -109,8 +109,8 @@ export type CivicPanelProgress = z.infer<typeof CivicPanelProgressSchema>
 // file) when the district has no tract data; `placeKind` says which, and
 // `name` is the tract number ("9501.02") or the precinct as filed, and
 // `label` a tract's human name once it has one ("West Asheville", "around
-// Haywood Rd"), distinct within the district; without it the page shows
-// the number. Members with no known place sit out. `groups` is each major
+// Haywood Rd"), distinct within the district; without it the page calls it
+// a part of the place, never the number. Members with no known place sit out. `groups` is each major
 // group by age band, gender, and race when it may be named: its share of
 // the district and of the members whose value is known. Shares are
 // fractions, 0.25 is 25%. The page draws from them and never prints a share.

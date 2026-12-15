@@ -133,10 +133,12 @@ pads `var(--chat-dock-height)` plus 8rem so the last card clears the bar.
   (`buildSeats`). A record's `Constituent Data - Contact Viewed` carries
   `onCivicPanel`. Every join or leave
   is server truth and fires from gp-api (contacts AGENTS.md).
-- **Who's on your civic panel** (`BubbleShareMap` with `placeMapItems`)
+- **Where your civic panel members live** (`BubbleShareMap` with
+  `placeMapItems`)
   is the Constituents page section's (`CitizensPanelSection`), not this
   page's. The section is kept short for a phone: this page's count
-  (`joinedOfGoal`, members over goal, so the two never disagree), the
+  (`joinedOfGoal`, members over goal, or the count alone once members
+  reach the goal, so the two never disagree), the
   map, and See your civic panel. Who is behind (Who we're inviting next)
   and the members' numbers live only on this page. The map is the
   summary's `bubbles`: one bubble per half-mile square
@@ -152,8 +154,8 @@ pads `var(--chat-dock-height)` plus 8rem so the last card clears the bar.
   the map still shows when there are bubbles. No
   bubbles yet (gp-api counts them in the background) or no WebGL
   (`MAP_UNAVAILABLE_MESSAGE`) leaves the list.
-  A tract goes by its human `label` (first letter capitalized), else "Tract
-  9501.02"; a precinct as filed. The map compares shares, never counts, so
+  A tract goes by its human `label` (first letter capitalized), else "A
+  part of {place}" (`unnamedTract`), never its number; a precinct as filed. The map compares shares, never counts, so
   no number there can disagree with the count above them. The hero's seats (`sourceSeats`) are
   the only seat chart left. Geometry and allocation are pure, in
   `components/panelCharts.ts`. Every drawn coordinate goes through

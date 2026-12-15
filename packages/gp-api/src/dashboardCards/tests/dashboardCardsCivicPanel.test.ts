@@ -763,6 +763,20 @@ describe('GET /v1/dashboard/cards: the managed panel progress card', () => {
     })
   })
 
+  it('says the count alone once members pass the goal', async () => {
+    const orgSlug = 'eo-progress-paused-past-goal'
+    await seedElectedOffice(orgSlug)
+    await seedEnrollment(orgSlug)
+    await joinMembers(orgSlug, 120)
+    await setPanel(orgSlug, { status: ManagedCivicPanelStatus.paused })
+
+    const [card] = await progressCards(orgSlug)
+
+    expect(card?.summary).toBe(
+      '120 residents have joined. Resume invites to keep filling it.',
+    )
+  })
+
   it('says a paused panel nobody has joined is paused', async () => {
     const orgSlug = 'eo-progress-paused-empty'
     await seedElectedOffice(orgSlug)

@@ -24,28 +24,29 @@ import { buildBloom, type BloomItem, type Petal } from './panelCharts'
 
 // The composition's places: each place's share of the members whose place
 // is known beside its share of the district, named the way the list names
-// them.
-export const placeMapItems = ({
-  placeKind,
-  places,
-}: CivicPanelComposition): BloomItem[] => {
+// them. A tract with no name yet is a part of `place`, never its number.
+export const placeMapItems = (
+  { placeKind, places }: CivicPanelComposition,
+  place: string,
+): BloomItem[] => {
   const placed = places.reduce((sum, place) => sum + place.members, 0)
   // With no member's place known there is nothing to compare: every place
   // would read as none of its share.
   if (placed === 0) return []
-  const words = COPY.seatPlaces[placeKind]
   // Only the places the read counts as major, as the priority results page
   // lists them: a district can hold hundreds of tracts, and a list of every
   // one is too long for a phone.
   return places
-    .filter((place) => place.districtShare >= MAJOR_GROUP_SHARE)
-    .map((place) => ({
-      key: place.key,
-      label: place.label
-        ? capitalizeFirst(place.label)
-        : words.name(place.name),
-      districtShare: place.districtShare,
-      memberShare: place.members / placed,
+    .filter((row) => row.districtShare >= MAJOR_GROUP_SHARE)
+    .map((row) => ({
+      key: row.key,
+      label: row.label
+        ? capitalizeFirst(row.label)
+        : placeKind === 'precinct'
+          ? COPY.precinctName(row.name)
+          : COPY.unnamedTract(place),
+      districtShare: row.districtShare,
+      memberShare: row.members / placed,
     }))
 }
 

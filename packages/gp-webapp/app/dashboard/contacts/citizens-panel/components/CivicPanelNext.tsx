@@ -65,7 +65,7 @@ const rowName = (row: ShortGroup, kind: PlaceKind, place: string): string => {
   }
   if (row.place.label) return capitalizeFirst(row.place.label)
   return kind === 'precinct'
-    ? COPY.seatPlaces.precinct.name(row.place.name)
+    ? COPY.precinctName(row.place.name)
     : COPY.unnamedTract(place)
 }
 

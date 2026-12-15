@@ -156,7 +156,13 @@ describe('CitizensPanelSection', () => {
           placeKind: 'tract',
           places: [
             { key: '37021000100', name: '1', districtShare: 0.6, members: 110 },
-            { key: '37021000200', name: '2', districtShare: 0.4, members: 10 },
+            {
+              key: '37021000200',
+              name: '2',
+              label: 'around Fulshear Lake Trce, to the north',
+              districtShare: 0.4,
+              members: 10,
+            },
           ],
           groups: [],
         },
@@ -177,7 +183,7 @@ describe('CitizensPanelSection', () => {
     const places = await screen.findByTestId('civic-panel-places')
     expect(
       within(places).getByRole('heading', {
-        name: "Who's on your civic panel, by census tract",
+        name: 'Where your civic panel members live',
       }),
     ).toBeInTheDocument()
     // Each tract compared by share, never a count of seats.
@@ -186,8 +192,14 @@ describe('CitizensPanelSection', () => {
         name: 'Map of your district by share of members',
       }),
     ).getAllByRole('listitem')
-    expect(rows[0]).toHaveTextContent('Tract 221% of its share')
-    expect(rows[1]).toHaveTextContent('Tract 1153% of its share')
+    // Named in words, never a tract number.
+    expect(rows[0]).toHaveTextContent(
+      'Around Fulshear Lake Trce, to the north21% of its share',
+    )
+    expect(rows[1]).toHaveTextContent(
+      'A part of your district153% of its share',
+    )
+    expect(within(places).queryByText(/Tract/)).toBeNull()
     expect(
       within(places).getByText(/Bigger bubbles mean more members/),
     ).toBeInTheDocument()
@@ -255,6 +267,22 @@ describe('CitizensPanelSection', () => {
         /residents have joined/,
       ),
     ).toBeNull()
+  })
+
+  it('says the count alone once members pass the goal', async () => {
+    api.mock('GET /v1/contacts/civic-panel', {
+      status: 200,
+      data: summary({
+        members: 234,
+        progress: { ...summary().progress, members: 234, goal: 178 },
+      }),
+    })
+
+    render(<CitizensPanelSection />)
+
+    expect(
+      await screen.findByTestId('citizens-panel-joined'),
+    ).toHaveTextContent(/^234 residents have joined$/)
   })
 
   it('leaves the places out when the district could not be read', async () => {
