@@ -95,6 +95,18 @@ const placePetals = (
   )
 
 describe('placeBloomItems', () => {
+  it('draws nothing while no member has a known place', () => {
+    const items = placeBloomItems({
+      placeKind: 'tract',
+      groups: [],
+      places: [
+        { key: 'a', name: '1.01', districtShare: 0.5, members: 0 },
+        { key: 'b', name: '1.02', districtShare: 0.5, members: 0 },
+      ],
+    })
+    expect(items).toEqual([])
+  })
+
   it('draws only the places that hold a major share of the district', () => {
     const items = placeBloomItems({
       placeKind: 'tract',
@@ -135,12 +147,16 @@ describe('placeBloomItems', () => {
   })
 
   it('names a precinct as filed and reads no members as none', () => {
-    const [item] = placeBloomItems({
+    const [item, empty] = placeBloomItems({
       placeKind: 'precinct',
       groups: [],
-      places: [{ key: 'p', name: '01.1', districtShare: 1, members: 0 }],
+      places: [
+        { key: 'p', name: '01.1', districtShare: 0.5, members: 4 },
+        { key: 'q', name: '01.2', districtShare: 0.5, members: 0 },
+      ],
     })
-    expect(item).toMatchObject({ label: 'Precinct 01.1', memberShare: 0 })
+    expect(item).toMatchObject({ label: 'Precinct 01.1', memberShare: 1 })
+    expect(empty).toMatchObject({ label: 'Precinct 01.2', memberShare: 0 })
   })
 })
 
@@ -178,7 +194,7 @@ describe('CivicPanelBloom with places', () => {
     const spans = [...(labeled?.querySelectorAll('tspan') ?? [])].map(
       (span) => span.textContent,
     )
-    expect(spans).toContain('Around Calm Water Dri…')
+    expect(spans).toContain('Around Calm Water…')
     expect(within(screen.getByRole('list')).getByText(long)).toBeInTheDocument()
     if (labeled) expectLabelsInside(labeled)
   })

@@ -221,6 +221,34 @@ describe('CitizensPanelSection', () => {
     expect(screen.queryByTestId('civic-panel-places')).toBeNull()
   })
 
+  it('leaves the places out when no place is a major part of the district', async () => {
+    api.mock('GET /v1/contacts/civic-panel', {
+      status: 200,
+      data: summary({
+        members: 120,
+        reachedRecently: 30,
+        askableNow: 90,
+        composition: {
+          placeKind: 'precinct',
+          places: Array.from({ length: 50 }, (_, i) => ({
+            key: `p${i}`,
+            name: `${i}`,
+            districtShare: 0.02,
+            members: 2,
+          })),
+          groups: [],
+        },
+      }),
+    })
+
+    render(<CitizensPanelSection />)
+
+    expect(
+      await screen.findByTestId('citizens-panel-joined'),
+    ).toHaveTextContent('120 of 240 residents have joined')
+    expect(screen.queryByTestId('civic-panel-places')).toBeNull()
+  })
+
   it('says nobody has joined yet', async () => {
     api.mock('GET /v1/contacts/civic-panel', {
       status: 200,

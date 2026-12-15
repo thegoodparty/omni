@@ -48,6 +48,7 @@ export const CitizensPanelSection = () => {
   const composition = query.data?.composition ?? null
   // Like the panel page, no chart before anyone joins.
   const hasMembers = (query.data?.members ?? 0) > 0
+  const placeItems = composition ? placeBloomItems(composition) : []
 
   const body =
     query.status === 'pending' ? (
@@ -99,7 +100,7 @@ export const CitizensPanelSection = () => {
           <AlertDescription>{COPY.shortOfGoal.line(place)}</AlertDescription>
         </Alert>
       ) : null}
-      {hasMembers && composition && composition.places.length > 0 ? (
+      {hasMembers && placeItems.length > 0 && composition ? (
         <section
           className="flex flex-col gap-3 rounded-xl border border-border bg-background p-5"
           data-testid="civic-panel-places"
@@ -108,7 +109,7 @@ export const CitizensPanelSection = () => {
             {COPY.seatPlaces[composition.placeKind].title}
           </h3>
           <CivicPanelBloom
-            items={placeBloomItems(composition)}
+            items={placeItems}
             showNext={false}
             summary={COPY.placesSummary(
               COPY.seatPlaces[composition.placeKind].many,

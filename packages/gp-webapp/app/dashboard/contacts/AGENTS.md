@@ -144,13 +144,14 @@ pads `var(--chat-dock-height)` plus 8rem so the last card clears the bar.
   same petals the priority results page draws for where answers came from.
   Like that page it draws only the places holding `MAJOR_GROUP_SHARE` (3%)
   or more of the district, so a district with hundreds of tracts still
-  draws at most 33 petals.
+  draws at most 33 petals. With no member's place known yet it draws
+  nothing.
   A tract goes by its human `label` (first letter capitalized), else "Tract
   9501.02"; a precinct as filed. The petals compare shares, never counts, so
   no number there can disagree with the count above them. Past
   `LABEL_ALL_UP_TO` (12) petals the flower names only the five furthest
   under, and the list under it names every petal, furthest under first, at
-  every width; a name longer than 22 characters is shortened around the
+  every width; a name longer than 18 characters is shortened around the
   flower and kept whole in the list. The hero's seats (`sourceSeats`) are
   the only seat chart left. Geometry and allocation are pure, in
   `components/panelCharts.ts`. Every drawn coordinate goes through

@@ -42,6 +42,9 @@ export const placeBloomItems = ({
   places,
 }: CivicPanelComposition): BloomItem[] => {
   const placed = places.reduce((sum, place) => sum + place.members, 0)
+  // With no member's place known there is nothing to compare: every petal
+  // would read as none of its share.
+  if (placed === 0) return []
   const words = COPY.seatPlaces[placeKind]
   // Only the places the read counts as major, as the priority results page
   // draws them: a district can hold hundreds of tracts, and one petal each
@@ -54,14 +57,14 @@ export const placeBloomItems = ({
         ? capitalizeFirst(place.label)
         : words.name(place.name),
       districtShare: place.districtShare,
-      memberShare: placed === 0 ? 0 : place.members / placed,
+      memberShare: place.members / placed,
     }))
 }
 
-// A name around the flower has room for about this many characters before
-// it runs into its neighbor or off the frame; the list under it keeps the
-// whole name.
-const LABEL_MAX = 22
+// A side name starts 164 from the center of a 600-wide frame, which leaves
+// about 136 for 12px text: about this many characters before it runs off.
+// The list under the flower keeps the whole name.
+const LABEL_MAX = 18
 const shortLabel = (label: string): string =>
   label.length <= LABEL_MAX
     ? label
