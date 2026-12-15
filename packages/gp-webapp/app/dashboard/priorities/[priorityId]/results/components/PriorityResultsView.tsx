@@ -5,6 +5,8 @@ import { useQuery } from '@tanstack/react-query'
 import Link from 'next/link'
 import type {
   PriorityResults,
+  PriorityResultsOverview,
+  PrioritySignal,
   PriorityTheme,
   ThemeVoices,
 } from '@goodparty_org/contracts'
@@ -13,6 +15,7 @@ import {
   AlertDescription,
   AlertTitle,
   Badge,
+  BarList,
   Button,
   Spinner,
   IconButton,
@@ -42,8 +45,11 @@ import { BubbleShareMap } from 'app/dashboard/contacts/citizens-panel/components
 import { useServePlace } from 'app/dashboard/contacts/citizens-panel/managedPanelCopy'
 import {
   capitalizeFirst,
+  CITIZENS_PANEL_PATH,
   SERVE_CITIZENS_PANEL_COPY,
 } from 'app/dashboard/contacts/citizens-panel/citizensPanelCopy'
+import { OutreachResultsCard } from 'app/dashboard/outreach/v2/listDetails/OutreachResultsCard'
+import { OUTREACH_RESULTS_COPY } from 'app/dashboard/outreach/v2/outreachResultsCopy'
 import { PollThemeDetail } from 'app/dashboard/outreach/v2/poll/results/PollThemeDetail'
 import {
   PriorityCommentsDownload,
@@ -79,7 +85,7 @@ export const PriorityResultsView = ({
   title: string
   results: PriorityResults
 }) => {
-  const { respondents, readStatus } = results
+  const { respondents, readStatus, overview } = results
   const place = useServePlace()
   const [openTheme, setOpenTheme] = useState<PriorityTheme | null>(null)
   useEffect(() => {
@@ -138,12 +144,18 @@ export const PriorityResultsView = ({
           <h1 className="text-xl font-semibold text-foreground">
             {RESULTS_COPY.pageTitle(title)}
           </h1>
-          <p className="text-sm text-muted-foreground">
-            {RESULTS_COPY.answeredLine(
-              respondents.total,
-              RESULTS_COPY.byChannel(respondents.byChannel),
-            )}
-          </p>
+          {overview ? (
+            overview.question && (
+              <p className="text-sm text-foreground">{overview.question}</p>
+            )
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              {RESULTS_COPY.answeredLine(
+                respondents.total,
+                RESULTS_COPY.byChannel(respondents.byChannel),
+              )}
+            </p>
+          )}
         </div>
         {respondents.total > 0 ? (
           <div className="shrink-0">
@@ -152,7 +164,14 @@ export const PriorityResultsView = ({
         ) : null}
       </div>
 
-      <ReadQuality priorityId={priorityId} results={results} place={place} />
+      {overview ? (
+        <>
+          <AskedStats counts={overview.counts} />
+          <Outcome priorityId={priorityId} overview={overview} />
+        </>
+      ) : (
+        <ReadQuality priorityId={priorityId} results={results} place={place} />
+      )}
 
       <HeardSections
         results={results}
@@ -163,8 +182,103 @@ export const PriorityResultsView = ({
   )
 }
 
-// Whether what was heard is a good read, above what was heard rather than
-// in its place: the official sees the answers either way.
+const AskedStats = ({
+  counts,
+}: {
+  counts: PriorityResultsOverview['counts']
+}) => (
+  <OutreachResultsCard
+    testId="results-asked"
+    basedOn={OUTREACH_RESULTS_COPY.basedOn(
+      counts.sentTo,
+      'person asked',
+      'people asked',
+    )}
+    total={counts.sentTo}
+    rows={[
+      { label: OUTREACH_RESULTS_COPY.responded, count: counts.responded },
+      ...(counts.optedOut === null
+        ? []
+        : [{ label: OUTREACH_RESULTS_COPY.optedOut, count: counts.optedOut }]),
+    ]}
+  />
+)
+
+// The overall signal wears the theme cards' badge, so it reads the same.
+const SIGNAL_VOICES: Record<PrioritySignal, ThemeVoices> = {
+  strong: 'strong',
+  some: 'fair',
+  low: 'thin',
+}
+
+const outcomeHeadline = (
+  outcome: NonNullable<PriorityResultsOverview['outcome']>,
+): string => {
+  switch (outcome.kind) {
+    case 'clear':
+      return outcome.headline
+    case 'split':
+      return RESULTS_COPY.outcome.split
+    case 'not_enough':
+      return RESULTS_COPY.outcome.notEnough
+  }
+}
+
+const growCivicPanelHref = (priorityId: string): string =>
+  `${CITIZENS_PANEL_PATH}?priority=${encodeURIComponent(priorityId)}`
+
+// What the answers came to. Who is still missing sits under it and never
+// changes it (docs/adr/2026-12-15-priority-results-outcome-rules.md).
+const Outcome = ({
+  priorityId,
+  overview,
+}: {
+  priorityId: string
+  overview: PriorityResultsOverview
+}) => {
+  const { outcome, signal, answers, gaps } = overview
+  const stillNeed = RESULTS_COPY.stillNeed(gaps)
+  const showAnswers =
+    overview.questionType === 'choice' &&
+    answers.length > 0 &&
+    outcome?.kind !== 'not_enough'
+  return (
+    <section
+      data-testid="results-outcome"
+      className="flex flex-col gap-2 rounded-xl border border-border bg-background p-5"
+    >
+      {outcome && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+          <h2 className="text-base font-semibold text-foreground">
+            {outcomeHeadline(outcome)}
+          </h2>
+          {signal && <ThemeSignal voices={SIGNAL_VOICES[signal]} />}
+        </div>
+      )}
+      {showAnswers && (
+        <BarList
+          data={answers.map(({ label, share }) => ({
+            name: label,
+            value: Math.round(share * 100),
+          }))}
+          percentage
+          className="pt-2"
+        />
+      )}
+      {stillNeed && (
+        <p className="text-sm text-muted-foreground">{stillNeed}</p>
+      )}
+      <Button asChild variant="outline" size="small" className="self-start">
+        <Link href={growCivicPanelHref(priorityId)}>
+          {RESULTS_COPY.growCivicPanel}
+        </Link>
+      </Button>
+    </section>
+  )
+}
+
+// Results served before the overview existed: who answered, what it is
+// short of, and Get answers.
 const ReadQuality = ({
   priorityId,
   results,
@@ -202,14 +316,11 @@ const ReadQuality = ({
       data-testid="results-read-quality"
       className="flex flex-col gap-2 rounded-xl border border-border bg-background p-5"
     >
-      <h2 className="flex items-center gap-2 text-base font-semibold text-foreground">
+      <p className="flex items-center gap-2 text-sm text-foreground">
         <span
           aria-hidden
           className={`size-2 shrink-0 rounded-full ${READ_STATUS_DOT[readStatus.status]}`}
         />
-        {READ_STATUS_COPY.readQuality(readStatus)}
-      </h2>
-      <p className="text-sm text-foreground">
         {READ_STATUS_COPY.statusLine(readStatus)}.
       </p>
       {readStatus.good ? null : (

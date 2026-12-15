@@ -1,3 +1,8 @@
+import {
+  joinGroupNames,
+  type PriorityResultsGaps,
+} from '@goodparty_org/contracts'
+
 export const RESULTS_COPY = {
   pageTitle: (priority: string) => `What we heard on ${priority}`,
   answeredLine: (people: number, byChannel: string | null): string => {
@@ -8,6 +13,26 @@ export const RESULTS_COPY = {
     return byChannel ? `${answered} (${byChannel}).` : `${answered}.`
   },
   backToPriority: 'Back to this priority',
+  outcome: {
+    split: 'People are split',
+    notEnough: 'Not enough answers yet to call it',
+  },
+  // Named areas first, then the ones with no name yet as a count, then the
+  // groups, read as one sentence.
+  stillNeed: (gaps: PriorityResultsGaps): string | null => {
+    const unnamed = gaps.unnamedAreas
+    const unnamedAreas =
+      unnamed === 0
+        ? []
+        : [
+            `${unnamed} ${gaps.areas.length > 0 ? 'other ' : ''}${unnamed === 1 ? 'area' : 'areas'}`,
+          ]
+    const names = [...gaps.areas, ...unnamedAreas, ...gaps.groups]
+    return names.length > 0
+      ? `Still need to hear from ${joinGroupNames(names)}.`
+      : null
+  },
+  growCivicPanel: 'Grow your civic panel',
   loading: 'Loading what we heard…',
   loadError: "We couldn't load what we heard. Refresh the page to try again.",
   // Only the channels that brought answers, so a text-only priority reads
