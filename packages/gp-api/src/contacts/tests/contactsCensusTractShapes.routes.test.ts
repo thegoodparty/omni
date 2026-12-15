@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { HttpStatus } from '@nestjs/common'
+import { Prisma } from '@/generated/prisma'
+import { subDays } from 'date-fns'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { CensusTractShapesResponse } from '@goodparty_org/contracts'
 import { useTestService } from '@/test-service'
@@ -86,12 +88,55 @@ describe('GET /v1/contacts/civic-panel/tract-shapes', () => {
       `GEOID IN ('${FETCHED}','${NO_OUTLINE}')`,
     )
     const kept = await service.prisma.censusTractShape.findMany({
-      select: { tractGeoid: true },
+      select: { tractGeoid: true, shape: true },
+      orderBy: { tractGeoid: Prisma.SortOrder.asc },
     })
-    expect(kept.map(({ tractGeoid }) => tractGeoid).sort()).toEqual([
-      STORED,
-      FETCHED,
+    expect(kept.map(({ tractGeoid, shape }) => [tractGeoid, !!shape])).toEqual([
+      [STORED, true],
+      [FETCHED, true],
+      [NO_OUTLINE, false],
     ])
+  })
+
+  it('does not ask again for a tract with no outline for a while', async () => {
+    const slug = await seedOrg()
+    await service.prisma.censusTractShape.create({
+      data: { tractGeoid: NO_OUTLINE, shape: Prisma.DbNull },
+    })
+    const fetchSpy = stubTigerweb([])
+
+    const res = await get(slug, NO_OUTLINE)
+
+    expect(res.status).toBe(HttpStatus.OK)
+    expect(res.data.shapes).toEqual([])
+    expect(fetchSpy).not.toHaveBeenCalled()
+  })
+
+  it('asks again after a month, and keeps the outline once there is one', async () => {
+    const slug = await seedOrg()
+    await service.prisma.censusTractShape.create({
+      data: {
+        tractGeoid: NO_OUTLINE,
+        shape: Prisma.DbNull,
+        createdAt: subDays(new Date(), 31),
+      },
+    })
+    const fetchSpy = stubTigerweb([
+      { tract: NO_OUTLINE, coordinates: square(-95.4) },
+    ])
+
+    const res = await get(slug, NO_OUTLINE)
+
+    expect(res.status).toBe(HttpStatus.OK)
+    expect(res.data.shapes).toHaveLength(1)
+    expect(fetchSpy).toHaveBeenCalledTimes(1)
+    const kept = await service.prisma.censusTractShape.findUnique({
+      where: { tractGeoid: NO_OUTLINE },
+    })
+    expect(kept?.shape).toEqual({
+      type: 'Polygon',
+      coordinates: square(-95.4),
+    })
   })
 
   it('never asks the Census Bureau for a tract it already has', async () => {

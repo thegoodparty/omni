@@ -4,6 +4,8 @@ import {
   GeoJsonShapeSchema,
   type CensusTractShape,
 } from '@goodparty_org/contracts'
+import { Prisma } from '@/generated/prisma'
+import { subDays } from 'date-fns'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
 
 // The Census Bureau's current census tracts. Public and keyless.
@@ -16,6 +18,9 @@ const TIGERWEB_TIMEOUT_MS = 15_000
 // About 20 m at these latitudes: a tract map is drawn at city scale, and the
 // full outlines are many times the size.
 const SIMPLIFY_DEGREES = '0.0002'
+// A tract TIGERweb has no outline for is asked again only after this long,
+// so a map with one never costs a Census Bureau call per page load.
+const NO_OUTLINE_RETRY_DAYS = 30
 
 // A feature whose outline does not parse is left out, so one odd tract never
 // costs the rest.
@@ -30,7 +35,7 @@ const TigerwebTractsSchema = z.object({
 
 // A census tract's outline for the tract maps. Each tract is fetched once,
 // ever, and kept in census_tract_shape, so a map reads TIGERweb only for
-// tracts no one has drawn before.
+// tracts no one has drawn before. A tract with no outline is kept as null.
 @Injectable()
 export class CensusTractShapeService extends createPrismaBase(
   MODELS.CensusTractShape,
@@ -38,19 +43,43 @@ export class CensusTractShapeService extends createPrismaBase(
   async shapesFor(tracts: string[]): Promise<CensusTractShape[]> {
     const stored = await this.model.findMany({
       where: { tractGeoid: { in: tracts } },
-      select: { tractGeoid: true, shape: true },
+      select: { tractGeoid: true, shape: true, createdAt: true },
     })
-    const known = new Set(stored.map((row) => row.tractGeoid))
+    const retryBefore = subDays(new Date(), NO_OUTLINE_RETRY_DAYS)
+    const known = new Set(
+      stored
+        .filter((row) => row.shape !== null || row.createdAt > retryBefore)
+        .map((row) => row.tractGeoid),
+    )
     const missing = tracts.filter((tract) => !known.has(tract))
     const fetched = missing.length > 0 ? await this.fetchShapes(missing) : []
-    if (fetched.length > 0) {
-      await this.model.createMany({
-        data: fetched.map(({ tract, shape }) => ({ tractGeoid: tract, shape })),
-        skipDuplicates: true,
-      })
+    if (missing.length > 0) {
+      const outlined = new Set(fetched.map(({ tract }) => tract))
+      await this.client.$transaction([
+        this.model.deleteMany({
+          where: {
+            tractGeoid: { in: missing },
+            shape: { equals: Prisma.DbNull },
+          },
+        }),
+        this.model.createMany({
+          data: [
+            ...fetched.map(({ tract, shape }) => ({
+              tractGeoid: tract,
+              shape,
+            })),
+            ...missing
+              .filter((tract) => !outlined.has(tract))
+              .map((tract) => ({ tractGeoid: tract, shape: Prisma.DbNull })),
+          ],
+          skipDuplicates: true,
+        }),
+      ])
     }
     return [
-      ...stored.map((row) => ({ tract: row.tractGeoid, shape: row.shape })),
+      ...stored.flatMap((row) =>
+        row.shape ? [{ tract: row.tractGeoid, shape: row.shape }] : [],
+      ),
       ...fetched,
     ]
   }

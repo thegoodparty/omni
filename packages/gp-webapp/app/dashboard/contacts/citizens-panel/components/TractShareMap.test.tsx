@@ -8,20 +8,31 @@ import {
   type TractShareItem,
 } from './TractShareMap'
 
-// The basemap and deck.gl are stood in for: what this file protects is the
-// list, the legend and what a browser with no WebGL gets, and maplibre
-// refuses one from its constructor.
+// The basemap and deck.gl are stood in for, and record what they were given:
+// what this file protects is what is drawn, the list, the legend and what a
+// browser with no WebGL gets, and maplibre refuses one from its constructor.
+interface DrawnTract {
+  petal: { key: string; bucket: string }
+  polygon: number[][][]
+}
+interface RecordedLayer {
+  data: DrawnTract[]
+  getFillColor: (tract: DrawnTract) => number[]
+}
 const construction = vi.hoisted(() => ({
   failure: null as Error | null,
   built: 0,
+  options: [] as Array<{ bounds?: [[number, number], [number, number]] }>,
+  layers: [] as RecordedLayer[],
 }))
 
 vi.mock('maplibre-gl', () => ({
   default: {
     Map: class {
-      constructor() {
+      constructor(options: { bounds?: [[number, number], [number, number]] }) {
         if (construction.failure) throw construction.failure
         construction.built += 1
+        construction.options.push(options)
       }
       on() {
         return undefined
@@ -43,14 +54,21 @@ vi.mock('maplibre-gl', () => ({
 
 vi.mock('@deck.gl/mapbox', () => ({
   MapboxOverlay: class {
-    setProps() {
-      return undefined
+    setProps({ layers }: { layers: RecordedLayer[] }) {
+      construction.layers = layers
     }
   },
 }))
 
 vi.mock('@deck.gl/layers', () => ({
-  PolygonLayer: class {},
+  PolygonLayer: class {
+    data: DrawnTract[]
+    getFillColor: (tract: DrawnTract) => number[]
+    constructor(props: RecordedLayer) {
+      this.data = props.data
+      this.getFillColor = props.getFillColor
+    }
+  },
 }))
 
 vi.mock('appEnv', async (importOriginal) => ({
@@ -105,6 +123,8 @@ const mockShapes = () =>
 beforeEach(() => {
   construction.failure = null
   construction.built = 0
+  construction.options = []
+  construction.layers = []
 })
 
 describe('TractShareMap', () => {
@@ -128,6 +148,37 @@ describe('TractShareMap', () => {
     expect(rows[1]).toHaveTextContent('Around Main St150% of its share')
     expect(screen.getByText('More than their share')).toBeInTheDocument()
     expect(screen.getByText('Fewer than their share')).toBeInTheDocument()
+  })
+
+  it('shades each tract by its place, blue over its share and orange under', async () => {
+    mockShapes()
+    render(
+      <TractShareMap
+        items={ITEMS}
+        caption="Each tract is shaded."
+        label="Map"
+        testId="tract-map"
+      />,
+    )
+
+    await waitFor(() => expect(construction.layers).toHaveLength(1))
+    const [layer] = construction.layers
+    const drawn = layer?.data ?? []
+    expect(drawn.map((tract) => [tract.petal.key, tract.petal.bucket])).toEqual(
+      [
+        ['48157673101', 'over'],
+        ['48157673102', 'under'],
+      ],
+    )
+    const [over, under] = drawn.map((tract) => layer?.getFillColor(tract))
+    expect(over?.slice(0, 3)).toEqual([30, 99, 236])
+    expect(under?.slice(0, 3)).toEqual([234, 88, 12])
+    const [[west, south] = [], [east, north] = []] =
+      construction.options[0]?.bounds ?? []
+    expect(west).toBeCloseTo(-95.91)
+    expect(south).toBeCloseTo(29.69)
+    expect(east).toBeCloseTo(-95.89)
+    expect(north).toBeCloseTo(29.7)
   })
 
   it('keeps the map across a re-render with the same places', async () => {

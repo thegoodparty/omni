@@ -7,7 +7,8 @@ model CensusTractShape {
   tractGeoid String   @id @map("tract_geoid")
   /// [GeoJsonShape]
   /// The tract's outline in [lng, lat] rings, simplified to about 20 m.
-  shape      Json
+  /// Null when TIGERweb has none: asked again 30 days after `createdAt`.
+  shape      Json?
   createdAt  DateTime @default(now()) @map("created_at")
 
   @@map("census_tract_shape")
