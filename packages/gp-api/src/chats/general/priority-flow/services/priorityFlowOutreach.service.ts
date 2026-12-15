@@ -10,6 +10,7 @@ import {
   SynthesisRunStatus,
   SynthesisScope,
 } from '../../../../generated/prisma'
+import { hasWords } from '@/constituentFeedback/services/feedbackReport.service'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
 
 const MAX_ROWS = 10
@@ -392,7 +393,11 @@ export class PriorityFlowOutreachService extends createPrismaBase(
       name: row.name,
       audience: audienceOf(row),
       channel: row.outreachType,
-      ...sendDays(row, timeZone),
+      ...sendDays(
+        row,
+        timeZone,
+        (await this.handedOffAt([row.id])).get(row.id),
+      ),
       heardFrom: verbatims.length,
       verbatims: verbatims.slice(0, MAX_VERBATIMS_PER_SEND),
       verbatimsLeftOut: Math.max(0, verbatims.length - MAX_VERBATIMS_PER_SEND),
@@ -499,25 +504,48 @@ export class PriorityFlowOutreachService extends createPrismaBase(
     })
   }
 
+  // When each text was handed off for delivery: its first recipient row.
+  private async handedOffAt(outreachIds: number[]): Promise<Map<number, Date>> {
+    const grouped = await this.client.outreachTextRecipient.groupBy({
+      by: ['outreachId'],
+      where: { outreachId: { in: outreachIds } },
+      _min: { createdAt: true },
+    })
+    return new Map(
+      grouped.flatMap((group) =>
+        group._min.createdAt ? [[group.outreachId, group._min.createdAt]] : [],
+      ),
+    )
+  }
+
   private async withReplyCounts(
     rows: OutreachRow[],
     scope: 'priority' | 'office',
     timeZone: string,
   ): Promise<PastOutreachRow[]> {
     if (rows.length === 0) return []
-    const replies = await this.client.contactInteractionText.groupBy({
-      by: ['outreachId'],
+    // People who replied with words, the same rule the results page and the
+    // send's report count by: opt-outs and blank replies are not answers.
+    const replyRows = await this.client.pollIndividualMessage.findMany({
       where: {
         outreachId: { in: rows.map((row) => row.id) },
-        respondedAt: { not: null },
-        // A STOP is an opt-out, not something the person told the office.
-        optedOutAt: null,
+        sender: PollIndividualMessageSender.CONSTITUENT,
+        OR: [{ isOptOut: false }, { isOptOut: null }],
+        content: { not: null },
       },
-      _count: { _all: true },
+      select: { outreachId: true, personId: true, content: true },
     })
+    const peopleById = new Map<number, Set<string>>()
+    for (const reply of replyRows.filter(hasWords)) {
+      if (reply.outreachId === null) continue
+      const people = peopleById.get(reply.outreachId) ?? new Set<string>()
+      people.add(reply.personId)
+      peopleById.set(reply.outreachId, people)
+    }
     const repliesById = new Map(
-      replies.map((group) => [group.outreachId, group._count._all]),
+      [...peopleById].map(([id, people]) => [id, people.size]),
     )
+    const handedOff = await this.handedOffAt(rows.map((row) => row.id))
     return rows.map((row) => {
       const recipients = row.textCount ?? row.billableTextCount
       const replies = repliesById.get(row.id) ?? 0
@@ -528,7 +556,7 @@ export class PriorityFlowOutreachService extends createPrismaBase(
         audience: audienceOf(row),
         channel: row.outreachType,
         status: row.status,
-        ...sendDays(row, timeZone),
+        ...sendDays(row, timeZone, handedOff.get(row.id)),
         recipients,
         replies,
         replyRate:
@@ -560,6 +588,7 @@ const audienceOf = (row: OutreachRow): string =>
 const sendDays = (
   row: Outreach,
   timeZone: string,
+  handedOffAt?: Date,
 ): { scheduledFor: string | null; sentOn: string | null } => {
   // Both days in the office's zone: the server runs on UTC, which is already
   // tomorrow for part of every US evening.
@@ -573,9 +602,13 @@ const sendDays = (
     scheduledFor,
     // A send that is out with no day of its own (a walk) went out the day it
     // was created, so sentOn is never null for a send that has gone.
+    // A text's recipients are written the moment it is handed off, which
+    // can be days before the day it was scheduled for.
     sentOn: outreachHasGoneOut({ status: row.status, scheduledFor }, today)
-      ? (scheduledFor ??
-        formatInTimeZone(row.createdAt, timeZone, 'yyyy-MM-dd'))
+      ? handedOffAt
+        ? formatInTimeZone(handedOffAt, timeZone, 'yyyy-MM-dd')
+        : (scheduledFor ??
+          formatInTimeZone(row.createdAt, timeZone, 'yyyy-MM-dd'))
       : null,
   }
 }
