@@ -3,7 +3,7 @@ title: The priority results page leads with the outcome and its signal, not the 
 status: active
 decided_by: [bryclevgp]
 date: 2026-12-15
-code: ['#4558']
+code: ['#4562']
 scope:
   - packages/gp-webapp/app/dashboard/priorities/[priorityId]/**
   - packages/gp-webapp/app/dashboard/issue-capture/**
