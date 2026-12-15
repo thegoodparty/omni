@@ -10,7 +10,7 @@ export const AddNewIssueTrigger = ({
 }: AddNewIssueTriggerProps): React.JSX.Element => (
   <Button
     variant="ghostPrimary"
-    className="mt-2 w-full lg:mx-auto lg:w-fit"
+    className="mt-2 w-full lg:mx-auto lg:flex lg:w-fit"
     icon={<PlusIcon />}
     onClick={onClick}
   >
