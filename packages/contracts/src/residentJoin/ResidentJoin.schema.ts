@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { ORGANIZATION_ROLE_VALUES } from '../generated/enums'
+import { OrganizationRoleSchema } from '../generated/enums'
 
 // The rollout flag for the public resident sign-up page. Flags follow the
 // organization: the page resolves the office's owner and reads the flag for
@@ -36,23 +36,14 @@ export type ResidentJoinLookupResponse = z.infer<
   typeof ResidentJoinLookupResponseSchema
 >
 
-// A resident's seat lives on the office's civic panel, not on the org's team
-// enum, so the join response reports it as its own literal beside a real org
-// role.
-export const RESIDENT_JOIN_ROLE = 'resident' as const
-export const RESIDENT_JOIN_ROLE_VALUES = [
-  ...ORGANIZATION_ROLE_VALUES,
-  RESIDENT_JOIN_ROLE,
-] as const
-export type ResidentJoinRole = (typeof RESIDENT_JOIN_ROLE_VALUES)[number]
-export const ResidentJoinRoleSchema = z.enum(RESIDENT_JOIN_ROLE_VALUES)
-
-// The join is idempotent: an existing membership of ANY role comes back as it
-// is, and only a caller with no membership at all gets a new panel seat.
+// The join is idempotent: an existing organization membership of ANY role
+// comes back as it is, and only a caller with no membership at all gets a new
+// civic panel seat, reported as `resident` (the transitional role literal the
+// enum still carries — a panel seat is not an organization membership).
 // `alreadyMember` is true in both of those first cases.
 export const ResidentJoinResponseSchema = z.object({
   office: ResidentJoinOfficeSchema,
-  role: ResidentJoinRoleSchema,
+  role: OrganizationRoleSchema,
   alreadyMember: z.boolean(),
 })
 export type ResidentJoinResponse = z.infer<typeof ResidentJoinResponseSchema>

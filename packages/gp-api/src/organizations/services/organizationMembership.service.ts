@@ -34,7 +34,10 @@ export class OrganizationMembershipService extends createPrismaBase(
     const membership = await this.model.findUnique({
       where: { organizationSlug_userId: { organizationSlug: slug, userId } },
     })
-    if (!membership) return null
+    // A `resident` row is legacy shape from the release before the civic panel
+    // membership existed; it is not an org membership and resolves as none.
+    if (!membership || membership.role === OrganizationRole.resident)
+      return null
 
     return { role: membership.role, organization }
   }

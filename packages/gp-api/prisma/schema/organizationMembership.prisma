@@ -2,6 +2,10 @@ enum OrganizationRole {
   owner
   campaignAdmin
   volunteer
+  // Transitional: no longer written by any code path (POST /v1/resident-join
+  // now writes a CivicPanelMembership). Dropped in the contract migration once
+  // the backfill in 20261216030000 is live in prod.
+  resident
 }
 
 model OrganizationMembership {
@@ -15,6 +19,10 @@ model OrganizationMembership {
   role             OrganizationRole
   invitedByUserId  Int?             @map("invited_by_user_id")
   invitedBy        User?            @relation("OrganizationMembershipInvitedBy", fields: [invitedByUserId], references: [id], onDelete: SetNull)
+  // Transitional: legacy resident consent. New code reads consent from
+  // CivicPanelMembership; dropped in the contract migration.
+  consentVersion   String?          @map("consent_version")
+  consentAcceptedAt DateTime?       @map("consent_accepted_at")
 
   @@unique([organizationSlug, userId])
   @@index([userId])

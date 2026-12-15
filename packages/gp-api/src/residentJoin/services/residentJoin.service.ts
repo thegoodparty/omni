@@ -1,6 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common'
 import {
-  RESIDENT_JOIN_ROLE,
   SERVE_CIVIC_PANEL_SIGN_UP_FLAG,
   type ResidentJoinOffice,
   type ResidentJoinLookupResponse,
@@ -116,7 +115,14 @@ export class ResidentJoinService extends createPrismaBase(
         },
         select: { role: true },
       })
-    if (existingOrgMembership) {
+    // A legacy `resident` row from the release before CivicPanelMembership
+    // existed (written by an old task during the roll-out drain) is not an
+    // org membership: fall through and heal it into a panel seat. Any other
+    // org role is a real team seat and comes back untouched.
+    if (
+      existingOrgMembership &&
+      existingOrgMembership.role !== OrganizationRole.resident
+    ) {
       return {
         office,
         role: existingOrgMembership.role,
@@ -131,14 +137,14 @@ export class ResidentJoinService extends createPrismaBase(
       select: { id: true },
     })
     if (existingSeat) {
-      return { office, role: RESIDENT_JOIN_ROLE, alreadyMember: true }
+      return { office, role: OrganizationRole.resident, alreadyMember: true }
     }
 
     try {
       await this.model.create({
         data: { civicPanelId: panelId, userId: user.id },
       })
-      return { office, role: RESIDENT_JOIN_ROLE, alreadyMember: false }
+      return { office, role: OrganizationRole.resident, alreadyMember: false }
     } catch (err) {
       // Two submits (a double-click, two tabs) race the read above.
       // @@unique([civicPanelId, userId]) keeps one row; read back the winner
@@ -151,7 +157,7 @@ export class ResidentJoinService extends createPrismaBase(
         },
         select: { id: true },
       })
-      return { office, role: RESIDENT_JOIN_ROLE, alreadyMember: true }
+      return { office, role: OrganizationRole.resident, alreadyMember: true }
     }
   }
 

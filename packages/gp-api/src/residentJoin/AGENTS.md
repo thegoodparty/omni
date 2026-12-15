@@ -3,13 +3,13 @@
 A resident signs themselves up for one elected official's civic panel, and then
 answers one onboarding step. Two resources, one module:
 
-| Route                              | Auth    | Writes                                                                 |
-| ---------------------------------- | ------- | ---------------------------------------------------------------------- |
-| `GET /v1/resident-join`            | public  | nothing                                                                |
-| `POST /v1/resident-join`           | session | a `CivicPanelMembership` on the office's `ManagedCivicPanel`           |
-| `GET /v1/resident-join/panels`     | session | nothing (every panel seat the caller holds)                            |
-| `GET /v1/resident-join/profile`    | session | nothing                                                                |
-| `PUT /v1/resident-join/profile`    | session | the caller's one `ResidentProfile` row, and this panel's seat consent  |
+| Route                           | Auth    | Writes                                                                |
+| ------------------------------- | ------- | --------------------------------------------------------------------- |
+| `GET /v1/resident-join`         | public  | nothing                                                               |
+| `POST /v1/resident-join`        | session | a `CivicPanelMembership` on the office's `ManagedCivicPanel`          |
+| `GET /v1/resident-join/panels`  | session | nothing (every panel seat the caller holds)                           |
+| `GET /v1/resident-join/profile` | session | nothing                                                               |
+| `PUT /v1/resident-join/profile` | session | the caller's one `ResidentProfile` row, and this panel's seat consent |
 
 - **A resident belongs to the panel, not the organization.** Their seat is a
   `CivicPanelMembership` (`@@unique([civicPanelId, userId])`) on
@@ -38,7 +38,9 @@ answers one onboarding step. Two resources, one module:
 - **`POST` is idempotent and additive.** An owner or an existing organization
   member of any role gets that role back and no panel seat is written; only a
   caller with neither gets a seat, and the response reports `role: 'resident'`.
-  Nothing here writes an `OrganizationMembership` row at all.
+  Nothing here writes an `OrganizationMembership` row at all. The response role
+  literal is the enum's transitional `resident` value, which the contract
+  migration drops.
 - **The address is per user; the consent is per panel.** `ResidentProfile` is
   one row per person and holds only the address, because a resident who joins a
   second panel has not moved. `CivicPanelMembership.consentVersion` and
@@ -50,7 +52,7 @@ answers one onboarding step. Two resources, one module:
   setup page's gate is this office's `consentAcceptedAt`, not "does a profile
   exist".
 - **`PUT profile` upserts** the address on `User`, stamped `consentAcceptedAt:
-  new Date()` server-side, on the caller's panel seat for that office. A
+new Date()` server-side, on the caller's panel seat for that office. A
   client-supplied timestamp is not evidence of consent, and the request schema
   has no field for one. `addressLine2` and `googlePlaceId` store as `null` when
   empty, so "no unit line" has one representation.

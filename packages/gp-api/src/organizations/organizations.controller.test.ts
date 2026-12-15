@@ -133,6 +133,33 @@ describe('GET /v1/organizations', () => {
     ).toEqual(['campaign-mine'])
   })
 
+  // Transitional: a legacy `resident` row from the release before the civic
+  // panel membership existed must not put that office in the list either.
+  // Dropped with the enum value in the contract migration.
+  it('never lists an office the viewer holds a legacy resident row on', async () => {
+    const official = await service.prisma.user.create({
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'legacy-panel-official@example.com',
+      },
+    })
+    await service.prisma.organization.create({
+      data: { slug: 'eo-legacy-resident-panel', ownerId: official.id },
+    })
+    await service.prisma.organizationMembership.create({
+      data: {
+        organizationSlug: 'eo-legacy-resident-panel',
+        userId: service.user.id,
+        role: OrganizationRole.resident,
+      },
+    })
+
+    const result = await service.client.get('/v1/organizations')
+
+    expect(result.status).toBe(200)
+    expect(result.data.organizations).toEqual([])
+  })
+
   it('carries the owner display name (ENG-11041)', async () => {
     await service.prisma.organization.create({
       data: { slug: 'campaign-owned-name', ownerId: service.user.id },

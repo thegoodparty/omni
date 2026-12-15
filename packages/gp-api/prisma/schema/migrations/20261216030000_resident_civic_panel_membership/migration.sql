@@ -5,16 +5,20 @@
 -- (`managed_civic_panel`) is the real membership anchor: when a panel later
 -- spans several organizations, nothing about the resident changes.
 --
--- This moves every existing resident row onto that office's panel row, carrying
--- its `consent_version` / `consent_accepted_at` unchanged, then drops the role
--- and the consent columns from `organization_membership`.
+-- Expand step only: create the panel membership table and backfill every
+-- existing resident row onto its office's panel, carrying its consent. The old
+-- `resident` rows, the old consent columns and the old enum value stay in
+-- `organization_membership` until the contract migration in a later release,
+-- once this backfill is live — the old tasks still serving during the roll-out
+-- read every mapped column and write `role='resident'` on join, so a DELETE,
+-- column drop or enum rebuild here would break them for the length of the
+-- drain. The contract step re-runs this backfill so rows written during the
+-- drain are copied before the old shape goes away.
 --
--- A resident row can only exist where the office had a `managed_civic_panel`
--- (the join route requires it). If one is ever found without a panel, the
--- migration aborts rather than silently dropping the resident: the whole file
--- runs in one transaction, so nothing is lost and an operator has to resolve it.
-
-BEGIN;
+-- A resident row with no `managed_civic_panel` on its organization cannot be
+-- mapped. The JOIN leaves it untouched rather than aborting: this runs at
+-- container boot, so a single orphan would crash-loop every task and block all
+-- later `migrate deploy`s. The contract migration can audit any such rows.
 
 CREATE TABLE "civic_panel_membership" (
     "id" TEXT NOT NULL,
@@ -33,27 +37,6 @@ CREATE INDEX "civic_panel_membership_user_id_idx" ON "civic_panel_membership"("u
 
 ALTER TABLE "civic_panel_membership" ADD CONSTRAINT "civic_panel_membership_civic_panel_id_fkey" FOREIGN KEY ("civic_panel_id") REFERENCES "managed_civic_panel"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 ALTER TABLE "civic_panel_membership" ADD CONSTRAINT "civic_panel_membership_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "user"("id") ON DELETE CASCADE ON UPDATE CASCADE;
-
--- A resident row with no panel to carry it to would be lost by the move below.
--- Stop instead, so it can be investigated before anyone runs this.
-DO $$
-DECLARE
-  orphaned INTEGER;
-BEGIN
-  SELECT count(*)
-  INTO orphaned
-  FROM "organization_membership" AS membership
-  WHERE membership."role"::text = 'resident'
-    AND NOT EXISTS (
-      SELECT 1
-      FROM "managed_civic_panel" AS panel
-      WHERE panel."organization_slug" = membership."organization_slug"
-    );
-
-  IF orphaned > 0 THEN
-    RAISE EXCEPTION 'Found % resident organization_membership row(s) whose organization has no managed_civic_panel. Resolve them before this migration can move residents onto panels.', orphaned;
-  END IF;
-END $$;
 
 INSERT INTO "civic_panel_membership" (
   "id",
@@ -75,19 +58,5 @@ SELECT
 FROM "organization_membership" AS membership
 JOIN "managed_civic_panel" AS panel
   ON panel."organization_slug" = membership."organization_slug"
-WHERE membership."role"::text = 'resident';
-
-DELETE FROM "organization_membership"
-WHERE "role"::text = 'resident';
-
-ALTER TABLE "organization_membership"
-DROP COLUMN "consent_version",
-DROP COLUMN "consent_accepted_at";
-
-CREATE TYPE "OrganizationRole_new" AS ENUM ('owner', 'campaignAdmin', 'volunteer');
-ALTER TABLE "organization_membership" ALTER COLUMN "role" TYPE "OrganizationRole_new" USING ("role"::text::"OrganizationRole_new");
-ALTER TYPE "OrganizationRole" RENAME TO "OrganizationRole_old";
-ALTER TYPE "OrganizationRole_new" RENAME TO "OrganizationRole";
-DROP TYPE "public"."OrganizationRole_old";
-
-COMMIT;
+WHERE membership."role"::text = 'resident'
+ON CONFLICT ("civic_panel_id", "user_id") DO NOTHING;

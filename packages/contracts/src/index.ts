@@ -1774,10 +1774,6 @@ export {
 
 export {
   SERVE_CIVIC_PANEL_SIGN_UP_FLAG,
-  RESIDENT_JOIN_ROLE,
-  RESIDENT_JOIN_ROLE_VALUES,
-  ResidentJoinRoleSchema,
-  type ResidentJoinRole,
   ResidentJoinOfficeSchema,
   type ResidentJoinOffice,
   ResidentJoinLookupResponseSchema,

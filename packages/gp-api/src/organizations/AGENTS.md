@@ -27,7 +27,10 @@ panel: their seat is a `CivicPanelMembership` on the `ManagedCivicPanel`
 `2026-12-15-resident-membership-lives-on-the-civic-panel.md`). They hold no
 `OrganizationMembership` row, no seat, no assignment, no campaign and no
 dashboard: their home page is `/resident/<officeSlug>`. Organization membership
-rows are created only by the invite/accept paths.
+rows are created only by the invite/accept paths. `OrganizationRole.resident`
+and the `organization_membership` consent columns are legacy shape until the
+contract migration drops them; a legacy `resident` row resolves as no membership
+(`resolveRole`).
 
 Because a resident holds no org membership, no guard, filter or list in this
 module knows about them: `resolveRole` answers null for a panel office, and every

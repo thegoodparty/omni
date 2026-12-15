@@ -69,7 +69,12 @@ export class OrganizationTeamService {
   ): Promise<Omit<TeamResponse, 'invites'>> {
     const [memberships, owner, invitations] = await Promise.all([
       this.membership.model.findMany({
-        where: { organizationSlug: organization.slug },
+        where: {
+          organizationSlug: organization.slug,
+          // Transitional: hide a legacy `resident` row until the contract
+          // migration removes it. Dropped with the enum value.
+          role: { not: OrganizationRole.resident },
+        },
         include: { user: true },
       }),
       this.users.findUser({ id: organization.ownerId }),
@@ -314,6 +319,14 @@ export class OrganizationTeamService {
       })
       if (!existing) {
         throw err
+      }
+      // Transitional: a legacy `resident` row is not a team seat. Refusing it
+      // keeps the invitation pending for the admin. Dropped with the enum value.
+      if (existing.role === OrganizationRole.resident) {
+        throw new ConflictException(
+          "This person joined this office's civic panel. They cannot be " +
+            'added as a team member.',
+        )
       }
       membership = existing
 
@@ -572,7 +585,9 @@ export class OrganizationTeamService {
     const existing = await this.membership.model.findUnique({
       where: { organizationSlug_userId: { organizationSlug, userId } },
     })
-    if (!existing) {
+    // Transitional: a legacy `resident` row is not a team seat. Dropped with
+    // the enum value.
+    if (!existing || existing.role === OrganizationRole.resident) {
       throw new NotFoundException('Member not found')
     }
     return existing
@@ -708,7 +723,22 @@ export class OrganizationTeamService {
     if (!user.clerkId) {
       return null
     }
-    return this.lookupPendingInvite(user.clerkId)
+    const resolved = await this.lookupPendingInvite(user.clerkId)
+    if (!resolved) {
+      return null
+    }
+    // Transitional: an invite naming the office whose legacy `resident` row
+    // the caller holds resolves to no invite. Dropped with the enum value.
+    const membership = await this.membership.model.findUnique({
+      where: {
+        organizationSlug_userId: {
+          organizationSlug: resolved.metadata.organizationSlug,
+          userId: user.id,
+        },
+      },
+      select: { role: true },
+    })
+    return membership?.role === OrganizationRole.resident ? null : resolved
   }
 
   // How "does this signed-in user hold a pending invite" is answered: the
@@ -864,7 +894,11 @@ export class OrganizationTeamService {
     try {
       const [crmCompanyId, remainingMemberships] = await Promise.all([
         this.resolveCrmCompanyId(organizationSlug),
-        this.membership.model.count({ where: { userId } }),
+        // Transitional: a legacy `resident` row is not a team seat, so it
+        // must not keep `team_role` alive. Dropped with the enum value.
+        this.membership.model.count({
+          where: { userId, role: { not: OrganizationRole.resident } },
+        }),
       ])
       await this.crmTeamMembers.removeTeamMemberAssociation({
         email,

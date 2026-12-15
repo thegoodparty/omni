@@ -26,15 +26,27 @@ superseded_by:
 
 A resident's seat is a `CivicPanelMembership` row on the office's
 `ManagedCivicPanel` (`@@unique([civicPanelId, userId])`), never an
-`OrganizationMembership` with a `resident` role. `OrganizationRole` goes back to
-the team roles alone (`owner | campaignAdmin | volunteer`), and the
-`consentVersion` / `consentAcceptedAt` columns move onto the panel membership
-with the same nullable meaning ("null = this panel has no consent yet").
+`OrganizationMembership` with a `resident` role. The `resident` role and the
+`OrganizationMembership` consent columns are no longer written; they are dropped
+in the contract release (see below). The `consentVersion` / `consentAcceptedAt`
+columns move onto the panel membership with the same nullable meaning ("null =
+this panel has no consent yet").
 
 **`ManagedCivicPanel` is unchanged.** It keeps `organizationSlug @unique`, one
 panel per office, and every column and status. Panels that span several
 organizations are a later change; moving the membership key onto the panel is
 what makes that change leave every resident untouched.
+
+**Two releases, additive then contract.** This release creates
+`civic_panel_membership` and backfills every existing `resident` row onto its
+office's panel (consent included). It leaves the old `resident` enum value, the
+`organization_membership` consent columns and the legacy rows in place, because
+a task from the previous release keeps serving for the drain window and names
+every mapped column in its SELECTs. A follow-up PR, once this is live in prod,
+re-runs the backfill (an old task can write a `resident` row during the drain),
+audits any orphaned row, then drops the columns and rebuilds the enum without
+`resident`. A resident row with no `managed_civic_panel` is left untouched by
+the backfill rather than aborting a boot-time migration over it.
 
 The public resident routes and URLs are unchanged (`/join/<officeSlug>`,
 `/resident/setup/<officeSlug>`, `/resident/<officeSlug>`, and
@@ -43,12 +55,13 @@ The public resident routes and URLs are unchanged (`/join/<officeSlug>`,
 A resident now holds no organization membership at all, so every branch that
 existed only to keep a `resident` org membership out of an organization surface
 is gone rather than kept: the role guard allow-list, the org-list rank, the team
-list/stats/CRM/HubSpot filters, the outreach-assignee exclusions, and the org
-route denial. A resident is denied every org, campaign and volunteer route
-because `resolveRole` answers "no membership", which is the 404 a stranger gets
-— not a role the guard has to recognise. `GET /v1/resident-join/panels` is the
-one signal that tells a resident-shaped zero-org account apart from a brand-new
-signup for the post-auth redirect, the invite probe and the phone-step
+list/stats filters, the outreach-assignee exclusions, and the org route denial.
+`resolveRole` answers "no membership" for a legacy `resident` row too, so a
+resident is denied every org, campaign and volunteer route as a stranger is. The
+transitional `isTeamRole` guard in `crmTeamMembers.service.ts` stays only until
+the contract migration removes the enum value. `GET /v1/resident-join/panels` is
+the one signal that tells a resident-shaped zero-org account apart from a
+brand-new signup for the post-auth redirect, the invite probe and the phone-step
 exemption.
 
 This narrows the 2026-12-12 consent record: consent is still per office and the

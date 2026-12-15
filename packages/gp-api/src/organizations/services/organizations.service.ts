@@ -166,7 +166,15 @@ export class OrganizationsService extends createPrismaBase(
       where: {
         OR: [
           { ownerId: userId },
-          { memberships: { some: { userId } }, testModeCreatedAt: null },
+          {
+            // Transitional: a legacy `resident` row is not an org membership,
+            // so it must not put the panel office in the list. Dropped with
+            // the enum value in the contract migration.
+            memberships: {
+              some: { userId, role: { not: OrganizationRole.resident } },
+            },
+            testModeCreatedAt: null,
+          },
         ],
       },
       // Newest first, so a user with several campaigns defaults to the one
@@ -188,7 +196,9 @@ export class OrganizationsService extends createPrismaBase(
         owner: true,
         // Scoped to this viewer: an owner-owned org has none, a member org
         // has exactly one (the unique [organizationSlug, userId] index).
-        memberships: { where: { userId } },
+        memberships: {
+          where: { userId, role: { not: OrganizationRole.resident } },
+        },
       },
     })
     return await Promise.all(

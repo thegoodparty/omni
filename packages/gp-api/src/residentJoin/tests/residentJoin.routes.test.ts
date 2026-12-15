@@ -326,6 +326,29 @@ describe('POST /v1/resident-join', () => {
     },
   )
 
+  // Transitional: an old task can write a legacy `resident` row during the
+  // roll-out drain. Joining again heals it into a panel seat instead of
+  // returning the legacy row as an org membership. Dropped with the enum value.
+  it('heals a legacy resident row into a panel seat', async () => {
+    pinFlag(true)
+    const { slug, panelId } = await seedOffice()
+    await service.prisma.organizationMembership.create({
+      data: {
+        organizationSlug: slug,
+        userId: service.user.id,
+        role: OrganizationRole.resident,
+      },
+    })
+
+    const res = await residentJoin(slug)
+
+    expect(res.status).toBe(200)
+    expect(res.data.role).toBe('resident')
+    expect(res.data.alreadyMember).toBe(false)
+    expect(await seatsFor(slug)).toHaveLength(1)
+    expect((await seatsFor(slug))[0]?.civicPanelId).toBe(panelId)
+  })
+
   it('reports the owner as already a member and writes nothing', async () => {
     pinFlag(true)
     const { slug } = await seedOffice({ ownerId: service.user.id })
