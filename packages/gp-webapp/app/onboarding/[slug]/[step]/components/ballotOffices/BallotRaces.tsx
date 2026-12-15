@@ -20,6 +20,8 @@ import { useQuery } from '@tanstack/react-query'
 import { Campaign } from 'helpers/types'
 import { Race } from './types'
 import { useSnackbar } from 'helpers/useSnackbar'
+import { reportClientError } from '@shared/observability/reportClientError'
+import { FetchError } from 'ofetch'
 
 interface BallotRacesCampaign extends Campaign {
   currentStep?: number
@@ -104,7 +106,7 @@ const getHighlightedText = (text: string, searchTerm: string): ReactNode => {
 // for legacy UUID-format raceIds persisted before the office-picker fix.
 // partisanType is intentionally not part of the composite — the lean list
 // from /races-by-year doesn't carry it, so including it would diverge from
-// the hydrated shape and drop the radio's highlight after hydration.
+// the detailed shape and drop the radio's highlight after loading details.
 const matchesSelected = (
   race: Race,
   selected: Race | SelectedOffice | false,
@@ -173,7 +175,7 @@ export default function BallotRaces({
     selectedOffice || false,
   )
   const [showHelpModal, setShowHelpModal] = useState(false)
-  const [hydratingId, setHydratingId] = useState<string | null>(null)
+  const [loadingDetailsId, setLoadingDetailsId] = useState<string | null>(null)
 
   const router = useRouter()
   const { errorSnackbar } = useSnackbar()
@@ -182,7 +184,7 @@ export default function BallotRaces({
     return <div>No valid zip</div>
   }
 
-  const hydrateRace = async (race: Race): Promise<Race | null> => {
+  const fetchRaceDetails = async (race: Race): Promise<Race | null> => {
     if (!race.brPositionId || !race.election?.electionDay || !zip) {
       errorSnackbar('Could not load this office. Please try a different one.')
       return null
@@ -196,13 +198,30 @@ export default function BallotRaces({
           electionDate: race.election.electionDay,
         },
       )
-      // Pass the hydrated race through unchanged so `data.id` (the BallotReady
+      // Pass the detailed race through unchanged so `data.id` (the BallotReady
       // race hash) ends up on the selected race. The card-selected check uses
       // `matchesSelected` which compares via (brPositionId, electionDay), so
       // dropping the previous `id: race.id` override no longer breaks the UI.
       return data
-    } catch {
-      errorSnackbar('Could not load office details. Please try again.')
+    } catch (error) {
+      // The list is served from our nightly copy of BallotReady while this read
+      // is live, so a race BallotReady has since deleted or re-dated is listed
+      // but answers 404. Retrying cannot fix that one; anything else (network,
+      // 5xx, auth) may be transient, so it keeps the retry message.
+      const isStale = error instanceof FetchError && error.status === 404
+      reportClientError(error, {
+        context: 'onboarding.ballotRaces.fetchRaceDetails',
+        raceId: race.id,
+        brPositionId: race.brPositionId,
+        electionDate: race.election.electionDay,
+        zip: zip,
+        stale: isStale,
+      })
+      errorSnackbar(
+        isStale
+          ? 'This office isn\'t available right now. Pick another, or choose "I don\'t see my office".'
+          : 'Could not load office details. Please try again.',
+      )
       return null
     }
   }
@@ -219,12 +238,12 @@ export default function BallotRaces({
       onSelect(false)
       return
     }
-    setHydratingId(race.id)
-    const hydrated = await hydrateRace(matchedRace)
-    setHydratingId(null)
-    if (!hydrated) return
-    setSelected(hydrated)
-    onSelect(hydrated)
+    setLoadingDetailsId(race.id)
+    const detailed = await fetchRaceDetails(matchedRace)
+    setLoadingDetailsId(null)
+    if (!detailed) return
+    setSelected(detailed)
+    onSelect(detailed)
   }
 
   const handleShowModal = () => {
@@ -339,7 +358,7 @@ export default function BallotRaces({
                   },
                 }}
                 selected={matchesSelected(race, selected)}
-                isHydrating={hydratingId === race.id}
+                isLoadingDetails={loadingDetailsId === race.id}
                 selectCallback={handleSelect}
               />
             ))

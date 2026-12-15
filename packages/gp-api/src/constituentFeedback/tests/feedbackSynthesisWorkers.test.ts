@@ -14,6 +14,7 @@ import { useTestService } from '@/test-service'
 import { S3Service } from '@/vendors/aws/services/s3.service'
 import { MockSynthesisEngine } from '../services/mockSynthesisEngine'
 import { PipelineSynthesisEngine } from '../services/pipelineSynthesisEngine'
+import type { SynthesisMemo } from '../services/synthesisEngine'
 import {
   createServeOrg,
   seedKnockMemo,
@@ -51,7 +52,7 @@ describe('feedback synthesis workers', () => {
 
   describe('the pipeline engine', () => {
     let run: FeedbackSynthesisRun
-    let memos: Array<{ id: string; text: string; occurredAt: Date }>
+    let memos: SynthesisMemo[]
 
     beforeEach(async () => {
       vi.stubEnv('SERVE_ANALYSIS_BUCKET_NAME', 'serve-analyze-test')
@@ -79,6 +80,7 @@ describe('feedback synthesis workers', () => {
           id: memo.id,
           text: memo.transcript!,
           occurredAt: memo.occurredAt,
+          question: 'STAY or SWITCH?',
         },
       ]
     })
@@ -105,9 +107,9 @@ describe('feedback synthesis workers', () => {
       expect(upload).toHaveBeenCalledWith(
         'serve-analyze-test',
         [
-          'respondent_id,message_text,sent_at',
+          'respondent_id,message_text,sent_at,question',
           `"${memos[0]!.id}","She said ""fix the drain"", and soon.",` +
-            `"${formatISO(memos[0]!.occurredAt)}"`,
+            `"${formatISO(memos[0]!.occurredAt)}","STAY or SWITCH?"`,
           '',
         ].join('\n'),
         key,
@@ -154,6 +156,7 @@ describe('feedback synthesis workers', () => {
           id: memo.id,
           text: memo.transcript!,
           occurredAt: memo.occurredAt,
+          question: null,
         })
       }
       const completion = vi

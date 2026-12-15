@@ -274,8 +274,13 @@ rows minus opt-outs and empty bodies (`textRepliesWhere` in
 `feedbackReport.service.ts`, the one predicate the floor, the run and the
 denominators share), each keyed by the reply row's id so the ingest can
 find it again; a reply is the constituent's own words and needs no
-confirming. Three ways in: the synthesize route (`trigger: 'button'`, which
-no webapp surface calls today), which is also refused inside `SYNTHESIS_COOLDOWN_MS` (10 minutes since the last
+confirming. Each memo carries the question it answered (a reply's is the
+send's `message`; a note's is its `effortQuestion`, else the turf's or
+list's `communityInputQuestion`), sent as the CSV's `question` column: the
+pipeline reads a one-word answer such as `STAY` against it, where on its
+own it would be dropped as saying nothing. Three ways in: the synthesize
+route (`trigger: 'button'`, which no webapp surface calls today), which is
+also refused inside `SYNTHESIS_COOLDOWN_MS` (10 minutes since the last
 completed run), the stale-run sweep (below), and the effort completing (a turf's Done in
 `doorKnockingTurf.service.ts`, a list's last call in
 `phoneBankingCall.service.ts`, a text send's committed results upload in

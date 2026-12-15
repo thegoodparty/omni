@@ -152,7 +152,7 @@ export default function FollowOnFlow({
   const [activeStepId, setActiveStepId] =
     useState<OnboardingStepId>(firstFollowOnStepId)
   const [liveCampaign, setLiveCampaign] = useState<Campaign | null>(null)
-  const [isHydratingOffice, setIsHydratingOffice] = useState(false)
+  const [isLoadingOfficeDetails, setIsLoadingOfficeDetails] = useState(false)
   const [isP2vLoading, setIsP2vLoading] = useState(true)
   const [isCreating, setIsCreating] = useState(false)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
@@ -180,8 +180,8 @@ export default function FollowOnFlow({
 
   const isActiveStepValid = activeStep.isValid?.({ answers }) ?? true
   const isP2vBlocking = activeStep.id === 'path-to-victory' && isP2vLoading
-  const isOfficeHydrationBlocking =
-    activeStep.id === 'office-selection' && isHydratingOffice
+  const isOfficeDetailsLoadBlocking =
+    activeStep.id === 'office-selection' && isLoadingOfficeDetails
   // same-office inherits the held office; block Continue until we have its slug
   // so we never POST a follow-on the server would 400 (e.g. a direct
   // ?intent=same-office URL whose eligibility lookup hasn't resolved a slug).
@@ -193,7 +193,7 @@ export default function FollowOnFlow({
     isActiveStepValid &&
     !isCreating &&
     !isP2vBlocking &&
-    !isOfficeHydrationBlocking &&
+    !isOfficeDetailsLoadBlocking &&
     !isSameOfficeMissingSlug
 
   useEffect(() => {
@@ -568,7 +568,7 @@ export default function FollowOnFlow({
               onZipChange={(zip) => updateAnswers({ officeZip: zip })}
               onSelect={handleOfficeSelect}
               onCantFindOffice={handleCantFindOffice}
-              onHydratingChange={setIsHydratingOffice}
+              onLoadingDetailsChange={setIsLoadingOfficeDetails}
             />
           )}
 

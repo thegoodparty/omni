@@ -287,6 +287,7 @@ export class FeedbackReportService extends createPrismaBase(
         outreachType: true,
         phoneBankingListId: true,
         priorityId: true,
+        message: true,
         doorKnockingTurf: { select: { communityInputQuestion: true } },
         phoneBankingList: { select: { communityInputQuestion: true } },
       },

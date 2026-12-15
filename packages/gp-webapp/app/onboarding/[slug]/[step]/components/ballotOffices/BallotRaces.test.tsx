@@ -1,3 +1,4 @@
+import { FetchError } from 'ofetch'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import BallotRaces from './BallotRaces'
@@ -35,6 +36,10 @@ vi.mock('gpApi/typed-request', () => ({
   clientRequest: vi.fn().mockResolvedValue({ data: {}, ok: true }),
 }))
 
+const mockReportClientError = vi.hoisted(() => vi.fn())
+vi.mock('@shared/observability/reportClientError', () => ({
+  reportClientError: mockReportClientError,
+}))
 vi.mock('helpers/useSnackbar', () => ({
   useSnackbar: vi.fn(),
 }))
@@ -151,7 +156,7 @@ describe('BallotRaces', () => {
     })
   })
 
-  it('hydrates the selected race via /race-by-position and calls onSelect with full shape', async () => {
+  it('loads the selected race details via /race-by-position and calls onSelect with full shape', async () => {
     const leanRace: Race = {
       id: 'race-1',
       brPositionId: 'br-pos-123',
@@ -218,7 +223,7 @@ describe('BallotRaces', () => {
     await waitFor(() => {
       expect(onSelect).toHaveBeenCalledWith(
         expect.objectContaining({
-          // After hydration, id is the BallotReady race hash from
+          // After loading details, id is the BallotReady race hash from
           // /race-by-position (no longer overridden by the lean row's id).
           id: 'br-original-id',
           brPositionId: 'br-pos-123',
@@ -229,7 +234,7 @@ describe('BallotRaces', () => {
     })
   })
 
-  it('shows an error snackbar and does not call onSelect when hydration errors', async () => {
+  it('shows an error snackbar and does not call onSelect when loading details errors', async () => {
     const leanRace: Race = {
       id: 'race-1',
       brPositionId: 'br-pos-123',
@@ -265,6 +270,63 @@ describe('BallotRaces', () => {
         'Could not load office details. Please try again.',
       )
     })
+    // A transient failure keeps the retry message and is reported as not stale.
+    expect(mockReportClientError).toHaveBeenCalledWith(
+      expect.any(Error),
+      expect.objectContaining({
+        context: 'onboarding.ballotRaces.fetchRaceDetails',
+        stale: false,
+      }),
+    )
+
+    expect(onSelect).not.toHaveBeenCalled()
+  })
+  it('shows an error snackbar and does not call onSelect when loading details errors (404: the race left BallotReady)', async () => {
+    const leanRace: Race = {
+      id: 'race-1',
+      brPositionId: 'br-pos-123',
+      position: { id: 'pos-1', name: 'Mayor' },
+      election: { id: 'elec-1', electionDay: '2026-11-03' },
+    }
+
+    useQueryMock.mockReturnValue({
+      isPending: false,
+      data: {
+        sortedRaces: [leanRace],
+        fuse: { search: () => [{ item: leanRace }] },
+      },
+    })
+
+    vi.mocked(clientRequest).mockRejectedValueOnce(
+      Object.assign(new FetchError('Not Found'), { status: 404 }),
+    )
+
+    const onSelect = vi.fn()
+
+    render(
+      <BallotRaces
+        campaign={campaign}
+        onSelect={onSelect}
+        zip="78701"
+        selectedOffice={false}
+      />,
+    )
+
+    fireEvent.click(screen.getByText('Mayor'))
+
+    await waitFor(() => {
+      expect(mockErrorSnackbar).toHaveBeenCalledWith(
+        'This office isn\'t available right now. Pick another, or choose "I don\'t see my office".',
+      )
+    })
+    // The failure reaches Faro with what is needed to find the stale row.
+    expect(mockReportClientError).toHaveBeenCalledWith(
+      expect.any(FetchError),
+      expect.objectContaining({
+        context: 'onboarding.ballotRaces.fetchRaceDetails',
+        stale: true,
+      }),
+    )
 
     expect(onSelect).not.toHaveBeenCalled()
   })
