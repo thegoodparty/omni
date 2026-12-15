@@ -2,16 +2,15 @@ import { Injectable, StreamableFile } from '@nestjs/common'
 import {
   ConstituentFeedbackChannel,
   ConstituentFeedbackStance,
-  PollIndividualMessageSender,
   Prisma,
   SynthesisRunStatus,
 } from '@/generated/prisma'
-import { OutreachSmsRepliesService } from '@/outreach/services/outreachSmsReplies.service'
-import { INERT_NUMERIC } from '@/shared/util/csv.util'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
 import {
   FeedbackReportService,
+  hasWords,
   isTextEffortType,
+  textRepliesWhere,
 } from './feedbackReport.service'
 
 const CHANNEL_LABELS: Record<ConstituentFeedbackChannel, string> = {
@@ -42,23 +41,11 @@ const CSV_HEADER = [
   'Theme',
 ]
 
-// people-api's id filter is a guid column; a personId that is not one cannot
-// match, and sending it would fail the whole page's validation.
-const UUID_RE =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const TEXT_CSV_HEADER = ['Replied at', 'Reply']
 
-const TEXT_CSV_HEADER = [
-  'Name',
-  'Phone',
-  'Texted at',
-  'Replied',
-  'Reply text',
-  'Opted out',
-]
-
-// One page of recipients per read, so a large send is never held as one
-// unbounded findMany or one unbounded people-api id list.
-const RECIPIENT_PAGE_SIZE = 1000
+// One page of replies per read, so a large send is never held as one
+// unbounded findMany.
+const REPLY_PAGE_SIZE = 1000
 
 // Every cell is quoted, embedded quotes doubled (RFC 4180), the same rule
 // `pipelineSynthesisEngine.ts` writes to S3 with. Unlike that file, this one
@@ -70,9 +57,6 @@ export const csvCell = (value: string): string => {
   const guarded = /^[=+\-@]/.test(value) ? `'${value}` : value
   return `"${guarded.replace(/"/g, '""')}"`
 }
-
-const phoneCell = (phone: string): string =>
-  INERT_NUMERIC.test(phone) ? `"${phone}"` : csvCell(phone)
 
 const actorName = (actor: {
   firstName: string | null
@@ -111,10 +95,7 @@ const sanitizeFileName = (value: string): string =>
 export class FeedbackNotesExportService extends createPrismaBase(
   MODELS.ConstituentFeedback,
 ) {
-  constructor(
-    private readonly reports: FeedbackReportService,
-    private readonly replies: OutreachSmsRepliesService,
-  ) {
+  constructor(private readonly reports: FeedbackReportService) {
     super()
   }
 
@@ -130,7 +111,7 @@ export class FeedbackNotesExportService extends createPrismaBase(
     const { organizationSlug, outreachId } = input
     const effort = await this.reports.findEffort(organizationSlug, outreachId)
     if (isTextEffortType(effort.outreachType)) {
-      return this.buildTextRecipientsCsv(organizationSlug, effort)
+      return this.buildTextRepliesCsv(effort)
     }
 
     const [memos, completedRun] = await Promise.all([
@@ -171,90 +152,37 @@ export class FeedbackNotesExportService extends createPrismaBase(
     })
   }
 
-  // A text send's export is one row per person texted, not per note: a
-  // ContactInteractionText exists for every recipient from launch, so people
-  // who never replied are rows too. Replies come from PollIndividualMessage,
-  // opt-out replies included, in time order in one cell.
-  private async buildTextRecipientsCsv(
-    organizationSlug: string,
-    effort: { id: number; name: string | null },
-  ): Promise<StreamableFile> {
+  // A text send's export is the residents' words only: one row per reply
+  // with words, opt-outs left out, never a name or number (the priority
+  // download's rule, docs/adr/2026-12-14-text-send-download-is-words-only.md).
+  private async buildTextRepliesCsv(effort: {
+    id: number
+    name: string | null
+  }): Promise<StreamableFile> {
     const lines: string[] = [TEXT_CSV_HEADER.map(csvCell).join(',')]
     let afterId: string | undefined
 
     for (;;) {
-      const recipients = await this.client.contactInteractionText.findMany({
-        where: { organizationSlug, outreachId: effort.id },
-        orderBy: { id: Prisma.SortOrder.asc },
-        take: RECIPIENT_PAGE_SIZE,
+      const replies = await this.client.pollIndividualMessage.findMany({
+        where: textRepliesWhere(effort.id),
+        orderBy: [
+          { sentAt: Prisma.SortOrder.asc },
+          { id: Prisma.SortOrder.asc },
+        ],
+        take: REPLY_PAGE_SIZE,
         ...(afterId === undefined ? {} : { cursor: { id: afterId }, skip: 1 }),
-        select: {
-          id: true,
-          personId: true,
-          occurredAt: true,
-          respondedAt: true,
-          optedOutAt: true,
-        },
+        select: { id: true, sentAt: true, content: true },
       })
-      if (recipients.length === 0) break
-      afterId = recipients[recipients.length - 1]!.id
+      if (replies.length === 0) break
+      afterId = replies[replies.length - 1]!.id
 
-      const personIds = recipients.map((recipient) => recipient.personId)
-      const [replyRows, identities] = await Promise.all([
-        this.client.pollIndividualMessage.findMany({
-          where: {
-            outreachId: effort.id,
-            sender: PollIndividualMessageSender.CONSTITUENT,
-            personId: { in: personIds },
-          },
-          orderBy: [
-            { sentAt: Prisma.SortOrder.asc },
-            { id: Prisma.SortOrder.asc },
-          ],
-          select: { personId: true, personCellPhone: true, content: true },
-        }),
-        this.replies.fetchIdentities(
-          organizationSlug,
-          personIds.filter((id) => UUID_RE.test(id)),
-        ),
-      ])
-      const repliesByPerson = new Map<
-        string,
-        { phone: string | null; contents: string[] }
-      >()
-      for (const reply of replyRows) {
-        const entry = repliesByPerson.get(reply.personId) ?? {
-          phone: reply.personCellPhone,
-          contents: [],
-        }
-        if (reply.content !== null && reply.content.trim() !== '') {
-          entry.contents.push(reply.content)
-        }
-        repliesByPerson.set(reply.personId, entry)
-      }
-
-      for (const recipient of recipients) {
-        const identity = identities.get(recipient.personId)
-        const replied = repliesByPerson.get(recipient.personId)
-        const name = [identity?.firstName, identity?.lastName]
-          .filter((part) => part !== null && part !== undefined && part !== '')
-          .join(' ')
+      for (const reply of replies.filter(hasWords)) {
+        if (reply.content.trim() === '') continue
         lines.push(
-          [
-            name,
-            phoneCell(identity?.phone ?? replied?.phone ?? ''),
-            recipient.occurredAt.toISOString(),
-            replied !== undefined || recipient.respondedAt !== null
-              ? 'Yes'
-              : 'No',
-            replied?.contents.join('\n') ?? '',
-            recipient.optedOutAt === null ? 'No' : 'Yes',
-          ]
-            .map((cell, index) => (index === 1 ? cell : csvCell(cell)))
-            .join(','),
+          [reply.sentAt.toISOString(), reply.content].map(csvCell).join(','),
         )
       }
-      if (recipients.length < RECIPIENT_PAGE_SIZE) break
+      if (replies.length < REPLY_PAGE_SIZE) break
     }
 
     const body = Buffer.from(lines.join('\r\n') + '\r\n', 'utf-8')

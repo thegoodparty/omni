@@ -186,6 +186,25 @@ org has exactly one owner, so the lookup is identical for a Serve org and a
 Win campaign org and the layer does not have to know which product it is
 carrying.
 
+**The last file tells the official.** A staff upload can come in several
+files while replies trickle in, so a send is not "done" for the official
+until staff tick "This is the last file for this send" in gp-admin. That
+upload (`final: true`, committed, Serve only) claims `Outreach.resultsFinalAt`
+and, in the same transaction, queues the `serveOutreachResultsReady` job. The
+job sends `Serve Outreach - Results Ready` for the org's owner, with `path`
+(the priority's results page for a priority send, else the send's What we
+heard page) and `peopleCount` (people who replied with words). HubSpot's
+lifecycle workflow sends the email and text from that event. The job waits
+for Segment to accept the event (`awaitDelivery`; a plain track only queues
+it and sends on a timer), so a lost delivery fails the job and pg-boss
+retries it, then dead-letters it and pages. The fixed `messageId` keeps a
+retry one event downstream. The same claim also puts a `results_ready` card
+on the Chief of Staff home: `DashboardCardsService.syncResultsReadyCards`
+makes one per text or poll send (keyed on the outreach id) when the card list is
+read, for sends whose `resultsFinalAt` is within the last 14 days, linking
+to the same path (the card builds it the same way; change both together).
+It is not behind the civic panel flag.
+
 **The civic panel ask rides the same ingest.** Only the managed civic
 panel's invite asks people to join: its waves write their rows with
 `asksToJoinCivicPanel` set, without the create route, and `createDraft` 400s

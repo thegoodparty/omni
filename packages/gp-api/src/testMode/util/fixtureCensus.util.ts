@@ -82,24 +82,3 @@ export const marginalsOf = (
   }
   return marginals
 }
-
-// Points for made-up people, drawn from the district's aggregated density
-// centroids by their voter counts, so the map has the district's shape and
-// no one's address.
-export const fixturePoints = (
-  centroids: ReadonlyArray<{ lat: number; lng: number; count: number }>,
-  n: number,
-): Array<{ lat: number; lng: number }> => {
-  const byKey = new Map(
-    centroids.map((centroid) => [`${centroid.lat},${centroid.lng}`, centroid]),
-  )
-  return spread(
-    Object.fromEntries(
-      centroids.map(({ lat, lng, count }) => [`${lat},${lng}`, count]),
-    ),
-    n,
-  ).flatMap((key) => {
-    const centroid = byKey.get(key)
-    return centroid ? [{ lat: centroid.lat, lng: centroid.lng }] : []
-  })
-}

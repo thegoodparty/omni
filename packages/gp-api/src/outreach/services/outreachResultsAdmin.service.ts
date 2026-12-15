@@ -20,7 +20,15 @@ import {
   OutreachType,
   PollIndividualMessageSender,
 } from '@/generated/prisma'
+import { AnalyticsService } from '@/analytics/analytics.service'
+import type { JobRun } from '@/jobs/jobs.registry'
+import { JobsService } from '@/jobs/jobs.service'
+import {
+  hasWords,
+  textRepliesWhere,
+} from '@/constituentFeedback/services/feedbackReport.service'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
+import { EVENTS } from '@/vendors/segment/segment.types'
 import {
   checkResultsCsv,
   NO_USABLE_ROWS_MESSAGE,
@@ -143,6 +151,8 @@ export class OutreachResultsAdminService extends createPrismaBase(
     private readonly panelReplies: OutreachPanelRepliesService,
     private readonly s3Service: S3Service,
     private readonly moduleRef: ModuleRef,
+    private readonly analytics: AnalyticsService,
+    private readonly jobs: JobsService,
   ) {
     super()
   }
@@ -593,6 +603,15 @@ export class OutreachResultsAdminService extends createPrismaBase(
       })
     }
 
+    if (
+      result.committed &&
+      input.final === true &&
+      send.organizationSlug &&
+      send.campaign === null
+    ) {
+      await this.markResultsFinal(outreachId)
+    }
+
     // A row the parse threw out (a blank phone cell, an unreadable
     // timestamp) never reached the ingest, so the ingest cannot count it.
     // Fold those in here rather than quietly reporting a smaller file than
@@ -613,6 +632,59 @@ export class OutreachResultsAdminService extends createPrismaBase(
       optOuts: result.optOuts,
       committed: result.committed,
     }
+  }
+
+  // Claimed on the column, so a second final file tells nobody twice. The
+  // event is what HubSpot sends the official's email and text from, and it
+  // goes out from a job queued with the claim: Segment delivers in the
+  // background, so the job waits for delivery and retries until it lands.
+  private async markResultsFinal(outreachId: number): Promise<void> {
+    await this.client.$transaction(async (tx) => {
+      const { count } = await tx.outreach.updateMany({
+        where: { id: outreachId, resultsFinalAt: null },
+        data: { resultsFinalAt: new Date() },
+      })
+      if (count === 0) return
+      await this.jobs.send('serveOutreachResultsReady', { outreachId }, { tx })
+    })
+  }
+
+  // The serveOutreachResultsReady job's worker. The fixed messageId makes a
+  // retry after a lost acknowledgement one event downstream.
+  async sendResultsReady(job: JobRun<{ outreachId: number }>): Promise<void> {
+    const { outreachId } = job.data
+    const send = await this.model.findUniqueOrThrow({
+      where: { id: outreachId },
+      select: {
+        priorityId: true,
+        organization: { select: { ownerId: true } },
+      },
+    })
+    if (!send.organization) {
+      throw new Error(`Outreach ${outreachId} has no organization`)
+    }
+    const replies = await this.client.pollIndividualMessage.findMany({
+      where: textRepliesWhere(outreachId),
+      select: { personId: true, content: true },
+    })
+    const people = new Set(
+      replies.filter(hasWords).map((reply) => reply.personId),
+    )
+    await this.analytics.track(
+      send.organization.ownerId,
+      EVENTS.ServeOutreach.ResultsReady,
+      {
+        outreachId,
+        priorityId: send.priorityId,
+        path: send.priorityId
+          ? `/dashboard/priorities/${send.priorityId}/results`
+          : `/dashboard/issue-capture/${outreachId}`,
+        peopleCount: people.size,
+      },
+      undefined,
+      `serve-outreach-results-ready:${outreachId}`,
+      { awaitDelivery: true },
+    )
   }
 
   /**

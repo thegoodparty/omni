@@ -151,6 +151,7 @@ describe('feedback synthesis on a text send', () => {
           id: reply.id,
           text: reply.content,
           occurredAt: reply.sentAt,
+          question: 'Which street needs fixing first? Reply STOP to opt out.',
         })),
       )
       const run = await service.prisma.feedbackSynthesisRun.findUniqueOrThrow({
@@ -341,6 +342,7 @@ describe('feedback synthesis on a text send', () => {
       expect(res.data).toEqual({
         question: null,
         channel: 'text',
+        priorityId: null,
         floor: 5,
         denominators: { conversations: 2, memos: 2, confirmed: 2, pending: 0 },
         run: null,

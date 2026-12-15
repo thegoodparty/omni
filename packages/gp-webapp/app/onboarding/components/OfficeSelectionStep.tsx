@@ -18,6 +18,7 @@ import { clientFetch } from 'gpApi/clientFetch'
 import { clientRequest } from 'gpApi/typed-request'
 import { apiRoutes } from 'gpApi/routes'
 import { reportClientError } from '@shared/observability/reportClientError'
+import { FetchError } from 'ofetch'
 import { useSnackbar } from 'helpers/useSnackbar'
 import type { Race } from '../[slug]/[step]/components/ballotOffices/types'
 import type {
@@ -31,7 +32,7 @@ interface OfficeSelectionStepProps {
   onZipChange: (zip: string) => void
   onSelect: (office: SelectedOffice | undefined) => void
   onCantFindOffice: (context: OfficePickerGiveUpContext) => void
-  onHydratingChange?: (isHydrating: boolean) => void
+  onLoadingDetailsChange?: (isLoadingDetails: boolean) => void
 }
 
 interface FilterOption {
@@ -194,10 +195,10 @@ const toSelectedOffice = (race: Race): SelectedOffice => {
   return {
     raceId: race.id,
     // Lean RaceListItem carries the BR position id at the top level
-    // (`brPositionId`); the hydrated RaceFull surfaces it as `position.id`.
+    // (`brPositionId`); the detailed RaceFull surfaces it as `position.id`.
     // Priority matches `rowKey` below so `selectedRowKey` and `rowKey` always
     // resolve to the same string for the same race — otherwise the radio
-    // loses its highlight after hydration when both fields exist with
+    // loses its highlight after loading details when both fields exist with
     // different values.
     positionId: race.brPositionId ?? race.position?.id,
     positionName: race.position?.name ?? '',
@@ -219,7 +220,7 @@ const toSelectedOffice = (race: Race): SelectedOffice => {
 // Composite (brPositionId, electionDay) key used ONLY to restore the highlight
 // from a persisted `selected` on mount — both fields exist on the lean
 // RaceListItem and on a persisted SelectedOffice, so it survives the
-// optimistic→hydrated transition. It is deliberately NOT the row's React key or
+// optimistic→detailed transition. It is deliberately NOT the row's React key or
 // radio value: election-api can return several Race rows sharing this pair (a
 // stale + fresh BallotReady PositionElection), so it is not unique. Rows key off
 // the unique `race.id` instead; this only picks which row a restore highlights.
@@ -258,7 +259,7 @@ export const OfficeSelectionStep = ({
   onZipChange,
   onSelect,
   onCantFindOffice,
-  onHydratingChange,
+  onLoadingDetailsChange,
 }: OfficeSelectionStepProps): React.JSX.Element => {
   const [zipInput, setZipInput] = useState(zip ?? '')
   const [submittedZip, setSubmittedZip] = useState<string | undefined>(zip)
@@ -266,7 +267,7 @@ export const OfficeSelectionStep = ({
   const [activeFilter, setActiveFilter] = useState<string>('')
   // Which lean row is highlighted, tracked by its unique `race.id`. Kept local
   // (not derived from `selected`) because `selected.raceId` flips from the lean
-  // row id to the BallotReady race hash after hydration, and because duplicate
+  // row id to the BallotReady race hash after loading details, and because duplicate
   // rows share (brPositionId, electionDay) so `selected` alone can't say which
   // one was clicked.
   const [selectedRaceId, setSelectedRaceId] = useState<string>('')
@@ -353,11 +354,11 @@ export const OfficeSelectionStep = ({
     setActiveFilter('')
     setNameFilter('')
     setSelectedRaceId('')
-    hydratedRacesRef.current.clear()
-    pendingHydrationRaceIdRef.current = null
+    detailedRacesRef.current.clear()
+    pendingDetailsRaceIdRef.current = null
     onZipChange(cleaned)
     onSelect(undefined)
-    onHydratingChange?.(false)
+    onLoadingDetailsChange?.(false)
   }
 
   const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
@@ -365,14 +366,14 @@ export const OfficeSelectionStep = ({
     handleSearch()
   }
 
-  const hydratedRacesRef = useRef<Map<string, Race>>(new Map())
-  // Tracks the most recently clicked race so an in-flight hydration result
+  const detailedRacesRef = useRef<Map<string, Race>>(new Map())
+  // Tracks the most recently clicked race so an in-flight details result
   // for a previously clicked race can detect that it's stale and bail.
   // Updated synchronously inside the click handler so it doesn't depend on
   // the parent feeding the new `selected` prop back through a re-render.
-  const pendingHydrationRaceIdRef = useRef<string | null>(null)
+  const pendingDetailsRaceIdRef = useRef<string | null>(null)
 
-  const hydrateRace = async (race: Race): Promise<Race | null> => {
+  const fetchRaceDetails = async (race: Race): Promise<Race | null> => {
     if (!race.brPositionId || !race.election?.electionDay || !submittedZip) {
       errorSnackbar('Could not load this office. Please try a different one.')
       return null
@@ -386,65 +387,82 @@ export const OfficeSelectionStep = ({
           electionDate: race.election.electionDay,
         },
       )
-      // Pass the hydrated race through unchanged so `data.id` (the BallotReady
+      // Pass the detailed race through unchanged so `data.id` (the BallotReady
       // race hash) ends up on `selected.raceId`. The radio's selection state
       // doesn't depend on race-row id any more — it's keyed on
       // (brPositionId, electionDay) via `rowKey` — so dropping the previous
       // `id: race.id` override no longer breaks the picker.
       return data
-    } catch {
-      errorSnackbar('Could not load office details. Please try again.')
+    } catch (error) {
+      // The list is served from our nightly copy of BallotReady while this read
+      // is live, so a race BallotReady has since deleted or re-dated is listed
+      // but answers 404. Retrying cannot fix that one; anything else (network,
+      // 5xx, auth) may be transient, so it keeps the retry message.
+      const isStale = error instanceof FetchError && error.status === 404
+      reportClientError(error, {
+        context: 'onboarding.officeSelection.fetchRaceDetails',
+        raceId: race.id,
+        brPositionId: race.brPositionId,
+        electionDate: race.election.electionDay,
+        zip: submittedZip,
+        stale: isStale,
+      })
+      errorSnackbar(
+        isStale
+          ? 'This office isn\'t available right now. Pick another, or choose "I don\'t see my office".'
+          : 'Could not load office details. Please try again.',
+      )
       return null
     }
   }
 
   const handleSelectRace = async (race: Race) => {
     if (selectedRaceId === race.id) {
-      pendingHydrationRaceIdRef.current = null
+      pendingDetailsRaceIdRef.current = null
       setSelectedRaceId('')
       onSelect(undefined)
-      onHydratingChange?.(false)
+      onLoadingDetailsChange?.(false)
       return
     }
 
-    // Cached hydration: previous click on this race already enriched it.
-    const cached = hydratedRacesRef.current.get(race.id)
+    // Cached details: previous click on this race already enriched it.
+    const cached = detailedRacesRef.current.get(race.id)
     if (cached) {
-      pendingHydrationRaceIdRef.current = null
+      pendingDetailsRaceIdRef.current = null
       setSelectedRaceId(race.id)
       onSelect(toSelectedOffice(cached))
-      onHydratingChange?.(false)
+      onLoadingDetailsChange?.(false)
       return
     }
 
     // Optimistic select so the radio reflects the click immediately.
-    pendingHydrationRaceIdRef.current = race.id
+    pendingDetailsRaceIdRef.current = race.id
     setSelectedRaceId(race.id)
     onSelect(toSelectedOffice(race))
-    onHydratingChange?.(true)
+    onLoadingDetailsChange?.(true)
     const zipAtClick = submittedZip
-    const hydrated = await hydrateRace(race)
+    const detailed = await fetchRaceDetails(race)
 
     // The user may have clicked a different race, deselected, or changed zip
-    // while we were hydrating. If so, bail — the newer handler owns state.
-    if (pendingHydrationRaceIdRef.current !== race.id) {
+    // while we were loadingDetails. If so, bail — the newer handler owns state.
+    if (pendingDetailsRaceIdRef.current !== race.id) {
       // Only cache if the zip context still matches; otherwise this result
       // belongs to a previous zip and would poison cache for the new one.
-      if (hydrated && submittedZip === zipAtClick) {
-        hydratedRacesRef.current.set(race.id, hydrated)
+      if (detailed && submittedZip === zipAtClick) {
+        detailedRacesRef.current.set(race.id, detailed)
       }
       return
     }
 
-    pendingHydrationRaceIdRef.current = null
-    if (hydrated) {
-      hydratedRacesRef.current.set(race.id, hydrated)
-      onSelect(toSelectedOffice(hydrated))
+    pendingDetailsRaceIdRef.current = null
+    if (detailed) {
+      detailedRacesRef.current.set(race.id, detailed)
+      onSelect(toSelectedOffice(detailed))
     } else {
       setSelectedRaceId('')
       onSelect(undefined)
     }
-    onHydratingChange?.(false)
+    onLoadingDetailsChange?.(false)
   }
 
   const showResults = Boolean(submittedZip) && query.isSuccess
@@ -505,10 +523,10 @@ export const OfficeSelectionStep = ({
                 value={activeFilter}
                 onValueChange={(value) => {
                   setActiveFilter(value)
-                  pendingHydrationRaceIdRef.current = null
+                  pendingDetailsRaceIdRef.current = null
                   setSelectedRaceId('')
                   onSelect(undefined)
-                  onHydratingChange?.(false)
+                  onLoadingDetailsChange?.(false)
                 }}
               >
                 {filterOptions.map((option) => (

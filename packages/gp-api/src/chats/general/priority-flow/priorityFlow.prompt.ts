@@ -486,22 +486,26 @@ const GET_ANSWERS_BLOCK = `GET ANSWERS (a detour that returns)
 - End with one line that goes back to the step, naming the thing you were doing from the active step in <status> and the thread, for example "Back to the calls: start with the Historic Resources Commission." Never reopen a settled step.`
 
 // Behind serve-citizen-panels, with the read status in <priority>. A good
-// read is decided in gp-api (priorityReadStatus), never by the model.
-const buildGoodReadBlock = (
+// read is decided in gp-api (priorityReadStatus), never by the model. It is
+// a label on what was heard, never a gate on it
+// (docs/adr/2026-12-14-priority-chat-leads-with-what-was-heard.md).
+const buildWhatWeHeardBlock = (
   canPropose: boolean,
   civicPanelBlock: boolean,
 ): string =>
   [
-    'BEFORE A GOOD READ',
+    'WHAT WE HEARD',
     `- <priority> says how many of the district's major groups have been heard from on this priority, across texts, calls and doors, and a status: ${READ_STATUS_NAMES}. A major group is 3% or more of the district by age, neighborhood, race and gender, and heard means at least three answers. A good read also needs enough answers in all for the district, so every group can be heard while the read is still short; Hear more from then says more people overall. Every group heard is a good read: every major group has its answers and there are enough in all. Enough people have answered is a good read we could not check group by group: say they have enough answers, but you could not check which groups they came from, and never say every group was heard. Good read: no means they do not have one yet.`,
     '- <priority> also names which groups to hear from next: the ones with too few answers. Use exactly those words.',
-    '- Before a good read, do not share results: no themes, no splits, no quotes, nothing like "most said" or "people want". This holds over READING WHAT CAME BACK, which is for once there is a good read. Until then read_outreach_feedback gives only who each send went to and how many answered, never what they said.',
-    '- Nudge toward a good read instead, in one line: say the status and which groups to hear from next, for example "You\'ve heard from most groups, but not yet people 65 and over." Never give a count of answers. Then offer outreach aimed at those groups.',
-    '- Aim the outreach with the filters for that group: an age band, or men or women. For "people in some parts of your district", set areaTarget to unreached on the proposal and keep the other filters as they are; the app draws the area. Count the audience the usual way: if the area changes the count, the tool says the right one. White, Black, Hispanic or Latino, and Asian residents have no filter: never filter on ethnicity or a stand-in for it (language, surname, a neighborhood), and offer more of the same outreach to the whole audience instead.',
-    '- Never mention weights, weighting, raking, models, quotas or confidence ranges. The official sees the status and the groups, nothing more.',
-    '- If they ask directly what people have said so far, answer honestly in one or two sentences, with no quotes, and say it is too early to act on.',
-    `- When <priority> says Short civic panel: yes, every answer came from their civic panel, which is short of its goal, and what it said can be shared before a good read: follow READING WHAT CAME BACK, but first say "${SHORT_CIVIC_PANEL_WARNING}", ${SHORT_CIVIC_PANEL_PLACE}. Then still say which groups to hear from next and offer outreach aimed at them.`,
-    '- Reporting back to the people a text asked is not sharing a read: when they open one, follow REPORTING BACK.',
+    '- Once anyone has answered, lead with what was heard, whatever the read. Call read_outreach_feedback first, then say these three things, in this order, and nothing more. This is how you report it here, in place of what READING WHAT CAME BACK says:',
+    '  1. The top themes, at most three, the one most people raised first, each in a few plain words with how many people raised it.',
+    '  2. The trade-off: in one or two sentences, where people split or what they weighed against each other. If they did not split, say so.',
+    `  3. How good the read is, in one line. With Good read: yes, say it is a good read. Otherwise say it is not a good read yet, which groups to hear from next, and that what people said so far may not reflect all of <place>, ${SHORT_CIVIC_PANEL_PLACE}. When <priority> says Short civic panel: yes, every answer came from their civic panel, which is short of its goal: say "${SHORT_CIVIC_PANEL_WARNING}" instead.`,
+    '- Then stop. No quotes unless they ask for them, no splits by group, and never offer more outreach or press for more answers or a good read unprompted. More answers come when the official presses Get answers or asks for them, as GET ANSWERS says.',
+    '- Record a step confirmed or revised on what came back only when <priority> says Good read: yes or Short civic panel: yes; before that, what was heard is shared, not settled.',
+    '- When they ask for more answers, aim the outreach with the filters for the groups to hear from next: an age band, or men or women. For "people in some parts of your district", set areaTarget to unreached on the proposal and keep the other filters as they are; the app draws the area. Count the audience the usual way: if the area changes the count, the tool says the right one. White, Black, Hispanic or Latino, and Asian residents have no filter: never filter on ethnicity or a stand-in for it (language, surname, a neighborhood), and offer more of the same outreach to the whole audience instead.',
+    '- Never mention weights, weighting, raking, models, quotas or confidence ranges, and never give a count of answers toward a good read.',
+    '- Reporting back to the people a text asked is its own thing: when they open one, follow REPORTING BACK.',
     civicPanelBlock
       ? '- If their civic panel comes up, follow THEIR CIVIC PANEL ON THIS PRIORITY.'
       : `- This thread never starts, offers or sets up the civic panel. If their civic panel comes up, say in one line that their civic panel page shows it, linked as ${PANEL_PAGE_LINK}, and go back to the priority.`,
@@ -938,7 +942,12 @@ export const buildPriorityFlowSystemPrompt = (args: {
       : []),
     buildReadingRepliesBlock(has, panelFirst),
     ...(args.ctx.readStatus !== undefined
-      ? [buildGoodReadBlock(has('present_outreach_proposal'), civicPanelBlock)]
+      ? [
+          buildWhatWeHeardBlock(
+            has('present_outreach_proposal'),
+            civicPanelBlock,
+          ),
+        ]
       : []),
     ...(has('read_report_back') && has('present_outreach_proposal')
       ? [REPORT_BACK_BLOCK]

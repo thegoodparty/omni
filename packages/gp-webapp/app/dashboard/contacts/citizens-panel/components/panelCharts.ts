@@ -7,9 +7,7 @@ import {
   type CivicPanelMilestone,
   type CivicPanelShortGroup,
   type CivicPanelJoinedBy,
-  type CivicPanelCompositionGroup,
   type CivicPanelCompositionPlace,
-  type UnderrepresentedGroup,
 } from '@goodparty_org/contracts'
 
 // The district as a 100-seat half circle, and the panel's groups as petals:
@@ -279,8 +277,18 @@ export type PetalBucket = 'over' | 'under' | 'even'
 export const petalBucket = (ratio: number): PetalBucket =>
   Math.abs(ratio - 1) < EVEN_WITHIN ? 'even' : ratio > 1 ? 'over' : 'under'
 
+// One petal's input: a group or a place, its share of the district and of
+// who it is drawn from (members, or a priority's answers).
+export interface BloomItem {
+  key: string
+  label: string
+  districtShare: number
+  memberShare: number
+}
+
 export interface Petal {
-  group: UnderrepresentedGroup
+  key: string
+  label: string
   ratio: number
   bucket: PetalBucket
   // Whole percent of its share, for the label.
@@ -295,11 +303,11 @@ export interface Bloom {
   petals: Petal[]
   atShare: number
   ringRadius: number
-  // The group furthest under its share, null when none is.
-  furthestUnder: UnderrepresentedGroup | null
+  // The key of the petal furthest under its share, null when none is.
+  furthestUnder: string | null
 }
 
-export const buildBloom = (groups: CivicPanelCompositionGroup[]): Bloom => {
+export const buildBloom = (groups: BloomItem[]): Bloom => {
   const n = groups.length
   const step = n > 0 ? (Math.PI * 2) / n : 0
   const gap = Math.min(0.05, step * 0.2)
@@ -308,7 +316,8 @@ export const buildBloom = (groups: CivicPanelCompositionGroup[]): Bloom => {
     const a0 = -Math.PI / 2 - step / 2 + i * step + gap / 2
     const a1 = a0 + step - gap
     return {
-      group: g.group,
+      key: g.key,
+      label: g.label,
       ratio,
       bucket: petalBucket(ratio),
       percent: Math.round(ratio * 100),
@@ -325,7 +334,7 @@ export const buildBloom = (groups: CivicPanelCompositionGroup[]): Bloom => {
     petals,
     atShare: petals.filter((p) => p.bucket !== 'under').length,
     ringRadius: bloomRadius(1),
-    furthestUnder: under[0]?.group ?? null,
+    furthestUnder: under[0]?.key ?? null,
   }
 }
 

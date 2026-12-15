@@ -1,9 +1,13 @@
 // No 'use client' of its own: the outreach drawer that mounts it is already
 // inside a client boundary.
 import Link from 'next/link'
+import { useQuery } from '@tanstack/react-query'
 import { Button, MessageSquareIcon } from '@styleguide'
 import { useIssueCaptureFlag } from 'app/shared/experiments/issueCaptureFlag'
+import { useServeCitizenPanelsFlag } from 'app/shared/experiments/serveCitizenPanelsFlag'
 import { whatWeHeardCopy } from './copy'
+import { reportQueryOptions } from './[outreachId]/queries'
+import { whatWeHeardHref } from './whatWeHeardHref'
 
 // The outreach drawer's way into an effort's report, at any status: a
 // finished effort is exactly the one whose summary has run. A button in the
@@ -27,12 +31,23 @@ export const WhatWeHeardAction = ({
   const copy = whatWeHeardCopy(isServe)
   // Not the treatment surface (the capture card is), so no exposure.
   const { enabled } = useIssueCaptureFlag(false)
+  const { enabled: priorityResultsOn } = useServeCitizenPanelsFlag(false)
+  // The drawer has read it already, for its counts.
+  const { data } = useQuery({
+    ...reportQueryOptions(outreachId),
+    enabled: enabled && isServe,
+    refetchInterval: false,
+  })
   if (!enabled) return null
 
   return (
     <Button asChild variant="outline" className={className}>
       <Link
-        href={`/dashboard/issue-capture/${outreachId}`}
+        href={whatWeHeardHref({
+          outreachId,
+          priorityId: isServe ? data?.priorityId : null,
+          priorityResultsOn,
+        })}
         onClick={onNavigate}
       >
         <MessageSquareIcon className="size-4" aria-hidden="true" />

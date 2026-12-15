@@ -15,9 +15,11 @@ const csvField = (value: string) => `"${value.replace(/"/g, '""')}"`
 
 const toCsv = (memos: SynthesisMemo[]) =>
   [
-    'respondent_id,message_text,sent_at',
+    'respondent_id,message_text,sent_at,question',
     ...memos.map((memo) =>
-      [memo.id, memo.text, formatISO(memo.occurredAt)].map(csvField).join(','),
+      [memo.id, memo.text, formatISO(memo.occurredAt), memo.question ?? '']
+        .map(csvField)
+        .join(','),
     ),
     '',
   ].join('\n')

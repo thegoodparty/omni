@@ -2,6 +2,7 @@
 
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
+import { Button } from '@styleguide'
 import { ChevronRightIcon } from '@styleguide/components/ui/icons'
 import type { Priority } from '@goodparty_org/contracts'
 import { createOrdinance } from '../data/ordinances-api'
@@ -68,15 +69,18 @@ export default function MyPriorityIssuesSection({
                   {priority.description}
                 </p>
               </div>
-              <button
+              <Button
                 type="button"
+                variant="ghostPrimary"
+                size="small"
+                icon={<ChevronRightIcon aria-hidden />}
+                iconPosition="right"
                 onClick={() => void workOnThis(priority)}
                 disabled={seedingId !== null}
-                className="mt-auto inline-flex items-center gap-1 self-end text-sm font-medium text-components-input-active hover:underline disabled:opacity-50"
+                className="mt-auto self-end"
               >
                 {seedingId === priority.id ? 'Starting...' : 'Work on this'}
-                <ChevronRightIcon className="size-4" aria-hidden />
-              </button>
+              </Button>
             </div>
           ))}
         </div>

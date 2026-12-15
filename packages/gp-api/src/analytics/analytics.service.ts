@@ -61,6 +61,7 @@ export class AnalyticsService {
     prefetchedUserContext?: UserContext,
     // Deterministic Segment messageId for dedup (see SegmentService.trackEvent).
     messageId?: string,
+    options?: { awaitDelivery?: boolean },
   ) {
     this.logger.debug(
       `[ANALYTICS] Starting event tracking - Event: ${eventName}, User: ${userId}`,
@@ -84,13 +85,22 @@ export class AnalyticsService {
     }
 
     try {
-      const result = await this.segment.trackEvent(
-        userId,
-        eventName,
-        eventData,
-        userContext,
-        messageId,
-      )
+      const result = options
+        ? await this.segment.trackEvent(
+            userId,
+            eventName,
+            eventData,
+            userContext,
+            messageId,
+            options,
+          )
+        : await this.segment.trackEvent(
+            userId,
+            eventName,
+            eventData,
+            userContext,
+            messageId,
+          )
 
       return result
     } catch (e) {

@@ -12,7 +12,6 @@ import {
   SynthesisScope,
 } from '@/generated/prisma'
 import { useTestService } from '@/test-service'
-import { ContactsService } from '@/contacts/services/contacts.service'
 import { FeaturesService } from '@/features/services/features.service'
 import { FeedbackSynthesisService } from '../services/feedbackSynthesis.service'
 import { FeedbackSynthesisIngestService } from '../services/feedbackSynthesisIngest.service'
@@ -104,10 +103,6 @@ describe('feedback synthesis across a priority', () => {
         scheduled.push(args)
       })
     onTestFinished(() => spy.mockRestore())
-    vi.spyOn(
-      service.app.get(ContactsService),
-      'pointsForPeople',
-    ).mockResolvedValue({ points: [], truncated: false })
 
     slug = await createServeOrg(service)
     priorityId = await createPriority('Oak Street flooding')

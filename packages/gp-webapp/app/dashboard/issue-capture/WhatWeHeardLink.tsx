@@ -3,11 +3,12 @@
 import Link from 'next/link'
 import { usePathname, useSearchParams } from 'next/navigation'
 import { useQuery } from '@tanstack/react-query'
-import { ChevronRightIcon, MessageSquareIcon, cn } from '@styleguide'
+import { Button, ChevronRightIcon, MessageSquareIcon, cn } from '@styleguide'
 import { useIssueCaptureFlag } from 'app/shared/experiments/issueCaptureFlag'
+import { useServeCitizenPanelsFlag } from 'app/shared/experiments/serveCitizenPanelsFlag'
 import { whatWeHeardCopy } from './copy'
 import { reportQueryOptions } from './[outreachId]/queries'
-import { safeReturnPath, withReturnPath } from './returnPath'
+import { whatWeHeardHref } from './whatWeHeardHref'
 
 interface WhatWeHeardLinkProps {
   // The effort's Outreach envelope. Null where the surface has none, which
@@ -15,6 +16,9 @@ interface WhatWeHeardLinkProps {
   outreachId: number | null
   isServe: boolean
   className?: string
+  // The page's main action rather than a row: the outreach drawer's text
+  // send, where what people said is the reason to open it.
+  primary?: boolean
 }
 
 // The way into an effort's report from where the effort lives. It reads the
@@ -24,6 +28,7 @@ export const WhatWeHeardLink = ({
   outreachId,
   isServe,
   className,
+  primary = false,
 }: WhatWeHeardLinkProps) => {
   const copy = whatWeHeardCopy(isServe)
   // The page it was pressed on, so the report's Back returns here.
@@ -32,6 +37,7 @@ export const WhatWeHeardLink = ({
   const here = search ? `${pathname}?${search}` : pathname
   // Not the treatment surface (the capture card is), so no exposure.
   const { enabled } = useIssueCaptureFlag(false)
+  const { enabled: priorityResultsOn } = useServeCitizenPanelsFlag(false)
   const { data } = useQuery({
     ...reportQueryOptions(outreachId ?? 0),
     enabled: enabled && outreachId !== null,
@@ -42,13 +48,27 @@ export const WhatWeHeardLink = ({
   if (!enabled || outreachId === null || !data) return null
   const { conversations, memos } = data.denominators
   if (conversations === 0 && memos === 0) return null
+  const href = whatWeHeardHref({
+    outreachId,
+    priorityId: isServe ? data.priorityId : null,
+    priorityResultsOn,
+    returnTo: here,
+  })
+
+  if (primary) {
+    return (
+      <Button asChild className={cn('w-full', className)}>
+        <Link href={href}>
+          <MessageSquareIcon className="size-4" aria-hidden="true" />
+          {copy.title}
+        </Link>
+      </Button>
+    )
+  }
 
   return (
     <Link
-      href={withReturnPath(
-        `/dashboard/issue-capture/${outreachId}`,
-        safeReturnPath(here),
-      )}
+      href={href}
       className={cn(
         'group flex items-center justify-between gap-3 text-sm no-underline',
         className,

@@ -997,7 +997,6 @@ export const EVENTS = {
     // The report's own three. Counts only, never a memo's words or a tag's
     // name: what a person said is not an analytics payload.
     ReportViewed: 'Issue Capture - Report Viewed',
-    SynthesisRequested: 'Issue Capture - Synthesis Requested',
     // A theme opened from the report: where it ranked and how many
     // conversations it holds, never its title.
     ThemeViewed: 'Issue Capture - Theme Viewed',

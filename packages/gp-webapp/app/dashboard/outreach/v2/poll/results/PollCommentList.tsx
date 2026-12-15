@@ -94,12 +94,17 @@ const ReplyRow = ({
       </p>
       <Button
         type="button"
-        variant="link"
+        variant="ghostPrimary"
+        size="small"
         aria-expanded={open}
-        className="h-auto px-0 text-xs no-underline has-[>svg]:px-0"
+        icon={
+          <ChevronDownIcon
+            aria-hidden
+            className={open ? 'rotate-180' : undefined}
+          />
+        }
         onClick={onToggleOpen}
       >
-        <ChevronDownIcon className={cn('size-3', open && 'rotate-180')} />
         {open
           ? SERVE_POLL_READER_COPY.hideDetails
           : SERVE_POLL_READER_COPY.showDetails}
@@ -211,9 +216,10 @@ export const PollCommentList = ({
           </p>
           <Button
             type="button"
-            variant="link"
+            variant="ghostPrimary"
+            size="small"
             disabled={query.isFetchingNextPage}
-            className="h-auto w-fit px-0 no-underline has-[>svg]:px-0"
+            className="w-fit"
             onClick={() => {
               void query.fetchNextPage()
             }}

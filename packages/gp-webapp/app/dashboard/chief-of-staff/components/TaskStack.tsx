@@ -136,6 +136,7 @@ const HEADLINES: Record<DeckKind, string> = {
   community_issue: 'Hear what your community is saying',
   civic_panel: 'Next steps on your priorities',
   report_back: 'Tell people what you heard',
+  results_ready: 'See what people told you',
 }
 
 // The managed panel's cards share their type with the per-priority panel

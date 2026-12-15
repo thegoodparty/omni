@@ -199,7 +199,13 @@ The results page then shows what it heard under a warning, and the priority
 flow's `read_outreach_feedback` hands the agent the words, instead of
 holding them back.
 `answerGroups` gives the results page each major group but tracts, its
-share of the district against its share of the coded answers, unweighted.
+share of the district against its share of the coded answers, unweighted;
+`answerPlaces` gives the major tracts (areas, in a district read by areas)
+the same way, and `PriorityResultsService.placesFor` names each: a tract
+from `CensusTractNameService.labelsFor` ("Tract 9501.02" until named, and
+naming starts after the response through `fillMissing`), an area "Around"
+its first named tract. The results never carry a coordinate
+(`docs/adr/2026-12-14-priority-results-show-places-by-census-tract.md`).
 `groupReadStatus` names in `underrepresented` the first two major groups
 short of three answers, largest share first (`batchTargets`), and also
 returns `unheard`, the named groups with no coded answer
@@ -235,8 +241,7 @@ also carry `mean`, `low` and `high`) reads correctly until its refresh
 rewrites it. A test org (`testModeCreatedAt`) reads the frame with no answers and
 spreads its made-up respondents across the frame's shares, since the
 warehouse has never heard of them; the results page draws their themes'
-signal from the read's own shares and their map points from the district's
-election-db density centroids
+signal from the read's own shares
 (`docs/adr/2026-11-30-test-mode-people-spread-across-the-real-census.md`).
 A district the warehouse could not read is retried, then
 stored as no read, which a view an hour later tries again

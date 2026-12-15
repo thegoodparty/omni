@@ -95,10 +95,10 @@ everyone, `channel` text, door or call; never a report back or a social
 post). What the official types or picks in a
 clarify card is `AI Chat - Message Sent` (`shared/agent-chat/chatAnalytics.ts`);
 the hidden kickoff, sent markers and Get answers turn never fire it.
-`Results Viewed` fires on the results page with `heldBack` and
-`readStatus` (the read's status, snake case, `readStatusProperty.ts`),
-`answersFloor` and `groupsHeard` of `groupsTotal`, plus `themes` (how many)
-when it is not held back. A
+`Results Viewed` fires on the results page with `heldBack` (always false:
+nothing is held back) and `readStatus` (the read's status, snake case,
+`readStatusProperty.ts`), `answersFloor`, `groupsHeard` of `groupsTotal`,
+and `themes` (how many). A
 priority card's outreach carries `launchSource` on the `Outreach -` events:
 `expand_panel` when the card answers a Get answers turn (read from the user
 turn before it, so it survives a reload), `priorities` otherwise. Creates,

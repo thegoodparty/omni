@@ -30,8 +30,10 @@ class EnhancedContentFilter:
             r'^😀\s*$',           # smile emoji
             r'^😊\s*$',           # happy emoji
             r'^[👍👎❤️😀😊🙂🙁😢😡🤔💯🔥✨🎉👏🤝💪🚀⭐]+\s*$',  # any combination of common emojis
-            r'^.{1,2}\s*$'        # any 1-2 character message (catches most emoji reactions)
         ]
+        # Any 1-2 character message (catches most emoji reactions). Not applied to a
+        # reply to a question, where "no", "A" or "1" is the whole answer.
+        self.tiny_reply_pattern = re.compile(r'^.{1,2}\s*$', re.IGNORECASE)
 
         # Civic relevance indicators (these suggest substantive content)
         self.civic_keywords = {
@@ -101,13 +103,15 @@ class EnhancedContentFilter:
 
         return text
 
-    def is_stop_message(self, text: str) -> bool:
+    def is_stop_message(self, text: str, answers_a_question: bool = False) -> bool:
         """Check if text is a STOP/opt-out message"""
         if not text or not isinstance(text, str):
             return False
 
         text_clean = self.clean_text(text).lower().strip()
-        return any(pattern.match(text_clean) for pattern in self.compiled_stop_patterns)
+        if any(pattern.match(text_clean) for pattern in self.compiled_stop_patterns):
+            return True
+        return not answers_a_question and bool(self.tiny_reply_pattern.match(text_clean))
 
     def has_civic_relevance(self, text: str) -> bool:
         """Check if text contains civic-relevant keywords"""
@@ -145,7 +149,9 @@ class EnhancedContentFilter:
             reasons.append(f"Too long: {length_check['cleaned_length']} > {length_check['max_allowed']} chars")
 
         # STOP message check - only filter opt-out messages
-        is_stop = self.is_stop_message(text)
+        is_stop = self.is_stop_message(
+            text, answers_a_question=bool(raw_message.metadata.get("Question"))
+        )
         filter_stats["stop_message"] = is_stop
         if is_stop:
             reasons.append("STOP/opt-out message")

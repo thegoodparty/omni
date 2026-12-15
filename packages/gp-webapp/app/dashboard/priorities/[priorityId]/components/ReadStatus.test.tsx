@@ -56,47 +56,22 @@ describe('ReadStatusRailBlock', () => {
   })
 })
 
-describe('the rail seats', () => {
-  it('draws the answers that count as seats, with a key and no groups named', () => {
-    renderBlock({ ...READ, groupsNext: 1 })
-    const arc = screen.getByRole('img', {
-      name: '10 of the 40 answers we need',
-    })
-    expect(arc.querySelectorAll('circle')).toHaveLength(100)
-    expect(arc.querySelectorAll('[data-state="heard"]')).toHaveLength(25)
-    expect(arc.querySelectorAll('[data-state="needed"]')).toHaveLength(75)
-    expect(screen.getByText('10 of the 40 answers we need')).toBeInTheDocument()
-    expect(screen.queryByText(/groups heard/)).not.toBeInTheDocument()
-    expect(screen.getByText('Heard')).toBeInTheDocument()
-    expect(screen.getByText('Still needed')).toBeInTheDocument()
-    // Which groups are short is the results page's to say.
-    expect(
-      screen.queryByText('Need a few more answers from people 65 and over'),
-    ).not.toBeInTheDocument()
-    expect(
-      screen.getByRole('progressbar', { name: '10 of the 40 answers we need' }),
-    ).toHaveClass('[&>[data-slot=progress-indicator]]:bg-destructive')
-  })
-
-  // jsdom applies no CSS, so this pins the classes that pick one by width.
-  it('shows the seats from lg up and the bar below it', () => {
+describe('the rail read', () => {
+  it('says the read is not good yet, what it is short of, and leads with what was heard', () => {
     renderBlock(READ)
-    const arc = screen.getByRole('img', {
-      name: '10 of the 40 answers we need',
-    })
-    expect(arc).toHaveClass('hidden', 'lg:block')
-    expect(screen.getByText('Heard').closest('ul')).toHaveClass(
-      'hidden',
-      'lg:flex',
-    )
-    const bar = screen.getByRole('progressbar', {
-      name: '10 of the 40 answers we need',
-    })
-    expect(bar).toHaveClass('lg:hidden')
-    expect(bar).not.toHaveClass('hidden')
+    expect(screen.getByText('Not a good read yet')).toBeInTheDocument()
+    expect(
+      screen.getByText('Need a few more answers from people 65 and over'),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('link', { name: 'See what we heard' }),
+    ).toHaveAttribute('href', '/dashboard/priorities/pri-1/results')
+    expect(screen.queryByRole('img')).not.toBeInTheDocument()
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
+    expect(screen.queryByText(/answers we need/)).not.toBeInTheDocument()
   })
 
-  it('keeps a good read as it is, with no seats', () => {
+  it('says a good read is good, with See what we heard', () => {
     renderBlock({
       ...READ,
       good: true,
@@ -104,8 +79,10 @@ describe('the rail seats', () => {
       groupsHeard: 12,
       underrepresented: [],
     })
-    expect(screen.getByText('Every group heard')).toBeInTheDocument()
-    expect(screen.queryByRole('img')).not.toBeInTheDocument()
+    expect(screen.getByText('This is a good read')).toBeInTheDocument()
+    expect(
+      screen.getByRole('link', { name: 'See what we heard' }),
+    ).toBeInTheDocument()
   })
 })
 
@@ -190,32 +167,20 @@ describe('ReadStatusStrip on a phone', () => {
       />,
     )
 
-  // The red bar is the signal the read isn't done; which groups are short
-  // is the results page's to say.
-  it('shows a short read as the count and a red bar, with Get answers below it', () => {
+  it('names what a short read is missing, with See what we heard and Get answers below it', () => {
     strip({
       ...READ,
       status: 'notYetRepresentative',
       underrepresented: ['age65plus', 'age55to64'],
     })
     const line = screen.getByTestId('read-status-line')
-    expect(line).toHaveTextContent('10 of the 40 answers we need')
+    expect(line).toHaveTextContent(/people 65 and over/)
     expect(line).toHaveClass('line-clamp-2')
-    expect(screen.queryByText(/people 65 and over/)).not.toBeInTheDocument()
-    const link = screen.getByRole('link', {
-      name: '10 of the 40 answers we need',
-    })
-    const button = screen.getByRole('button', { name: 'Get answers' })
-    expect(link).not.toContainElement(button)
-    expect(button).toBeEnabled()
-    const bar = screen.getByRole('progressbar', {
-      name: '10 of the 40 answers we need',
-    })
-    expect(bar).toHaveClass(
-      'bg-destructive/20',
-      '[&>[data-slot=progress-indicator]]:bg-destructive',
-    )
-    expect(bar).not.toHaveClass('[&>[data-slot=progress-indicator]]:bg-warning')
+    expect(
+      screen.getByRole('link', { name: 'See what we heard' }),
+    ).toHaveAttribute('href', '/dashboard/priorities/pri-1/results')
+    expect(screen.getByRole('button', { name: 'Get answers' })).toBeEnabled()
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
   })
 
   it('wraps a good read too, beside See what we heard', () => {

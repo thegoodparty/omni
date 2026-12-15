@@ -9,6 +9,7 @@ import { render, testQueryClient } from 'helpers/test-utils/render'
 import { api } from 'helpers/test-utils/api-mocking'
 import { useSnackbar } from 'helpers/useSnackbar'
 import { useIssueCaptureFlag } from 'app/shared/experiments/issueCaptureFlag'
+import { useServeCitizenPanelsFlag } from 'app/shared/experiments/serveCitizenPanelsFlag'
 import { OutreachDetailsDrawer } from './OutreachDetailsDrawer'
 import { fetchServeOutreachDetail } from './useOutreachDetail'
 import type { HistoryRow } from './historyStatus.util'
@@ -21,6 +22,10 @@ vi.mock('helpers/useSnackbar', () => ({ useSnackbar: vi.fn() }))
 
 vi.mock('app/shared/experiments/issueCaptureFlag', () => ({
   useIssueCaptureFlag: vi.fn(),
+}))
+
+vi.mock('app/shared/experiments/serveCitizenPanelsFlag', () => ({
+  useServeCitizenPanelsFlag: vi.fn(() => ({ ready: true, enabled: false })),
 }))
 
 const OUTREACH_ID = 30
@@ -131,6 +136,7 @@ const mockNotes = (memos: number) =>
     data: {
       question: null,
       channel: 'phone_bank',
+      priorityId: null,
       floor: 5,
       denominators: {
         conversations: memos,
@@ -146,6 +152,10 @@ const mockNotes = (memos: number) =>
 
 beforeEach(() => {
   testQueryClient.clear()
+  vi.mocked(useServeCitizenPanelsFlag).mockReturnValue({
+    ready: true,
+    enabled: false,
+  })
   vi.mocked(useSnackbar).mockReturnValue({
     displaySnackbar: vi.fn(),
     errorSnackbar: vi.fn(),
@@ -166,6 +176,7 @@ beforeEach(() => {
     data: {
       question: null,
       channel: 'door_knock',
+      priorityId: null,
       floor: 5,
       denominators: { conversations: 0, memos: 0, confirmed: 0, pending: 0 },
       run: null,
@@ -236,7 +247,7 @@ describe('OutreachDetailsDrawer: what we heard', () => {
   // A Serve text send's replies are grouped into themes the way a turf's
   // notes are, so once constituents have replied the drawer leads to the
   // same report. A Win text has no reply bodies to group and stays bare.
-  it('links a Serve text send to its report once constituents replied', async () => {
+  const mockServeTextSend = (priorityId: string | null) => {
     api.mock('GET /v1/outreach/serve/:id', {
       status: 200,
       data: detail({ outreachType: 'text', campaignId: null }),
@@ -254,6 +265,7 @@ describe('OutreachDetailsDrawer: what we heard', () => {
       data: {
         question: null,
         channel: 'text',
+        priorityId,
         floor: 5,
         denominators: { conversations: 6, memos: 7, confirmed: 7, pending: 0 },
         run: null,
@@ -269,14 +281,32 @@ describe('OutreachDetailsDrawer: what we heard', () => {
         isServe
       />,
     )
+  }
 
-    const action = await screen.findByRole('link', { name: /What we heard/ })
+  it('leads a Serve text send with What we heard once constituents replied', async () => {
+    mockServeTextSend(null)
+
+    const action = await screen.findByRole('link', { name: 'What we heard' })
     expect(action).toHaveAttribute(
       'href',
       `/dashboard/issue-capture/${OUTREACH_ID}`,
     )
-    expect(action).toHaveTextContent('7 replies')
+    expect(action).toHaveAttribute('data-slot', 'button')
     expect(action.textContent).not.toMatch(/voter/i)
+  })
+
+  it("opens a priority's results from a send on that priority", async () => {
+    vi.mocked(useServeCitizenPanelsFlag).mockReturnValue({
+      ready: true,
+      enabled: true,
+    })
+    mockServeTextSend('pri-1')
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole('link', { name: 'What we heard' }),
+      ).toHaveAttribute('href', '/dashboard/priorities/pri-1/results'),
+    )
   })
 
   it('offers nothing on a Serve text nobody has replied to yet', async () => {
@@ -297,6 +327,7 @@ describe('OutreachDetailsDrawer: what we heard', () => {
       data: {
         question: null,
         channel: 'text',
+        priorityId: null,
         floor: 5,
         denominators: { conversations: 0, memos: 0, confirmed: 0, pending: 0 },
         run: null,

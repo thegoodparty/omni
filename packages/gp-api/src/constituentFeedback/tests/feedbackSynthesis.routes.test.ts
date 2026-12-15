@@ -186,6 +186,28 @@ describe('feedback synthesis routes', () => {
     expect(runs[0]!.activeKey).toBe(`${slug}:${effort.outreachId}`)
   })
 
+  // A short answer only means something next to what was asked, so each
+  // memo carries its question to the engine: the one it was recorded
+  // under, else the turf's.
+  it('hands the engine each memo with the question it answered', async () => {
+    const memos = await seedConfirmed(effort.targets.slice(0, 5))
+    await service.prisma.constituentFeedback.update({
+      where: { id: memos[0]!.memo.id },
+      data: { effortQuestion: 'STAY or SWITCH?' },
+    })
+
+    const res = await synthesize()
+
+    expect(res.status).toBe(HttpStatus.CREATED)
+    const questions = new Map(
+      scheduled[0]![1].map((memo) => [memo.id, memo.question]),
+    )
+    expect(questions.get(memos[0]!.memo.id)).toBe('STAY or SWITCH?')
+    for (const { memo } of memos.slice(1)) {
+      expect(questions.get(memo.id)).toBe('What should the city fix first?')
+    }
+  })
+
   it('refuses a run inside the cooldown after a completed one', async () => {
     const memos = await seedConfirmed(effort.targets.slice(0, 5))
     await completeRun([
@@ -987,6 +1009,7 @@ describe('feedback synthesis routes', () => {
       expect(res.data).toEqual({
         question: 'What should the city fix first?',
         channel: ConstituentFeedbackChannel.door_knock,
+        priorityId: null,
         floor: 5,
         denominators: { conversations: 2, memos: 2, confirmed: 1, pending: 1 },
         run: null,
