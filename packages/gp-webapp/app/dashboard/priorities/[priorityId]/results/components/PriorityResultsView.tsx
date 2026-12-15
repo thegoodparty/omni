@@ -38,6 +38,7 @@ import {
   CivicPanelBloom,
   groupBloomItems,
 } from 'app/dashboard/contacts/citizens-panel/components/CivicPanelBloom'
+import { TractShareMap } from 'app/dashboard/contacts/citizens-panel/components/TractShareMap'
 import { useServePlace } from 'app/dashboard/contacts/citizens-panel/managedPanelCopy'
 import { SERVE_CITIZENS_PANEL_COPY } from 'app/dashboard/contacts/citizens-panel/citizensPanelCopy'
 import { PollThemeDetail } from 'app/dashboard/outreach/v2/poll/results/PollThemeDetail'
@@ -324,19 +325,19 @@ const HeardSections = ({
             : RESULTS_COPY.mapEmpty}
         </p>
       ) : (
-        <CivicPanelBloom
+        <TractShareMap
           items={results.places.map(
-            ({ key, label, districtShare, answerShare }) => ({
+            ({ key, label, districtShare, answerShare, tracts }) => ({
               key,
               label,
               districtShare,
               memberShare: answerShare,
+              tracts: tracts ?? [],
             }),
           )}
-          showNext={false}
-          summary={RESULTS_COPY.placesSummary}
           caption={RESULTS_COPY.placesCaption}
-          testId="priority-places-bloom"
+          label={RESULTS_COPY.placesMapLabel}
+          testId="priority-places-map"
         />
       )}
     </Section>

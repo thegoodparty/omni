@@ -208,8 +208,9 @@ share of the district against its share of the coded answers, unweighted;
 the same way, and `PriorityResultsService.placesFor` names each: a tract
 from `CensusTractNameService.labelsFor` ("Tract 9501.02" until named, and
 naming starts after the response through `fillMissing`), an area "Around"
-its first named tract. The results never carry a coordinate
-(`docs/adr/2026-12-14-priority-results-show-places-by-census-tract.md`).
+its first named tract, and each carries its `tracts` (the tract, or an
+area's tracts) so the page can draw their outlines. The results never carry
+a coordinate (`docs/adr/2026-12-15-places-show-as-a-census-tract-map.md`).
 `groupReadStatus` names in `underrepresented` the first two major groups
 short of three answers, largest share first (`batchTargets`), and also
 returns `unheard`, the named groups with no coded answer

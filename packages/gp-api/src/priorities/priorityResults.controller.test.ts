@@ -1562,12 +1562,14 @@ describe('GET /v1/priorities/:id/results places', () => {
         label: 'West Asheville',
         districtShare: 0.6,
         answerShare: 0.75,
+        tracts: [TRACTS[0]],
       },
       {
         key: TRACTS[1],
         label: 'Tract 2',
         districtShare: 0.4,
         answerShare: 0.25,
+        tracts: [TRACTS[1]],
       },
     ])
     expect(fillMissing).toHaveBeenCalledWith(

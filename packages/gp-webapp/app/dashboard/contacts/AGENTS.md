@@ -133,26 +133,25 @@ pads `var(--chat-dock-height)` plus 8rem so the last card clears the bar.
   (`buildSeats`). A record's `Constituent Data - Contact Viewed` carries
   `onCivicPanel`. Every join or leave
   is server truth and fires from gp-api (contacts AGENTS.md).
-- **Who's on your civic panel** (`CivicPanelBloom` with `placeBloomItems`)
+- **Who's on your civic panel** (`TractShareMap` with `placeMapItems`)
   is the Constituents page section's (`CitizensPanelSection`), not this
   page's. The section is kept short for a phone: this page's count
   (`joinedOfGoal`, members over goal, so the two never disagree), the
-  petals, and See your civic panel. Who is behind (Who we're inviting next)
-  and the members' numbers live only on this page. One petal per census
-  tract or, where the district has no tract data, precinct: its share of
-  the members whose place is known beside its share of the district, the
-  same petals the priority results page draws for where answers came from.
-  Like that page it draws only the places holding `MAJOR_GROUP_SHARE` (3%)
-  or more of the district, so a district with hundreds of tracts still
-  draws at most 33 petals. With no member's place known yet it draws
-  nothing.
+  map, and See your civic panel. Who is behind (Who we're inviting next)
+  and the members' numbers live only on this page. Each census tract's
+  outline (`GET /v1/contacts/civic-panel/tract-shapes`) is shaded by its
+  share of the members whose place is known against its share of the
+  district: blue over, orange under, gray about even (`petalBucket`), deeper
+  the further off. The same map draws where answers came from on the
+  priority results page. Only the tracts holding `MAJOR_GROUP_SHARE` (3%) or
+  more of the district are drawn and listed, and with no member's place
+  known yet it draws nothing. A precinct has no outline, so a district with
+  no tract data gets the list alone. The list under the map names every
+  place, furthest under first; with no WebGL the map is
+  `MAP_UNAVAILABLE_MESSAGE` and the list stays.
   A tract goes by its human `label` (first letter capitalized), else "Tract
-  9501.02"; a precinct as filed. The petals compare shares, never counts, so
-  no number there can disagree with the count above them. Past
-  `LABEL_ALL_UP_TO` (12) petals the flower names only the five furthest
-  under, and the list under it names every petal, furthest under first, at
-  every width; a name longer than 18 characters is shortened around the
-  flower and kept whole in the list. The hero's seats (`sourceSeats`) are
+  9501.02"; a precinct as filed. The map compares shares, never counts, so
+  no number there can disagree with the count above them. The hero's seats (`sourceSeats`) are
   the only seat chart left. Geometry and allocation are pure, in
   `components/panelCharts.ts`. Every drawn coordinate goes through
   `roundCoord` or `polar` (hundredths): a float's last digit can print

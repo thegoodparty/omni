@@ -125,7 +125,7 @@ describe('PriorityResultsView', () => {
       )
       expect(screen.getByText('Top themes')).toBeInTheDocument()
       expect(screen.getByText('Drains back up into homes')).toBeInTheDocument()
-      expect(screen.getByTestId('priority-places-bloom')).toBeInTheDocument()
+      expect(screen.getByTestId('priority-places-map')).toBeInTheDocument()
       expect(screen.getByText("Who you're hearing from")).toBeInTheDocument()
     })
 
@@ -207,7 +207,7 @@ describe('PriorityResultsView', () => {
     ).not.toBeInTheDocument()
     expect(screen.getByText('Top themes')).toBeInTheDocument()
     expect(screen.getByText("Who you're hearing from")).toBeInTheDocument()
-    expect(screen.getByTestId('priority-places-bloom')).toBeInTheDocument()
+    expect(screen.getByTestId('priority-places-map')).toBeInTheDocument()
   })
 
   it('leads with who answered and Download all responses', () => {
@@ -222,21 +222,17 @@ describe('PriorityResultsView', () => {
     ).toHaveAttribute('href', '/api/v1/priorities/p1/results/comments/download')
   })
 
-  it('shows where answers came from as a petal per part of the district', () => {
+  it('shows where answers came from as a list beside the tract map', () => {
     renderView(results())
 
-    const places = screen.getByTestId('priority-places-bloom')
-    expect(
-      within(places).getAllByText('West Asheville').length,
-    ).toBeGreaterThan(0)
-    expect(
-      within(places).getAllByText('50% of its share').length,
-    ).toBeGreaterThan(0)
-    expect(
-      within(places).getAllByRole('img', {
-        name: '1 of 2 parts of your district have at least their share of answers.',
-      }).length,
-    ).toBeGreaterThan(0)
+    const places = screen.getByTestId('priority-places-map')
+    const rows = within(
+      within(places).getByRole('list', {
+        name: 'Map of your district by share of answers',
+      }),
+    ).getAllByRole('listitem')
+    expect(rows[0]).toHaveTextContent('West Asheville50% of its share')
+    expect(within(places).queryByText(/at least their share/)).toBeNull()
   })
 
   it('says where answers came from shows up as people reply', () => {

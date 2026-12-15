@@ -195,6 +195,8 @@ import type {
   UpdateManagedCivicPanelInput,
   CivicPanelReachList,
   CivicPanelReachOptions,
+  CensusTractShapesQuery,
+  CensusTractShapesResponse,
   CreateCivicPanelReachListInput,
 } from '@goodparty_org/contracts'
 import type { Race } from 'app/onboarding/[slug]/[step]/components/ballotOffices/types'
@@ -2007,6 +2009,11 @@ export type APIEndpoints = {
   // left to reach that way.
   // The short groups the Chief of Staff offers once a managed civic panel
   // is exhausted, each with the one way that reaches the most of it.
+  // Census tract outlines for the tract maps, by GEOID (comma separated).
+  'GET /v1/contacts/civic-panel/tract-shapes': {
+    Request: CensusTractShapesQuery
+    Response: CensusTractShapesResponse
+  }
   'GET /v1/contacts/civic-panel/reach-options': {
     Request: {}
     Response: CivicPanelReachOptions

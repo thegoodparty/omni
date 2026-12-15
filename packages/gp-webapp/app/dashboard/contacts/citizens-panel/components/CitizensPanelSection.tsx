@@ -23,7 +23,7 @@ import {
 } from '../civicPanelSummary.query'
 import { useServePlace } from '../managedPanelCopy'
 import { CitizensPanelEmpty } from './CitizensPanelStats'
-import { CivicPanelBloom, placeBloomItems } from './CivicPanelBloom'
+import { placeMapItems, TractShareMap } from './TractShareMap'
 
 export const CitizensPanelSection = () => {
   const { isWinContext, isWinContextReady } = useContactsTable()
@@ -48,7 +48,7 @@ export const CitizensPanelSection = () => {
   const composition = query.data?.composition ?? null
   // Like the panel page, no chart before anyone joins.
   const hasMembers = (query.data?.members ?? 0) > 0
-  const placeItems = composition ? placeBloomItems(composition) : []
+  const placeItems = composition ? placeMapItems(composition) : []
 
   const body =
     query.status === 'pending' ? (
@@ -108,16 +108,11 @@ export const CitizensPanelSection = () => {
           <h3 className="text-base font-semibold text-foreground">
             {COPY.seatPlaces[composition.placeKind].title}
           </h3>
-          <CivicPanelBloom
+          <TractShareMap
             items={placeItems}
-            showNext={false}
-            summary={COPY.placesSummary(
-              COPY.seatPlaces[composition.placeKind].many,
-            )}
-            caption={COPY.placesCaption(
-              COPY.seatPlaces[composition.placeKind].one,
-            )}
-            testId="civic-panel-places-bloom"
+            caption={COPY.placesCaption[composition.placeKind]}
+            label={COPY.placesMapLabel}
+            testId="civic-panel-places-map"
           />
         </section>
       ) : null}
