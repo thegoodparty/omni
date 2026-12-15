@@ -550,22 +550,29 @@ themes, where people answered from and who you're hearing from.
   with `BubbleShareMap` (`contacts/citizens-panel/components/`): close
   cells cluster into one bubble with a count that unfolds on zoom or a
   click, sized by respondents and colored from their summed shares blue
-  over, orange under, darker gray about even, a legend, and the places
-  listed by name under it, furthest under first ("1 person answered" /
-  "N people answered" on hover or tap, `bubblePeople`). No bubbles yet
+  over, orange under, darker gray about even, a legend ("Heard from more",
+  "Heard from less", "About right"), and the places listed by name under
+  it, furthest under first, each on two lines: the name, then "12% of
+  residents, 21% of answers" ("N people answered: x% of residents, y% of
+  answers" on hover or tap, `bubblePeople`). No bubbles yet
   shows the list alone; no places and no bubbles says it shows up as
   people reply (`docs/adr/2026-12-15-bubbles-cluster-on-tenth-mile-cells.md`).
 - **Who you're hearing from is the read's own groups**, drawn as petals
-  (`CivicPanelBloom`, from the civic panel's components, reused with `showNext` off and a
-  `summary` that speaks of answers). `groups` on the response is each major
+  (`CivicPanelBloom`, from the civic panel's components, reused with `showNext` off and
+  `ANSWER_SHARE_COPY`, which speaks of answers). `groups` on the response is each major
   group the read counts by age band, gender, and race when it may be named
   (no neighborhoods, no housing): its share of the district and of the coded
   answers on that dimension (gp-api `answerGroups`). It is empty when the
   district could not be read, and the page says the figures are not
   available. A petal is red under half its share, yellow from half up to
   about even, and green about even or more (`petalReach`); the center counts
-  the green ones. A group with no answers draws no fill, only its empty
-  track, so it never reads as a few; its label still says 0%. The bubble map keeps blue, orange and gray (`petalBucket`).
+  the green ones ("5 of 12 / about right"). The charts never show a ratio:
+  each group shows two shares side by side, "49% of residents, 72% of
+  answers" (`sharePercent`: whole percents, "<1%" above none, "0%" for
+  none). Around the flower is the name alone; the shares are in the list
+  under it, every group at every width, furthest under first. A group with
+  no answers draws no fill, only its empty track, so it never reads as a
+  few; its row still says 0% of answers. The bubble map keeps blue, orange and gray (`petalBucket`).
 - **Themes are pooled across every send.** "Top themes" reads the
   priority's latest completed `priority`-scope synthesis run (gp-api
   `FeedbackSynthesisService.requestPriorityRun`): text replies, door notes

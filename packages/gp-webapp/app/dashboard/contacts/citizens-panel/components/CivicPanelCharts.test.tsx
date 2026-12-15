@@ -31,19 +31,23 @@ const viewBoxOf = (svg: Element) => {
 }
 
 // The widest a 12px label could run, at about 7px a character.
+const labelLines = (text: Element): string[] => {
+  const spans = [...text.querySelectorAll('tspan')]
+  if (spans.length > 0) return spans.map((span) => span.textContent ?? '')
+  // A one-line label is the text itself, less its hover title.
+  const title = text.querySelector('title')?.textContent ?? ''
+  return [(text.textContent ?? '').slice(title.length)]
+}
+
 const labelWidth = (text: Element) =>
-  Math.max(
-    ...[...text.querySelectorAll('tspan')].map(
-      (span) => (span.textContent ?? '').length * 7,
-    ),
-  )
+  Math.max(...labelLines(text).map((line) => line.length * 7))
 
 // Every label must sit inside its chart's frame: the chart scales to the
 // card, so a label past the frame would clip or push the page sideways.
 const expectLabelsInside = (svg: Element, offsetX = 0) => {
   const box = viewBoxOf(svg)
   for (const text of svg.querySelectorAll('text')) {
-    if (text.querySelectorAll('tspan').length === 0) continue
+    if (!text.classList.contains('text-xs')) continue
     const x = Number(text.getAttribute('x')) + offsetX
     const width = labelWidth(text)
     const anchor = text.getAttribute('text-anchor')
@@ -55,34 +59,39 @@ const expectLabelsInside = (svg: Element, offsetX = 0) => {
 }
 
 describe('CivicPanelBloom', () => {
-  it('counts the groups at their share and labels each petal', () => {
+  it('counts the groups about right and labels each petal with both shares', () => {
     const { container } = render(
       <CivicPanelBloom items={groupBloomItems(GROUPS)} showNext />,
     )
     expect(
       screen.getAllByRole('img', {
-        name: '9 of 12 groups have at least their share of members.',
+        name: '9 of 12 groups are about right or more on your civic panel.',
         hidden: true,
       }),
     ).toHaveLength(2)
     expect(screen.getAllByText('9 of 12')).toHaveLength(2)
-    // On a phone the names list under the flower.
+    // Both shares list under the flower at every width; around it, only
+    // the names.
     const list = screen.getByRole('list')
+    expect(list).not.toHaveClass('sm:hidden')
+    const [around] = container.querySelectorAll('svg')
+    expect(around?.textContent).not.toMatch(/%/)
     expect(within(list).getByText('18 to 24')).toBeInTheDocument()
-    expect(within(list).getByText('27% of its share')).toBeInTheDocument()
-    expect(within(list).getAllByText('About its share').length).toBeGreaterThan(
-      0,
-    )
+    expect(
+      within(list).getByText('11% of residents, 3% of members'),
+    ).toBeInTheDocument()
+    expect(screen.getAllByText('about right')).toHaveLength(2)
+    expect(screen.queryByText(/share/)).not.toBeInTheDocument()
     // Who to invite is the API's call, so the petals never name one.
     expect(screen.queryByText(/^Invite more/)).not.toBeInTheDocument()
     expect(
-      screen.queryByText('Every group has its share.'),
+      screen.queryByText('Every group is about right or more.'),
     ).not.toBeInTheDocument()
     const [labeled] = container.querySelectorAll('svg')
     if (labeled) expectLabelsInside(labeled)
   })
 
-  it('colors the petals red, yellow and green as they reach their share', () => {
+  it('colors the petals red, yellow and green by how well each group joined', () => {
     const { container } = render(
       <CivicPanelBloom items={groupBloomItems(GROUPS)} showNext={false} />,
     )
@@ -101,19 +110,21 @@ describe('CivicPanelBloom', () => {
     for (const label of ['18 to 24', '25 to 34', '35 to 44']) {
       expect(within(list).getByText(label)).toHaveClass('text-foreground')
     }
-    for (const span of labeled?.querySelectorAll('text.text-xs tspan') ?? []) {
-      expect(span).toHaveClass('fill-foreground')
+    const names = labeled?.querySelectorAll('text.text-xs') ?? []
+    expect(names.length).toBe(GROUPS.length)
+    for (const name of names) {
+      expect(name).toHaveClass('fill-foreground')
     }
 
     for (const entry of [
-      'Under half their share',
-      'Half to most of their share',
-      'At least their share',
-      'Their share of your district',
+      'Joined much less',
+      'Joined a bit less',
+      'About right or more',
+      'Your district',
     ]) {
       expect(screen.getByText(entry)).toBeInTheDocument()
     }
-    expect(screen.queryByText('More than their share')).not.toBeInTheDocument()
+    expect(screen.queryByText('Joined more')).not.toBeInTheDocument()
   })
 
   it('draws no fill for a group with no answers, only its empty track, and still labels it 0%', () => {
@@ -134,16 +145,20 @@ describe('CivicPanelBloom', () => {
     expect(track.match(/M/g)).toHaveLength(GROUPS.length)
     expect(red?.getAttribute('d')).toBe('')
     expect(
-      within(screen.getByRole('list')).getByText('0% of its share'),
+      within(screen.getByRole('list')).getByText(
+        '11% of residents, 0% of members',
+      ),
     ).toBeInTheDocument()
   })
 
-  it('says every group has its share, or nothing when the status names one', () => {
+  it('says every group is about right, or nothing when the status names one', () => {
     const even = GROUPS.map((g) => ({ ...g, memberShare: g.districtShare }))
     const { unmount } = render(
       <CivicPanelBloom items={groupBloomItems(even)} showNext />,
     )
-    expect(screen.getByText('Every group has its share.')).toBeInTheDocument()
+    expect(
+      screen.getByText('Every group is about right or more.'),
+    ).toBeInTheDocument()
     unmount()
 
     render(<CivicPanelBloom items={groupBloomItems(GROUPS)} showNext={false} />)

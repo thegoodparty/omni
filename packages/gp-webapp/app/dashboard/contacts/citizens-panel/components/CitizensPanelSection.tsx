@@ -15,6 +15,7 @@ import { useServeCitizenPanelsFlag } from '@shared/experiments/serveCitizenPanel
 import { useContactsTable } from '../../crm/ContactsTableProvider'
 import {
   civicPanelHref,
+  MEMBER_SHARE_COPY,
   SERVE_CITIZENS_PANEL_COPY as COPY,
 } from '../citizensPanelCopy'
 import {
@@ -117,10 +118,8 @@ export const CitizensPanelSection = () => {
           <BubbleShareMap
             items={placeItems}
             bubbles={bubbles}
-            captions={{
-              map: COPY.placesMapCaption,
-              list: COPY.placesCaption[placeKind],
-            }}
+            caption={MEMBER_SHARE_COPY.areasCaption[placeKind]}
+            copy={MEMBER_SHARE_COPY}
             label={COPY.placesMapLabel}
             peopleText={COPY.bubbleMembers}
             testId="civic-panel-places-map"

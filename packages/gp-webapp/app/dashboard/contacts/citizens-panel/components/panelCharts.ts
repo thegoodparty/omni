@@ -286,6 +286,15 @@ export type PetalReach = 'low' | 'short' | 'met'
 export const petalReach = (ratio: number): PetalReach =>
   petalBucket(ratio) !== 'under' ? 'met' : ratio < HALF_SHARE ? 'low' : 'short'
 
+// A share as a whole percent. Under 1% but above none reads "<1%", so a
+// small group never reads as none.
+export const sharePercent = (share: number): string => {
+  const percent = share * 100
+  if (percent <= 0) return '0%'
+  if (percent < 1) return '<1%'
+  return `${Math.round(percent)}%`
+}
+
 // One petal's input: a group or a place, its share of the district and of
 // who it is drawn from (members, or a priority's answers).
 export interface BloomItem {
@@ -301,8 +310,8 @@ export interface Petal {
   ratio: number
   bucket: PetalBucket
   reach: PetalReach
-  // Whole percent of its share, for the label.
-  percent: number
+  districtShare: number
+  memberShare: number
   radius: number
   a0: number
   a1: number
@@ -331,7 +340,8 @@ export const buildBloom = (groups: BloomItem[]): Bloom => {
       ratio,
       bucket: petalBucket(ratio),
       reach: petalReach(ratio),
-      percent: Math.round(ratio * 100),
+      districtShare: g.districtShare,
+      memberShare: g.memberShare,
       // A sliver keeps a small share visible; none at all draws no fill,
       // so it never reads as a few.
       radius: ratio > 0 ? Math.max(bloomRadius(ratio), BLOOM_R0 + 4) : BLOOM_R0,

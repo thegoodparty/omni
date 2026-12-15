@@ -189,19 +189,17 @@ describe('CitizensPanelSection', () => {
     // Each tract compared by share, never a count of seats.
     const rows = within(
       within(places).getByRole('list', {
-        name: 'Map of your district by share of members',
+        name: 'Map of where members live, compared with residents',
       }),
     ).getAllByRole('listitem')
     // Named in words, never a tract number.
-    expect(rows[0]).toHaveTextContent(
-      'Around Fulshear Lake Trce, to the north21% of its share',
-    )
-    expect(rows[1]).toHaveTextContent(
-      'A part of your district153% of its share',
-    )
+    expect(rows[0]).toHaveTextContent('Around Fulshear Lake Trce, to the north')
+    expect(rows[1]).toHaveTextContent('A part of your district')
     expect(within(places).queryByText(/Tract/)).toBeNull()
     expect(
-      within(places).getByText(/Bigger bubbles mean more members/),
+      within(places).getByText(
+        "Your civic panel should look like your district. Here's how each area compares.",
+      ),
     ).toBeInTheDocument()
     expect(within(places).queryByText(/seats filled/)).toBeNull()
     // No group count of its own to disagree with the panel page's petals.
@@ -233,7 +231,9 @@ describe('CitizensPanelSection', () => {
 
     const places = await screen.findByTestId('civic-panel-places')
     expect(
-      within(places).getByText(/Bigger bubbles mean more members/),
+      within(places).getByText(
+        "Your civic panel should look like your district. Here's how each area compares.",
+      ),
     ).toBeInTheDocument()
   })
 

@@ -226,14 +226,23 @@ describe('PriorityResultsView', () => {
     const places = screen.getByTestId('priority-places-map')
     const rows = within(
       within(places).getByRole('list', {
-        name: 'Map of your district by share of answers',
+        name: 'Map of where answers came from, compared with residents',
       }),
     ).getAllByRole('listitem')
-    expect(rows[0]).toHaveTextContent('West Asheville50% of its share')
+    expect(rows[0]).toHaveTextContent(
+      'West Asheville60% of residents, 30% of answers',
+    )
     // A place with no name yet is named in words, never by its number.
-    expect(rows[1]).toHaveTextContent('A part of Asheville175% of its share')
+    expect(rows[1]).toHaveTextContent(
+      'A part of Asheville40% of residents, 70% of answers',
+    )
     expect(within(places).queryByText(/Tract/)).toBeNull()
-    expect(within(places).queryByText(/at least their share/)).toBeNull()
+    expect(within(places).queryByText(/share/)).toBeNull()
+    expect(
+      within(places).getByText(
+        "Your answers should look like your district. Here's how each area compares.",
+      ),
+    ).toBeInTheDocument()
   })
 
   it('says where answers came from shows up as people reply', () => {
@@ -485,10 +494,26 @@ describe('PriorityResultsView', () => {
     expect(screen.getByTestId('civic-panel-bloom')).toBeInTheDocument()
     expect(
       screen.getAllByRole('img', {
-        name: '2 of 3 groups have at least their share of answers.',
+        name: '2 of 3 groups are about right or more in your answers.',
       }).length,
     ).toBeGreaterThan(0)
-    expect(screen.getAllByText('50% of its share').length).toBeGreaterThan(0)
+    expect(
+      screen.getAllByText('20% of residents, 10% of answers').length,
+    ).toBeGreaterThan(0)
+    expect(
+      screen.getByText(
+        "Your answers should look like your district. Here's how each group compares.",
+      ),
+    ).toBeInTheDocument()
+    for (const entry of [
+      'Heard from much less',
+      'Heard from a bit less',
+      'About right or more',
+      'Your district',
+    ]) {
+      expect(screen.getByText(entry)).toBeInTheDocument()
+    }
+    expect(screen.queryByText(/share/)).not.toBeInTheDocument()
     expect(screen.queryByText(/Invite more/)).not.toBeInTheDocument()
     expect(screen.queryByText('Rent their home')).not.toBeInTheDocument()
   })

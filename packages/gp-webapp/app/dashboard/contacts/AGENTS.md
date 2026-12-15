@@ -169,8 +169,12 @@ pads `var(--chat-dock-height)` plus 8rem so the last card clears the bar.
   bubble. Legend and list text are all `text-foreground`; only the dots
   carry color. The same map draws where answers came from on the priority
   results page. Under it, the list names the tracts (or precincts) holding
-  `MAJOR_GROUP_SHARE` (3%) or more of the district, furthest under first
-  (a row's value stays on one line and a long name wraps),
+  `MAJOR_GROUP_SHARE` (3%) or more of the district, furthest under first,
+  each on two lines: the name, then "12% of residents, 21% of members"
+  (never a ratio; the legend reads "Joined more", "Joined less", "About
+  right"). The chart copy is a `ShareChartCopy` per page:
+  `MEMBER_SHARE_COPY` here, `ANSWER_SHARE_COPY` on the results page, so
+  members never read as answers,
   from `composition`; with no member's place known it lists nothing, and
   the map still shows when there are bubbles. No
   bubbles yet (gp-api counts them in the background) or no WebGL

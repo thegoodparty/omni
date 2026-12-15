@@ -8,10 +8,10 @@ import {
   BUCKET_COLOR,
   BubbleShareMap,
   bubbleColor,
-  leanOf,
   placeMapItems,
 } from './BubbleShareMap'
 import type { BloomItem } from './panelCharts'
+import { MEMBER_SHARE_COPY } from '../citizensPanelCopy'
 
 // The basemap is stood in for, and records what it was given: what this
 // file protects is what is drawn and how, the list, the legend and what a
@@ -49,6 +49,7 @@ const construction = vi.hoisted(() => ({
   layers: [] as RecordedLayer[],
   handlers: {} as Record<string, Handler>,
   eased: [] as Array<{ center: number[]; zoom: number }>,
+  popup: null as string | null,
 }))
 
 vi.mock('maplibre-gl', () => ({
@@ -128,7 +129,8 @@ vi.mock('maplibre-gl', () => ({
       setLngLat() {
         return this
       }
-      setText() {
+      setText(text: string) {
+        construction.popup = text
         return this
       }
       addTo() {
@@ -167,8 +169,9 @@ const BUBBLES: PlaceBubble[] = [
 ]
 
 const props = {
-  captions: { map: 'Bigger bubbles.', list: 'Each tract.' },
-  label: 'Map of your district by share of members',
+  caption: 'Each area compares.',
+  copy: MEMBER_SHARE_COPY,
+  label: 'Map of where members live, compared with residents',
   peopleText: (people: number) => `${people} members`,
   testId: 'bubble-map',
 }
@@ -187,6 +190,7 @@ beforeEach(() => {
   construction.layers = []
   construction.handlers = {}
   construction.eased = []
+  construction.popup = null
 })
 
 describe('BubbleShareMap', () => {
@@ -194,18 +198,24 @@ describe('BubbleShareMap', () => {
     render(<BubbleShareMap items={ITEMS} bubbles={BUBBLES} {...props} />)
 
     await waitFor(() => expect(construction.built).toBe(1))
-    expect(screen.getByText('Bigger bubbles.')).toBeInTheDocument()
+    expect(screen.getByText('Each area compares.')).toBeInTheDocument()
     const list = screen.getByRole('list', { name: props.label })
     const rows = within(list).getAllByRole('listitem')
-    expect(rows[0]).toHaveTextContent('West Fulshear50% of its share')
-    expect(rows[1]).toHaveTextContent('Around Main St150% of its share')
+    expect(rows[0]).toHaveTextContent(
+      'West Fulshear50% of residents, 25% of members',
+    )
+    expect(rows[1]).toHaveTextContent(
+      'Around Main St50% of residents, 75% of members',
+    )
+    expect(list).not.toHaveTextContent(/share/)
     for (const row of rows) {
       expect(row).toHaveClass('text-foreground')
       expect(row.innerHTML).not.toMatch(/text-warning|text-muted/)
     }
-    const legend = screen.getByText('More than their share').parentElement
+    const legend = screen.getByText('Joined more').parentElement
     expect(legend).toHaveClass('text-foreground')
-    expect(screen.getByText('Fewer than their share')).toBeInTheDocument()
+    expect(screen.getByText('Joined less')).toBeInTheDocument()
+    expect(screen.getByText('About right')).toBeInTheDocument()
   })
 
   it('puts each cell at its center, a cell of one included, clustered by summed people and shares', async () => {
@@ -257,16 +267,21 @@ describe('BubbleShareMap', () => {
     })
   })
 
-  it('reads a cluster from the sums of its cells', () => {
-    expect(leanOf({ people: 12, share: 0.8, districtShare: 0.3 }).bucket).toBe(
-      'over',
+  it('says what a bubble holds and both of its shares, summed over a cluster', async () => {
+    render(<BubbleShareMap items={ITEMS} bubbles={BUBBLES} {...props} />)
+    await loaded()
+
+    construction.handlers[`mousemove:${BUBBLE_LAYER_ID}`]?.({
+      features: [
+        {
+          geometry: { type: 'Point', coordinates: [-95.9, 29.69] },
+          properties: { people: 13, share: 0.8 + 0.2, districtShare: 0.7 },
+        },
+      ],
+    })
+    expect(construction.popup).toBe(
+      '13 members: 70% of residents, 100% of members',
     )
-    expect(leanOf({ people: 1, share: 0.2, districtShare: 0.4 }).bucket).toBe(
-      'under',
-    )
-    expect(
-      leanOf({ people: 4, share: 0.1 + 0.3, districtShare: 0.2 + 0.2 }),
-    ).toEqual({ bucket: 'even', percent: 100 })
   })
 
   it("counts a bubble of more than one in the basemap's upright font, and leaves counts off a style with none", async () => {
@@ -309,13 +324,14 @@ describe('BubbleShareMap', () => {
     expect(construction.layers.map(({ before }) => before)).toEqual([undefined])
   })
 
-  it("keeps a place row's value on one line and lets a long name wrap", () => {
+  it("puts a place row's numbers on their own line under its name, so a long name never squeezes them", () => {
     render(<BubbleShareMap items={ITEMS} bubbles={[]} {...props} />)
     const list = screen.getByRole('list', { name: props.label })
     const [row] = within(list).getAllByRole('listitem')
+    expect(row).toHaveClass('flex-col')
     const [name, value] = [...(row?.children ?? [])]
-    expect(name).toHaveClass('min-w-0')
-    expect(value).toHaveClass('shrink-0', 'whitespace-nowrap')
+    expect(name).toHaveTextContent('West Fulshear')
+    expect(value).toHaveTextContent('50% of residents, 25% of members')
   })
 
   it('unfolds a cluster when it is clicked, never past the cap', async () => {
@@ -372,7 +388,7 @@ describe('BubbleShareMap', () => {
   it('lists the places alone while there are no bubbles', () => {
     render(<BubbleShareMap items={ITEMS} bubbles={[]} {...props} />)
 
-    expect(screen.getByText('Each tract.')).toBeInTheDocument()
+    expect(screen.getByText('Each area compares.')).toBeInTheDocument()
     expect(screen.getByText('West Fulshear')).toBeInTheDocument()
     expect(construction.built).toBe(0)
   })

@@ -17,6 +17,51 @@ const count = (n: number): string => n.toLocaleString('en-US')
 const askWhenever = (place: string | null): string =>
   `Ask them what they think whenever you want to hear from ${place ? `all of ${place}` : 'your whole district'}.`
 
+// The petals and the bubble map compare two shares, side by side: a
+// group's or an area's share of the district's residents, and its share of
+// whoever the chart counts. The civic panel counts members; a priority's
+// results count answers (RESULTS_COPY.shareCharts).
+export interface ShareChartCopy {
+  groupsCaption: string
+  areasCaption: Record<CivicPanelPlaceKind, string>
+  groupsSummary: (aboutRight: number, total: number) => string
+  // Under the count in the flower's center.
+  centerLabel: string
+  shares: (residents: string, counted: string) => string
+  bloomLegend: Record<'low' | 'short' | 'met', string>
+  legendRing: string
+  mapLegend: Record<'over' | 'under' | 'even', string>
+  everyGroup: string
+}
+
+export const MEMBER_SHARE_COPY: ShareChartCopy = {
+  groupsCaption:
+    "Your civic panel should look like your district. Here's how each group compares.",
+  areasCaption: {
+    tract:
+      "Your civic panel should look like your district. Here's how each area compares.",
+    precinct:
+      "Your civic panel should look like your district. Here's how each precinct compares.",
+  },
+  groupsSummary: (aboutRight, total) =>
+    `${aboutRight} of ${total} groups are about right or more on your civic panel.`,
+  centerLabel: 'about right',
+  shares: (residents, members) =>
+    `${residents} of residents, ${members} of members`,
+  bloomLegend: {
+    low: 'Joined much less',
+    short: 'Joined a bit less',
+    met: 'About right or more',
+  },
+  legendRing: 'Your district',
+  mapLegend: {
+    under: 'Joined less',
+    even: 'About right',
+    over: 'Joined more',
+  },
+  everyGroup: 'Every group is about right or more.',
+}
+
 // A name that starts its line: a group, or a tract label like "around Calm
 // Water Dr", which reads lower case mid-sentence.
 export const capitalizeFirst = (words: string): string =>
@@ -94,37 +139,9 @@ export const SERVE_CITIZENS_PANEL_COPY = {
         } behind the rest.`
       : `Your district as 100 seats. ${filled} of 100 seats filled.`,
   legendEmpty: 'Empty seat',
-  bloomCaption:
-    'Each petal is a group, and past the ring means more than its share.',
-  placesMapCaption:
-    'Bigger bubbles mean more members, colored by how each area compares with its residents.',
-  placesCaption: {
-    tract:
-      "Each part of your district's share of members, against its share of residents.",
-    precinct:
-      "Each precinct's share of members, against its share of residents.",
-  } satisfies Record<CivicPanelPlaceKind, string>,
-  placesMapLabel: 'Map of your district by share of members',
+  placesMapLabel: 'Map of where members live, compared with residents',
   bubbleMembers: (members: number) =>
     members === 1 ? '1 member' : `${members.toLocaleString()} members`,
-  bloomAtShare: (atShare: number, total: number) => `${atShare} of ${total}`,
-  // Two lines, so each fits inside the flower's center.
-  bloomAtShareLabel: ['at least', 'their share'],
-  bloomSummary: (atShare: number, total: number) =>
-    `${atShare} of ${total} groups have at least their share of members.`,
-  aboutShare: 'About its share',
-  percentOfShare: (percent: number) => `${percent}% of its share`,
-  bloomLegend: {
-    low: 'Under half their share',
-    short: 'Half to most of their share',
-    met: 'At least their share',
-  },
-  legendRing: 'Their share of your district',
-  // The bubble map's legend.
-  legendOver: 'More than their share',
-  legendUnder: 'Fewer than their share',
-  legendEven: 'About even',
-  everyGroupShare: 'Every group has its share.',
   // A petal's name, short enough to sit around the flower.
   groupLabel: {
     age18to24: '18 to 24',

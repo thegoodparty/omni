@@ -1,6 +1,10 @@
 import type { CivicPanelCompositionGroup } from '@goodparty_org/contracts'
 import { cn } from '@styleguide/lib/utils'
-import { SERVE_CITIZENS_PANEL_COPY as COPY } from '../citizensPanelCopy'
+import {
+  MEMBER_SHARE_COPY,
+  SERVE_CITIZENS_PANEL_COPY as COPY,
+  type ShareChartCopy,
+} from '../citizensPanelCopy'
 import {
   BLOOM_R0,
   BLOOM_RMAX,
@@ -11,6 +15,7 @@ import {
   polar,
   roundCoord,
   sectorPath,
+  sharePercent,
   type Bloom,
   type BloomItem,
   type Petal,
@@ -55,8 +60,11 @@ const REACH_ORDER = ['low', 'short', 'met'] as const
 const nameWeight = (petal: Petal) =>
   petal.reach === 'met' ? 'font-medium' : 'font-semibold'
 
-const petalText = (petal: Petal) =>
-  petal.bucket === 'even' ? COPY.aboutShare : COPY.percentOfShare(petal.percent)
+const petalText = (copy: ShareChartCopy, petal: Petal) =>
+  copy.shares(
+    sharePercent(petal.districtShare),
+    sharePercent(petal.memberShare),
+  )
 
 // With more groups than fit around the flower, only the furthest under are
 // named.
@@ -68,17 +76,15 @@ const labeledPetals = (bloom: Bloom): Petal[] =>
         .sort((a, b) => a.ratio - b.ratio)
         .slice(0, LIST_SIZE)
 
-type Summary = (atShare: number, total: number) => string
-
 const Flower = ({
   bloom,
   labeled,
-  summary,
+  copy,
   className,
 }: {
   bloom: Bloom
   labeled: boolean
-  summary: Summary
+  copy: ShareChartCopy
   className?: string
 }) => {
   const viewBox = labeled
@@ -91,7 +97,7 @@ const Flower = ({
       viewBox={viewBox}
       className={cn('h-auto w-full', className)}
       role="img"
-      aria-label={summary(bloom.atShare, bloom.petals.length)}
+      aria-label={copy.groupsSummary(bloom.atShare, bloom.petals.length)}
     >
       <path
         d={bloom.petals.map((petal) => sector(petal, BLOOM_RMAX)).join(' ')}
@@ -123,7 +129,7 @@ const Flower = ({
         textAnchor="middle"
         className="fill-foreground text-lg font-semibold"
       >
-        {COPY.bloomAtShare(bloom.atShare, bloom.petals.length)}
+        {`${bloom.atShare} of ${bloom.petals.length}`}
       </text>
       <text
         x={CX}
@@ -131,11 +137,7 @@ const Flower = ({
         textAnchor="middle"
         className="fill-foreground text-[11px]"
       >
-        {COPY.bloomAtShareLabel.map((line, index) => (
-          <tspan key={line} x={CX} dy={index === 0 ? 0 : 13}>
-            {line}
-          </tspan>
-        ))}
+        {copy.centerLabel}
       </text>
       {labeled
         ? labeledPetals(bloom).map((petal) => {
@@ -145,20 +147,12 @@ const Flower = ({
               <text
                 key={petal.key}
                 x={x}
-                y={roundCoord(y - 3)}
+                y={roundCoord(y + 4)}
                 textAnchor={labelAnchor(cos)}
-                className="text-xs"
+                className={cn('fill-foreground text-xs', nameWeight(petal))}
               >
                 <title>{petal.label}</title>
-                <tspan
-                  x={x}
-                  className={cn('fill-foreground', nameWeight(petal))}
-                >
-                  {shortLabel(petal.label)}
-                </tspan>
-                <tspan x={x} dy={16} className="fill-foreground">
-                  {petalText(petal)}
-                </tspan>
+                {shortLabel(petal.label)}
               </text>
             )
           })
@@ -176,56 +170,49 @@ const Swatch = ({ className }: { className: string }) => (
 // balance's `inviteMore`, what the next draw leans toward), never the
 // petals', so `showNext` only says every group has its share, and is off
 // when the status above names someone. A priority's results draw the same
-// petals from who answered, with their own `summary` and `caption`.
+// petals from who answered, with their own `copy`.
 export const CivicPanelBloom = ({
   items,
   showNext,
-  summary = COPY.bloomSummary,
-  caption = COPY.bloomCaption,
+  copy = MEMBER_SHARE_COPY,
   testId = 'civic-panel-bloom',
 }: {
   items: BloomItem[]
   showNext: boolean
-  summary?: Summary
-  caption?: string
+  copy?: ShareChartCopy
   testId?: string
 }) => {
   const bloom = buildBloom(items)
-  // Past what fits around the flower, the list names every petal, furthest
-  // under its share first, at every width, so no group goes unnamed.
-  const crowded = bloom.petals.length > LABEL_ALL_UP_TO
-  const listed = crowded
-    ? [...bloom.petals].sort((a, b) => a.ratio - b.ratio)
-    : labeledPetals(bloom)
+  // Both shares are too long to sit around the flower, so the list carries
+  // them for every petal, furthest under first, at every width.
+  const listed = [...bloom.petals].sort((a, b) => a.ratio - b.ratio)
   return (
     <div className="flex flex-col gap-3" data-testid={testId}>
-      <p className="text-sm text-muted-foreground">{caption}</p>
+      <p className="text-sm text-muted-foreground">{copy.groupsCaption}</p>
       <div className="mx-auto w-full max-w-[20rem] sm:max-w-[37.5rem]">
-        <Flower
-          bloom={bloom}
-          labeled
-          summary={summary}
-          className="hidden sm:block"
-        />
+        <Flower bloom={bloom} labeled copy={copy} className="hidden sm:block" />
         <Flower
           bloom={bloom}
           labeled={false}
-          summary={summary}
+          copy={copy}
           className="sm:hidden"
         />
       </div>
-      {/* Names around the flower do not fit on a phone, so they list here. */}
-      <ul className={cn('flex flex-col gap-1', !crowded && 'sm:hidden')}>
+      <ul className="flex flex-col gap-1">
         {listed.map((petal) => {
           return (
             <li
               key={petal.key}
               className="flex items-center justify-between gap-3 text-sm"
             >
-              <span className={cn('text-foreground', nameWeight(petal))}>
+              <span
+                className={cn('min-w-0 text-foreground', nameWeight(petal))}
+              >
                 {petal.label}
               </span>
-              <span className="text-foreground">{petalText(petal)}</span>
+              <span className="shrink-0 whitespace-nowrap text-foreground">
+                {petalText(copy, petal)}
+              </span>
             </li>
           )
         })}
@@ -234,17 +221,17 @@ export const CivicPanelBloom = ({
         {REACH_ORDER.map((reach) => (
           <span key={reach} className="flex items-center gap-1.5">
             <Swatch className={REACH[reach].swatch} />
-            {COPY.bloomLegend[reach]}
+            {copy.bloomLegend[reach]}
           </span>
         ))}
         <span className="flex items-center gap-1.5">
           <span aria-hidden className="w-4 border-t-2 border-foreground" />
-          {COPY.legendRing}
+          {copy.legendRing}
         </span>
       </div>
       {showNext && bloom.furthestUnder === null ? (
         <p className="border-t border-border pt-3 text-sm text-foreground">
-          {COPY.everyGroupShare}
+          {copy.everyGroup}
         </p>
       ) : null}
     </div>
