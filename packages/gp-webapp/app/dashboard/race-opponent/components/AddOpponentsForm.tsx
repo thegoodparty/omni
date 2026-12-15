@@ -263,7 +263,7 @@ const AddOpponentsForm = ({
         <div className="flex justify-center">
           <Button
             type="button"
-            variant="outline"
+            variant="ghostPrimary"
             onClick={addRow}
             disabled={!canAddRow}
             icon={<PlusIcon aria-hidden />}

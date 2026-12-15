@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react'
 import { Button } from '@styleguide'
 import TextField from '@shared/inputs/TextField'
 import Label from './Label'
-import { LuPlus, LuPencil } from 'react-icons/lu'
+import { LuPencil } from 'react-icons/lu'
+import { PlusIcon } from '@styleguide/components/ui/icons'
 import ResponsiveModal from '@shared/utils/ResponsiveModal'
 import { FilledErrorAlert } from '@shared/alerts/FilledErrorAlert'
 import { WebsiteIssue } from 'helpers/types'
@@ -167,13 +168,12 @@ export default function IssuesForm({
           </Button>
         ))}
         <Button
-          variant="outline"
-          size="large"
+          variant="ghostPrimary"
           onClick={handleAddIssue}
-          className="flex items-center w-full !p-4 !py-3 !border-[1px] !border-black/[0.12]"
+          className="w-full md:col-span-2 lg:w-auto lg:justify-self-start"
+          icon={<PlusIcon aria-hidden />}
         >
           Add issue
-          <LuPlus className="ml-auto text-black" size={16} />
         </Button>
       </div>
       <ResponsiveModal
