@@ -18,14 +18,14 @@ one flag, `issue-capture`. The API is `packages/gp-api/src/constituentFeedback/`
 | `[outreachId]/theme/[themeId]/page.tsx`                  | One theme                                                               |
 | `[outreachId]/queries.ts`                                | Report (polls while a summary runs) and theme                           |
 | `[outreachId]/components/WhatWeHeardPage.tsx`            | The report's client boundary and its four states                        |
-| `[outreachId]/components/SummarizeButton.tsx`            | "Summarize notes" and its refusals                                      |
 | `[outreachId]/components/ThemeGrid.tsx`, `ThemeCard.tsx` | Ranked cards                                                            |
 | `[outreachId]/components/MemoList.tsx`                   | The notes, on the report and as a theme's members                       |
-| `[outreachId]/components/DownloadNotesLink.tsx`          | Plain link to the CSV export, next to All notes / the pre-summary notes |
+| `[outreachId]/components/DownloadNotesLink.tsx`          | Plain link to the CSV export, the page's action in its top bar          |
 | `[outreachId]/components/PersonInfoSheet.tsx`            | A note's person, in Voter Data's record, in a side sheet                |
 | `copy.ts`                                                | Every string, mode-keyed                                                |
 | `analytics.ts`                                           | The `channel` value each effort reports under                           |
-| `WhatWeHeardLink.tsx`                                    | The entry row on the turf                                               |
+| `WhatWeHeardLink.tsx`                                    | The entry row on the turf; the Serve text drawer's main action          |
+| `whatWeHeardHref.ts`                                     | Where a send's What we heard goes: its priority's results, or its report |
 | `WhatWeHeardAction.tsx`                                  | The outreach drawer's link, at any status                               |
 
 ## Access
@@ -48,40 +48,31 @@ candidate's do.
 
 `WhatWeHeardPage` renders them in this order of precedence:
 
-1. **A run in flight**: `SummarizingBanner` with every note under it, and no
-   button. `reportQueryOptions` polls every 5 seconds while `run.status` is
+1. **A run in flight**: `SummarizingBanner` with every note under it.
+   `reportQueryOptions` polls every 5 seconds while `run.status` is
    `running` and stops by itself.
 2. **Under the floor** (`confirmed < floor`): `UnderFloorList`, "What people
-   said so far" over every note, and the Summarize button off with "Themes
-   appear after {floor} confirmed notes." as its tooltip. `floor` comes from
-   the report; never write the number. It beats a completed run
-   because counts are read live and a memo can lose its confirmation.
-3. **Completed**: `ThemeGrid`, then "All notes": the newest ten, the rest behind "Show N more notes". The download is every note either way.
+   said so far" with "Themes appear after {floor} confirmed notes." (or
+   replies) under it, over every note. `floor` comes from the report; never
+   write the number. It beats a completed run because counts are read live
+   and a memo can lose its confirmation.
+3. **Completed**: `ThemeGrid`, then "All notes": the newest ten, the rest
+   behind "Show N more notes". A text send with themes lists no replies
+   under them: the themes and the download carry them.
 4. **Failed**: "We couldn't summarize this time." over the previous run's
    themes, if there are any.
 
-With no run and enough notes, it shows the button and every note. The button
-shows whenever no run is in flight. It is off under the floor and after a
-422 or 429, and says why in a tooltip on hover or focus, through the
-disabled-tooltip pattern (a
-focusable span around a `pointer-events-none` button, since a disabled button
-takes no pointer events). A failed start that is not a refusal is still a
-line under the button.
-Neither refusal outlives the report it was made against: a new run or a new
-confirmed count resets the button, and a 429, which changes nothing on the
-report and so does not re-read it, lifts on the report's next read. A 409
-just refetches, since the report will show the run. `SynthesisRequested`
-fires on the press, refused or not.
+Themes start on their own when an effort finishes (a turf's Done, a list's
+last call, a text send's results upload; gp-api
+`requestRunOnEffortCompleted`). Nothing on the page starts a run.
 
 ## Rules
 
 - **Two counts head the report** (`ReportCounts`, under the title): people
   answered and left a note, in one `Card` laid out like Voter Data's
   `DistrictStatCard`: a row per count, the label left and the number right. Only
-  confirmed notes enter a theme. **A text send keeps what it shipped with**
-  and is not redesigned here: the caption "14 replies from 12 people.",
-  "Every reply" listing every reply in its own divided list, and the floor
-  line under the heading.
+  confirmed notes enter a theme. A text send keeps its caption, "14
+  replies from 12 people.".
 - **Cards rank by `conversationCount`**, the run's `rank` breaking ties: the
   issue several people raised rises. A count is "conversations that touched
   this theme", never a share, since one note can sit in two themes. The stance
@@ -102,18 +93,18 @@ fires on the press, refused or not.
   `WhatWeHeardPage.test.tsx` and `ThemeDetailPage.test.tsx` assert all three
   across every state. The lines that say note take the report's `channel`
   and say reply on a text send; the door and the phone read as they did.
-- **Download is on every channel.** A text send shows it too: the export is
-  one row per person texted with their replies, not the memo list.
+- **Download is on every channel**, and it is the page's one action, at the
+  right of the top bar, on the report and on every theme page. A text
+  send's export is each reply's words and time, nothing that identifies
+  who sent it (`docs/adr/2026-12-14-text-send-download-is-words-only.md`).
 - **Download notes is a plain link, not a fetch.** `DownloadNotesLink`
   points straight at gp-api's `GET efforts/:outreachId/export` through the
   `/api/v1/...` proxy, with the `download` attribute, so the browser saves
   the CSV the same way `polls/[id]/components/DownloadResults.tsx` does for
   poll responses. It names no product noun ("Download"), so it needs
-  no Serve variant. Hidden when the effort has no notes yet; shown next to
-  "All notes" once there is a summary, and next to the pre-summary note
-  list (`UnderFloorList`) before there is one. The CSV holds every note on
-  the effort, not the report's 200-note display cap.
-- **The report links back to the hub, not just the sidebar.** Polls' own back arrow is commented out, so the copy would have had none. Win's link carries `?outreachId=` so `/dashboard/outreach` reopens this effort's drawer; Serve's hub takes no such parameter and gets the plain path. The theme page links back to the report. **The report is laid out like Voter Data**: a title bar (`navHeader`) naming the outreach the report is about sits over everything, read through the hub's own `useOutreachDetail` (Serve's fetcher on Serve) and worded the way the hub's row and drawer word it, `name || title || 'Untitled outreach'`, empty until it loads; the way back is the CRM sheet's own Back (a ghost `Button` with `ArrowLeftIcon` reading "Back", the hub named in its aria-label) in a full-bleed white top bar (Voter Data's own, negative margins and all), with Summarize at its right where Voter Data's Create new list sits, the report sits in its 560px column on the gray canvas, and only the note cards (`MemoList`, one styleguide `Card` per note) and the theme cards are white. The themes stack one per row, since a second card in a 560px column is a sliver. Only the top three show; any more wait behind "Show N more themes" (`ThemeGrid`), so the themes most people raised are not pushed down by the long tail. **The theme page is laid out the same way**: the theme's title is the title bar, the same top bar holds Back to the report, and every section in the 560px column is a white `Card` (`ThemeSummary`, the details, the asks) or the note cards, ten of them with the rest behind "Show N more notes" as on the report. `ThemeSummary` is the theme's own card on the report, rank circle, title, conversation count, summary and the stance tiles with no heading of their own, so the page says which theme it is; the number is the report's order (`rankThemes`, read off the cached report), with the run's `rank` standing in until that report arrives. **The top bar is Voter Data's action bar**: `py-3` and `px-6` from `md`, with medium buttons (Back, Summarize notes), as Voter Data's Create new list sits in the same bar, so it comes to about 64px under the 56px title bar. On a phone the column adds `px-2` to the layout's `p-2`, 16px from the edge, and the top bar is `px-4` there (Voter Data's own bar), so the two line up; 8px read cramped and 24px wider than the rest of the app.
+  no Serve variant. Hidden when the effort has no notes yet. The CSV holds
+  every note on the effort, not the report's 200-note display cap.
+- **The report links back to the hub, not just the sidebar.** Polls' own back arrow is commented out, so the copy would have had none. Win's link carries `?outreachId=` so `/dashboard/outreach` reopens this effort's drawer; Serve's hub takes no such parameter and gets the plain path. The theme page links back to the report. **The report is laid out like Voter Data**: a title bar (`navHeader`) naming the outreach the report is about sits over everything, read through the hub's own `useOutreachDetail` (Serve's fetcher on Serve) and worded the way the hub's row and drawer word it, `name || title || 'Untitled outreach'`, empty until it loads; the way back is the CRM sheet's own Back (a ghost `Button` with `ArrowLeftIcon` reading "Back", the hub named in its aria-label) in a full-bleed white top bar (Voter Data's own, negative margins and all), with Download at its right where Voter Data's Create new list sits, the report sits in its 560px column on the gray canvas, and only the note cards (`MemoList`, one styleguide `Card` per note) and the theme cards are white. The themes stack one per row, since a second card in a 560px column is a sliver. Only the top three show; any more wait behind "Show N more themes" (`ThemeGrid`), so the themes most people raised are not pushed down by the long tail. **The theme page is laid out the same way**: the theme's title is the title bar, the same top bar holds Back to the report and Download, and every section in the 560px column is a white `Card` (`ThemeSummary`, the details, the asks) or the note cards, ten of them with the rest behind "Show N more notes" as on the report. `ThemeSummary` is the theme's own card on the report, rank circle, title, conversation count, summary and the stance tiles with no heading of their own, so the page says which theme it is; the number is the report's order (`rankThemes`, read off the cached report), with the run's `rank` standing in until that report arrives. **The top bar is Voter Data's action bar**: `py-3` and `px-6` from `md`, with medium buttons (Back, Download), as Voter Data's Create new list sits in the same bar, so it comes to about 64px under the 56px title bar. On a phone the column adds `px-2` to the layout's `p-2`, 16px from the edge, and the top bar is `px-4` there (Voter Data's own bar), so the two line up; 8px read cramped and 24px wider than the rest of the app.
 - **What people want is ranked by mentions, and shows no count.** The theme
   page counts how many issues in the theme's notes named each ask (the API
   sends the asks deduplicated, so `ThemeDetails` counts them from `members`),
@@ -181,10 +172,13 @@ the effort it belongs to.
   row links only when the campaign is one turf, to that turf's envelope: a
   report is per turf and the row's id names just the anchor's, so a
   several-turf campaign leaves it to the turf cards.
-- **Serve text send**: the drawer's Serve SMS section (above
-  `SmsRepliesSection`, completed sends only) carries `WhatWeHeardLink`,
-  the counted one, reading "N replies": a send nobody has replied to has
-  nothing to report, and the link says nothing until somebody has. A Win
+- **Serve text send**: a completed send's drawer leads with
+  `WhatWeHeardLink` as its primary button (`primary`), above everything
+  else, since what people said is why an official opens a finished text.
+  It says nothing until somebody has replied. A send linked to a priority
+  opens the priority's results (`whatWeHeardHref`, with `serve-citizen-panels`
+  on), the same page Priorities shows; `WhatWeHeardAction` routes the same
+  way. A Win
   text gets no link here; its drawer shows `SmsRepliesSection` in Win mode
   (flag `win-sms-preview-edit-results`), whose header carries the same
   Download link.
@@ -209,7 +203,6 @@ a tag's name.
 | Event                | Fires                                          | Properties                                                                     |
 | -------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------ |
 | `ReportViewed`       | Once per visit, on the first report            | `scope: 'effort'`, `channel`, `themeCount`, `confirmedCount`                   |
-| `SynthesisRequested` | On the button's press                          | `scope: 'effort'`, `channel`, `confirmedCount`                                 |
 | `ThemeViewed`        | Once per theme opened, once the report is read | `channel`, `themeRank` (the report's order), `themeCount`, `conversationCount` |
 | `NotesDownloaded`    | On Download's click                            | `channel`                                                                      |
 

@@ -1,11 +1,15 @@
 export const RESULTS_COPY = {
   pageTitle: (priority: string) => `What we heard on ${priority}`,
-  caption: 'Everything your outreach on this priority has brought back so far.',
+  answeredLine: (people: number, byChannel: string | null): string => {
+    const answered =
+      people === 1
+        ? '1 person has answered so far'
+        : `${people.toLocaleString()} people have answered so far`
+    return byChannel ? `${answered} (${byChannel}).` : `${answered}.`
+  },
   backToPriority: 'Back to this priority',
   loading: 'Loading what we heard…',
   loadError: "We couldn't load what we heard. Refresh the page to try again.",
-  answered: 'People who answered',
-  joinedPanel: 'Joined your civic panel',
   // Only the channels that brought answers, so a text-only priority reads
   // "25 by text" rather than two zeros.
   byChannel: (counts: {

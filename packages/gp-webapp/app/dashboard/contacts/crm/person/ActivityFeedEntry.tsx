@@ -12,6 +12,7 @@ import {
   type WillVoteAnswer,
 } from '@goodparty_org/contracts'
 import { useUser } from '@shared/hooks/useUser'
+import { useWinVoterContext } from '../../../shared/useWinVoterContext'
 import { PriorityAnswerLine } from './PriorityAnswerLine'
 import {
   getImportContactsCopy,
@@ -100,8 +101,25 @@ const SOURCE_SUBJECTS: Partial<Record<ContactStatusSource, string>> = {
 // No per-outreach detail route exists in this app (app/dashboard/outreach has
 // no [id] page) — link to the outreach hub with ?outreachId= so it opens that
 // campaign's details drawer (ENG-10769; consumed and stripped on mount).
-const outreachHref = (outreachId: number): string =>
-  `/dashboard/outreach?outreachId=${outreachId}`
+// Serve has its own hub: the Win one redirects an official with no campaign
+// to the marketing site.
+const outreachHref = (outreachId: number, isWin: boolean): string =>
+  isWin
+    ? `/dashboard/outreach?outreachId=${outreachId}`
+    : `/dashboard/constituent-outreach?outreachId=${outreachId}`
+
+const ViewOutreachLink: React.FC<{ outreachId: number }> = ({ outreachId }) => {
+  const { isWin, isReady } = useWinVoterContext()
+  if (!isReady) return null
+  return (
+    <Link
+      className="text-sm font-medium text-info underline"
+      href={outreachHref(outreachId, isWin)}
+    >
+      View outreach
+    </Link>
+  )
+}
 
 const ManualBadge: React.FC = () => (
   <Badge variant="soft" shape="pill">
@@ -177,12 +195,7 @@ export const TextActivityRow: React.FC<{
       {formatDateTime(activity.date)}
     </p>
     {activity.data.outreachId ? (
-      <Link
-        className="text-sm font-medium text-info underline"
-        href={outreachHref(activity.data.outreachId)}
-      >
-        View outreach
-      </Link>
+      <ViewOutreachLink outreachId={activity.data.outreachId} />
     ) : null}
   </div>
 )
@@ -211,12 +224,7 @@ export const RobocallActivityRow: React.FC<{
       {formatDateTime(activity.date)}
     </p>
     {activity.data.outreachId ? (
-      <Link
-        className="text-sm font-medium text-info underline"
-        href={outreachHref(activity.data.outreachId)}
-      >
-        View outreach
-      </Link>
+      <ViewOutreachLink outreachId={activity.data.outreachId} />
     ) : null}
   </div>
 )

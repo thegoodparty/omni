@@ -12,13 +12,15 @@ import { RESULTS_COPY } from '../resultsCopy'
 export const PriorityCommentsDownload = ({
   priorityId,
   themeId,
+  primary = false,
 }: {
   priorityId: string
   themeId?: string
+  primary?: boolean
 }) => {
   const query = themeId ? `?themeId=${encodeURIComponent(themeId)}` : ''
   return (
-    <Button asChild variant="outline" size="small">
+    <Button asChild variant={primary ? 'default' : 'outline'} size="small">
       <a
         href={`/api${API_VERSION_PREFIX}/priorities/${encodeURIComponent(priorityId)}/results/comments/download${query}`}
         download

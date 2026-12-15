@@ -213,6 +213,7 @@ describe('ThemeDetailPage', () => {
       data: {
         question: null,
         channel: 'door_knock',
+        priorityId: null,
         floor: 5,
         denominators: { conversations: 9, memos: 9, confirmed: 9, pending: 0 },
         run: null,
@@ -240,6 +241,7 @@ describe('ThemeDetailPage', () => {
       data: {
         question: null,
         channel: 'phone_bank',
+        priorityId: null,
         floor: 5,
         denominators: { conversations: 9, memos: 9, confirmed: 9, pending: 0 },
         run: null,
