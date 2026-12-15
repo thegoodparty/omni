@@ -44,11 +44,21 @@ FEEDBACK_SYSTEM_INSTRUCTION = (
 )
 
 
-def _theme_rules(noun: str) -> str:
+def _theme_rules(noun: str, answer_group: bool) -> str:
     """Rules both theme prompts share. `noun` is what the group holds: "replies" or "notes"."""
-    return f"""- Say what most {noun} in this group say. Give a reason only when most {noun} give that reason. When only some give it, write at most "some mention" and the reason. A bare answer ("yes", "B", "keep") gives no reason, so never supply one for it, and never guess at motives, costs or risks the {noun} do not state.
-- When the question offered choices, never write {noun} that chose different answers as one view. Name the theme by the answer most {noun} in this group give, and say plainly that some chose otherwise. Leave out {noun} that do not answer the question, or say "a few raised other topics".
-- A theme for people who picked an answer names that answer plainly, in words someone who never saw the question would understand: "Extend library hours", not "Library hours" or "Hours decision"."""
+    rules = [
+        f'- Say what most {noun} in this group say. Give a reason only when most {noun} give that reason. When only some give it, write at most "some mention" and the reason. A bare answer ("yes", "B", "keep") gives no reason, so never supply one for it, and never guess at motives, costs or risks the {noun} do not state.',
+    ]
+    # An answer group holds one answer by construction; telling the model to report
+    # dissent there would invite it to make some up.
+    if not answer_group:
+        rules.append(
+            f"- If the question offered choices and some {noun} in this group chose a different answer than most, never write them as one view: name the theme by the answer most {noun} give and say plainly that some chose otherwise. Leave out {noun} that do not answer the question, or say \"a few raised other topics\"."
+        )
+    rules.append(
+        '- A theme for people who picked an answer names that answer plainly, in words someone who never saw the question would understand: "Extend library hours", not "Library hours" or "Hours decision".'
+    )
+    return "\n".join(rules)
 
 
 def _question_block(question: Optional[str]) -> str:
@@ -516,7 +526,7 @@ class ClusterAnalyzer:
             examples_text=examples_text,
             question_block=_question_block(question),
             answer_block=_answer_block(answer, noun),
-            rules=_theme_rules(noun),
+            rules=_theme_rules(noun, answer_group=bool(answer)),
         )
 
     def _calculate_person_level_metrics(self, clustered_messages: List[ClusteredMessage],

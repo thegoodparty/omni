@@ -19,6 +19,7 @@ from serve.hierarchical_discovery.stages.ai_message_processor import (
     AIMessageProcessor,
     ProcessingResult,
     QuestionChoices,
+    _choices_block,
 )
 from serve.hierarchical_discovery.stages.cluster_merger import ClusterMerger
 from serve.hierarchical_discovery.stages.hierarchical_cluster_engine import HierarchicalClusterEngine
@@ -101,15 +102,20 @@ class TestChoiceDetection:
 
 class TestAnswerAssignment:
     async def _atomics(
-        self, monkeypatch: pytest.MonkeyPatch, reply: str, result: ProcessingResult
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        reply: str,
+        result: ProcessingResult,
+        extra_metadata: dict[str, str] | None = None,
     ) -> list[tuple[str, str | None]]:
         processor = _processor(monkeypatch, {"INPUT MESSAGE": result})
         processor._choices_by_question = {KEEP_OR_EXTEND: ["Keep", "Extend"]}
         message = _reply(reply, KEEP_OR_EXTEND)
+        message.metadata.update(extra_metadata or {})
 
         atomics = await processor.process_message_async(message, 0)
 
-        assert ANSWER_METADATA_KEY not in message.metadata
+        assert message.metadata.get(ANSWER_METADATA_KEY) == (extra_metadata or {}).get(ANSWER_METADATA_KEY)
         return [(a.atomic_text, a.metadata.get(ANSWER_METADATA_KEY)) for a in atomics]
 
     async def test_each_statement_carries_the_choice_it_gives(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -136,18 +142,28 @@ class TestAnswerAssignment:
 
         assert await self._atomics(monkeypatch, "keep", result) == [("Wants the library to keep its hours", None)]
 
+    async def test_an_answer_already_in_the_input_is_not_trusted(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        result = ProcessingResult(status="single", messages=["Wants the parking lot repaved"], answers=[""])
+
+        atomics = await self._atomics(monkeypatch, "fix the lot", result, {ANSWER_METADATA_KEY: "Keep"})
+
+        assert atomics == [("Wants the parking lot repaved", None)]
+
     def test_the_choices_reach_the_reply_prompt(self) -> None:
         processor = object.__new__(AIMessageProcessor)
 
         prompt = processor._create_processing_prompt("keep", "test", KEEP_OR_EXTEND, ["Keep", "Extend"])
 
-        assert 'ANSWER CHOICES: the question offered exactly these answers: "Keep"; "Extend".' in prompt
-        assert prompt.index("ANSWER CHOICES") < prompt.index('INPUT MESSAGE: "keep"')
+        block = _choices_block(["Keep", "Extend"])
+        assert block in prompt
+        assert prompt.index(block) < prompt.index('INPUT MESSAGE: "keep"')
 
     def test_an_open_ended_question_asks_for_no_answers(self) -> None:
         processor = object.__new__(AIMessageProcessor)
 
-        assert "ANSWER CHOICES" not in processor._create_processing_prompt("shade", "test", OPEN_ENDED, None)
+        prompt = processor._create_processing_prompt("shade", "test", OPEN_ENDED, None)
+
+        assert prompt == processor._create_processing_prompt("shade", "test", OPEN_ENDED, [])
 
 
 def _embedded(

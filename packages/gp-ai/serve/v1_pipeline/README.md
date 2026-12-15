@@ -228,11 +228,11 @@ Both theme prompts live in `serve/hierarchical_discovery/stages/cluster_analyzer
 **Answer-first grouping.** When a reply's `question` offers a fixed set of answers (yes/no, KEEP or CHANGE, A/B/C, up to 6), the themes are built by answer, not by embedding:
 
 1. The message processor makes one call per distinct question to list its choices from the question text (open-ended questions get none). There is no structured option list anywhere upstream: a text send's question is free text.
-2. The existing per-reply call also files each statement under one listed choice, or none (an off-topic remark, a question back, an unclear answer). That goes on the statement's metadata as `Answer`.
+2. The existing per-reply call also files each statement under one listed choice, or none (an off-topic remark, a question back, an unclear answer). That goes on the statement's metadata as `_pipeline_answer`.
 3. The cluster engine makes one group per (question, answer) and clusters only the statements with no answer, which alone decide K. The merger never touches an answer group.
 4. The analyzer tells the prompt which answer the group holds, so the theme name names it.
 
-A run with no question, or only open-ended ones, clusters exactly as before. The `Answer` key never leaves the pipeline: the completion events are unchanged.
+A run with no question, or only open-ended ones, clusters exactly as before. The answer key never leaves the pipeline: the completion events are unchanged.
 
 ## Data Flow
 

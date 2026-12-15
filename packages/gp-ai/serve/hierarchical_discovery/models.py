@@ -9,7 +9,8 @@ import numpy as np
 # Metadata key for the choice a statement gives when its question offered a fixed set
 # of answers (set by the AI message processor). Statements carrying it are grouped by
 # that answer instead of by embedding, so one theme never holds opposite answers.
-ANSWER_METADATA_KEY = "Answer"
+# Not a plain "Answer": standalone CSV runs copy every input column into metadata.
+ANSWER_METADATA_KEY = "_pipeline_answer"
 
 # ClusterAssignment.clustering_algorithm for a group built from one answer to one question.
 ANSWER_CLUSTERING = "answer"

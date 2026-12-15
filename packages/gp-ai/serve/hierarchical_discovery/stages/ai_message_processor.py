@@ -297,11 +297,11 @@ INSTRUCTIONS:
     def _create_atomic_message(self, filtered_message: FilteredMessage, processed_text: str, atomic_index: int,
                                answer: Optional[str] = None) -> AtomicMessage:
         """Create an AtomicMessage from processed text"""
-        metadata = filtered_message.metadata
+        # A copy: the statements split from one reply share its metadata dict, and only
+        # the ones that give a choice carry it.
+        metadata = {k: v for k, v in filtered_message.metadata.items() if k != ANSWER_METADATA_KEY}
         if answer:
-            # A copy: the statements split from one reply share its metadata dict, and only
-            # the ones that give a choice carry it.
-            metadata = {**metadata, ANSWER_METADATA_KEY: answer}
+            metadata[ANSWER_METADATA_KEY] = answer
         atomic_message = AtomicMessage(
             id=str(uuid.uuid4()),
             parent_message_id=filtered_message.original_message_id,
