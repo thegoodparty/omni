@@ -3,7 +3,7 @@ title: A priority run's summary and headline phrase are written once by a job an
 status: active
 decided_by: [agent]
 date: 2026-12-16
-code: ['#PR']
+code: ['#4576']
 scope:
   - packages/gp-api/src/priorities/services/priorityResultsSummary.service.ts
   - packages/gp-api/src/priorities/services/priorityResults.service.ts
