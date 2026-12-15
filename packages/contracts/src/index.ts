@@ -1653,6 +1653,10 @@ export {
   type OutreachAwaitingResultsResponse,
   OutreachResultsTargetSchema,
   type OutreachResultsTarget,
+  OutreachSendDateSchema,
+  type OutreachSendDate,
+  OutreachSendDateCorrectionRequestSchema,
+  type OutreachSendDateCorrectionRequest,
   OutreachResultsUploadRequestSchema,
   type OutreachResultsUploadRequest,
 } from './outreach/ServeSms.schema'

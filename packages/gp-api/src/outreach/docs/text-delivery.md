@@ -205,6 +205,26 @@ read, for sends whose `resultsFinalAt` is within the last 14 days, linking
 to the same path (the card builds it the same way; change both together).
 It is not behind the civic panel flag.
 
+**A corrected send date.** Fulfilment sends by hand and can send before the
+scheduled day, and nothing reports the real day back. So the results page
+in gp-admin lets staff set the day a handed-off Serve text went out
+(`PUT /outreach/admin/results/sms/:id/send-date`,
+`services/outreachSendDate.service.ts`). It writes that day to
+`scheduledLocalDate`, because that is the field every surface already dates
+a Serve text by: the outreach rows and drawer, the contact feed's `sentOn`,
+the priority flow's `scheduledFor`/`sentOn`, the report back's `sentOn`, the
+chat's past outreach cards, and `outreachHasGoneOut`, so a send moved to a
+past day counts as sent with no status change. A first reply on an earlier
+day still wins, as before. `sendDateCorrectedAt`, `sendDateCorrectedBy` and
+`sendDateCorrectedFrom` record who moved it and from what. A priority text's
+follow-up moves with it while its draw is not due (it stays
+`FOLLOW_UP_BUSINESS_DAYS` after the first send, and no sooner than the day
+after `roundTwoDrawCutoff`, so staff keep their lead); once its draw is due
+it is left alone, since the daily schedule may already have queued it. No
+other job is keyed on the day. Win texts (Peerly knows its own schedule) and
+civic panel waves (they record their own send) are refused. Decision:
+`docs/adr/2026-12-15-a-corrected-send-date-overwrites-the-scheduled-day.md`.
+
 **The civic panel ask rides the same ingest.** Only the managed civic
 panel's invite asks people to join: its waves write their rows with
 `asksToJoinCivicPanel` set, without the create route, and `createDraft` 400s

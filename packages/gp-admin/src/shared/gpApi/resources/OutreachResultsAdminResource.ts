@@ -4,6 +4,8 @@ import type {
   OutreachResultsParseReport,
   OutreachResultsTarget,
   OutreachResultsUploadRequest,
+  OutreachSendDate,
+  OutreachSendDateCorrectionRequest,
 } from '@goodparty_org/contracts'
 import { BaseResource } from './BaseResource'
 
@@ -41,6 +43,16 @@ export class OutreachResultsAdminResource extends BaseResource {
   ): Promise<OutreachResultsParseReport> =>
     this.postRequest<OutreachResultsParseReport>(
       `${this.resourceBasePath}/${kind}/${id}`,
+      input
+    )
+
+  // Text sends only: a poll id names a Poll row, which keeps its own date.
+  correctSendDate = (
+    id: string,
+    input: OutreachSendDateCorrectionRequest
+  ): Promise<OutreachSendDate> =>
+    this.putRequest<OutreachSendDate>(
+      `${this.resourceBasePath}/sms/${id}/send-date`,
       input
     )
 }

@@ -246,6 +246,15 @@ model Outreach {
   // `Serve Outreach - Results Ready` once, which HubSpot turns into the
   // official's email and text. Null on every send before it existed.
   resultsFinalAt                    DateTime?                          @map("results_final_at")
+  // Staff's correction of the day a Serve text went out, from gp-admin's
+  // results page (fulfilment can text before the scheduled day). The
+  // corrected day is written to scheduledLocalDate, the one field every
+  // surface dates the send by; these record who moved it, when, and the
+  // day it held before. A follow-up moved with its first send is stamped
+  // the same way.
+  sendDateCorrectedAt               DateTime?                          @map("send_date_corrected_at")
+  sendDateCorrectedBy               String?                            @map("send_date_corrected_by")
+  sendDateCorrectedFrom             String?                            @map("send_date_corrected_from")
   // Groups multiple door-knocking turfs under one campaign — every turf
   // in the group points at the campaign's anchor Outreach (the first
   // turf drawn). NULL means "this outreach is its own campaign" (an

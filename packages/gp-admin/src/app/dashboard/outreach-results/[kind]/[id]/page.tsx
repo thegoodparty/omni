@@ -20,6 +20,7 @@ import { getResultsTarget } from '../../actions'
 import { isEndpointsUnavailable } from '../../gateway'
 import { EndpointsPendingCallout } from '../../components/EndpointsPendingCallout'
 import { ResultsUploader } from '../../components/ResultsUploader'
+import { SendDateCorrection } from '../../components/SendDateCorrection'
 import { outreachTypeLabel, type OutreachResultsTarget } from '../../types'
 
 export const metadata: Metadata = {
@@ -148,6 +149,10 @@ export default async function Page({ params }: PageProps) {
           </Text>
         </Box>
       </Card>
+
+      {canUpload && target.sendDate && (
+        <SendDateCorrection id={target.id} sendDate={target.sendDate} />
+      )}
 
       {target.resultsReceivedAt && (
         <Callout.Root color="amber" mt="4">

@@ -84,6 +84,10 @@ npm run test:coverage -w packages/gp-admin # vitest run --coverage
 
 An agent that allows reopening failed runs resumes from its saved work on redrive. If reopening is disabled for that agent, the page shows a conflict and keeps the dead letter for product-specific recovery.
 
+## Outreach results: the day a text went out
+
+The results page for a text send (`outreach-results/sms/<id>`) has a "When did this text go out?" card (`components/SendDateCorrection.tsx`), `org:admin` only like the upload. Fulfilment can text before the scheduled day and nothing reports the real one, so staff pick the day and save; it calls gp-api's M2M `PUT /outreach/admin/results/sms/:id/send-date` with their email as `correctedBy`, through `correctSendDate`, which returns refusals as data. gp-api decides what follows the day (rules: gp-api `src/outreach/docs/text-delivery.md`, "A corrected send date"). The card shows only when the target response carries `sendDate`, which gp-api leaves null for a poll, a Win send, a civic panel wave or a send not handed off. It warns, without blocking, when the day is after the first reply or still to come on a text with replies.
+
 ## Email sends page
 
 `src/app/dashboard/email-sends/` lists paused email sends (gp-api `/admin/outreach/email`, keyed on the Outreach id) with SES's bounce and complaint rates since the last resume, and a Results column of the send's recorded counts (sent, delivered, bounced, marked as spam, opened (approximate), clicked). Resume and Cancel are `org:admin` only; Resume is hidden for `ses_tenant`, which only AWS can clear.

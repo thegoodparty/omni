@@ -39,6 +39,7 @@ import { FeedbackSynthesisService } from '@/constituentFeedback/services/feedbac
 import { PriorityAnswerCodingService } from '@/priorities/services/priorityAnswerCoding.service'
 import { OutreachTextIngestService } from './outreachTextIngest.service'
 import { OutreachPanelRepliesService } from './outreachPanelReplies.service'
+import { OutreachSendDateService } from './outreachSendDate.service'
 
 /**
  * The staff side of the inbound half: a results inbox and a per-send upload,
@@ -153,6 +154,7 @@ export class OutreachResultsAdminService extends createPrismaBase(
     private readonly moduleRef: ModuleRef,
     private readonly analytics: AnalyticsService,
     private readonly jobs: JobsService,
+    private readonly sendDate: OutreachSendDateService,
   ) {
     super()
   }
@@ -309,6 +311,7 @@ export class OutreachResultsAdminService extends createPrismaBase(
       message: send.message,
       imageUrl: send.imageUrl,
       resultsReceivedAt: await this.resultsReceivedAt(outreachId),
+      sendDate: await this.sendDate.readFor(outreachId),
     }
   }
 

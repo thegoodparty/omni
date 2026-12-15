@@ -221,6 +221,28 @@ export type OutreachAwaitingResultsResponse = z.infer<
 // one. The awaiting-results item is everything the inbox needs; the upload
 // page additionally needs the message body, which is the thing fulfilment
 // actually sent and therefore the thing they can recognize.
+// The day a Serve text went out, as staff can correct it on the results
+// page. `sentOn` is the send's `scheduledLocalDate`, the one field every
+// surface dates it by. Days are yyyy-MM-dd in the send's own time zone.
+export const OutreachSendDateSchema = z.object({
+  sentOn: z.iso.date(),
+  firstReplyOn: z.iso.date().nullable(),
+  // A priority text's unsent follow-up, which moves with it.
+  followUpOn: z.iso.date().nullable(),
+  correctedAt: z.coerce.date().nullable(),
+  correctedBy: z.string().nullable(),
+})
+export type OutreachSendDate = z.infer<typeof OutreachSendDateSchema>
+
+export const OutreachSendDateCorrectionRequestSchema = z.object({
+  sentOn: z.iso.date(),
+  // The staff member who made the change, for the audit stamp.
+  correctedBy: z.string().min(1).max(255),
+})
+export type OutreachSendDateCorrectionRequest = z.infer<
+  typeof OutreachSendDateCorrectionRequestSchema
+>
+
 export const OutreachResultsTargetSchema =
   OutreachAwaitingResultsItemSchema.extend({
     message: z.string().nullable(),
@@ -228,6 +250,9 @@ export const OutreachResultsTargetSchema =
     // Set once results have been ingested. A send that already has results is
     // still openable (re-upload is idempotent server-side) but says so.
     resultsReceivedAt: z.coerce.date().nullable(),
+    // Null when staff cannot correct this send's date: a poll, a Win send,
+    // a civic panel wave, or one not handed to fulfilment yet.
+    sendDate: OutreachSendDateSchema.nullable().optional(),
   })
 export type OutreachResultsTarget = z.infer<typeof OutreachResultsTargetSchema>
 

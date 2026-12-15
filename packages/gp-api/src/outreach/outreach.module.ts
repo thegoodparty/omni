@@ -33,6 +33,7 @@ import { OutreachPollAdminController } from './outreachPollAdmin.controller'
 import { OutreachPollAdminService } from './services/outreachPollAdmin.service'
 import { OutreachPollReviewOverdueService } from './services/outreachPollReviewOverdue.service'
 import { OutreachResultsAdminController } from './outreachResultsAdmin.controller'
+import { OutreachSendDateService } from './services/outreachSendDate.service'
 import { OutreachResultsAdminService } from './services/outreachResultsAdmin.service'
 import { registerResultsUploadBodyLimit } from './util/outreachResultsBodyLimit.util'
 import { OutreachSmsAdminService } from './services/outreachSmsAdmin.service'
@@ -244,6 +245,7 @@ import { CrmModule } from '@/crm/crmModule'
     // with an unbindable dependency takes down every suite that builds
     // OutreachModule, not just this one.
     OutreachResultsAdminService,
+    OutreachSendDateService,
     OutreachSocialService,
     OutreachSocialGenerationService,
     OutreachPhoneBankingGenerationService,

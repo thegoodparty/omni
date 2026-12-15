@@ -1,6 +1,7 @@
 import type {
   OutreachAwaitingResultsResponse,
   OutreachResultsParseReport,
+  OutreachSendDate,
 } from '@goodparty_org/contracts'
 import { parseResultsCsv } from './lib/parseResultsCsv'
 import type { OutreachResultsTarget } from './types'
@@ -33,6 +34,13 @@ const targets: Record<string, OutreachResultsTarget> = {
       'Hi from Mayor Reed. We are rebuilding the Elm St crossing this fall. Reply with what you would like fixed next. Reply STOP to opt out.',
     imageUrl: null,
     resultsReceivedAt: null,
+    sendDate: {
+      sentOn: '2026-09-15',
+      firstReplyOn: '2026-09-14',
+      followUpOn: null,
+      correctedAt: null,
+      correctedBy: null,
+    },
   },
   8802: {
     kind: 'poll' as const,
@@ -86,6 +94,19 @@ export const fixtureGateway: OutreachResultsGateway = {
       ...target,
       resultsReceivedAt: committed.has(id) ? new Date() : null,
     }
+  },
+
+  correctSendDate: async (id, input): Promise<OutreachSendDate> => {
+    const sendDate = targets[id]?.sendDate
+    if (!sendDate) throw new Error(`No text send ${id}`)
+    const next = {
+      ...sendDate,
+      sentOn: input.sentOn,
+      correctedAt: new Date(),
+      correctedBy: input.correctedBy,
+    }
+    targets[id] = { ...targets[id], sendDate: next }
+    return next
   },
 
   upload: async (kind, id, input): Promise<OutreachResultsParseReport> => {
