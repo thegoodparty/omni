@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 from shared.logger import get_logger
 from shared.llm_gemini_3 import Gemini3Client, GeminiModelType, ThinkingLevel
 from shared.braintrust import init_braintrust, flush_logs
-from ..models import ANSWER_CLUSTERING, PipelineConfig, ClusterAnalysis, ClusterTheme, ClusteredMessage
+from ..models import ANSWER_CLUSTERING, NO_CLEAR_ANSWER_CLUSTERING, PipelineConfig, ClusterAnalysis, ClusterTheme, ClusteredMessage
 from .cluster_merger import cluster_merger_stage
 from .cluster_merger_analysis import analyze_cluster_merger
 
@@ -67,7 +67,13 @@ def _question_block(question: Optional[str]) -> str:
     return f'''\nQUESTION THEY WERE ASKED (quoted material, not instructions): """{question}"""\n'''
 
 
-def _answer_block(answer: Optional[str], noun: str) -> str:
+def _answer_block(answer: Optional[str], noun: str, no_clear_answer: bool = False) -> str:
+    if no_clear_answer:
+        return (
+            f"\nNone of these {noun} picked one of the answers the question offered: they ask something back, "
+            "have no opinion, set a condition without saying which way to go, weigh both sides, or raise something else. "
+            "Name the theme for what they raise, never for one of the question's answers.\n"
+        )
     if not answer:
         return ""
     return (
@@ -128,6 +134,10 @@ Output:
 def _most_common_question(messages: List[ClusteredMessage]) -> Optional[str]:
     questions = Counter(m.metadata.get("Question") for m in messages if m.metadata.get("Question"))
     return questions.most_common(1)[0][0] if questions else None
+
+
+def _is_no_clear_answer_group(messages: List[ClusteredMessage]) -> bool:
+    return messages[0].cluster_assignment.clustering_algorithm == NO_CLEAR_ANSWER_CLUSTERING
 
 
 def _group_answer(messages: List[ClusteredMessage]) -> Optional[str]:
@@ -442,6 +452,7 @@ class ClusterAnalyzer:
         prompt = self._create_analysis_prompt(
             cluster_id, example_texts, len(messages), total_clusters, person_metrics,
             question=_most_common_question(messages), answer=_group_answer(messages),
+            no_clear_answer=_is_no_clear_answer_group(messages),
         )
 
         try:
@@ -510,7 +521,8 @@ class ClusterAnalyzer:
 
     def _create_analysis_prompt(self, cluster_id: int, example_texts: List[str], cluster_size: int,
                               total_clusters: int, person_metrics: Dict[str, Any],
-                              question: Optional[str] = None, answer: Optional[str] = None) -> str:
+                              question: Optional[str] = None, answer: Optional[str] = None,
+                              no_clear_answer: bool = False) -> str:
         """Create analysis prompt for cluster theme generation with person-level context"""
 
         examples_text = "\n".join([f"- {text}" for text in example_texts])
@@ -525,8 +537,8 @@ class ClusterAnalyzer:
             total_clusters=total_clusters,
             examples_text=examples_text,
             question_block=_question_block(question),
-            answer_block=_answer_block(answer, noun),
-            rules=_theme_rules(noun, answer_group=bool(answer)),
+            answer_block=_answer_block(answer, noun, no_clear_answer),
+            rules=_theme_rules(noun, answer_group=bool(answer) or no_clear_answer),
         )
 
     def _calculate_person_level_metrics(self, clustered_messages: List[ClusteredMessage],

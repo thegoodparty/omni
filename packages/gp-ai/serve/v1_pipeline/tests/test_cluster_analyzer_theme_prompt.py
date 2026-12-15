@@ -3,7 +3,7 @@ from typing import Any
 
 import pytest
 
-from serve.hierarchical_discovery.models import ANSWER_CLUSTERING, PipelineConfig
+from serve.hierarchical_discovery.models import ANSWER_CLUSTERING, NO_CLEAR_ANSWER_CLUSTERING, PipelineConfig
 from serve.hierarchical_discovery.stages import cluster_analyzer
 from serve.hierarchical_discovery.stages.cluster_analyzer import (
     CLUSTER_ANALYSIS_PROMPT_NAME,
@@ -150,6 +150,7 @@ def _render(
     examples: list[str] | None = None,
     question: str | None = None,
     answer: str | None = None,
+    no_clear_answer: bool = False,
 ) -> str:
     analyzer = _make_analyzer(monkeypatch, theme_prompt_name=theme_prompt_name)
     return analyzer._create_analysis_prompt(
@@ -160,6 +161,7 @@ def _render(
         person_metrics={"unique_respondents": 3, "avg_mentions_per_respondent": 1.0, "respondent_coverage_pct": 25.0},
         question=question,
         answer=answer,
+        no_clear_answer=no_clear_answer,
     )
 
 
@@ -252,4 +254,46 @@ class TestQuestionAndAnswerBlocks:
 
         await analyzer._analyze_single_cluster(1, messages, total_clusters=2, total_respondents=3)  # type: ignore[arg-type]
 
-        assert seen == {"question": QUESTION, "answer": "Extend"}
+        assert seen == {"question": QUESTION, "answer": "Extend", "no_clear_answer": False}
+
+    async def test_a_no_clear_answer_group_is_marked_as_one(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        analyzer = _make_analyzer(monkeypatch, theme_prompt_name=FEEDBACK_CLUSTER_ANALYSIS_PROMPT_NAME)
+        seen: dict[str, Any] = {}
+
+        def capture(*args: object, **kwargs: Any) -> str:
+            seen.update(kwargs)
+            return "prompt"
+
+        monkeypatch.setattr(analyzer, "_calculate_person_level_metrics", lambda *args: {})
+        monkeypatch.setattr(analyzer, "_create_analysis_prompt", capture)
+        monkeypatch.setattr(analyzer.llm_client, "generate_structured_content", lambda **kwargs: None)
+        unclear = SimpleNamespace(
+            text="Asks what the new hours would cost",
+            metadata={"Question": QUESTION},
+            cluster_assignment=SimpleNamespace(
+                clustering_algorithm=NO_CLEAR_ANSWER_CLUSTERING, clustering_parameters={}
+            ),
+        )
+
+        await analyzer._analyze_single_cluster(1, [unclear], total_clusters=2, total_respondents=3)  # type: ignore[list-item]
+
+        assert seen == {"question": QUESTION, "answer": None, "no_clear_answer": True}
+
+
+class TestNoClearAnswerGroup:
+    @pytest.mark.parametrize("theme_prompt_name", BOTH_SOURCES)
+    def test_it_is_told_no_one_picked_an_answer(self, monkeypatch: pytest.MonkeyPatch, theme_prompt_name: str) -> None:
+        unclear = _render(monkeypatch, theme_prompt_name, question=QUESTION, no_clear_answer=True)
+        cluster = _render(monkeypatch, theme_prompt_name, question=QUESTION)
+
+        assert unclear != cluster
+        assert unclear.index(QUESTION) < unclear.index("Wants the library to keep its current hours")
+
+    @pytest.mark.parametrize("theme_prompt_name", BOTH_SOURCES)
+    def test_it_is_never_asked_to_name_the_answer_most_give(
+        self, monkeypatch: pytest.MonkeyPatch, theme_prompt_name: str
+    ) -> None:
+        prompt = _render(monkeypatch, theme_prompt_name, question=QUESTION, no_clear_answer=True)
+
+        assert _theme_rules(NOUNS[theme_prompt_name], answer_group=True) in prompt
+        assert _theme_rules(NOUNS[theme_prompt_name], answer_group=False) not in prompt
