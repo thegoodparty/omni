@@ -319,21 +319,23 @@ from its `CampaignPosition`s first.
   product, the same sweep sends one `feedbackSynthesisEffortRun` job per
   effort owed a run, grouped by the effort, which goes through the
   completion path (floor, then flag) and then re-pools the effort's
-  priority: an effort whose latest run failed, until `MAX_FAILED_RUNS` (3)
-  in a row have, and an effort at the floor with a note confirmed in the
+  priority: an effort whose latest run failed, every sweep until
+  `MAX_FAILED_RUNS` (3) in a row have and then once a
+  `RETRY_BACKOFF_HOURS` (24), since there is no retry button, and an effort at the floor with a note confirmed in the
   last 30 days after its latest completed run started, or with no run at
   all, most often offline memos that synced after the turf's Done. Late
   notes wait until none has been confirmed for two hours, so an effort
   still being walked or called is not re-run every sweep, and an org the
   flag is off for is filtered out before anything is sent. A text send
-  whose latest settled run started before its newest reply arrived
-  (`PollIndividualMessage.createdAt`) is owed one too, on the same
-  two-hour quiet rule: replies the panel's agent took in, or an upload
-  refused while a run was in flight, have no trigger of their own. A run
+  at the floor with no run, or whose latest settled run started before its
+  newest reply arrived (`PollIndividualMessage.createdAt`), is owed one
+  too, on the same two-hour quiet rule: replies the panel's agent took in,
+  or an upload refused while a run was in flight, have no trigger of their
+  own. A run
   reads every confirmed note when it starts, so the next sweep finds
   nothing newer. It also sends one `feedbackSynthesisPriorityRun` job per
-  priority whose pooled run failed, under the same cap, grouped by the
-  priority.
+  priority whose pooled run failed, under the same cap and backoff, grouped
+  by the priority.
 
 ### Priority runs
 

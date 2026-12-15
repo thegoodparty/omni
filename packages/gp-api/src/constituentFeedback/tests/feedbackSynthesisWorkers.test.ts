@@ -302,6 +302,17 @@ describe('feedback synthesis workers', () => {
       expect(await effortRuns()).toHaveLength(3)
     })
 
+    it('tries again a day after the third failure', async () => {
+      await confirmFiveNotes()
+      await failedRun(60 * 26)
+      await failedRun(60 * 25)
+      await failedRun(60 * 24 + 30)
+
+      await service.jobs.runSchedule('feedbackSynthesisStaleRuns')
+
+      expect(await effortRuns()).toHaveLength(4)
+    })
+
     const settledRun = (createdAt: Date) =>
       service.prisma.feedbackSynthesisRun.create({
         data: {
@@ -391,6 +402,14 @@ describe('feedback synthesis workers', () => {
     it('waits while replies to a text send are still landing', async () => {
       await textSendWithReplies(subMinutes(new Date(), 30))
       await settledRun(subHours(new Date(), 6))
+
+      await service.jobs.runSchedule('feedbackSynthesisStaleRuns')
+
+      expect(await effortRuns()).toHaveLength(1)
+    })
+
+    it('starts the first run of a text send whose replies came in quietly', async () => {
+      await textSendWithReplies(subHours(new Date(), 3))
 
       await service.jobs.runSchedule('feedbackSynthesisStaleRuns')
 

@@ -1,6 +1,7 @@
 import { HttpException, HttpStatus, Injectable } from '@nestjs/common'
 import { isAfter, subDays, subHours, subMinutes } from 'date-fns'
 import {
+  OutreachType,
   PollIndividualMessageSender,
   Prisma,
   SynthesisRunStatus,
@@ -22,8 +23,10 @@ const EXPECTED_REPOOL_REFUSALS: ReadonlySet<number> = new Set([
 const STALE_AFTER_MINUTES = 30
 
 // A failed run is started again on each sweep until this many in a row
-// have failed: a run that fails the same way every time stops.
+// have failed, then once a RETRY_BACKOFF_HOURS: there is no retry button,
+// so a send whose engine was down for an hour still gets its themes.
 const MAX_FAILED_RUNS = 3
+const RETRY_BACKOFF_HOURS = 24
 
 // How far back the sweep looks for efforts and priorities owed a run.
 const OWED_LOOKBACK_DAYS = 30
@@ -46,11 +49,17 @@ const failedNotGivenUp = <K>(
     key: K | null
     organizationSlug: string
     status: SynthesisRunStatus
+    createdAt: Date
   }>,
 ): Array<{ key: K; organizationSlug: string }> => {
   const latest = new Map<
     K,
-    { organizationSlug: string; failedInARow: number; settled: boolean }
+    {
+      organizationSlug: string
+      failedInARow: number
+      settled: boolean
+      lastFailedAt: Date
+    }
   >()
   for (const run of runs) {
     if (run.key === null) continue
@@ -58,6 +67,7 @@ const failedNotGivenUp = <K>(
       organizationSlug: run.organizationSlug,
       failedInARow: 0,
       settled: false,
+      lastFailedAt: run.createdAt,
     }
     if (!seen.settled) {
       if (run.status === SynthesisRunStatus.failed) seen.failedInARow += 1
@@ -65,8 +75,11 @@ const failedNotGivenUp = <K>(
     }
     latest.set(run.key, seen)
   }
+  const backedOffSince = subHours(new Date(), RETRY_BACKOFF_HOURS)
   return [...latest].flatMap(([key, seen]) =>
-    seen.failedInARow > 0 && seen.failedInARow < MAX_FAILED_RUNS
+    seen.failedInARow > 0 &&
+    (seen.failedInARow < MAX_FAILED_RUNS ||
+      !isAfter(seen.lastFailedAt, backedOffSince))
       ? [{ key, organizationSlug: seen.organizationSlug }]
       : [],
   )
@@ -208,7 +221,12 @@ export class SynthesisStaleRunSweepService extends createPrismaBase(
         createdAt: { gte: subDays(new Date(), OWED_LOOKBACK_DAYS) },
       },
       orderBy: { createdAt: Prisma.SortOrder.desc },
-      select: { organizationSlug: true, priorityId: true, status: true },
+      select: {
+        organizationSlug: true,
+        priorityId: true,
+        status: true,
+        createdAt: true,
+      },
     })
     return failedNotGivenUp(
       runs.map((run) => ({ ...run, key: run.priorityId })),
@@ -307,66 +325,80 @@ export class SynthesisStaleRunSweepService extends createPrismaBase(
     return [
       ...retries,
       ...withNewNotes.filter((effort) => atFloor.has(effort.outreachId)),
-      ...(await this.textSendsWithNewReplies(runs, quietSince)),
+      ...(await this.textSendsWithNewReplies(since, quietSince)),
     ]
   }
 
-  // A text send's replies can land after its run: a second upload refused
-  // while that run was in flight, or replies the panel's agent took in. Its
-  // run read every reply then, so one that arrived (`createdAt`, not the
-  // reply's own `sentAt`, which a late upload backdates) after the run
-  // started, with none in the last QUIET_BEFORE_RUN_HOURS, means it is
-  // owed another. Only sends whose latest run settled: that run met the
-  // floor, and a failed one is the retry rule's.
+  // A text send's replies can land with no run to read them: a second
+  // upload refused while a run was in flight, or replies the panel's agent
+  // took in, which start no run of their own. A send at the floor with no
+  // run, or whose latest settled run started before its newest reply
+  // arrived (`createdAt`, not the reply's own `sentAt`, which a late upload
+  // backdates), with none in the last QUIET_BEFORE_RUN_HOURS, is owed one.
+  // A send whose latest run failed is the retry rule's.
   private async textSendsWithNewReplies(
-    runs: ReadonlyArray<{
-      organizationSlug: string
-      outreachId: number | null
-      status: SynthesisRunStatus
-      createdAt: Date
-    }>,
+    since: Date,
     quietSince: Date,
   ): Promise<Array<{ organizationSlug: string; outreachId: number }>> {
-    const latest = new Map<number, (typeof runs)[number]>()
-    for (const run of runs) {
-      if (run.outreachId !== null && !latest.has(run.outreachId)) {
-        latest.set(run.outreachId, run)
-      }
-    }
-    const settled = [...latest.values()].filter((run) =>
-      SETTLED_RUN_STATUSES.has(run.status),
-    )
-    if (settled.length === 0) return []
-    const lastReplies = await this.client.pollIndividualMessage.groupBy({
+    const replies = await this.client.pollIndividualMessage.groupBy({
       by: ['outreachId'],
       where: {
-        outreachId: {
-          in: settled.flatMap((run) =>
-            run.outreachId === null ? [] : [run.outreachId],
-          ),
-        },
+        outreachId: { not: null },
+        createdAt: { gte: since },
         sender: PollIndividualMessageSender.CONSTITUENT,
         OR: [{ isOptOut: false }, { isOptOut: null }],
-        content: { not: null },
+        AND: [{ content: { not: null } }, { content: { not: '' } }],
+        outreach: {
+          outreachType: {
+            in: [OutreachType.text, OutreachType.poll, OutreachType.p2p],
+          },
+        },
       },
       _max: { createdAt: true },
+      _count: { _all: true },
     })
-    const lastReply = new Map(
-      lastReplies.map((row) => [row.outreachId, row._max.createdAt]),
-    )
-    return settled.flatMap((run) => {
-      if (run.outreachId === null) return []
-      const replyAt = lastReply.get(run.outreachId)
-      return replyAt &&
-        isAfter(replyAt, run.createdAt) &&
-        !isAfter(replyAt, quietSince)
+    const quiet = replies.flatMap((row) =>
+      row.outreachId !== null &&
+      row._max.createdAt !== null &&
+      !isAfter(row._max.createdAt, quietSince)
         ? [
             {
-              organizationSlug: run.organizationSlug,
-              outreachId: run.outreachId,
+              outreachId: row.outreachId,
+              lastReplyAt: row._max.createdAt,
+              replies: row._count._all,
             },
           ]
-        : []
+        : [],
+    )
+    if (quiet.length === 0) return []
+    const sends = await this.client.outreach.findMany({
+      where: {
+        id: { in: quiet.map((row) => row.outreachId) },
+        organizationSlug: { not: null },
+      },
+      select: { id: true, organizationSlug: true },
+    })
+    const orgOf = new Map(sends.map((send) => [send.id, send.organizationSlug]))
+    const lastRuns = await this.model.findMany({
+      where: {
+        scope: SynthesisScope.effort,
+        outreachId: { in: quiet.map((row) => row.outreachId) },
+      },
+      orderBy: { createdAt: Prisma.SortOrder.desc },
+      distinct: ['outreachId'],
+      select: { outreachId: true, status: true, createdAt: true },
+    })
+    const lastRun = new Map(lastRuns.map((run) => [run.outreachId, run]))
+    return quiet.flatMap((row) => {
+      const organizationSlug = orgOf.get(row.outreachId)
+      if (!organizationSlug) return []
+      const run = lastRun.get(row.outreachId)
+      const owed =
+        run === undefined
+          ? row.replies >= MIN_CONFIRMED_FOR_SYNTHESIS
+          : SETTLED_RUN_STATUSES.has(run.status) &&
+            isAfter(row.lastReplyAt, run.createdAt)
+      return owed ? [{ organizationSlug, outreachId: row.outreachId }] : []
     })
   }
 
