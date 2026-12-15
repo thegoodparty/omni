@@ -1318,6 +1318,7 @@ describe('PriorityWorkspace', () => {
       status: 'notYetRepresentative',
       underrepresented: ['women', 'age65plus'],
       checkOut: true,
+      signal: 'some',
     }
     const good: PriorityReadStatus = {
       answers: 103,
@@ -1327,6 +1328,7 @@ describe('PriorityWorkspace', () => {
       good: true,
       status: 'representative',
       underrepresented: [],
+      signal: 'strong',
     }
     const reply: ChatMessageDto = {
       id: 'a1',
@@ -1557,7 +1559,8 @@ describe('PriorityWorkspace', () => {
       await screen.findByText('Here is where this stands.')
 
       const rail = screen.getByRole('complementary')
-      expect(within(rail).getByText('Not a good read yet')).toBeInTheDocument()
+      expect(within(rail).getByText('Waiting to hear back')).toBeInTheDocument()
+      expect(within(rail).queryByText(/good read/)).not.toBeInTheDocument()
       expect(
         within(rail).getByText('Still need to hear from people 65 and over'),
       ).toBeInTheDocument()
@@ -1578,12 +1581,15 @@ describe('PriorityWorkspace', () => {
       ).toBeInTheDocument()
     })
 
-    it('shows the good read in the desktop rail', async () => {
+    it('shows the signal in the desktop rail', async () => {
       renderWorkspace(emptyPriorityStatus(), null, { initialReadStatus: good })
       await screen.findByText('Here is where this stands.')
 
       const rail = screen.getByRole('complementary')
-      expect(within(rail).getByText('This is a good read')).toBeInTheDocument()
+      expect(within(rail).getByTestId('read-signal')).toHaveTextContent(
+        'Strong signal',
+      )
+      expect(within(rail).queryByText(/good read/)).not.toBeInTheDocument()
       expect(
         within(rail).getByText("You've heard from every group"),
       ).toBeInTheDocument()
@@ -1625,7 +1631,12 @@ describe('PriorityWorkspace', () => {
       const bar = screen.getByTestId('priority-phone-bar')
       expect(within(bar).getByText(line)).toBeInTheDocument()
       const rail = screen.getByRole('complementary')
-      expect(within(rail).getByText('Not a good read yet')).toBeInTheDocument()
+      expect(within(rail).getByTestId('read-signal')).toHaveTextContent(
+        'Some signal',
+      )
+      expect(within(bar).getByTestId('read-signal')).toHaveTextContent(
+        'Some signal',
+      )
       expect(within(rail).getByText(line)).toBeInTheDocument()
       expect(within(rail).queryByText(/weight/i)).not.toBeInTheDocument()
       expect(

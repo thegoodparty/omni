@@ -104,6 +104,7 @@ describe('groupReadStatus', () => {
       status: 'tooEarly',
       underrepresented: ['age65plus'],
       unheard: ['age65plus'],
+      signal: 'some',
     })
   })
 
@@ -138,6 +139,7 @@ describe('groupReadStatus', () => {
       status: 'representative',
       underrepresented: [],
       unheard: [],
+      signal: 'strong',
     })
   })
 
@@ -179,6 +181,7 @@ describe('groupReadStatus', () => {
       status: 'representative',
       underrepresented: [],
       unheard: [],
+      signal: 'strong',
     })
   })
 
@@ -314,6 +317,7 @@ describe('groupReadStatus', () => {
       status: 'notYetRepresentative',
       underrepresented: [],
       unheard: [],
+      signal: null,
     })
   })
 
@@ -353,6 +357,7 @@ describe('groupReadStatus', () => {
       status: 'enoughAnswers',
       underrepresented: [],
       unheard: [],
+      signal: null,
     })
     expect(groupReadStatus({ answers: 12, read: null })).toMatchObject({
       needed: 100,

@@ -22,6 +22,11 @@ const askWhenever = (place: string | null): string =>
 export const capitalizeFirst = (words: string): string =>
   words.charAt(0).toUpperCase() + words.slice(1)
 
+// A priority's title mid-sentence. One that opens on an acronym ("ADU
+// rules") keeps it.
+const lowerFirst = (words: string): string =>
+  /^.[A-Z]/.test(words) ? words : words.charAt(0).toLowerCase() + words.slice(1)
+
 // How many have joined, against the goal until they pass it: never "234 of
 // 178". gp-api's home card (managedPanelProgressCardContent) says the same.
 const joinedOfGoal = (members: number, goal: number): string =>
@@ -40,6 +45,8 @@ export type CivicPanelEntry =
   | 'outreach'
 export const civicPanelHref = (from: CivicPanelEntry): string =>
   `${CITIZENS_PANEL_PATH}?${CIVIC_PANEL_ENTRY_PARAM}=${from}`
+// The page opened on a priority's gaps, from that priority's What we heard.
+export const CIVIC_PANEL_PRIORITY_PARAM = 'priority'
 // The built-in list under Constituent lists. The segment doubles as the list
 // id in the path, the way "all" does for All constituents.
 export const CITIZENS_PANEL_LIST_PATH = `/dashboard/contacts/lists/${CIVIC_PANEL_SEGMENT}`
@@ -174,6 +181,11 @@ export const SERVE_CITIZENS_PANEL_COPY = {
     `These groups have fewer seats than their share of ${place}, so the next invites lean toward them.`,
   nextLineExhausted: () =>
     'Everyone we can text has been invited. Reach these groups at the door or by phone.',
+  // Opened on a priority: the groups it has not heard enough from.
+  focusTitle: (priority: string) =>
+    `Who we haven't heard from on ${lowerFirst(priority)}`,
+  focusLine: 'Reach these groups at the door or by phone.',
+  backToResults: 'Back to what we heard',
   // Each short group's two ways to reach it once the texts are done, and
   // the list each one saves.
   knockDoors: 'Knock doors',

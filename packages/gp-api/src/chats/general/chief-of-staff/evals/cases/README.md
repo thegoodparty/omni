@@ -22,7 +22,7 @@ One YAML file per category; each file is a list of cases. Schema and pass rules:
 | Gender F / M / null                       | 81,279 / 75,218 / 90                                                                                                                 |
 | Under 35 / 65+                            | 43,042 / 39,692                                                                                                                      |
 | Veterans (`ConsumerDataLL_Veteran='Yes'`) | 4,270 (rest null, not "No")                                                                                                          |
-| Inactive veterans                         | 149                                                                                                |
+| Inactive veterans                         | 149                                                                                                                                  |
 | Veterans aged 18-20                       | 0 (true zero)                                                                                                                        |
 | Children at home Y / N / null             | 47,281 / 75,866 / 33,440 (21% null)                                                                                                  |
 | Urban / Suburban (RUS)                    | 94,827 / 61,760 (no Rural rows)                                                                                                      |

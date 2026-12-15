@@ -323,7 +323,12 @@ The results response's `overview` (`PriorityResultsOverviewSchema`,
   no themes yet. Gaps never change it.
 - `signal`: `groupsHeard` of `groupsTotal` from the read status: all is
   `strong`, at least half `some`, fewer `low`; null on `not_enough` or with
-  no read.
+  no read. `groupReadStatus` puts the same `signal` on the read status
+  (`signalOf` over `outcomeOf` with no themes, which only the floor moves
+  between `not_enough` and not), so the priority page, the home report back
+  card, the priority chat and the Chief of Staff name the signal the
+  results page shows. They name it, never a good read; `good` stays on the
+  read status for gates and analytics only.
 - `gaps`: `shortMajorGroups`, every major group and place short of three
   answers, largest first. Places by their `places` label, never a number;
   an unnamed one is counted in `unnamedAreas`.

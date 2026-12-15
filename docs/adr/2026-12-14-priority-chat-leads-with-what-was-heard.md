@@ -1,6 +1,6 @@
 ---
 title: The priority chat and Chief of Staff lead with what was heard at any read
-status: active
+status: superseded
 decided_by: [bryclevgp]
 date: 2026-12-14
 code: ['#4539']
@@ -18,7 +18,7 @@ scope:
   - packages/gp-webapp/app/dashboard/contacts/citizens-panel/**
 supersedes:
   - 2026-12-14-what-was-heard-shows-at-any-read.md
-superseded_by:
+superseded_by: 2026-12-15-priority-read-is-named-by-its-signal.md
 ---
 
 # The priority chat and Chief of Staff lead with what was heard at any read

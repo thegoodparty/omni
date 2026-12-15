@@ -11,9 +11,10 @@ import {
 import { useTestService } from '@/test-service'
 import { FeaturesService } from '@/features/services/features.service'
 import { PriorityResultsService } from '@/priorities/services/priorityResults.service'
-import type {
-  DashboardCardsResponse,
-  PriorityReadStatus,
+import {
+  PRIORITY_SIGNAL_LINES,
+  type DashboardCardsResponse,
+  type PriorityReadStatus,
 } from '@goodparty_org/contracts'
 
 const service = useTestService()
@@ -129,16 +130,35 @@ describe("the Chief of Staff's report back card", () => {
     )
   })
 
-  it('says what is next when the read is good', async () => {
+  it('says what is next when every group is heard', async () => {
     const slug = 'eo-report-back-good'
     const { priority } = await seedOffice(slug)
     await seedSend(slug, { priorityId: priority.id })
-    readIs(readOf('representative'))
+    readIs(readOf('representative', { signal: 'strong' }))
 
     const [card] = await listCards(slug)
 
     expect(card?.summary).toBe(
-      'Every group heard. Tell everyone who answered what you heard.',
+      `${PRIORITY_SIGNAL_LINES.strong}. Tell everyone who answered what you heard.`,
+    )
+  })
+
+  it('leads with the signal the priority page shows, and follows it', async () => {
+    const slug = 'eo-report-back-signal'
+    const { priority } = await seedOffice(slug)
+    await seedSend(slug, { priorityId: priority.id })
+    readIs(readOf('notYetRepresentative', { signal: 'low' }))
+
+    const [low] = await listCards(slug)
+    expect(low?.summary).toBe(
+      `${PRIORITY_SIGNAL_LINES.low}. Tell everyone who answered what you heard so far.`,
+    )
+
+    readIs(readOf('notYetRepresentative', { signal: 'some' }))
+    const [some] = await listCards(slug)
+    expect(some?.id).toBe(low?.id)
+    expect(some?.summary).toBe(
+      `${PRIORITY_SIGNAL_LINES.some}. Tell everyone who answered what you heard so far.`,
     )
   })
 

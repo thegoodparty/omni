@@ -34,6 +34,7 @@ import {
   DashboardCardBucket,
   PRIORITY_STEP_IDS,
   PRIORITY_STEP_LABELS,
+  PRIORITY_SIGNAL_LINES,
   READ_REPRESENTATIVENESS_LABELS,
   type PriorityReadStatus,
 } from '@goodparty_org/contracts'
@@ -105,17 +106,20 @@ export const reportBackCardHref = (
 
 // Where the read stands, then the one thing to do: tell the people who
 // answered what you heard. A card is made for each status a priority's read
-// reaches, so the words always match what the priority page shows.
+// reaches; its words lead with the signal the priority page shows, else the
+// status while there are too few answers to have one.
 const reportBackCardContent = (
   outreachId: number,
   priorityId: string,
   priorityTitle: string,
-  read: Pick<PriorityReadStatus, 'good' | 'status'>,
+  read: Pick<PriorityReadStatus, 'good' | 'status' | 'signal'>,
 ) => ({
   title: `Show people their voice counted on ${priorityTitle}`,
-  summary: read.good
-    ? `${READ_REPRESENTATIVENESS_LABELS[read.status]}. Tell everyone who answered what you heard.`
-    : `${READ_REPRESENTATIVENESS_LABELS[read.status]}. Tell everyone who answered what you heard so far.`,
+  summary: `${
+    read.signal
+      ? PRIORITY_SIGNAL_LINES[read.signal]
+      : READ_REPRESENTATIVENESS_LABELS[read.status]
+  }. Tell everyone who answered what you heard${read.good ? '' : ' so far'}.`,
   ctaLabel: 'Report back',
   ctaHref: reportBackCardHref(priorityId, outreachId),
 })
@@ -207,8 +211,8 @@ export const managedPanelProgressCardContent = (
   // panel page's joinedOfGoal says the same.
   const joined =
     members >= goalMembers
-      ? `${members} ${members === 1 ? 'resident has' : 'residents have'} joined`
-      : `${members} of ${goalMembers} residents have joined`
+      ? `${members.toLocaleString('en-US')} ${members === 1 ? 'resident has' : 'residents have'} joined`
+      : `${members.toLocaleString('en-US')} of ${goalMembers.toLocaleString('en-US')} residents have joined`
   const see = {
     ctaLabel: MANAGED_CIVIC_PANEL_PROGRESS_CARD_CTA,
     ctaHref: CIVIC_PANEL_PAGE_HREF,
@@ -218,7 +222,7 @@ export const managedPanelProgressCardContent = (
     return {
       title: 'Your civic panel is ready',
       summary:
-        `${members} residents said yes. Ask them what they think ` +
+        `${members.toLocaleString('en-US')} residents said yes. Ask them what they think ` +
         `whenever you want to hear from ${hearFrom}.`,
       ...see,
     }
@@ -267,8 +271,8 @@ export const managedPanelProgressCardContent = (
   }
   const who = members === 1 ? 'resident is' : 'residents are'
   const ready = place
-    ? `${members} ${place} ${who} ready to share their views`
-    : `${members} ${who} ready to share their views`
+    ? `${members.toLocaleString('en-US')} ${place} ${who} ready to share their views`
+    : `${members.toLocaleString('en-US')} ${who} ready to share their views`
   return {
     title: 'Your civic panel is filling up',
     summary: nextWaveAt

@@ -4,6 +4,10 @@ import type { PriorityReadStatus } from '@goodparty_org/contracts'
 import { render } from 'helpers/test-utils/render'
 import { ReadStatusRailBlock, ReadStatusStrip } from './ReadStatus'
 
+vi.mock('app/dashboard/contacts/citizens-panel/managedPanelCopy', () => ({
+  useServePlace: () => 'Asheville',
+}))
+
 const READ: PriorityReadStatus = {
   answers: 12,
   needed: 40,
@@ -57,9 +61,10 @@ describe('ReadStatusRailBlock', () => {
 })
 
 describe('the rail read', () => {
-  it('says the read is not good yet, what it is short of, and leads with what was heard', () => {
-    renderBlock(READ)
-    expect(screen.getByText('Not a good read yet')).toBeInTheDocument()
+  it('names the signal, what it is short of, and leads with what was heard', () => {
+    renderBlock({ ...READ, signal: 'some' })
+    expect(screen.getByTestId('read-signal')).toHaveTextContent('Some signal')
+    expect(screen.queryByText(/good read/)).not.toBeInTheDocument()
     expect(
       screen.getByText('Need a few more answers from people 65 and over'),
     ).toBeInTheDocument()
@@ -71,18 +76,31 @@ describe('the rail read', () => {
     expect(screen.queryByText(/answers we need/)).not.toBeInTheDocument()
   })
 
-  it('says a good read is good, with See what we heard', () => {
+  it('says a strong signal when every group is heard, with See what we heard', () => {
     renderBlock({
       ...READ,
       good: true,
       status: 'representative',
       groupsHeard: 12,
       underrepresented: [],
+      signal: 'strong',
     })
-    expect(screen.getByText('This is a good read')).toBeInTheDocument()
+    expect(screen.getByTestId('read-signal')).toHaveTextContent('Strong signal')
+    expect(screen.queryByText(/good read/)).not.toBeInTheDocument()
     expect(
       screen.getByRole('link', { name: 'See what we heard' }),
     ).toBeInTheDocument()
+  })
+})
+
+describe('the rail read before a signal', () => {
+  it('leads with the status until there are enough answers for a signal', () => {
+    renderBlock({ ...READ, signal: null })
+    expect(screen.queryByTestId('read-signal')).not.toBeInTheDocument()
+    expect(
+      screen.getByText('A few groups need more answers'),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/good read/)).not.toBeInTheDocument()
   })
 })
 
