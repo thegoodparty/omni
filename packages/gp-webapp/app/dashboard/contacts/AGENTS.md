@@ -38,7 +38,7 @@ pads `var(--chat-dock-height)` plus 8rem so the last card clears the bar.
   (`sourceSeats`: filled is members over goal as in `plainSeats`, split by
   how members joined, text then door then phone, each in its color) with a
   legend of the sources plus Empty seat (dropped once every seat is
-  filled, as `CivicPanelSeats` drops its empty keys), and below `lg` a bar of the same
+  filled), and below `lg` a bar of the same
   three segments (each a source's share of the goal) with the legend minus
   Empty seat (CSS breakpoints, both always rendered; "{members} of {goal}
   residents have joined" sits over the bar only at the start, since every
@@ -142,6 +142,9 @@ pads `var(--chat-dock-height)` plus 8rem so the last card clears the bar.
   tract or, where the district has no tract data, precinct: its share of
   the members whose place is known beside its share of the district, the
   same petals the priority results page draws for where answers came from.
+  Like that page it draws only the places holding `MAJOR_GROUP_SHARE` (3%)
+  or more of the district, so a district with hundreds of tracts still
+  draws at most 33 petals.
   A tract goes by its human `label` (first letter capitalized), else "Tract
   9501.02"; a precinct as filed. The petals compare shares, never counts, so
   no number there can disagree with the count above them. Past

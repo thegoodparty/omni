@@ -95,6 +95,19 @@ const placePetals = (
   )
 
 describe('placeBloomItems', () => {
+  it('draws only the places that hold a major share of the district', () => {
+    const items = placeBloomItems({
+      placeKind: 'tract',
+      groups: [],
+      places: [
+        { key: 'a', name: '1.01', districtShare: 0.98, members: 30 },
+        { key: 'b', name: '1.02', districtShare: 0.02, members: 10 },
+      ],
+    })
+    expect(items.map((item) => item.key)).toEqual(['a'])
+    expect(items[0]?.memberShare).toBe(0.75)
+  })
+
   it("compares each place's share of members with its share of the district", () => {
     const items = placeBloomItems({
       placeKind: 'tract',
@@ -136,8 +149,9 @@ describe('CivicPanelBloom with places', () => {
     placePetals(placesAt(200))
     const list = screen.getByRole('list')
     const items = within(list).getAllByRole('listitem')
-    expect(items).toHaveLength(SHARES.length)
-    // The last three tracts trail, so they lead the list.
+    // The two tracts under 3% of the district are not drawn.
+    expect(items).toHaveLength(SHARES.length - 2)
+    // The last three tracts trail, so the one still drawn leads the list.
     expect(items[0]).toHaveTextContent(/Tract 1[345]\.02/)
     // Listed at every width, not only on a phone.
     expect(list).not.toHaveClass('sm:hidden')

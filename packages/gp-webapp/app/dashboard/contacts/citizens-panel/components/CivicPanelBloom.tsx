@@ -1,6 +1,7 @@
-import type {
-  CivicPanelComposition,
-  CivicPanelCompositionGroup,
+import {
+  MAJOR_GROUP_SHARE,
+  type CivicPanelComposition,
+  type CivicPanelCompositionGroup,
 } from '@goodparty_org/contracts'
 import { cn } from '@styleguide/lib/utils'
 import {
@@ -42,12 +43,19 @@ export const placeBloomItems = ({
 }: CivicPanelComposition): BloomItem[] => {
   const placed = places.reduce((sum, place) => sum + place.members, 0)
   const words = COPY.seatPlaces[placeKind]
-  return places.map((place) => ({
-    key: place.key,
-    label: place.label ? capitalizeFirst(place.label) : words.name(place.name),
-    districtShare: place.districtShare,
-    memberShare: placed === 0 ? 0 : place.members / placed,
-  }))
+  // Only the places the read counts as major, as the priority results page
+  // draws them: a district can hold hundreds of tracts, and one petal each
+  // would be a ring of slivers and a list too long for a phone.
+  return places
+    .filter((place) => place.districtShare >= MAJOR_GROUP_SHARE)
+    .map((place) => ({
+      key: place.key,
+      label: place.label
+        ? capitalizeFirst(place.label)
+        : words.name(place.name),
+      districtShare: place.districtShare,
+      memberShare: placed === 0 ? 0 : place.members / placed,
+    }))
 }
 
 // A name around the flower has room for about this many characters before
