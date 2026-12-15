@@ -72,6 +72,26 @@ export const PriorityThemeCommentsSchema = z.object({
 })
 export type PriorityThemeComments = z.infer<typeof PriorityThemeCommentsSchema>
 
+// How much the whole read can be leaned on, with the theme cards' labels
+// (Strong signal, Some signal, Low signal): strong when every major group of
+// the read has at least three answers, some when at least half do, low when
+// fewer.
+export const PrioritySignalSchema = z.enum(['strong', 'some', 'low'])
+export type PrioritySignal = z.infer<typeof PrioritySignalSchema>
+
+export const PRIORITY_SIGNAL_LABELS: Record<PrioritySignal, string> = {
+  strong: 'Strong signal',
+  some: 'Some signal',
+  low: 'Low signal',
+}
+
+// The signal said in a line, by the home card and the agents alike.
+export const PRIORITY_SIGNAL_LINES: Record<PrioritySignal, string> = {
+  strong: "Strong signal: we've heard from every group",
+  some: "Some signal: we've heard from most groups",
+  low: "Low signal: we haven't heard from most groups yet",
+}
+
 // How far a priority's answers have got toward a read of every major group
 // in the district: no voices from some, or too few from some.
 // `enoughAnswers` is a good read the census could not be checked against, so
@@ -246,6 +266,10 @@ export const PriorityReadStatusSchema = z.object({
   // ask. Before a good read, what it heard is shown with a warning rather
   // than held back: better to hear from someone than no one.
   shortCivicPanel: z.boolean().optional(),
+  // The results overview's signal, decided by the same rule so the two
+  // never disagree. Null with too few answers in all, or when the district
+  // could not be read. Absent from reads served before it existed.
+  signal: PrioritySignalSchema.nullable().optional(),
 })
 export type PriorityReadStatus = z.infer<typeof PriorityReadStatusSchema>
 
@@ -312,13 +336,6 @@ export const PriorityOutcomeSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('not_enough') }),
 ])
 export type PriorityOutcome = z.infer<typeof PriorityOutcomeSchema>
-
-// How much the whole read can be leaned on, with the theme cards' labels
-// (Strong signal, Some signal, Low signal): strong when every major group of
-// the read has at least three answers, some when at least half do, low when
-// fewer.
-export const PrioritySignalSchema = z.enum(['strong', 'some', 'low'])
-export type PrioritySignal = z.infer<typeof PrioritySignalSchema>
 
 // Who the read still needs to hear from: every major area and group short of
 // three answers, largest first. `areas` are neighborhood names, never a

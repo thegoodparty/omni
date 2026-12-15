@@ -13,6 +13,7 @@ import {
   MIN_VOICES_PER_GROUP,
   type TargetedDimension,
 } from '@/contacts/utils/civicPanelAllocation.util'
+import { outcomeOf, signalOf } from './priorityOutcome.util'
 import { underrepresentedGroupOf } from './priorityReadStatus.util'
 
 const MAX_UNDERREPRESENTED = 2
@@ -199,6 +200,7 @@ export const groupReadStatus = (input: {
       status: good ? 'enoughAnswers' : 'tooEarly',
       underrepresented: [],
       unheard: [],
+      signal: null,
     }
   }
   const status = ((): ReadRepresentativeness => {
@@ -231,6 +233,7 @@ export const groupReadStatus = (input: {
     if (!named) underrepresented.push(group)
     if (silent.has(key) && !unheard.includes(group)) unheard.push(group)
   }
+  const groupsHeard = majors.filter((group) => !isShort(group)).length
   return {
     answers,
     needed: Math.max(
@@ -238,7 +241,7 @@ export const groupReadStatus = (input: {
       read?.answersNeeded ?? 0,
       answers + answersMissing(majors, dimensions),
     ),
-    groupsHeard: majors.filter((group) => !isShort(group)).length,
+    groupsHeard,
     groupsTotal: majors.length,
     // Every tract stands for one named group, so naming it puts each tract
     // still short in the count.
@@ -262,6 +265,17 @@ export const groupReadStatus = (input: {
     status,
     underrepresented,
     unheard,
+    // The results overview's rule, on no themes: only the floor can hold
+    // the signal back, so the two always agree.
+    signal: signalOf(
+      outcomeOf({
+        answered: answers,
+        floor: answerFloor(read),
+        split: [],
+        themes: [],
+      }),
+      { groupsHeard, groupsTotal: majors.length },
+    ),
   }
 }
 
