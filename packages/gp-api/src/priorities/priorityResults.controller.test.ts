@@ -1831,6 +1831,73 @@ describe('GET /v1/priorities/:id/read-status for a one-county district', () => {
     ).toBe('Around West Asheville')
   })
 
+  it('gives each missing area its short name from its first named tract', async () => {
+    vi.spyOn(
+      service.app.get(CensusTractNameService),
+      'fillMissing',
+    ).mockResolvedValue()
+    stubLargeDistrict(TRACTS, (i) => TRACTS[i])
+    await createCodedSend(48, 0)
+    // Answers come only from the first runs, so these areas are all short.
+    await service.prisma.censusTractName.createMany({
+      data: [
+        {
+          tractGeoid: TRACTS[200]!,
+          name: 'around Haywood Rd',
+          source: CensusTractNameSource.street,
+          street: 'Haywood Rd',
+        },
+        {
+          tractGeoid: TRACTS[400]!,
+          name: 'West Asheville',
+          source: CensusTractNameSource.neighborhood,
+          street: 'State St',
+        },
+        {
+          tractGeoid: TRACTS[401]!,
+          name: 'West Asheville',
+          source: CensusTractNameSource.neighborhood,
+          street: 'Patton Ave',
+        },
+        {
+          tractGeoid: TRACTS[600]!,
+          name: 'around Fulshear Lake Trce',
+          source: CensusTractNameSource.street,
+          street: 'Fulshear Lake Trce',
+          lat: 35.5,
+          lng: -82.7,
+        },
+        {
+          tractGeoid: TRACTS[700]!,
+          name: 'around Fulshear Lake Trce',
+          source: CensusTractNameSource.street,
+          street: 'Fulshear Lake Trce',
+          lat: 35.7,
+          lng: -82.5,
+        },
+      ],
+    })
+
+    const gaps = (await results()).data.overview?.gaps
+    const pairs = new Map(
+      (gaps?.areas ?? []).map((area, i) => [area, gaps?.areaNames?.[i]]),
+    )
+
+    expect(gaps?.areaNames).toHaveLength(gaps?.areas.length ?? -1)
+    expect(Object.fromEntries(pairs)).toEqual({
+      'Around Haywood Rd': { name: 'Haywood Rd' },
+      'Around West Asheville': { name: 'West Asheville' },
+      'Around Fulshear Lake Trce, to the southwest': {
+        name: 'Fulshear Lake Trce',
+        direction: 'southwest',
+      },
+      'Around Fulshear Lake Trce, to the northeast': {
+        name: 'Fulshear Lake Trce',
+        direction: 'northeast',
+      },
+    })
+  })
+
   it('says around once for an area named from a street', async () => {
     vi.spyOn(
       service.app.get(CensusTractNameService),
