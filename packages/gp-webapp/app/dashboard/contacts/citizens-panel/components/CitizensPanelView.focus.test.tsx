@@ -198,6 +198,29 @@ describe('CitizensPanelView opened on a priority', () => {
     }
   })
 
+  it('writes each area short, with its direction in parentheses', async () => {
+    openOn('priority=p1')
+    mockPriority({
+      areas: ['Oakdale', 'around Fulshear Lake Trce, to the southwest'],
+      areaNames: [
+        { name: 'Oakdale' },
+        { name: 'Fulshear Lake Trce', direction: 'southwest' },
+      ],
+      unnamedAreas: 0,
+      groups: [],
+    })
+
+    render(<CitizensPanelView summary={SUMMARY} />)
+
+    const card = await screen.findByTestId('civic-panel-focus')
+    const names = within(card)
+      .getAllByRole('listitem')
+      .map((li) => li.firstChild?.textContent ?? '')
+    expect(names[0]).toContain('Oakdale')
+    expect(names[1]).toBe('Fulshear Lake Trce (southwest)')
+    expect(card).not.toHaveTextContent('around')
+  })
+
   it('goes back to what was heard on the priority', async () => {
     openOn('priority=p1')
     mockPriority(GAPS)

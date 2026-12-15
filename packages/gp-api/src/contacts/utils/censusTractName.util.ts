@@ -1,6 +1,6 @@
 import type { CensusTractNameSource } from '../../generated/prisma'
 import type { TractPlace } from '@/peopleDb/databricks/districtCensusSql.util'
-import { isStateCode } from '@goodparty_org/contracts'
+import { isStateCode, type CompassDirection } from '@goodparty_org/contracts'
 
 // What follows a state route's state code: "NC 54", "NC HWY 54".
 const ROUTE_WORD = /^(\d+[a-z]?|highway|hwy|route|rte)$/i
@@ -37,17 +37,6 @@ type NamedTract = {
   lng: number | null
 }
 
-const collisions = (labels: Map<string, string>): Set<string> => {
-  const seen = new Map<string, number>()
-  for (const label of labels.values()) {
-    const key = label.toLowerCase()
-    seen.set(key, (seen.get(key) ?? 0) + 1)
-  }
-  return new Set(
-    [...seen].filter(([, count]) => count > 1).map(([label]) => label),
-  )
-}
-
 const COMPASS = [
   'east',
   'northeast',
@@ -57,14 +46,14 @@ const COMPASS = [
   'southwest',
   'south',
   'southeast',
-] as const
+] as const satisfies readonly CompassDirection[]
 
 // Which way a point lies from a center, on an eight-point compass. Null
 // when the two are the same point.
 const directionFrom = (
   center: { lat: number; lng: number },
   point: { lat: number; lng: number },
-): (typeof COMPASS)[number] | null => {
+): CompassDirection | null => {
   const y = point.lat - center.lat
   const x = (point.lng - center.lng) * Math.cos((center.lat * Math.PI) / 180)
   if (x === 0 && y === 0) return null
@@ -73,31 +62,67 @@ const directionFrom = (
   return COMPASS[index % COMPASS.length] ?? null
 }
 
-// Each named tract's label, distinct within the given tracts (a district's).
-// Two tracts in one neighborhood add their top street ("West Asheville,
-// around Haywood Rd"); any still alike add which way each lies from the
-// middle of them ("around Haywood Rd, to the north"). A tract that still
-// cannot be told apart in words is left out, so the page calls it a part of
-// the place, never its number.
-export const tractLabels = (rows: NamedTract[]): Map<string, string> => {
+// A label's parts: the stored name ("West Asheville", or "around Haywood
+// Rd" for a tract named from a street), the street that tells two tracts of
+// one neighborhood apart, and which way it lies from others still alike.
+export type TractLabelParts = {
+  name: string
+  street?: string
+  direction?: CompassDirection
+}
+
+export const formatTractLabel = ({
+  name,
+  street,
+  direction,
+}: TractLabelParts): string =>
+  [name, street && `around ${street}`, direction && `to the ${direction}`]
+    .filter(Boolean)
+    .join(', ')
+
+const collisions = (parts: Map<string, TractLabelParts>): Set<string> => {
+  const seen = new Map<string, number>()
+  for (const part of parts.values()) {
+    const key = formatTractLabel(part).toLowerCase()
+    seen.set(key, (seen.get(key) ?? 0) + 1)
+  }
+  return new Set(
+    [...seen].filter(([, count]) => count > 1).map(([label]) => label),
+  )
+}
+
+const labelKey = (part: TractLabelParts | undefined): string | undefined =>
+  part && formatTractLabel(part).toLowerCase()
+
+// Each named tract's label, in parts, distinct within the given tracts (a
+// district's). Two tracts in one neighborhood add their top street ("West
+// Asheville, around Haywood Rd"); any still alike add which way each lies
+// from the middle of them ("around Haywood Rd, to the north"). A tract that
+// still cannot be told apart in words is left out, so the page calls it a
+// part of the place, never its number.
+export const tractLabelParts = (
+  rows: NamedTract[],
+): Map<string, TractLabelParts> => {
   const named = rows.filter(
     (row): row is NamedTract & { name: string } => row.name !== null,
   )
-  const labels = new Map(named.map((row) => [row.tractGeoid, row.name]))
-  const shared = collisions(labels)
+  const parts = new Map<string, TractLabelParts>(
+    named.map((row) => [row.tractGeoid, { name: row.name }]),
+  )
+  const shared = collisions(parts)
   for (const row of named) {
     if (
       shared.has(row.name.toLowerCase()) &&
       row.source === 'neighborhood' &&
       row.street
     ) {
-      labels.set(row.tractGeoid, `${row.name}, around ${row.street}`)
+      parts.set(row.tractGeoid, { name: row.name, street: row.street })
     }
   }
-  const stillShared = collisions(labels)
+  const stillShared = collisions(parts)
   const alike = new Map<string, NamedTract[]>()
   for (const row of named) {
-    const key = labels.get(row.tractGeoid)?.toLowerCase()
+    const key = labelKey(parts.get(row.tractGeoid))
     if (key && stillShared.has(key)) {
       alike.set(key, [...(alike.get(key) ?? []), row])
     }
@@ -111,22 +136,30 @@ export const tractLabels = (rows: NamedTract[]): Map<string, string> => {
       lng: points.reduce((sum, p) => sum + p.lng, 0) / points.length,
     }
     for (const row of group) {
-      const label = labels.get(row.tractGeoid)
+      const part = parts.get(row.tractGeoid)
       const direction =
         center && row.lat !== null && row.lng !== null
           ? directionFrom(center, { lat: row.lat, lng: row.lng })
           : null
-      if (label && direction) {
-        labels.set(row.tractGeoid, `${label}, to the ${direction}`)
+      if (part && direction) {
+        parts.set(row.tractGeoid, { ...part, direction })
       } else {
-        labels.delete(row.tractGeoid)
+        parts.delete(row.tractGeoid)
       }
     }
   }
-  for (const label of collisions(labels)) {
-    for (const [tract, other] of labels) {
-      if (other.toLowerCase() === label) labels.delete(tract)
+  for (const label of collisions(parts)) {
+    for (const [tract, other] of parts) {
+      if (labelKey(other) === label) parts.delete(tract)
     }
   }
-  return labels
+  return parts
 }
+
+export const tractLabels = (rows: NamedTract[]): Map<string, string> =>
+  new Map(
+    [...tractLabelParts(rows)].map(([tract, part]) => [
+      tract,
+      formatTractLabel(part),
+    ]),
+  )

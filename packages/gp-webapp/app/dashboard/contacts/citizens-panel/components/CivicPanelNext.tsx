@@ -4,6 +4,7 @@ import {
   CIVIC_PANEL_SHORT_GROUPS_SHOWN,
   civicPanelSeatRows,
   UNDERREPRESENTED_GROUP_NAMES,
+  shortAreaName,
   type CivicPanelComposition,
   type PriorityResultsGaps,
   type UnderrepresentedGroup,
@@ -85,6 +86,7 @@ const Row = ({
   place,
   reach,
   stacked = false,
+  label,
 }: {
   row: ShortGroup
   kind: PlaceKind
@@ -93,8 +95,10 @@ const Row = ({
   // door or call list of its own.
   reach: Reach | null
   stacked?: boolean
+  // In place of the row's own name, as the focused card writes an area short.
+  label?: string
 }) => {
-  const name = rowName(row, kind, place)
+  const name = label ?? rowName(row, kind, place)
   const group = reach ? reachGroupOf(row, kind) : null
   const seats = (
     <div className="flex min-w-0 flex-1 flex-col gap-1.5">
@@ -238,7 +242,7 @@ export const CivicPanelNext = (props: NextProps) =>
   )
 
 type FocusRow =
-  | { key: string; seats: ShortGroup }
+  | { key: string; seats: ShortGroup; label?: string }
   | { key: string; name: string }
 
 const GROUP_BY_NAME = new Map(
@@ -254,15 +258,17 @@ const focusRows = (
   gaps: PriorityResultsGaps,
   seats: ShortGroup[],
 ): FocusRow[] => {
-  const areas = gaps.areas.map((area): FocusRow => {
+  const areas = gaps.areas.map((area, index): FocusRow => {
     const row = seats.find(
       (s) =>
         s.kind === 'place' &&
         s.place.label?.toLowerCase() === area.toLowerCase(),
     )
+    const short = gaps.areaNames?.[index]
+    const name = capitalizeFirst(short ? shortAreaName(short) : area)
     return row
-      ? { key: `area-${area}`, seats: row }
-      : { key: `area-${area}`, name: capitalizeFirst(area) }
+      ? { key: `area-${area}`, seats: row, label: name }
+      : { key: `area-${area}`, name }
   })
   const unnamed: FocusRow[] =
     gaps.unnamedAreas > 0
@@ -322,6 +328,7 @@ export const CivicPanelFocus = ({
               place={where}
               reach={reach}
               stacked
+              label={row.label}
             />
           ) : (
             <li key={row.key} className="flex text-base text-foreground">

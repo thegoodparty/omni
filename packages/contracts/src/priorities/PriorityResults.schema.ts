@@ -337,12 +337,51 @@ export const PriorityOutcomeSchema = z.discriminatedUnion('kind', [
 ])
 export type PriorityOutcome = z.infer<typeof PriorityOutcomeSchema>
 
+export const CompassDirectionSchema = z.enum([
+  'east',
+  'northeast',
+  'north',
+  'northwest',
+  'west',
+  'southwest',
+  'south',
+  'southeast',
+])
+export type CompassDirection = z.infer<typeof CompassDirectionSchema>
+
+// An area's name in parts, so a list of them can write each one short.
+// `name` is the neighborhood, or the street the area is named from, never
+// with "around" ("Fulshear Lake Trce"). `street` tells two areas of one
+// neighborhood apart, and `direction` says which way it lies from the
+// others still named alike.
+export const PriorityResultsAreaNameSchema = z.object({
+  name: z.string(),
+  street: z.string().optional(),
+  direction: CompassDirectionSchema.optional(),
+})
+export type PriorityResultsAreaName = z.infer<
+  typeof PriorityResultsAreaNameSchema
+>
+
+// An area written short for a list, its street and direction in
+// parentheses: "Fulshear Lake Trce (southwest)".
+export const shortAreaName = ({
+  name,
+  street,
+  direction,
+}: PriorityResultsAreaName): string => {
+  const detail = [street, direction].filter(Boolean).join(', ')
+  return detail ? `${name} (${detail})` : name
+}
+
 // Who the read still needs to hear from: every major area and group short of
 // three answers, largest first. `areas` are neighborhood names, never a
 // tract number; `unnamedAreas` counts the ones with no name yet. `groups`
-// are plain words ("people 18 to 24").
+// are plain words ("people 18 to 24"). `areaNames` are the same areas as
+// `areas`, in order, in parts; absent from results served before it.
 export const PriorityResultsGapsSchema = z.object({
   areas: z.array(z.string()),
+  areaNames: z.array(PriorityResultsAreaNameSchema).optional(),
   unnamedAreas: z.number().int().nonnegative(),
   groups: z.array(z.string()),
 })

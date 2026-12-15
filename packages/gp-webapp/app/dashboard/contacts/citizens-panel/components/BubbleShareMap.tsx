@@ -188,6 +188,20 @@ const labelFontOf = (map: maplibregl.Map): string[] | null => {
   return null
 }
 
+// The basemap's first place name layer (towns, cities), from the
+// OpenMapTiles `place` source layer the contact map's style draws them
+// from. The bubbles go under it, so a cluster never hides the name of the
+// town it sits on. Undefined on a style with none: the bubbles go on top.
+const placeLabelLayerOf = (map: maplibregl.Map): string | undefined =>
+  map
+    .getStyle()
+    ?.layers?.find(
+      (layer) =>
+        layer.type === 'symbol' &&
+        'source-layer' in layer &&
+        layer['source-layer'] === 'place',
+    )?.id
+
 interface Drawn {
   data: GeoJSON.FeatureCollection<GeoJSON.Point, BubbleProps>
   everyone: number
@@ -207,34 +221,41 @@ const install = (map: maplibregl.Map, { data, everyone }: Drawn) => {
       districtShare: ['+', ['get', 'districtShare']],
     },
   })
-  map.addLayer({
-    id: BUBBLE_LAYER_ID,
-    type: 'circle',
-    source: SOURCE_ID,
-    paint: {
-      'circle-color': bubbleColor,
-      'circle-radius': bubbleRadius(everyone),
-      'circle-opacity': 1,
-      'circle-stroke-color': 'rgb(255, 255, 255)',
-      'circle-stroke-width': 1.5,
+  const beforeId = placeLabelLayerOf(map)
+  map.addLayer(
+    {
+      id: BUBBLE_LAYER_ID,
+      type: 'circle',
+      source: SOURCE_ID,
+      paint: {
+        'circle-color': bubbleColor,
+        'circle-radius': bubbleRadius(everyone),
+        'circle-opacity': 1,
+        'circle-stroke-color': 'rgb(255, 255, 255)',
+        'circle-stroke-width': 1.5,
+      },
     },
-  })
+    beforeId,
+  )
   const font = labelFontOf(map)
   if (!font) return
-  map.addLayer({
-    id: COUNT_LAYER_ID,
-    type: 'symbol',
-    source: SOURCE_ID,
-    filter: ['>', ['get', 'people'], 1],
-    layout: {
-      'text-field': ['to-string', ['get', 'people']],
-      'text-font': font,
-      'text-size': 12,
-      'text-allow-overlap': true,
-      'text-ignore-placement': true,
+  map.addLayer(
+    {
+      id: COUNT_LAYER_ID,
+      type: 'symbol',
+      source: SOURCE_ID,
+      filter: ['>', ['get', 'people'], 1],
+      layout: {
+        'text-field': ['to-string', ['get', 'people']],
+        'text-font': font,
+        'text-size': 12,
+        'text-allow-overlap': true,
+        'text-ignore-placement': true,
+      },
+      paint: { 'text-color': 'rgb(255, 255, 255)' },
     },
-    paint: { 'text-color': 'rgb(255, 255, 255)' },
-  })
+    beforeId,
+  )
 }
 
 const BubbleCanvas = ({
@@ -457,10 +478,17 @@ export const BubbleShareMap = ({
             key={petal.key}
             className="flex items-center justify-between gap-3 text-sm text-foreground"
           >
-            <span className={petal.bucket === 'under' ? 'font-semibold' : ''}>
+            <span
+              className={cn(
+                'min-w-0',
+                petal.bucket === 'under' && 'font-semibold',
+              )}
+            >
               {petal.label}
             </span>
-            <span>{petalText(petal)}</span>
+            <span className="shrink-0 whitespace-nowrap">
+              {petalText(petal)}
+            </span>
           </li>
         ))}
       </ul>

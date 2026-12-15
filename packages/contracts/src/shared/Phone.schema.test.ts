@@ -117,7 +117,10 @@ describe('StoredPhoneSchema (read)', () => {
     ['a formatted NANP number', '(555) 123-4567'],
     ['a separator style the write schema never produced', '+1.3126851162'],
     ['a leading-0 national number no locale this repo targets', '07700900123'],
-    ['an E.164 number whose digits match no locale validator ships', '+881612345678'],
+    [
+      'an E.164 number whose digits match no locale validator ships',
+      '+881612345678',
+    ],
   ])('accepts %s, which the column can already hold', (_label, input) => {
     expect(StoredPhoneSchema.safeParse(input).success).toBe(true)
   })

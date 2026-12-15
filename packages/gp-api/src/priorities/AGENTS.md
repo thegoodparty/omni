@@ -331,7 +331,9 @@ The results response's `overview` (`PriorityResultsOverviewSchema`,
   read status for gates and analytics only.
 - `gaps`: `shortMajorGroups`, every major group and place short of three
   answers, largest first. Places by their `places` label, never a number;
-  an unnamed one is counted in `unnamedAreas`.
+  an unnamed one is counted in `unnamedAreas`. `areaNames` carries the same
+  areas in parts (`name` without "around", `street`, `direction`, from
+  `CensusTractNameService.labelPartsFor`) so the page can write them short.
 
 ADR: `docs/adr/2026-12-15-priority-results-outcome-from-stored-answers.md`.
 
