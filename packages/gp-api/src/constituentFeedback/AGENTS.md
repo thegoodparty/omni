@@ -274,7 +274,11 @@ rows minus opt-outs and empty bodies (`textRepliesWhere` in
 `feedbackReport.service.ts`, the one predicate the floor, the run and the
 denominators share), each keyed by the reply row's id so the ingest can
 find it again; a reply is the constituent's own words and needs no
-confirming. Two ways in: the report's button (`trigger: 'button'`), which
+confirming. Each memo carries the question it answered (a reply's is the
+send's `message`; a note's is its `effortQuestion`, else the turf's or
+list's `communityInputQuestion`), sent as the CSV's `question` column: the
+pipeline reads a one-word answer such as `STAY` against it, where on its
+own it would be dropped as saying nothing. Two ways in: the report's button (`trigger: 'button'`), which
 is also refused inside `SYNTHESIS_COOLDOWN_MS` (10 minutes since the last
 completed run), and the effort completing (a turf's Done in
 `doorKnockingTurf.service.ts`, a list's last call in

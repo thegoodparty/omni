@@ -6,6 +6,9 @@ export type SynthesisMemo = {
   id: string
   text: string
   occurredAt: Date
+  // What the person was asked. A one-word reply ("STAY") is read against
+  // it; without it the pipeline drops the reply as saying nothing.
+  question: string | null
 }
 
 // Hands a running run's confirmed memos to whatever groups them. Both

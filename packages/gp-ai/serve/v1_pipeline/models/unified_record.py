@@ -18,6 +18,8 @@ class ConsolidatedMessage:
     campaign_name: str | None = None
     carrier: str | None = None
     poll_id: str | None = None
+    # What the person was asked. A one-word answer ("STAY") means nothing without it.
+    question: str | None = None
 
 
 @dataclass
