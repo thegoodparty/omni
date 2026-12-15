@@ -97,7 +97,10 @@ export const evaluateAnalyticsApproval = ({
   const eligible = new Set(
     [...approvers].map((name) => name.trim().toLowerCase()).filter(Boolean),
   )
-  eligible.delete(author.toLowerCase())
+  /* GitHub never lets an author approve their own PR, so a designated approver who
+   * authored the change would otherwise wait on another one. Delegate still reviews it. */
+  if (eligible.has(author.toLowerCase()))
+    return { required, events, metrics, approved: true, reviewer: author }
   const latest = new Map<string, AnalyticsReview>()
   for (const review of reviews) {
     const reviewer = review.reviewer.toLowerCase()

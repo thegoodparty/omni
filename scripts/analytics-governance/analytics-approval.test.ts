@@ -16,7 +16,7 @@ const evaluate = (
     protectedEvents: new Set(['Activated']),
     author: 'author',
     head: 'latest',
-    approvers: ['analyst', 'product', 'author'],
+    approvers: ['analyst', 'product'],
     reviews,
   })
 
@@ -65,6 +65,27 @@ describe('analytics approval', () => {
       approved: false,
       reviewer: null,
     })
+  })
+
+  it('passes a change a designated reviewer authored without a second approval', () => {
+    const own = (author: string) =>
+      evaluateAnalyticsApproval({
+        changedEvents: ['Activated'],
+        changedMetrics: ['Activated'],
+        protectedEvents: new Set(['Activated']),
+        author,
+        head: 'latest',
+        approvers: ['analyst', 'product'],
+        reviews: [],
+      })
+    expect(own('Product')).toEqual({
+      required: ['Activated', 'Activated'],
+      events: ['Activated'],
+      metrics: ['Activated'],
+      approved: true,
+      reviewer: 'Product',
+    })
+    expect(own('author').approved).toBe(false)
   })
 
   it.each(['DISMISSED', 'CHANGES_REQUESTED'])(

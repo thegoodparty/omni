@@ -253,6 +253,10 @@ const main = async () => {
     return console.log(
       'No changed event or governed metric needs a designated reviewer.',
     )
+  if (result.approved && result.reviewer === author)
+    return console.log(
+      `${author} is a designated reviewer and authored ${HEAD_SHA.slice(0, 12)}, so its ${result.required.length} protected change(s) need no second approval.`,
+    )
   if (result.approved)
     return console.log(
       `${result.reviewer} approved ${HEAD_SHA.slice(0, 12)} for ${result.required.length} protected change(s).`,

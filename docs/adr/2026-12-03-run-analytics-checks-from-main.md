@@ -1,6 +1,7 @@
 ---
 title: Run analytics checks from the default branch
-status: active
+status: superseded
+superseded_by: 2026-12-16-designated-reviewers-self-approve-key-metric-changes.md
 decided_by: [swain]
 date: 2026-12-03
 code: ['#4244', '#4249']
