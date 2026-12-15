@@ -320,7 +320,11 @@ from its `CampaignPosition`s first.
   all, most often offline memos that synced after the turf's Done. Late
   notes wait until none has been confirmed for two hours, so an effort
   still being walked or called is not re-run every sweep, and an org the
-  flag is off for is filtered out before anything is sent. A run
+  flag is off for is filtered out before anything is sent. A text send
+  whose latest settled run started before its newest reply arrived
+  (`PollIndividualMessage.createdAt`) is owed one too, on the same
+  two-hour quiet rule: replies the panel's agent took in, or an upload
+  refused while a run was in flight, have no trigger of their own. A run
   reads every confirmed note when it starts, so the next sweep finds
   nothing newer. It also sends one `feedbackSynthesisPriorityRun` job per
   priority whose pooled run failed, under the same cap, grouped by the

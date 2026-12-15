@@ -1,6 +1,11 @@
 import { HttpException, HttpStatus, Injectable } from '@nestjs/common'
 import { isAfter, subDays, subHours, subMinutes } from 'date-fns'
-import { Prisma, SynthesisRunStatus, SynthesisScope } from '@/generated/prisma'
+import {
+  PollIndividualMessageSender,
+  Prisma,
+  SynthesisRunStatus,
+  SynthesisScope,
+} from '@/generated/prisma'
 import type { JobRun, ScheduleData } from '@/jobs/jobs.registry'
 import { JobsService } from '@/jobs/jobs.service'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
@@ -231,7 +236,12 @@ export class SynthesisStaleRunSweepService extends createPrismaBase(
         createdAt: { gte: since },
       },
       orderBy: { createdAt: Prisma.SortOrder.desc },
-      select: { organizationSlug: true, outreachId: true, status: true },
+      select: {
+        organizationSlug: true,
+        outreachId: true,
+        status: true,
+        createdAt: true,
+      },
     })
     const retries = failedNotGivenUp(
       runs.map((run) => ({ ...run, key: run.outreachId })),
@@ -297,7 +307,67 @@ export class SynthesisStaleRunSweepService extends createPrismaBase(
     return [
       ...retries,
       ...withNewNotes.filter((effort) => atFloor.has(effort.outreachId)),
+      ...(await this.textSendsWithNewReplies(runs, quietSince)),
     ]
+  }
+
+  // A text send's replies can land after its run: a second upload refused
+  // while that run was in flight, or replies the panel's agent took in. Its
+  // run read every reply then, so one that arrived (`createdAt`, not the
+  // reply's own `sentAt`, which a late upload backdates) after the run
+  // started, with none in the last QUIET_BEFORE_RUN_HOURS, means it is
+  // owed another. Only sends whose latest run settled: that run met the
+  // floor, and a failed one is the retry rule's.
+  private async textSendsWithNewReplies(
+    runs: ReadonlyArray<{
+      organizationSlug: string
+      outreachId: number | null
+      status: SynthesisRunStatus
+      createdAt: Date
+    }>,
+    quietSince: Date,
+  ): Promise<Array<{ organizationSlug: string; outreachId: number }>> {
+    const latest = new Map<number, (typeof runs)[number]>()
+    for (const run of runs) {
+      if (run.outreachId !== null && !latest.has(run.outreachId)) {
+        latest.set(run.outreachId, run)
+      }
+    }
+    const settled = [...latest.values()].filter((run) =>
+      SETTLED_RUN_STATUSES.has(run.status),
+    )
+    if (settled.length === 0) return []
+    const lastReplies = await this.client.pollIndividualMessage.groupBy({
+      by: ['outreachId'],
+      where: {
+        outreachId: {
+          in: settled.flatMap((run) =>
+            run.outreachId === null ? [] : [run.outreachId],
+          ),
+        },
+        sender: PollIndividualMessageSender.CONSTITUENT,
+        OR: [{ isOptOut: false }, { isOptOut: null }],
+        content: { not: null },
+      },
+      _max: { createdAt: true },
+    })
+    const lastReply = new Map(
+      lastReplies.map((row) => [row.outreachId, row._max.createdAt]),
+    )
+    return settled.flatMap((run) => {
+      if (run.outreachId === null) return []
+      const replyAt = lastReply.get(run.outreachId)
+      return replyAt &&
+        isAfter(replyAt, run.createdAt) &&
+        !isAfter(replyAt, quietSince)
+        ? [
+            {
+              organizationSlug: run.organizationSlug,
+              outreachId: run.outreachId,
+            },
+          ]
+        : []
+    })
   }
 
   // The feedbackSynthesisRepool job's worker. The flag clears only once the

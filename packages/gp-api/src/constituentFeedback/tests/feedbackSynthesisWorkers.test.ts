@@ -17,6 +17,8 @@ import { PipelineSynthesisEngine } from '../services/pipelineSynthesisEngine'
 import {
   createServeOrg,
   seedKnockMemo,
+  seedReply,
+  seedTextEffort,
   seedTurfEffort,
 } from './issueCaptureFixtures'
 
@@ -359,6 +361,45 @@ describe('feedback synthesis workers', () => {
 
       expect(sendMany).toHaveBeenCalledWith('feedbackSynthesisEffortRun', [])
       expect(sendMany).toHaveBeenCalledWith('feedbackSynthesisPriorityRun', [])
+      expect(await effortRuns()).toHaveLength(1)
+    })
+
+    const textSendWithReplies = async (repliedAt: Date) => {
+      const send = await seedTextEffort(service, slug)
+      outreachId = send.id
+      for (let i = 0; i < 6; i++) {
+        await seedReply(service, { outreachId, content: `reply ${i}` })
+      }
+      await service.prisma.pollIndividualMessage.updateMany({
+        where: { outreachId },
+        data: { createdAt: repliedAt },
+      })
+    }
+
+    it('runs a text send again for replies that landed after its run', async () => {
+      await textSendWithReplies(subHours(new Date(), 3))
+      await settledRun(subHours(new Date(), 6))
+
+      await service.jobs.runSchedule('feedbackSynthesisStaleRuns')
+
+      expect(await effortRuns()).toHaveLength(2)
+    })
+
+    it('waits while replies to a text send are still landing', async () => {
+      await textSendWithReplies(subMinutes(new Date(), 30))
+      await settledRun(subHours(new Date(), 6))
+
+      await service.jobs.runSchedule('feedbackSynthesisStaleRuns')
+
+      expect(await effortRuns()).toHaveLength(1)
+    })
+
+    it('leaves a text send alone once its run has read every reply', async () => {
+      await textSendWithReplies(subHours(new Date(), 6))
+      await settledRun(subHours(new Date(), 3))
+
+      await service.jobs.runSchedule('feedbackSynthesisStaleRuns')
+
       expect(await effortRuns()).toHaveLength(1)
     })
 
