@@ -14,6 +14,7 @@ const BY_TYPE: Record<DashboardCardType, CardCategory> = {
   community_issue: { label: 'Community Issue' },
   civic_panel: { label: 'Civic panel' },
   report_back: { label: 'Report back' },
+  results_ready: { label: 'Results' },
 }
 
 /**

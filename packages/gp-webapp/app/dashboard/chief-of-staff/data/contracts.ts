@@ -35,6 +35,7 @@ export type DashboardCardType =
   | 'community_issue'
   | 'civic_panel'
   | 'report_back'
+  | 'results_ready'
 
 export type DashboardCardBucket =
   | 'active'
