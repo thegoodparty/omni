@@ -362,7 +362,7 @@ export const seedReply = async (
 // issue's members listed explicitly.
 export const completionEvent = (
   runId: string,
-  issues: Array<{ theme: string; memberIds: string[] }>,
+  issues: Array<{ theme: string; memberIds: string[]; answer?: string }>,
 ) => ({
   type: 'feedbackSynthesisComplete' as const,
   data: {
@@ -380,6 +380,7 @@ export const completionEvent = (
         .slice(0, 1)
         .map((id) => ({ quote: 'What they said.', respondent_id: id })),
       memberIds: issue.memberIds,
+      ...(issue.answer !== undefined && { answer: issue.answer }),
     })),
   },
 })

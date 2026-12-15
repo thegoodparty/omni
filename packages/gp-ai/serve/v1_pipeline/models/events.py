@@ -42,6 +42,8 @@ class FeedbackIssueData:
     responseCount: int
     quotes: list[dict[str, str]]
     memberIds: list[str]
+    # The listed choice an answer group holds; None for a cluster built by embedding.
+    answer: str | None = None
 
 
 @dataclass

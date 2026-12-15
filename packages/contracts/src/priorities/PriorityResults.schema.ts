@@ -272,6 +272,91 @@ export const PriorityResultsPlaceSchema = z.object({
 })
 export type PriorityResultsPlace = z.infer<typeof PriorityResultsPlaceSchema>
 
+// The top of the results page: what was asked, how many answered, and what
+// the answers came to.
+//
+// `question` is a short plain paraphrase of what the send asked, written once
+// per send by a model ("Should Fulshear keep its current waste provider or
+// switch?"), from the most recent send that has one. Null until written.
+//
+// `questionType` is `choice` when the answers were grouped by the options the
+// question offered, else `open_ended`.
+export const PriorityQuestionTypeSchema = z.enum(['choice', 'open_ended'])
+export type PriorityQuestionType = z.infer<typeof PriorityQuestionTypeSchema>
+
+// One option of a choice question: its short label (the page's bar list
+// truncates near 24 characters), the distinct people who gave it, and their
+// share of everyone who gave one of the options, a fraction. Most first.
+export const PriorityAnswerShareSchema = z.object({
+  label: z.string(),
+  people: z.number().int().nonnegative(),
+  share: z.number(),
+})
+export type PriorityAnswerShare = z.infer<typeof PriorityAnswerShareSchema>
+
+// What the answers came to. `clear`: a choice question's top option holds at
+// least 60% of the answers, or on an open-ended question one theme was raised
+// by at least a third of respondents; `headline` names that option or theme.
+// `split`: enough answers, but nothing clears that bar. `not_enough`: fewer
+// answers in all than the district's answersNeeded. Only the answers decide
+// it: who is still missing (`gaps`) never changes it.
+export const PriorityOutcomeKindSchema = z.enum([
+  'clear',
+  'split',
+  'not_enough',
+])
+export type PriorityOutcomeKind = z.infer<typeof PriorityOutcomeKindSchema>
+
+export const PriorityOutcomeSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('clear'), headline: z.string() }),
+  z.object({ kind: z.literal('split') }),
+  z.object({ kind: z.literal('not_enough') }),
+])
+export type PriorityOutcome = z.infer<typeof PriorityOutcomeSchema>
+
+// How much the whole read can be leaned on, with the theme cards' labels
+// (Strong signal, Some signal, Low signal): strong when every major group of
+// the read has at least three answers, some when at least half do, low when
+// fewer.
+export const PrioritySignalSchema = z.enum(['strong', 'some', 'low'])
+export type PrioritySignal = z.infer<typeof PrioritySignalSchema>
+
+// Who the read still needs to hear from: every major area and group short of
+// three answers, largest first. `areas` are neighborhood names, never a
+// tract number; `unnamedAreas` counts the ones with no name yet. `groups`
+// are plain words ("people 18 to 24").
+export const PriorityResultsGapsSchema = z.object({
+  areas: z.array(z.string()),
+  unnamedAreas: z.number().int().nonnegative(),
+  groups: z.array(z.string()),
+})
+export type PriorityResultsGaps = z.infer<typeof PriorityResultsGapsSchema>
+
+export const PriorityResultsOverviewSchema = z.object({
+  question: z.string().nullable(),
+  questionType: PriorityQuestionTypeSchema,
+  counts: z.object({
+    // Distinct people the sends asked (texted, called, knocked).
+    sentTo: z.number().int().nonnegative(),
+    // Distinct people who answered, as `respondents.total`.
+    responded: z.number().int().nonnegative(),
+    // Distinct people who opted out in reply to a text send. Null when no
+    // send could carry an opt-out reply (calls and doors only).
+    optedOut: z.number().int().nonnegative().nullable(),
+  }),
+  // A choice question's options, most first. Empty on an open-ended one.
+  answers: z.array(PriorityAnswerShareSchema),
+  // Null while there are enough answers but none has been grouped yet: the
+  // first themes are still being written.
+  outcome: PriorityOutcomeSchema.nullable(),
+  // Null on `not_enough`, and when the district could not be read.
+  signal: PrioritySignalSchema.nullable(),
+  gaps: PriorityResultsGapsSchema,
+})
+export type PriorityResultsOverview = z.infer<
+  typeof PriorityResultsOverviewSchema
+>
+
 export const PriorityResultsSchema = z.object({
   priorityId: z.string(),
   readStatus: PriorityReadStatusSchema,
@@ -301,6 +386,8 @@ export const PriorityResultsSchema = z.object({
   // while the counts are being worked out, or when the district could not
   // be read. Absent from results served before it existed.
   bubbles: z.array(PlaceBubbleSchema).optional(),
+  // The page top. Absent from results served before it existed.
+  overview: PriorityResultsOverviewSchema.optional(),
   // Always empty. Kept for one release so a page still on the previous
   // webapp bundle reads no points instead of crashing; remove after.
   points: z.array(z.never()),

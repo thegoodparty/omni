@@ -1103,6 +1103,20 @@ export {
   ThemeVoicesSchema,
   type ThemeVoices,
   THEME_VOICES_PER_GROUP,
+  PriorityQuestionTypeSchema,
+  type PriorityQuestionType,
+  PriorityAnswerShareSchema,
+  type PriorityAnswerShare,
+  PriorityOutcomeKindSchema,
+  type PriorityOutcomeKind,
+  PriorityOutcomeSchema,
+  type PriorityOutcome,
+  PrioritySignalSchema,
+  type PrioritySignal,
+  PriorityResultsGapsSchema,
+  type PriorityResultsGaps,
+  PriorityResultsOverviewSchema,
+  type PriorityResultsOverview,
 } from './priorities/PriorityResults.schema'
 
 export {

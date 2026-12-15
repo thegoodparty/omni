@@ -306,3 +306,26 @@ class TestMergerLeavesAnswerGroupsAlone:
         _, merged = await merger.merge_similar_clusters(messages, themes)
 
         assert merged == themes
+
+
+class TestAnswerReachesThePublisher:
+    def test_each_cluster_carries_the_answer_its_group_holds(self) -> None:
+        from serve.hierarchical_discovery.utils import create_multi_cluster_output
+        from serve.v1_pipeline.adapters.clustering_adapter import ClusteringAdapter
+
+        messages = [
+            _embedded("keep", [1.0, 0.0, 0.0], KEEP_OR_EXTEND, "Keep"),
+            _embedded("extend", [1.0, 0.01, 0.0], KEEP_OR_EXTEND, "Extend"),
+            _embedded("potholes", [0.0, 1.0, 0.0], KEEP_OR_EXTEND),
+        ]
+        for i, message in enumerate(messages):
+            message.metadata["Contact Phone Number"] = f"memo-{i}"
+        clustered = _engine(1).cluster_messages(messages)
+
+        output = create_multi_cluster_output(
+            {"3": {"clustered_messages": clustered, "analyzed_clusters": []}}, messages, None, "test"
+        )
+        parsed = ClusteringAdapter()._parse_clustering_results_from_objects(output)
+
+        answers = {record["phone_number"]: record["cluster_data"]["3"]["answer"] for record in parsed.values()}
+        assert answers == {"memo-0": "Keep", "memo-1": "Extend", "memo-2": None}

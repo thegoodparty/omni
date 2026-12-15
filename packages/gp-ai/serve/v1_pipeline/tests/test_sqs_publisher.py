@@ -17,6 +17,7 @@ def _make_record(
     cluster_id: int = 1,
     theme: str = "Roads",
     is_opt_out: bool = False,
+    answer: str | None = None,
 ) -> UnifiedCampaignRecord:
     cluster_data = {
         "15": {
@@ -25,6 +26,7 @@ def _make_record(
             "issues_summary": f"Summary for {theme}",
             "detailed_analysis": f"Analysis for {theme}",
             "quotes": [{"quote": "Fix the roads", "phone_number": phone_number}],
+            "answer": answer,
         }
     }
     return UnifiedCampaignRecord(
@@ -454,6 +456,7 @@ class TestFeedbackCompletion:
                         "responseCount": 2,
                         "quotes": [{"quote": "Fix the roads", "respondent_id": "memo-a"}],
                         "memberIds": ["memo-a", "memo-b"],
+                        "answer": None,
                     },
                     {
                         "rank": 2,
@@ -463,10 +466,44 @@ class TestFeedbackCompletion:
                         "responseCount": 1,
                         "quotes": [{"quote": "Fix the roads", "respondent_id": "memo-c"}],
                         "memberIds": ["memo-c"],
+                        "answer": None,
                     },
                 ],
             },
         }
+
+    @pytest.mark.asyncio
+    async def test_every_answer_group_is_published_with_its_answer(
+        self, publisher: SQSEventPublisher, call_log: list[tuple[str, dict[str, Any]]]
+    ) -> None:
+        def group(
+            prefix: str, count: int, cluster_id: int, theme: str, answer: str | None
+        ) -> list[UnifiedCampaignRecord]:
+            return [
+                _make_record(f"{prefix}-{i}", "run-1", cluster_id=cluster_id, theme=theme, answer=answer)
+                for i in range(count)
+            ]
+
+        # Four embedding clusters outrank the one-person answer, which the floor of two and the
+        # top three would otherwise both drop.
+        records = [
+            *group("keep", 6, 1, "Keep the provider", "Keep current provider"),
+            *group("trucks", 5, 2, "Loud trucks", None),
+            *group("cost", 4, 3, "Cost", None),
+            *group("bins", 3, 4, "Bins", None),
+            *group("switch", 1, 5, "Switch providers", "Switch providers"),
+        ]
+
+        await publisher.publish_feedback_completion(
+            source_type="constituent_feedback", source_id="run-1", unified_records=records
+        )
+
+        body = json.loads(next(c[1]["MessageBody"] for c in call_log if c[0] == "sqs_send_message"))
+        assert [(i["theme"], i["answer"]) for i in body["data"]["issues"]] == [
+            ("Keep the provider", "Keep current provider"),
+            ("Loud trucks", None),
+            ("Switch providers", "Switch providers"),
+        ]
 
     @pytest.mark.asyncio
     async def test_message_group_is_keyed_by_the_source_id(

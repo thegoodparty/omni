@@ -42,6 +42,10 @@ export const FeedbackSynthesisCompleteEventSchema = z.object({
           z.object({ quote: z.string(), respondent_id: z.string() }),
         ),
         memberIds: z.array(z.string()).optional(),
+        // The listed answer this issue groups, when the question offered
+        // choices and the pipeline grouped its replies by answer. Absent
+        // or null for an issue clustered by meaning.
+        answer: z.string().nullish(),
       }),
     ),
   }),
