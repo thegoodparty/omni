@@ -27,6 +27,21 @@ export class ContactInteractionTextService extends createPrismaBase(
     return this.model.createMany({ data, skipDuplicates: true })
   }
 
+  // The day each send went out, as its outreach row holds it, for the
+  // person feed. A text interaction's own time is the hand-off, days before.
+  async sendDaysFor(outreachIds: number[]): Promise<Map<number, string>> {
+    if (outreachIds.length === 0) return new Map()
+    const rows = await this.client.outreach.findMany({
+      where: { id: { in: [...new Set(outreachIds)] } },
+      select: { id: true, scheduledLocalDate: true },
+    })
+    return new Map(
+      rows.flatMap((row) =>
+        row.scheduledLocalDate ? [[row.id, row.scheduledLocalDate]] : [],
+      ),
+    )
+  }
+
   // Opted-in/out chip on the person record (ENG-10732): the org-scoped max
   // optedOutAt across every text interaction for this person, or null if
   // they've never opted out. Filtered on (organizationSlug, personId), the

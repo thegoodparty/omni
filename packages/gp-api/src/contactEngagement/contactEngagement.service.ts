@@ -355,11 +355,20 @@ export class ContactEngagementService {
         .map((text) => text.outreachId)
         .filter((id): id is number => id !== null),
     )
+    const sendDays = await this.contactInteractionText.sendDaysFor(
+      texts
+        .map((text) => text.outreachId)
+        .filter((id): id is number => id !== null),
+    )
     const textActivities: TextConstituentActivity[] = texts.map((activity) => ({
       type: ConstituentActivityType.TEXT,
       date: activity.occurredAt.toISOString(),
       data: {
         activityId: activity.id,
+        sentOn:
+          activity.outreachId === null
+            ? null
+            : (sendDays.get(activity.outreachId) ?? null),
         respondedAt: activity.respondedAt?.toISOString() ?? null,
         optedOutAt: activity.optedOutAt?.toISOString() ?? null,
         note: activity.note,

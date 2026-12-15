@@ -801,6 +801,7 @@ const PriorityWorkspaceBody = ({
             <PriorityStatusRail
               status={status}
               nextAction={nextAction}
+              answers={readStatus?.answers}
               className="border-0 shadow-none"
             />
             <ResultsLink priorityId={priorityId} />
@@ -993,7 +994,11 @@ const PriorityWorkspaceBody = ({
             <h2 className="text-base font-semibold text-foreground">
               {RAIL_TITLE}
             </h2>
-            <PriorityStatusRail status={status} nextAction={nextAction} />
+            <PriorityStatusRail
+              status={status}
+              nextAction={nextAction}
+              answers={readStatus.answers}
+            />
           </div>
         ) : (
           <>

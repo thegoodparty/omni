@@ -3,6 +3,7 @@ import { useTestService } from '@/test-service'
 import {
   Campaign,
   DoorKnockOutcome,
+  OutreachStatus,
   OutreachType,
   PhoneBankCallOutcome,
   SupportAnswer,
@@ -1020,6 +1021,61 @@ describe('ContactEngagement routes', () => {
         ConstituentActivityType.DOOR_KNOCK,
         ConstituentActivityType.ROBOCALL,
       ])
+    })
+
+    it("dates a text by its send's day, not the hand-off", async () => {
+      const eoOrgSlug = `eo-sent-on-${Date.now()}`
+      await service.prisma.organization.create({
+        data: { slug: eoOrgSlug, ownerId: service.user.id },
+      })
+      await service.prisma.electedOffice.create({
+        data: {
+          userId: service.user.id,
+          campaignId: campaign.id,
+          organizationSlug: eoOrgSlug,
+        },
+      })
+      const personId = 'person-serve-sent-on'
+      const send = await service.prisma.outreach.create({
+        data: {
+          organizationSlug: eoOrgSlug,
+          outreachType: OutreachType.text,
+          status: OutreachStatus.completed,
+          name: 'Waste vendor check',
+          scheduledLocalDate: '2026-12-15',
+        },
+      })
+      await service.prisma.contactInteractionText.create({
+        data: {
+          organizationSlug: eoOrgSlug,
+          personId,
+          outreachId: send.id,
+          occurredAt: new Date('2026-12-10T18:00:00Z'),
+          manual: false,
+        },
+      })
+      await service.prisma.contactInteractionText.create({
+        data: {
+          organizationSlug: eoOrgSlug,
+          personId,
+          occurredAt: new Date('2026-12-09T18:00:00Z'),
+          manual: true,
+        },
+      })
+
+      const result = await service.client.get(
+        `/v1/contact-engagement/${personId}/activities`,
+        { headers: { 'x-organization-slug': eoOrgSlug } },
+      )
+
+      expect(result.status).toBe(200)
+      const [sent, manual] = result.data.results
+      expect(sent.date).toBe('2026-12-10T18:00:00.000Z')
+      expect(sent.data).toMatchObject({
+        outreachId: send.id,
+        sentOn: '2026-12-15',
+      })
+      expect(manual.data.sentOn).toBeNull()
     })
 
     it('does not return another org interactions or notes', async () => {

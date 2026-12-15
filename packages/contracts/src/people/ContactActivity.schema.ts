@@ -138,6 +138,10 @@ export const TextConstituentActivitySchema = z.object({
     // feed reads them; absent means none to show.
     replies: z.array(z.string()).optional(),
     priorityAnswer: ConstituentPriorityAnswerSchema.nullable().optional(),
+    // The day the text went out (yyyy-MM-dd), the day its outreach row and
+    // the chat show. `date` is when it was handed off, days before. Absent
+    // or null for a text with no send day (a manual entry).
+    sentOn: z.string().nullable().optional(),
   }),
 })
 export type TextConstituentActivity = z.infer<

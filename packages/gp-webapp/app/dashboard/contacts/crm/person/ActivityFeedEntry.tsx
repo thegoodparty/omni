@@ -1,5 +1,5 @@
 import Link from 'next/link'
-import { format } from 'date-fns'
+import { format, parseISO } from 'date-fns'
 import { Badge } from '@styleguide'
 import {
   CIVIC_PANEL_STATUS_LABELS,
@@ -36,6 +36,11 @@ export const formatDateTime = (dateStr: string): string => {
     .replace(' AM', ' a.m.')
     .replace(' PM', ' p.m.')
 }
+
+// A text's send day, the day its outreach and the chat show. Its activity
+// time is the hand-off, days before it went out.
+const formatSentOn = (day: string): string =>
+  `Sent ${format(parseISO(day), 'EEEE, MMMM d, yyyy')}`
 
 const DOOR_KNOCK_OUTCOME_LABELS: Record<DoorKnockOutcome, string> = {
   answered: 'Answered',
@@ -192,7 +197,9 @@ export const TextActivityRow: React.FC<{
     <PriorityAnswerLine priorityAnswer={activity.data.priorityAnswer} />
     <ActivityNote note={activity.data.note} />
     <p className="text-sm font-normal text-muted-foreground">
-      {formatDateTime(activity.date)}
+      {activity.data.sentOn
+        ? formatSentOn(activity.data.sentOn)
+        : formatDateTime(activity.date)}
     </p>
     {activity.data.outreachId ? (
       <ViewOutreachLink outreachId={activity.data.outreachId} />

@@ -118,6 +118,10 @@ priority text asks anyone to join a civic panel (only the managed civic
 panel's invite waves do), and every one ends with the question, then how
 to reply, with the opt-out added under it
 (`docs/adr/2026-11-23-a-short-civic-panel-can-be-asked.md`).
+The managed civic panel's status and timeline are read once per opened
+conversation, but its members are the live count read every turn
+(`countCivicPanelMembers`, the same rows the civic panel page counts), so
+the chat never says a number the page has moved past.
 
 ## Answer coding
 

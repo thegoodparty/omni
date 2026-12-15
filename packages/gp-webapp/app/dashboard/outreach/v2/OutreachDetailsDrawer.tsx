@@ -100,7 +100,7 @@ import {
 } from 'app/dashboard/campaign-verification/verificationCopy'
 import { useSmsCompliance } from 'app/dashboard/shared/smsCutoff/useSmsCompliance'
 import { type ResumeChannel } from './gate/gateCopy'
-import { shortOutreachDate } from './outreachDate.util'
+import { outreachRowDate, shortOutreachDate } from './outreachDate.util'
 import {
   fetchOutreachDetail,
   outreachDetailQueryKey,
@@ -833,8 +833,9 @@ export const OutreachDetailsDrawer = ({
     })
 
   // A saved draft reads its planned day and list size, as its history row does.
-  const displayDate = row?.plannedSendAt ?? row?.date ?? row?.createdAt
-  const dateOptions = { instant: isEmailRow(row) }
+  const shownDate = row ? outreachRowDate(row) : null
+  const displayDate = shownDate?.raw
+  const dateOptions = { instant: !shownDate?.dayOnly && isEmailRow(row) }
   const voterFileFilter = (row as DetailRow | null)?.voterFileFilter
   const audienceLabels = formatAudienceLabels(voterFileFilter || {})
   // The canvas always shows an audience pill; our rows only have one when the

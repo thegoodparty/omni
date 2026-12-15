@@ -19,3 +19,21 @@ export const shortOutreachDate = (
   const dateOnly = /^(\d{4}-\d{2}-\d{2})(?:T00:00:00(?:\.000)?Z)?$/.exec(raw)
   return format(parseISO(dateOnly?.[1] ?? raw), 'MMM d')
 }
+
+// The day a row is shown under: a paid draft's planned day, then the day a
+// text goes out, then its send instant, then when it was made. A Serve text
+// has no instant, so without its day it read as the day it was bought, days
+// before it went out.
+export const outreachRowDate = (row: {
+  plannedSendAt?: Date | string | null
+  scheduledLocalDate?: string | null
+  date?: Date | string | null
+  createdAt?: Date | string
+}): { raw: Date | string; dayOnly: boolean } | null => {
+  if (row.plannedSendAt) return { raw: row.plannedSendAt, dayOnly: false }
+  if (row.scheduledLocalDate) {
+    return { raw: row.scheduledLocalDate, dayOnly: true }
+  }
+  const raw = row.date ?? row.createdAt
+  return raw ? { raw, dayOnly: false } : null
+}

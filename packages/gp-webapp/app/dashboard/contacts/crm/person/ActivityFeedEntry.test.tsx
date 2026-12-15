@@ -303,7 +303,20 @@ describe('a priority answer in the feed', () => {
     expect(
       screen.getByText(/Yes please, the crossing is dangerous\./),
     ).toBeInTheDocument()
-    expectAnswerLine('Yes')
+    expectAnswerLine('For it')
+  })
+
+  it('dates a text by the day it went out, not its hand-off', () => {
+    const sent = text(null)
+    render(
+      <TextActivityRow
+        activity={{ ...sent, data: { ...sent.data, sentOn: '2026-10-15' } }}
+      />,
+    )
+
+    expect(
+      screen.getByText('Sent Thursday, October 15, 2026'),
+    ).toBeInTheDocument()
   })
 
   it('reads a reply that was not an answer as a question asked', () => {
@@ -348,7 +361,7 @@ describe('a priority answer in the feed', () => {
 
     render(<PhoneBankingActivityRow activity={call} />)
 
-    expectAnswerLine('No')
+    expectAnswerLine('Against it')
   })
 
   it('names the priority a knock answered', () => {

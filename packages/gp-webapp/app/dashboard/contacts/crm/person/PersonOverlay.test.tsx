@@ -1351,7 +1351,8 @@ describe('<PersonOverlay>', () => {
       expect(
         screen.getByRole('link', { name: 'Safer streets near schools' }),
       ).toHaveAttribute('href', '/dashboard/priorities/pri_1')
-      expect(screen.getByText(/^Yes/)).toBeInTheDocument()
+      expect(screen.getByText(/^For it/)).toBeInTheDocument()
+      expect(screen.queryByText(/^Yes/)).not.toBeInTheDocument()
       expect(screen.getByText(/By text/)).toBeInTheDocument()
       expect(screen.getByText(/At the door/)).toBeInTheDocument()
     })

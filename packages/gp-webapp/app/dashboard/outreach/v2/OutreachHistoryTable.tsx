@@ -44,7 +44,7 @@ import {
   MoreHorizontalIcon,
   SlidersHorizontalIcon,
 } from '@styleguide/components/ui/icons'
-import { shortOutreachDate } from './outreachDate.util'
+import { outreachRowDate, shortOutreachDate } from './outreachDate.util'
 import { OUTREACH_TYPES } from 'app/dashboard/outreach/constants'
 import { ChannelBadge, HistoryStatusText } from './channelMeta'
 import {
@@ -603,16 +603,20 @@ type StatusFilterKey =
 // Representative timestamp for newest-first sorting: the row's own date,
 // falling back to createdAt (social rows never set the spine date).
 const rowTime = (row: HistoryRow): number => {
-  const raw = row.plannedSendAt ?? row.date ?? row.createdAt
-  if (!raw) return 0
-  const time = new Date(raw).getTime()
+  const shown = outreachRowDate(row)
+  if (!shown) return 0
+  const time = new Date(shown.raw).getTime()
   return Number.isNaN(time) ? 0 : time
 }
 
 // A paid draft shows the day it is planned for; its status says it is a draft.
 const rowDisplayDate = (row: HistoryRow): string | null => {
-  const raw = row.plannedSendAt ?? row.date ?? row.createdAt
-  return raw ? shortOutreachDate(raw, { instant: isEmailRow(row) }) : null
+  const shown = outreachRowDate(row)
+  return shown
+    ? shortOutreachDate(shown.raw, {
+        instant: !shown.dayOnly && isEmailRow(row),
+      })
+    : null
 }
 
 export const OutreachHistoryTable = ({

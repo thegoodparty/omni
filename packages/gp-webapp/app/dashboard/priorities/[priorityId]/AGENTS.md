@@ -449,6 +449,15 @@ results page loads its results with `PriorityResultsLoader`.
   It never presses for more answers or a good read unprompted; Get answers
   does that. It records a step confirmed or revised only on a good read or a
   short civic panel. It never mentions weights, models or counts of answers.
+  `<priority>` carries "People who answered: N", so the agent never has to
+  infer whether anyone answered. Until the official asks or presses Get
+  answers, it sizes no text and presents no outreach card, on any step, and
+  a read that is not good yet is its last line, never its opening.
+- **The rail says Results in** like the list's badge: with
+  `readStatus.answers` above 0, the step stored `active` before The path
+  reads **Results in** in place of Working on it, and a listening step drops
+  its Waiting line. The agent moves the step only on its next turn, so the
+  answers are the news until then.
 - **Parts not reached yet**: a proposal on a priority can carry
   `areaTarget: 'unreached'`. Saving its list sends `unreachedAreaOfPriorityId`
   to `POST /v1/voters/voter-file/filter`, and gp-api draws the area and saves

@@ -1531,7 +1531,7 @@ describe('PriorityFlowHandler', () => {
       })
 
       it('reads it once when the conversation opens, and again only on the next open or after a failed read', async () => {
-        context.countCivicPanelMembers = vi.fn(() => Promise.resolve(82))
+        context.countCivicPanelMembers = vi.fn(() => Promise.resolve(240))
         const read = vi.fn(() =>
           Promise.resolve({
             panel: {
@@ -1579,9 +1579,12 @@ describe('PriorityFlowHandler', () => {
 
         await open()
         await handler.loadContext('c1', USER_ID)
+        // Two members left since the thread opened: the chat says what the
+        // civic panel page says, not the count it cached.
+        context.countCivicPanelMembers = vi.fn(() => Promise.resolve(238))
         const second = await handler.loadContext('c1', USER_ID)
         expect(second.managedCivicPanel).toEqual(
-          expect.objectContaining({ status: 'ready', members: 240 }),
+          expect.objectContaining({ status: 'ready', members: 238 }),
         )
         expect(read).toHaveBeenCalledTimes(1)
 
@@ -2145,6 +2148,32 @@ describe('PriorityFlowHandler', () => {
       expect(prompt).toContain('How good the read is, in one line')
       expect(prompt).toContain('- Then stop.')
       expect(prompt).not.toContain('do not share results')
+    })
+
+    it('opens with the themes once people answered, and offers no text until asked', () => {
+      const prompt = withReadStatus().buildSystemPrompt(at(thin))
+      expect(prompt).toContain('People who answered: 54.')
+      expect(prompt).toContain(
+        'Once <priority> says People who answered is 1 or more, lead with what was heard, whatever the read and whatever step is active.',
+      )
+      expect(prompt).toContain(
+        'Your first sentence is the top theme, never that they do not have a good read yet.',
+      )
+      expect(prompt).toContain(
+        'never size a text, never call size_round_one or size_outreach_sample, and never present an outreach card',
+      )
+      // Get answers is the ask, and it still leads with what was heard.
+      expect(prompt).toContain(
+        'If <priority> says People who answered is 1 or more, open with the top themes',
+      )
+    })
+
+    it('never tells the agent to widen a read once WHAT WE HEARD owns it', () => {
+      const prompt = withReadStatus().buildSystemPrompt(at(thin))
+      expect(prompt).not.toContain('Then offer to widen it')
+      expect(prompt).toContain(
+        'A thin read is never widened to more of the same people',
+      )
     })
 
     it('hands read_outreach_feedback what people said whatever the read', async () => {
