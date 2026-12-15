@@ -319,6 +319,26 @@ describe('a priority answer in the feed', () => {
     ).toBeInTheDocument()
   })
 
+  it('dates a text by its first reply when that came before its day', () => {
+    const sent = text(null)
+    render(
+      <TextActivityRow
+        activity={{
+          ...sent,
+          data: {
+            ...sent.data,
+            sentOn: '2026-12-15',
+            firstReplyAt: '2026-12-10T19:00:00.000Z',
+          },
+        }}
+      />,
+    )
+
+    expect(
+      screen.getByText('Sent Thursday, December 10, 2026'),
+    ).toBeInTheDocument()
+  })
+
   it('reads a reply that was not an answer as a question asked', () => {
     render(
       <TextActivityRow

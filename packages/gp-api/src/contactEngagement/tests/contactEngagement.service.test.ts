@@ -862,6 +862,7 @@ describe('ContactEngagementService', () => {
             outreachId: 55,
             replies: [],
             sentOn: null,
+            firstReplyAt: null,
           },
         },
         {

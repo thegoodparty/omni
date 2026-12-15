@@ -142,6 +142,10 @@ export const TextConstituentActivitySchema = z.object({
     // the chat show. `date` is when it was handed off, days before. Absent
     // or null for a text with no send day (a manual entry).
     sentOn: z.string().nullable().optional(),
+    // When the send's first reply came in. Fulfilment can text before the
+    // scheduled day, and a reply proves the text was out, so a reply earlier
+    // than `sentOn` dates the send instead.
+    firstReplyAt: z.string().nullable().optional(),
   }),
 })
 export type TextConstituentActivity = z.infer<

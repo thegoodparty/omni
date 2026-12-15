@@ -6,6 +6,7 @@ import {
   OutreachStatus,
   OutreachType,
   PhoneBankCallOutcome,
+  PollIndividualMessageSender,
   SupportAnswer,
   VoterOutreachAttributionSource,
   WillVoteAnswer,
@@ -1093,11 +1094,75 @@ describe('ContactEngagement routes', () => {
         outreachId: send.id,
         sentOn: '2026-12-15',
       })
+      expect(sent.data.firstReplyAt).toBeNull()
       expect(manual.data.sentOn).toBeNull()
       // Handed off, but its day has not come: nothing says it was sent.
       expect(notOut.data).toMatchObject({
         outreachId: upcoming.id,
         sentOn: null,
+      })
+    })
+
+    it("carries a send's first reply, which came before its day", async () => {
+      const eoOrgSlug = `eo-first-reply-${Date.now()}`
+      await service.prisma.organization.create({
+        data: { slug: eoOrgSlug, ownerId: service.user.id },
+      })
+      await service.prisma.electedOffice.create({
+        data: {
+          userId: service.user.id,
+          campaignId: campaign.id,
+          organizationSlug: eoOrgSlug,
+        },
+      })
+      const personId = 'person-serve-first-reply'
+      // Scheduled for a day still to come, but fulfilment texted early and
+      // people answered: the reply is what says it went out.
+      const send = await service.prisma.outreach.create({
+        data: {
+          organizationSlug: eoOrgSlug,
+          outreachType: OutreachType.text,
+          status: OutreachStatus.in_progress,
+          name: 'Stay or switch',
+          scheduledLocalDate: '2099-01-05',
+        },
+      })
+      await service.prisma.contactInteractionText.create({
+        data: {
+          organizationSlug: eoOrgSlug,
+          personId,
+          outreachId: send.id,
+          occurredAt: new Date('2026-12-10T15:00:00Z'),
+          respondedAt: new Date('2026-12-11T15:00:00Z'),
+          manual: false,
+        },
+      })
+      for (const [id, sentAt] of [
+        ['first-reply-a', '2026-12-11T15:00:00Z'],
+        ['first-reply-b', '2026-12-10T19:00:00Z'],
+      ] as const) {
+        await service.prisma.pollIndividualMessage.create({
+          data: {
+            id,
+            outreachId: send.id,
+            personId: id === 'first-reply-a' ? personId : 'someone-else',
+            content: 'Stay',
+            sender: PollIndividualMessageSender.CONSTITUENT,
+            sentAt: new Date(sentAt),
+          },
+        })
+      }
+
+      const result = await service.client.get(
+        `/v1/contact-engagement/${personId}/activities`,
+        { headers: { 'x-organization-slug': eoOrgSlug } },
+      )
+
+      expect(result.status).toBe(200)
+      expect(result.data.results[0].data).toMatchObject({
+        outreachId: send.id,
+        sentOn: '2099-01-05',
+        firstReplyAt: '2026-12-10T19:00:00.000Z',
       })
     })
 
