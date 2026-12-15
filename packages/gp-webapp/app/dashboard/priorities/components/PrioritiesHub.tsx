@@ -62,6 +62,22 @@ const stepLabel = (currentStep: string | null): string => {
   return step ? PRIORITY_STEP_LABELS[step] : ''
 }
 
+// Until a path is picked, answers that came back are the news on a priority,
+// and the agent's step only moves on its next turn, so the chip says so.
+const BEFORE_THE_PATH = new Set<string>([
+  'define',
+  'evidence',
+  'listen_problem',
+  'options',
+  'listen_options',
+])
+const RESULTS_IN = 'Results in'
+
+const chipLabel = ({ currentStep, answers }: Priority): string =>
+  (answers ?? 0) > 0 && currentStep !== null && BEFORE_THE_PATH.has(currentStep)
+    ? RESULTS_IN
+    : stepLabel(currentStep)
+
 const PrioritiesHub = ({
   priorities,
   seedIssues,
@@ -286,7 +302,7 @@ const PrioritiesHub = ({
         ) : (
           <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
             {visible.map((priority, index) => {
-              const step = stepLabel(priority.currentStep)
+              const step = chipLabel(priority)
               return (
                 <div
                   key={priority.id}

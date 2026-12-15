@@ -1629,3 +1629,34 @@ describe('POST /v1/voters/voter-file/filter kept to the parts not reached yet', 
     expect(res.status).toBe(HttpStatus.NOT_FOUND)
   })
 })
+
+describe('GET /v1/priorities', () => {
+  const list = () =>
+    service.client.get<{ id: string; answers?: number }[]>(
+      '/v1/priorities',
+      headers(),
+    )
+
+  it('carries how many people answered each priority', async () => {
+    await createTextSend(5, 2)
+
+    const res = await list()
+
+    expect(res.status).toBe(HttpStatus.OK)
+    expect(res.data).toEqual([
+      expect.objectContaining({ id: priorityId, answers: 5 }),
+    ])
+  })
+
+  it('leaves the count off with serve-citizen-panels off', async () => {
+    await createTextSend(5, 0)
+    const flag = vi
+      .spyOn(service.app.get(FeaturesService), 'isFeatureEnabled')
+      .mockResolvedValue(false)
+    onTestFinished(() => flag.mockRestore())
+
+    const res = await list()
+
+    expect(res.data[0]).not.toHaveProperty('answers')
+  })
+})

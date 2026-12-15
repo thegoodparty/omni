@@ -292,6 +292,33 @@ describe('PrioritiesHub', () => {
     expect(screen.getByText('Plan ready')).toBeInTheDocument()
   })
 
+  it('says results are in once people answered, until a path is picked', () => {
+    render(
+      <PrioritiesHub
+        priorities={[
+          priority({ currentStep: 'listen_problem', answers: 122 }),
+          priority({
+            id: 'p2',
+            title: 'Speed humps',
+            currentStep: 'method',
+            answers: 40,
+          }),
+          priority({
+            id: 'p3',
+            title: 'Library hours',
+            currentStep: 'listen_options',
+            answers: 0,
+          }),
+        ]}
+        seedIssues={[]}
+      />,
+    )
+    expect(screen.getByText('Results in')).toBeInTheDocument()
+    expect(screen.queryByText('Who to hear from')).not.toBeInTheDocument()
+    expect(screen.getByText('The path')).toBeInTheDocument()
+    expect(screen.getByText('What people back')).toBeInTheDocument()
+  })
+
   it('gives the title two lines on a phone and puts the step chip under it', () => {
     render(
       <PrioritiesHub
