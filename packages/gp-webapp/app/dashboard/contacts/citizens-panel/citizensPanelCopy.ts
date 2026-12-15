@@ -108,7 +108,7 @@ export const SERVE_CITIZENS_PANEL_COPY = {
   percentOfShare: (percent: number) => `${percent}% of its share`,
   bloomLegend: {
     low: 'Under half their share',
-    short: 'Half their share or more',
+    short: 'Half to most of their share',
     met: 'At least their share',
   },
   legendRing: 'Their share of your district',

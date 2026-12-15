@@ -107,7 +107,7 @@ describe('CivicPanelBloom', () => {
 
     for (const entry of [
       'Under half their share',
-      'Half their share or more',
+      'Half to most of their share',
       'At least their share',
       'Their share of your district',
     ]) {
