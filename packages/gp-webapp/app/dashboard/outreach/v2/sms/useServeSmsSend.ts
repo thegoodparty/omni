@@ -21,7 +21,7 @@ import { usePositionName } from '@shared/hooks/usePositionName'
 import { grammarizeOfficeName } from 'app/polls/onboarding/utils/grammarizeOfficeName'
 import type { PhoneListStatusResponse } from 'helpers/createP2pPhoneList'
 import { serveIdentificationIntro } from './smsCompose.util'
-import type { OutreachAudienceSource } from '../audience/useOutreachAudience'
+import type { OutreachAudienceSource } from '../audience/audienceSource.util'
 
 // Serve's whole send sequence — everything `SmsFlow` does BELOW the compose
 // step when the surface is Serve. It lives here, in one file, rather than as

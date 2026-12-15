@@ -9,10 +9,7 @@ import type {
   RecommendedListIntent,
   RecommendedListVariant,
 } from '@goodparty_org/contracts'
-import {
-  isCivicPanelOnlyList,
-  ROBOCALL_FREE_OFFER_VARIANT,
-} from '@goodparty_org/contracts'
+import { ROBOCALL_FREE_OFFER_VARIANT } from '@goodparty_org/contracts'
 import { clientRequest } from 'gpApi/typed-request'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import { outreachChannel } from 'app/dashboard/outreach/util/outreachAnalytics'
@@ -22,6 +19,10 @@ import { useOrganization } from '@shared/organization-picker'
 import { fetchListDetailThrottled } from 'app/dashboard/contacts/crm/lists/useListRowDetail'
 import { getContactsLabels } from 'app/dashboard/shared/contactsLabels'
 import { importListUploadId, isUniverseList } from './universeList.util'
+import {
+  resolveAudienceSource,
+  type OutreachAudienceSource,
+} from './audienceSource.util'
 import { MAX_SEGMENT_NAME_LENGTH } from 'app/dashboard/contacts/crm/shared/segments.util'
 import {
   useCivicPanelAudience,
@@ -124,8 +125,6 @@ export type ProposedAudience = {
   // reached. gp-api draws the area when the list is saved.
   unreachedAreaOfPriorityId?: string
 }
-
-export type OutreachAudienceSource = 'recommended' | 'savedList' | 'civicPanel'
 
 export interface OutreachAudience {
   mode: OutreachAudienceMode
@@ -690,15 +689,12 @@ export const useOutreachAudience = ({
         ? recommendationSnapshot.count
         : null))
   const selectedListTotal = reachabilityQuery.data?.total ?? null
-  // A list only panel members can be on is `civicPanel` whatever it is
-  // named, so sends to the panel can be counted without matching names.
-  const audienceSource: OutreachAudienceSource =
-    selectedRecommendation !== null ||
-    (selectedListId !== null && selectedListId === recommendedListId)
-      ? 'recommended'
-      : selectedList !== null && isCivicPanelOnlyList(selectedList)
-        ? 'civicPanel'
-        : 'savedList'
+  const audienceSource = resolveAudienceSource({
+    hasSelectedRecommendation: selectedRecommendation !== null,
+    selectedListId,
+    recommendedListId,
+    selectedList,
+  })
   // Only alongside the list-detail count it is part of: a recommendation's
   // count carries no split.
   const reachableNewContactsCount =
