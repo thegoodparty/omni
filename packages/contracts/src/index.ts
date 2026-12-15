@@ -1117,6 +1117,11 @@ export {
   type PrioritySignal,
   PriorityResultsGapsSchema,
   type PriorityResultsGaps,
+  CompassDirectionSchema,
+  type CompassDirection,
+  PriorityResultsAreaNameSchema,
+  type PriorityResultsAreaName,
+  shortAreaName,
   PriorityResultsOverviewSchema,
   type PriorityResultsOverview,
 } from './priorities/PriorityResults.schema'

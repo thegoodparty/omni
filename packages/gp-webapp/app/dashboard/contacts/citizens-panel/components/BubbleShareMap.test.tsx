@@ -30,6 +30,7 @@ interface RecordedSource {
 }
 interface RecordedLayer {
   id: string
+  before?: string
   type: string
   filter?: unknown
   layout?: Record<string, unknown>
@@ -86,6 +87,12 @@ vi.mock('maplibre-gl', () => ({
                   layout: { 'text-font': ['Noto Sans Italic'] },
                 },
                 { type: 'symbol', layout: { 'text-font': construction.fonts } },
+                {
+                  id: 'label_town',
+                  type: 'symbol',
+                  'source-layer': 'place',
+                  layout: { 'text-font': construction.fonts },
+                },
               ]
             : [],
         }
@@ -105,8 +112,8 @@ vi.mock('maplibre-gl', () => ({
       addSource(id: string, source: RecordedSource) {
         construction.sources[id] = source
       }
-      addLayer(layer: RecordedLayer) {
-        construction.layers.push(layer)
+      addLayer(layer: RecordedLayer, before?: string) {
+        construction.layers.push({ ...layer, before })
       }
       setPaintProperty() {
         return undefined
@@ -279,6 +286,36 @@ describe('BubbleShareMap', () => {
     render(<BubbleShareMap items={ITEMS} bubbles={BUBBLES} {...props} />)
     await loaded()
     expect(construction.layers.map(({ type }) => type)).toEqual(['circle'])
+  })
+
+  it("draws the bubbles and counts under the basemap's place names, so a cluster never hides a town", async () => {
+    const { unmount } = render(
+      <BubbleShareMap items={ITEMS} bubbles={BUBBLES} {...props} />,
+    )
+    await loaded()
+    expect(construction.layers.map(({ before }) => before)).toEqual([
+      'label_town',
+      'label_town',
+    ])
+    unmount()
+
+    // A style with no place names: the bubbles go on top.
+    construction.layers = []
+    construction.sources = {}
+    construction.handlers = {}
+    construction.fonts = null
+    render(<BubbleShareMap items={ITEMS} bubbles={BUBBLES} {...props} />)
+    await loaded()
+    expect(construction.layers.map(({ before }) => before)).toEqual([undefined])
+  })
+
+  it("keeps a place row's value on one line and lets a long name wrap", () => {
+    render(<BubbleShareMap items={ITEMS} bubbles={[]} {...props} />)
+    const list = screen.getByRole('list', { name: props.label })
+    const [row] = within(list).getAllByRole('listitem')
+    const [name, value] = [...(row?.children ?? [])]
+    expect(name).toHaveClass('min-w-0')
+    expect(value).toHaveClass('shrink-0', 'whitespace-nowrap')
   })
 
   it('unfolds a cluster when it is clicked, never past the cap', async () => {

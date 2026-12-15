@@ -275,6 +275,16 @@ describe('petals', () => {
     expect(bloomRadius(1)).toBe((BLOOM_R0 + BLOOM_RMAX) / 2)
   })
 
+  it('gives a group with none of its share no petal, and a sliver to one with a little', () => {
+    const [none, little] = buildBloom([
+      { key: 'a', label: 'a', districtShare: 0.2, memberShare: 0 },
+      { key: 'b', label: 'b', districtShare: 0.2, memberShare: 0.001 },
+    ]).petals
+    expect(none?.radius).toBe(BLOOM_R0)
+    expect(none?.percent).toBe(0)
+    expect(little?.radius).toBe(BLOOM_R0 + 4)
+  })
+
   it('counts groups at their share and names the one furthest under', () => {
     const bloom = buildBloom([
       {

@@ -6,7 +6,12 @@ import { StatsService } from '@/peopleDb/services/stats.service'
 import type { PeopleDataset } from '@/peopleDb/services/peopleDataset.service'
 import type { TractPlace } from '@/peopleDb/databricks/districtCensusSql.util'
 import { GeoapifyReverseGeocodeService } from '@/vendors/geoapify/services/geoapifyReverseGeocode.service'
-import { tractLabels, streetName } from '../utils/censusTractName.util'
+import {
+  tractLabelParts,
+  tractLabels,
+  streetName,
+  type TractLabelParts,
+} from '../utils/censusTractName.util'
 
 // Reverse geocodes at a time, under Geoapify's per-second rate limit.
 const GEOCODE_CONCURRENCY = 4
@@ -37,6 +42,12 @@ export class CensusTractNameService extends createPrismaBase(
   async labelsFor(tracts: string[]): Promise<Map<string, string>> {
     if (tracts.length === 0) return new Map()
     return tractLabels(await this.rowsOf(tracts))
+  }
+
+  // The same labels in parts, so a list can write each one short.
+  async labelPartsFor(tracts: string[]): Promise<Map<string, TractLabelParts>> {
+    if (tracts.length === 0) return new Map()
+    return tractLabelParts(await this.rowsOf(tracts))
   }
 
   private rowsOf(tracts: string[]) {

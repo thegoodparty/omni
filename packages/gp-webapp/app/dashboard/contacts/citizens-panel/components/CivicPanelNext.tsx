@@ -4,6 +4,7 @@ import {
   CIVIC_PANEL_SHORT_GROUPS_SHOWN,
   civicPanelSeatRows,
   UNDERREPRESENTED_GROUP_NAMES,
+  shortAreaName,
   type CivicPanelComposition,
   type PriorityResultsGaps,
   type UnderrepresentedGroup,
@@ -85,6 +86,7 @@ const Row = ({
   place,
   reach,
   stacked = false,
+  label,
 }: {
   row: ShortGroup
   kind: PlaceKind
@@ -93,8 +95,10 @@ const Row = ({
   // door or call list of its own.
   reach: Reach | null
   stacked?: boolean
+  // In place of the row's own name, as the focused card writes an area short.
+  label?: string
 }) => {
-  const name = rowName(row, kind, place)
+  const name = label ?? rowName(row, kind, place)
   const group = reach ? reachGroupOf(row, kind) : null
   const seats = (
     <div className="flex min-w-0 flex-1 flex-col gap-1.5">
@@ -238,7 +242,7 @@ export const CivicPanelNext = (props: NextProps) =>
   )
 
 export type FocusRow =
-  | { key: string; seats: ShortGroup }
+  | { key: string; seats: ShortGroup; label?: string }
   | { key: string; name: string }
 
 const GROUP_BY_NAME = new Map(
@@ -252,9 +256,11 @@ const gapRow = (
   key: string,
   name: string,
   row: ShortGroup | undefined,
+  label?: string,
 ): FocusRow[] => {
-  if (!row) return [{ key, name: capitalizeFirst(name) }]
-  return row.have >= row.need ? [] : [{ key, seats: row }]
+  if (!row) return [{ key, name: label ?? capitalizeFirst(name) }]
+  if (row.have >= row.need) return []
+  return [label ? { key, seats: row, label } : { key, seats: row }]
 }
 
 // The priority's gaps, areas then groups, each on its seats row when the
@@ -274,8 +280,9 @@ export const civicPanelFocusRows = ({
   const seats = composition
     ? civicPanelSeatRows({ composition, members, goal })
     : []
-  const areas = gaps.areas.flatMap((area) =>
-    gapRow(
+  const areas = gaps.areas.flatMap((area, index) => {
+    const short = gaps.areaNames?.[index]
+    return gapRow(
       `area-${area}`,
       area,
       seats.find(
@@ -283,8 +290,9 @@ export const civicPanelFocusRows = ({
           s.kind === 'place' &&
           s.place.label?.toLowerCase() === area.toLowerCase(),
       ),
-    ),
-  )
+      capitalizeFirst(short ? shortAreaName(short) : area),
+    )
+  })
   const unnamed: FocusRow[] =
     gaps.unnamedAreas > 0
       ? [
@@ -336,6 +344,7 @@ export const CivicPanelFocus = ({
               place={where}
               reach={reach}
               stacked
+              label={row.label}
             />
           ) : (
             <li key={row.key} className="flex text-base text-foreground">

@@ -699,7 +699,74 @@ describe('PriorityResultsView page top', () => {
     renderView(omar())
 
     expect(outcome()).toHaveTextContent(
-      'Still need to hear from Cross Creek Ranch, Fulshear Run and people 18 to 24.',
+      'Still need to hear from Cross Creek Ranch and Fulshear Run, and from people 18 to 24.',
+    )
+  })
+
+  it('writes each area short, the direction in parentheses, and the groups apart', () => {
+    renderView(
+      omar({
+        gaps: {
+          areas: [
+            'around Fulshear Lake Trce, to the southwest',
+            'around Fulshear Lake Trce, to the northeast',
+            'around Redbird Ln',
+            'around Egret View Ln',
+          ],
+          areaNames: [
+            { name: 'Fulshear Lake Trce', direction: 'southwest' },
+            { name: 'Fulshear Lake Trce', direction: 'northeast' },
+            { name: 'Redbird Ln' },
+            { name: 'Egret View Ln' },
+          ],
+          unnamedAreas: 0,
+          groups: ['people 18 to 24'],
+        },
+      }),
+    )
+
+    expect(outcome()).toHaveTextContent(
+      'Still need to hear from Fulshear Lake Trce (southwest), Fulshear Lake Trce (northeast), Redbird Ln and Egret View Ln, and from people 18 to 24.',
+    )
+    expect(outcome()).not.toHaveTextContent('around')
+  })
+
+  it('puts the street of an area beside its neighborhood', () => {
+    renderView(
+      omar({
+        gaps: {
+          areas: ['West Asheville, around Haywood Rd, to the north'],
+          areaNames: [
+            {
+              name: 'West Asheville',
+              street: 'Haywood Rd',
+              direction: 'north',
+            },
+          ],
+          unnamedAreas: 0,
+          groups: [],
+        },
+      }),
+    )
+
+    expect(outcome()).toHaveTextContent(
+      'Still need to hear from West Asheville (Haywood Rd, north).',
+    )
+  })
+
+  it('names only the groups when no area is missing', () => {
+    renderView(
+      omar({
+        gaps: {
+          areas: [],
+          unnamedAreas: 0,
+          groups: ['men', 'people 65 and over'],
+        },
+      }),
+    )
+
+    expect(outcome()).toHaveTextContent(
+      'Still need to hear from men and people 65 and over.',
     )
   })
 
@@ -715,7 +782,7 @@ describe('PriorityResultsView page top', () => {
     )
 
     expect(outcome()).toHaveTextContent(
-      'Still need to hear from Polo Ranch, 2 other areas and men.',
+      'Still need to hear from Polo Ranch and 2 other areas, and from men.',
     )
   })
 
