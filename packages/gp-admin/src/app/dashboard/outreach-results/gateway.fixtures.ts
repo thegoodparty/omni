@@ -35,7 +35,9 @@ const targets: Record<string, OutreachResultsTarget> = {
     imageUrl: null,
     resultsReceivedAt: null,
     sendDate: {
-      sentOn: '2026-09-15',
+      sentOn: null,
+      senderRecorded: false,
+      scheduledOn: '2026-09-15',
       firstReplyOn: '2026-09-14',
       followUpOn: null,
       correctedAt: null,

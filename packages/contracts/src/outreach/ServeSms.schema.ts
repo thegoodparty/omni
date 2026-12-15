@@ -221,11 +221,16 @@ export type OutreachAwaitingResultsResponse = z.infer<
 // one. The awaiting-results item is everything the inbox needs; the upload
 // page additionally needs the message body, which is the thing fulfilment
 // actually sent and therefore the thing they can recognize.
-// The day a Serve text went out, as staff can correct it on the results
-// page. `sentOn` is the send's `scheduledLocalDate`, the one field every
-// surface dates it by. Days are yyyy-MM-dd in the send's own time zone.
+// The day a Serve text went out, as staff can set it on the results page.
+// Days are yyyy-MM-dd. `sentOn` is the stored day every surface reads first,
+// null until a results file or staff fill it; `scheduledOn` is the day the
+// official picked.
 export const OutreachSendDateSchema = z.object({
-  sentOn: z.iso.date(),
+  sentOn: z.iso.date().nullable(),
+  // Scale to Win recorded the send's start itself (an API hand-off), so
+  // `sentOn` is its day and staff cannot change it.
+  senderRecorded: z.boolean(),
+  scheduledOn: z.iso.date().nullable(),
   firstReplyOn: z.iso.date().nullable(),
   // A priority text's unsent follow-up, which moves with it.
   followUpOn: z.iso.date().nullable(),

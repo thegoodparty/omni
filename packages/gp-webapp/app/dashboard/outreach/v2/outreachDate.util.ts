@@ -34,14 +34,17 @@ const shownDay = (raw: string | Date): string => {
 // has no instant, so without its day it read as the day it was bought, days
 // before it went out. Fulfilment can text before the scheduled day, so a
 // first reply on an earlier day dates the send instead: no row reads as sent
-// after someone answered it.
+// after someone answered it. A recorded `sentOn` (staff's, or the results
+// upload's) is the real day and beats all of these.
 export const outreachRowDate = (row: {
   plannedSendAt?: Date | string | null
+  sentOn?: string | null
   scheduledLocalDate?: string | null
   date?: Date | string | null
   createdAt?: Date | string
   firstReplyAt?: Date | string | null
 }): { raw: Date | string; dayOnly: boolean } | null => {
+  if (row.sentOn) return { raw: row.sentOn, dayOnly: true }
   if (row.plannedSendAt) return { raw: row.plannedSendAt, dayOnly: false }
   const raw = row.date ?? row.createdAt
   const shown = row.scheduledLocalDate

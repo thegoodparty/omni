@@ -387,6 +387,9 @@ export const OutreachDetailSchema = z.object({
   // The day a text is set to go out (yyyy-MM-dd). A Serve text carries its
   // day only here, with `date` null. .nullish() for fixtures that omit it.
   scheduledLocalDate: z.string().nullish(),
+  // The day a Serve text really went out (yyyy-MM-dd), read ahead of
+  // scheduledLocalDate and the first reply. Null until it is known.
+  sentOn: z.string().nullish(),
   imageUrl: z.string().nullable(),
   voterFileFilterId: z.number().nullable(),
   doorKnockingRouteId: z.number().nullable(),

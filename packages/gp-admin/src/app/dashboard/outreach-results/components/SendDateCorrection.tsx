@@ -37,10 +37,7 @@ const warningFor = (
     return 'This day is still to come, but people have already replied.'
   }
   if (picked > firstReplyOn) {
-    return (
-      `The first reply came in ${longDay(firstReplyOn)}, before this day, ` +
-      'so the official will still see that day.'
-    )
+    return `The first reply came in ${longDay(firstReplyOn)}, before this day.`
   }
   return null
 }
@@ -48,7 +45,9 @@ const warningFor = (
 export function SendDateCorrection({ id, sendDate }: SendDateCorrectionProps) {
   const router = useRouter()
   const { showToast } = useToast()
-  const [picked, setPicked] = useState(sendDate.sentOn)
+  const [picked, setPicked] = useState(
+    sendDate.sentOn ?? sendDate.scheduledOn ?? ''
+  )
   const [saving, setSaving] = useState(false)
   const [isRefreshing, startTransition] = useTransition()
   const [failure, setFailure] = useState<string | null>(null)
@@ -75,13 +74,26 @@ export function SendDateCorrection({ id, sendDate }: SendDateCorrectionProps) {
     }
   }
 
+  if (sendDate.senderRecorded && sendDate.sentOn) {
+    return (
+      <Card mt="4">
+        <Heading size="3" mb="1">
+          When did this text go out?
+        </Heading>
+        <Text size="2" as="p">
+          Scale to Win recorded it going out {longDay(sendDate.sentOn)}.
+        </Text>
+      </Card>
+    )
+  }
+
   return (
     <Card mt="4">
       <Heading size="3" mb="1">
         When did this text go out?
       </Heading>
       <Text size="2" color="gray" as="p" mb="3">
-        Set the day fulfilment sent it if that wasn&apos;t the scheduled day.
+        Set the day fulfilment really sent it, if the results file didn&apos;t.
       </Text>
       <Flex gap="3" align="end" wrap="wrap">
         <label>

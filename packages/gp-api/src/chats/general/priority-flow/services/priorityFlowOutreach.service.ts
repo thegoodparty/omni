@@ -606,6 +606,10 @@ const sendDays = (
       ? null
       : formatInTimeZone(row.date, timeZone, 'yyyy-MM-dd'))
   const today = formatInTimeZone(new Date(), timeZone, 'yyyy-MM-dd')
+  // The day staff or the results upload recorded beats every guess below.
+  if (row.sentOn !== null) {
+    return { scheduledFor, sentOn: row.sentOn <= today ? row.sentOn : null }
+  }
   // A reply proves the text reached people, even when fulfilment sent it
   // before the day it was scheduled for. Handoff proves nothing: it is
   // days before the send.

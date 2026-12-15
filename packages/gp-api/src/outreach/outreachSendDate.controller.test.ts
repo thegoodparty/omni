@@ -10,6 +10,7 @@ import { useTestService } from '@/test-service'
 import { roundTwoDrawCutoff } from './services/outreachServeSmsCreate.service'
 import {
   Outreach,
+  OutreachHandoffHandler,
   OutreachStatus,
   OutreachType,
   PollIndividualMessageSender,
@@ -67,6 +68,28 @@ const correct = (outreachId: number, sentOn: string) =>
     correctedBy: STAFF,
   })
 
+const sentOnOf = async (outreachId: number) =>
+  (
+    await service.prisma.outreach.findUniqueOrThrow({
+      where: { id: outreachId },
+    })
+  ).sentOn
+
+const resultsCsv = (outboundAt: string) =>
+  [
+    'Contact Phone Number,Message Text,Sent At,Send Direction',
+    `3035550101,Should we stay or switch?,${outboundAt},OUTBOUND`,
+    '3035550101,Stay,2026-12-11T15:04:05.000Z,INBOUND',
+  ].join('\n')
+
+const uploadResults = (outboundAt: string, dryRun = false) =>
+  service.client.post(`${BASE}/sms/${send.id}`, {
+    fileName: 'results.csv',
+    csv: resultsCsv(outboundAt),
+    dryRun,
+    sourceLabel: `gp-admin upload by ${STAFF}`,
+  })
+
 const scheduledOf = async (outreachId: number) =>
   (
     await service.prisma.outreach.findUniqueOrThrow({
@@ -111,12 +134,41 @@ describe('GET /v1/outreach/admin/results/sms/:id', () => {
 
     expect(result.status).toBe(HttpStatus.OK)
     expect(result.data.sendDate).toEqual({
-      sentOn: dayFromNow(5),
+      sentOn: null,
+      senderRecorded: false,
+      scheduledOn: dayFromNow(5),
       firstReplyOn: '2026-12-10',
       followUpOn: null,
       correctedAt: null,
       correctedBy: null,
     })
+  })
+
+  it('shows the day Scale to Win recorded, and refuses to change it', async () => {
+    await service.prisma.outreachTextHandoff.create({
+      data: {
+        outreachId: send.id,
+        handler: OutreachHandoffHandler.api,
+        mode: 'auto',
+        sendAt: new Date('2026-12-09T16:00:00Z'),
+        timeZone: 'America/Denver',
+        // 05:30 UTC is still the 9th in Denver.
+        sentAt: new Date('2026-12-10T05:30:00Z'),
+      },
+    })
+
+    const read = await service.client.get(`${BASE}/sms/${send.id}`)
+    expect(read.data.sendDate).toMatchObject({
+      sentOn: '2026-12-09',
+      senderRecorded: true,
+    })
+
+    const result = await correct(send.id, '2026-12-08')
+    expect(result.status).toBe(HttpStatus.CONFLICT)
+    expect(await sentOnOf(send.id)).toBeNull()
+
+    await uploadResults('2026-12-08T15:00:00.000Z')
+    expect(await sentOnOf(send.id)).toBeNull()
   })
 
   it('has no send date for a text not handed to fulfilment', async () => {
@@ -133,19 +185,21 @@ describe('GET /v1/outreach/admin/results/sms/:id', () => {
 })
 
 describe('PUT /v1/outreach/admin/results/sms/:id/send-date', () => {
-  it('moves the send to the day it went out and records who did', async () => {
+  it('records the day it went out and who did, keeping the schedule', async () => {
     const result = await correct(send.id, '2026-12-10')
 
     expect(result.status).toBe(HttpStatus.OK)
     expect(result.data).toMatchObject({
       sentOn: '2026-12-10',
+      scheduledOn: dayFromNow(5),
       correctedBy: STAFF,
     })
     const row = await service.prisma.outreach.findUniqueOrThrow({
       where: { id: send.id },
     })
     expect(row).toMatchObject({
-      scheduledLocalDate: '2026-12-10',
+      sentOn: '2026-12-10',
+      scheduledLocalDate: dayFromNow(5),
       sendDateCorrectedBy: STAFF,
       sendDateCorrectedFrom: dayFromNow(5),
       status: OutreachStatus.in_progress,
@@ -249,14 +303,14 @@ describe('PUT /v1/outreach/admin/results/sms/:id/send-date', () => {
     const result = await correct(pending.id, '2026-12-10')
 
     expect(result.status).toBe(HttpStatus.CONFLICT)
-    expect(await scheduledOf(pending.id)).toBe(dayFromNow(5))
+    expect(await sentOnOf(pending.id)).toBeNull()
   })
 
   it('refuses a day that is not on the calendar', async () => {
     const result = await correct(send.id, '2026-02-30')
 
     expect(result.status).toBe(HttpStatus.BAD_REQUEST)
-    expect(await scheduledOf(send.id)).toBe(dayFromNow(5))
+    expect(await sentOnOf(send.id)).toBeNull()
   })
 
   it('404s an id that is not a text send', async () => {
@@ -271,6 +325,45 @@ describe('PUT /v1/outreach/admin/results/sms/:id/send-date', () => {
     const result = await correct(send.id, '2026-12-10')
 
     expect(result.status).toBe(HttpStatus.FORBIDDEN)
-    expect(await scheduledOf(send.id)).toBe(dayFromNow(5))
+    expect(await sentOnOf(send.id)).toBeNull()
+  })
+})
+
+describe('POST /v1/outreach/admin/results/sms/:id (the day it went out)', () => {
+  it("fills the day from the file's earliest outbound row", async () => {
+    // 01:30 UTC is the evening before in Eastern.
+    const result = await uploadResults('2026-12-10T01:30:00.000Z')
+
+    expect(result.status).toBe(HttpStatus.CREATED)
+    expect(
+      await service.prisma.outreach.findUniqueOrThrow({
+        where: { id: send.id },
+      }),
+    ).toMatchObject({
+      sentOn: '2026-12-09',
+      scheduledLocalDate: dayFromNow(5),
+      sendDateCorrectedAt: null,
+    })
+  })
+
+  it('only ever moves the filled day earlier', async () => {
+    await uploadResults('2026-12-09T15:00:00.000Z')
+    await uploadResults('2026-12-10T15:00:00.000Z')
+
+    expect(await sentOnOf(send.id)).toBe('2026-12-09')
+  })
+
+  it('writes nothing on a dry run', async () => {
+    await uploadResults('2026-12-09T15:00:00.000Z', true)
+
+    expect(await sentOnOf(send.id)).toBeNull()
+  })
+
+  it('never overwrites a day staff set', async () => {
+    expect((await correct(send.id, '2026-12-10')).status).toBe(HttpStatus.OK)
+
+    await uploadResults('2026-12-08T15:00:00.000Z')
+
+    expect(await sentOnOf(send.id)).toBe('2026-12-10')
   })
 })

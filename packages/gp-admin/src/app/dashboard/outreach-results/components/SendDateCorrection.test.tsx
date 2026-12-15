@@ -16,6 +16,8 @@ vi.mock('../actions', () => ({ correctSendDate }))
 
 const SEND_DATE: OutreachSendDate = {
   sentOn: '2026-12-15',
+  senderRecorded: false,
+  scheduledOn: '2026-12-17',
   firstReplyOn: '2026-12-10',
   followUpOn: null,
   correctedAt: null,
@@ -48,6 +50,20 @@ describe('SendDateCorrection', () => {
 
     expect(save()).toBeDisabled()
     expect(screen.queryByText(/will say it went out/)).toBeNull()
+  })
+
+  it('starts on the scheduled day and lets staff confirm it', async () => {
+    correctSendDate.mockResolvedValue({ error: null })
+    renderCard({ sentOn: null })
+
+    expect(
+      document.querySelector<HTMLInputElement>('input[type="date"]')?.value
+    ).toBe('2026-12-17')
+    await userEvent.click(save())
+
+    await waitFor(() =>
+      expect(correctSendDate).toHaveBeenCalledWith('4321', '2026-12-17')
+    )
   })
 
   it('says what changes, then saves and refreshes', async () => {
@@ -88,8 +104,7 @@ describe('SendDateCorrection', () => {
 
     expect(
       screen.getByText(
-        'The first reply came in Thursday, December 10, 2026, before this ' +
-          'day, so the official will still see that day.'
+        'The first reply came in Thursday, December 10, 2026, before this day.'
       )
     ).toBeInTheDocument()
     await userEvent.click(save())
@@ -134,6 +149,18 @@ describe('SendDateCorrection', () => {
       )
     )
     expect(refresh).not.toHaveBeenCalled()
+  })
+
+  it('shows the day Scale to Win recorded, with nothing to change', () => {
+    renderCard({ senderRecorded: true, sentOn: '2026-12-09' })
+
+    expect(
+      screen.getByText(
+        'Scale to Win recorded it going out Wednesday, December 9, 2026.'
+      )
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Save date' })).toBeNull()
+    expect(document.querySelector('input[type="date"]')).toBeNull()
   })
 
   it('says who last changed it', () => {
