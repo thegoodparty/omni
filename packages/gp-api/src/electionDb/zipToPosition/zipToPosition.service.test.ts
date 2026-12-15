@@ -62,6 +62,19 @@ describe('ZipToPositionService.search', () => {
     )
   })
 
+  it('excludes races BallotReady no longer returns, in every timeframe', async () => {
+    for (const timeframe of ['future', 'past', 'all'] as const) {
+      raceFindMany.mockClear()
+      await service.search({ zip: '90210', timeframe })
+
+      expect(raceFindMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ isMissingUpstream: false }),
+        }),
+      )
+    }
+  })
+
   it('returns an empty array (and skips the Race query) when no positions match', async () => {
     findMany.mockResolvedValue([])
 
