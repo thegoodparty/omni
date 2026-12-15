@@ -130,6 +130,58 @@ describe('TractShareMap', () => {
     expect(screen.getByText('Fewer than their share')).toBeInTheDocument()
   })
 
+  it('keeps the map across a re-render with the same places', async () => {
+    mockShapes()
+    const props = {
+      caption: 'Each tract is shaded.',
+      label: 'Map',
+      testId: 'tract-map',
+    }
+    const { rerender } = render(
+      <TractShareMap items={ITEMS.map((item) => ({ ...item }))} {...props} />,
+    )
+    await waitFor(() => expect(construction.built).toBe(1))
+
+    rerender(
+      <TractShareMap items={ITEMS.map((item) => ({ ...item }))} {...props} />,
+    )
+
+    expect(construction.built).toBe(1)
+  })
+
+  it('asks for every tract of a large area, a request at a time', async () => {
+    const tracts = Array.from(
+      { length: 450 },
+      (_, i) => `48157${String(i).padStart(6, '0')}`,
+    )
+    const asked: string[][] = []
+    api.mock('GET /v1/contacts/civic-panel/tract-shapes', ({ query }) => {
+      const batch = query.tracts.split(',')
+      asked.push(batch)
+      return {
+        status: 200,
+        data: {
+          shapes: batch.map((tract, i) => ({
+            tract,
+            shape: square(-95.9 + i * 0.01, 29.69),
+          })),
+        },
+      }
+    })
+    render(
+      <TractShareMap
+        items={[{ ...ITEMS[0]!, tracts }]}
+        caption="Each part is shaded."
+        label="Map"
+        testId="tract-map"
+      />,
+    )
+
+    await waitFor(() => expect(construction.built).toBe(1))
+    expect(asked.map((batch) => batch.length)).toEqual([400, 50])
+    expect(new Set(asked.flat()).size).toBe(450)
+  })
+
   it('says the map could not be drawn instead of throwing', async () => {
     construction.failure = new Error('Failed to initialize WebGL')
     mockShapes()

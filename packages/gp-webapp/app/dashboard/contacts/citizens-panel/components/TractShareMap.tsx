@@ -132,11 +132,14 @@ const TractCanvas = ({
   const containerRef = useRef<HTMLDivElement | null>(null)
   const overlayRef = useRef<MapboxOverlay | null>(null)
   const [mapUnavailable, setMapUnavailable] = useState(false)
-  const bounds = useMemo(() => boundsOf(polygons), [polygons])
+  // Keyed by value, not identity: callers rebuild their items every render,
+  // and a new map instance would reset the official's pan and zoom.
+  const boundsKey = JSON.stringify(boundsOf(polygons))
 
   useEffect(() => {
     const container = containerRef.current
     if (!container) return
+    const bounds = JSON.parse(boundsKey) as ReturnType<typeof boundsOf>
     const map = createMap(
       {
         container,
@@ -179,7 +182,7 @@ const TractCanvas = ({
       overlayRef.current = null
       map.remove()
     }
-  }, [bounds])
+  }, [boundsKey])
 
   useEffect(() => {
     overlayRef.current?.setProps({
@@ -199,8 +202,8 @@ const TractCanvas = ({
       getTooltip: ({ object }: { object?: TractPolygon | null }) =>
         object ? `${object.petal.label}: ${petalText(object.petal)}` : null,
     })
-    // bounds: a new map instance has a fresh overlay with no layers on it.
-  }, [polygons, bounds])
+    // boundsKey: a new map instance has a fresh overlay with no layers on it.
+  }, [polygons, boundsKey])
 
   if (mapUnavailable) {
     return (
@@ -237,20 +240,30 @@ export const TractShareMap = ({
 }) => {
   const bloom = useMemo(() => buildBloom(items), [items])
   const tracts = useMemo(
-    () =>
-      [...new Set(items.flatMap((item) => item.tracts))]
-        .sort()
-        .slice(0, MAX_CENSUS_TRACT_SHAPES),
+    () => [...new Set(items.flatMap((item) => item.tracts))].sort(),
     [items],
   )
   const { data: shapes, isError } = useQuery({
     queryKey: ['census-tract-shapes', tracts],
+    // A district read by areas can hold more tracts than one request
+    // takes, and every one of them is shaded.
     queryFn: async () => {
-      const { data } = await clientRequest(
-        'GET /v1/contacts/civic-panel/tract-shapes',
-        { tracts: tracts.join(',') },
+      const batches = Array.from(
+        { length: Math.ceil(tracts.length / MAX_CENSUS_TRACT_SHAPES) },
+        (_, i) =>
+          tracts.slice(
+            i * MAX_CENSUS_TRACT_SHAPES,
+            (i + 1) * MAX_CENSUS_TRACT_SHAPES,
+          ),
       )
-      return data.shapes
+      const responses = await Promise.all(
+        batches.map((batch) =>
+          clientRequest('GET /v1/contacts/civic-panel/tract-shapes', {
+            tracts: batch.join(','),
+          }),
+        ),
+      )
+      return responses.flatMap(({ data }) => data.shapes)
     },
     enabled: tracts.length > 0,
     staleTime: Infinity,
