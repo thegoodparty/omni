@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { screen, waitFor, within } from '@testing-library/react'
+import { Color, expression, latest } from '@maplibre/maplibre-gl-style-spec'
 import type { PlaceBubble } from '@goodparty_org/contracts'
 import { render } from 'helpers/test-utils/render'
 import {
@@ -8,6 +9,7 @@ import {
   BUCKET_COLOR,
   BubbleShareMap,
   bubbleColor,
+  judgedShares,
   placeMapItems,
 } from './BubbleShareMap'
 import type { BloomItem } from './panelCharts'
@@ -391,6 +393,105 @@ describe('BubbleShareMap', () => {
     expect(screen.getByText('Each area compares.')).toBeInTheDocument()
     expect(screen.getByText('West Fulshear')).toBeInTheDocument()
     expect(construction.built).toBe(0)
+  })
+})
+
+// A cell with people beside the residents nobody mapped lives among, as
+// in a small Texas city: three people where 1% of the district lives, in
+// a half-mile square holding a fifth of it.
+const HEARD_CELL: PlaceBubble = {
+  lat: 29.69175,
+  lng: -95.90025,
+  people: 3,
+  share: 0.1,
+  districtShare: 0.01,
+  areaShare: 0.1,
+  areaDistrictShare: 0.2,
+}
+const UNHEARD: PlaceBubble[] = [
+  { lat: 29.69625, lng: -95.90625, people: 0, share: 0, districtShare: 0.1 },
+  { lat: 29.68875, lng: -95.89875, people: 0, share: 0, districtShare: 0.09 },
+]
+
+// What maplibre's clustered source hands the paint: the sums of the
+// clusterProperties, and a point_count.
+const clusterOf = (bubbles: PlaceBubble[]) => ({
+  cluster: true,
+  cluster_id: 1,
+  point_count: bubbles.length,
+  people: bubbles.reduce((sum, b) => sum + b.people, 0),
+  share: bubbles.reduce((sum, b) => sum + b.share, 0),
+  districtShare: bubbles.reduce((sum, b) => sum + b.districtShare, 0),
+})
+
+const paintOf = (properties: Record<string, number | boolean>) => {
+  const compiled = expression.createExpression(
+    bubbleColor,
+    latest.paint_circle['circle-color'],
+  )
+  if (compiled.result !== 'success') throw new Error('bad expression')
+  return compiled.value.evaluate({ zoom: 12 }, { type: 'Point', properties })
+}
+
+describe('BubbleShareMap residents nobody answered from', () => {
+  it('clusters them with the cells but never draws or counts them', async () => {
+    render(
+      <BubbleShareMap
+        items={ITEMS}
+        bubbles={[HEARD_CELL, ...UNHEARD]}
+        {...props}
+      />,
+    )
+    await loaded()
+
+    const source = construction.sources['bubble-share']
+    expect(
+      source?.data.features.map(({ properties }) => properties.people),
+    ).toEqual([3, 0, 0])
+    const circles = construction.layers.find(({ id }) => id === BUBBLE_LAYER_ID)
+    expect(circles?.filter).toEqual(['>', ['get', 'people'], 0])
+    const counts = construction.layers.find(({ type }) => type === 'symbol')
+    expect(counts?.filter).toEqual(['>', ['get', 'people'], 1])
+    const [options] = construction.options
+    const [[west, south] = [], [east, north] = []] = options?.bounds ?? []
+    expect(west).toBeCloseTo(-95.901)
+    expect(east).toBeCloseTo(-95.8995)
+    expect(south).toBeCloseTo(29.691)
+    expect(north).toBeCloseTo(29.6925)
+  })
+
+  it('colors a cluster around them orange, where its cells alone read blue', () => {
+    expect(paintOf(clusterOf([HEARD_CELL, ...UNHEARD]))).toEqual(
+      Color.parse(BUCKET_COLOR.under),
+    )
+    expect(judgedShares(clusterOf([HEARD_CELL, ...UNHEARD]), true)).toEqual({
+      share: 0.1,
+      districtShare: 0.2,
+    })
+    expect(paintOf(clusterOf([HEARD_CELL, HEARD_CELL]))).toEqual(
+      Color.parse(BUCKET_COLOR.over),
+    )
+  })
+
+  it('colors a cell standing alone by its half-mile square, not its own few homes', () => {
+    const lone = {
+      people: 3,
+      share: 0.1,
+      districtShare: 0.01,
+      areaShare: 0.1,
+      areaDistrictShare: 0.2,
+    }
+    expect(paintOf(lone)).toEqual(Color.parse(BUCKET_COLOR.under))
+    expect(paintOf({ ...lone, areaShare: 0.2 })).toEqual(
+      Color.parse(BUCKET_COLOR.even),
+    )
+    expect(judgedShares(lone, false)).toEqual({
+      share: 0.1,
+      districtShare: 0.2,
+    })
+    // Stored before cells carried their square: their own shares.
+    const stored = { people: 3, share: 0.1, districtShare: 0.01 }
+    expect(paintOf(stored)).toEqual(Color.parse(BUCKET_COLOR.over))
   })
 })
 

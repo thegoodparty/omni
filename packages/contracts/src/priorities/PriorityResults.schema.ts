@@ -197,16 +197,24 @@ export const DISTRICT_GRID_CELL_DEGREES = 0.004
 export const PLACE_BUBBLE_CELL_DEGREES = 0.0015
 
 // One cell of a bubble map, at the cell's center, never a person's point or
-// id. `people` is how many of the people mapped live in it, one or more,
-// `share` their share of all of them, `districtShare` the cell's share of
-// the district's residents. Shares are fractions, so a cluster of cells
-// sums them to compare its people with its residents.
+// id. `people` is how many of the people mapped live in it, `share` their
+// share of all of them, `districtShare` the cell's share of the district's
+// residents. Shares are fractions, so a cluster of cells sums them to
+// compare its people with its residents. A cell with no people (`people`
+// 0, `share` 0) is a coarser square holding only residents nobody mapped
+// lives among: it is summed into the clusters around it and never drawn.
+// `areaShare` and `areaDistrictShare` are the same two shares over the
+// half-mile square around a cell with people, which a bubble standing
+// alone is colored by: a tenth-mile cell holds too few residents to
+// expect even one person in it.
 export const PlaceBubbleSchema = z.object({
   lat: z.number(),
   lng: z.number(),
-  people: z.number().int().positive(),
+  people: z.number().int().nonnegative(),
   share: z.number(),
   districtShare: z.number(),
+  areaShare: z.number().optional(),
+  areaDistrictShare: z.number().optional(),
 })
 export type PlaceBubble = z.infer<typeof PlaceBubbleSchema>
 

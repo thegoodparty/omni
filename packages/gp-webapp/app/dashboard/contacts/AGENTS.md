@@ -161,10 +161,18 @@ pads `var(--chat-dock-height)` plus 8rem so the last card clears the bar.
   point. maplibre's GeoJSON source clusters them (`cluster: true`,
   `clusterProperties` summing people and both shares), so close cells fold
   into one bubble with a count that unfolds as the map zooms in, and a
-  click on one zooms to where it splits. A bubble is sized by its people
-  and colored by its (summed) share against its share of residents, the
-  `petalBucket` rule as a map expression: blue over, orange under, the
-  darker gray (`grayscale-700`) about even, all fully opaque. The bubbles
+  click on one zooms to where it splits. The source also holds `people: 0`
+  rows, the residents of the cells nobody mapped lives in on half-mile
+  squares: they add to a cluster's `districtShare` sum only, and the
+  circle layer's filter (`people > 0`) never draws them or a cluster of
+  only them. A bubble is sized by its people and colored by the
+  `petalBucket` rule as a map expression, blue over, orange under, the
+  darker gray (`grayscale-700`) about even, all fully opaque: a cluster
+  by its summed share against its summed share of residents, a cell
+  standing alone by its half-mile square (`areaShare` against
+  `areaDistrictShare`), since a tenth-mile cell expects less than one
+  person and would always read as over. The popup shows the shares the
+  color is judged by (`judgedShares`). The bubbles
   and their counts go under the basemap's first `place` symbol layer, so
   a town's name stays readable over the biggest cluster. The map
   stops at `BUBBLE_MAX_ZOOM` (15), where one cell is still wider than a

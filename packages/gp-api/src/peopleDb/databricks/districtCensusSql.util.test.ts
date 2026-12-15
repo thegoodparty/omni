@@ -15,6 +15,8 @@ import {
   buildTractGridCellsSql,
   buildPlaceBubblesSql,
   mapPlaceBubbles,
+  MAX_UNHEARD_AREAS,
+  PLACE_AREA_CELLS,
   buildTractPlacesSql,
   buildThemeCellsSql,
   CENSUS_TABLE,
@@ -402,15 +404,34 @@ describe('buildPlaceBubblesSql', () => {
     )
     expect(sql).toContain('/ 0.0015) AS grid_row')
     expect(sql).toContain("IN ('00000000-0000-4000-8000-000000000001')")
-    expect(sql).toContain('sum(people) OVER () AS all_people')
-    expect(sql).toContain('WHERE people > 0')
-    const selected = sql.slice(sql.lastIndexOf('SELECT'))
+    expect(sql).toContain('sum(people) AS all_people')
+    expect(sql).toContain('WHERE c.people > 0')
+    const selected = sql.slice(sql.lastIndexOf('SELECT x.'))
     expect(selected).toBe(
-      'SELECT grid_row, grid_col, people, residents, all_people,' +
-        ' all_residents FROM totals WHERE people > 0',
+      'SELECT x.grid_row, x.grid_col, x.grain, x.people, x.residents,' +
+        ' x.area_people, x.area_residents, t.all_people, t.all_residents' +
+        ' FROM (SELECT * FROM heard UNION ALL SELECT * FROM unheard) x' +
+        ' CROSS JOIN totals t',
     )
     expect(params.map((p) => p.value)).toEqual(['WA', 'EAST WENATCHEE WATER'])
     expect(sql).not.toMatch(/FirstName|LastName|Phone|Address_Line/)
+  })
+
+  it('sums the residents nobody mapped lives among on half-mile squares, widened to fit', () => {
+    const { sql } = buildPlaceBubblesSql(DISTRICT, [], 0.0015)
+    expect(sql).toContain(`floor(grid_row / ${PLACE_AREA_CELLS}) AS area_row`)
+    expect(sql).toContain(
+      'sum(CASE WHEN people = 0 THEN residents ELSE 0 END) AS unheard',
+    )
+    expect(sql).toContain('(VALUES (1), (2), (4), (8), (16), (32), (64))')
+    expect(sql).toContain(`squares <= ${MAX_UNHEARD_AREAS} THEN f END`)
+    expect(sql).toContain(`${PLACE_AREA_CELLS} * s.f AS grain, 0 AS people`)
+    const unheard = sql.slice(
+      sql.indexOf('unheard AS ('),
+      sql.indexOf('SELECT x.'),
+    )
+    expect(unheard).not.toContain(' IN (')
+    expect(unheard).not.toContain('people >')
   })
 
   it('refuses an id it cannot inline safely', () => {
@@ -421,22 +442,69 @@ describe('buildPlaceBubblesSql', () => {
 })
 
 describe('mapPlaceBubbles', () => {
-  it('shares each cell, keeps a cell of one, and never keeps an empty cell', () => {
+  it('shares each cell and its half-mile square, keeping a cell of one', () => {
     expect(
       mapPlaceBubbles([
-        ['23470', '-54930', '9', '100', '10', '1000'],
-        ['23471', '-54930', '1', '50', '10', '1000'],
-        ['23472', '-54930', '0', '50', '10', '1000'],
+        ['23470', '-54930', '1', '9', '100', '9', '400', '10', '1000'],
+        ['23471', '-54930', '1', '1', '50', '1', '600', '10', '1000'],
       ]),
     ).toEqual([
-      { row: 23470, col: -54930, people: 9, share: 0.9, districtShare: 0.1 },
-      { row: 23471, col: -54930, people: 1, share: 0.1, districtShare: 0.05 },
+      {
+        row: 23470,
+        col: -54930,
+        grain: 1,
+        people: 9,
+        share: 0.9,
+        districtShare: 0.1,
+        areaShare: 0.9,
+        areaDistrictShare: 0.4,
+      },
+      {
+        row: 23471,
+        col: -54930,
+        grain: 1,
+        people: 1,
+        share: 0.1,
+        districtShare: 0.05,
+        areaShare: 0.1,
+        areaDistrictShare: 0.6,
+      },
+    ])
+  })
+
+  it('keeps unheard residents as a square with no people, never as one cell', () => {
+    expect(
+      mapPlaceBubbles([
+        ['4694', '-10986', '5', '0', '250', null, null, '10', '1000'],
+        ['23472', '-54930', '1', '0', '50', null, null, '10', '1000'],
+        ['23472', '-54930', '3', '0', '50', null, null, '10', '1000'],
+      ]),
+    ).toEqual([
+      {
+        row: 4694,
+        col: -10986,
+        grain: 5,
+        people: 0,
+        share: 0,
+        districtShare: 0.25,
+      },
     ])
   })
 
   it('never passes on an exact point in place of a cell index', () => {
     expect(
-      mapPlaceBubbles([['35.20581', '-82.39433', '1', '1', '1', '1000']]),
+      mapPlaceBubbles([
+        ['35.20581', '-82.39433', '1', '1', '1', '1', '1', '1', '1000'],
+        ['35.20581', '-82.39433', '5', '0', '1', null, null, '1', '1000'],
+      ]),
+    ).toEqual([])
+  })
+
+  it('keeps no wide square that claims people', () => {
+    expect(
+      mapPlaceBubbles([
+        ['4694', '-10986', '5', '2', '250', '2', '250', '10', '1000'],
+      ]),
     ).toEqual([])
   })
 })

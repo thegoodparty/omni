@@ -48,12 +48,36 @@ beforeEach(async () => {
 })
 
 describe('GET /v1/contacts/civic-panel bubbles', () => {
-  it('serves stored tenth-mile cells once counted, one member included, never an id', async () => {
+  it('serves stored tenth-mile cells once counted, one member included, and the unheard residents on half-mile squares, never an id', async () => {
     const cells = vi
       .spyOn(service.app.get(StatsService), 'findPlaceBubbles')
       .mockResolvedValue([
-        { row: 23470, col: -54930, people: 4, share: 0.8, districtShare: 0.3 },
-        { row: 23471, col: -54930, people: 1, share: 0.2, districtShare: 0.1 },
+        {
+          row: 23470,
+          col: -54930,
+          grain: 1,
+          people: 4,
+          share: 0.8,
+          districtShare: 0.3,
+          areaShare: 0.8,
+          areaDistrictShare: 0.5,
+        },
+        {
+          row: 23471,
+          col: -54930,
+          grain: 1,
+          people: 1,
+          share: 0.2,
+          districtShare: 0.1,
+        },
+        {
+          row: 4694,
+          col: -10986,
+          grain: 5,
+          people: 0,
+          share: 0,
+          districtShare: 0.4,
+        },
       ])
     const members = await join(5)
 
@@ -78,6 +102,8 @@ describe('GET /v1/contacts/civic-panel bubbles', () => {
         people: 4,
         share: 0.8,
         districtShare: 0.3,
+        areaShare: 0.8,
+        areaDistrictShare: 0.5,
       },
       {
         lat: 35.20725,
@@ -85,6 +111,13 @@ describe('GET /v1/contacts/civic-panel bubbles', () => {
         people: 1,
         share: 0.2,
         districtShare: 0.1,
+      },
+      {
+        lat: 35.20875,
+        lng: -82.39125,
+        people: 0,
+        share: 0,
+        districtShare: 0.4,
       },
     ])
     const sent = JSON.stringify(counted.data.bubbles)
@@ -112,7 +145,14 @@ describe('GET /v1/contacts/civic-panel bubbles', () => {
     const cells = vi
       .spyOn(service.app.get(StatsService), 'findPlaceBubbles')
       .mockResolvedValue([
-        { row: 23470, col: -54930, people: 1, share: 1, districtShare: 0.1 },
+        {
+          row: 23470,
+          col: -54930,
+          grain: 1,
+          people: 1,
+          share: 1,
+          districtShare: 0.1,
+        },
       ])
     const members = await join(1)
     const square = {

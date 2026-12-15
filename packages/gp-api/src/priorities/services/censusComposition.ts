@@ -139,8 +139,9 @@ export interface CensusCompositionSource {
   }): Promise<{ cells: RespondentCell[]; census: WeightingCensus } | null>
   // Where these people live, one bubble per PLACE_BUBBLE_CELL_DEGREES
   // cell holding any of them, at the cell's center, beside the cell's share
-  // of the residents. Never a person's id or point. Null when the warehouse
-  // could not be read.
+  // of the residents, then the residents of every other cell on coarser
+  // squares with no people. Never a person's id or point. Null when the
+  // warehouse could not be read.
   placeBubbles(input: {
     districtId: string
     dataset: PeopleDataset
@@ -441,14 +442,12 @@ export class DistrictCensusComposition implements CensusCompositionSource {
         input.personIds,
         PLACE_BUBBLE_CELL_DEGREES,
       )
-      const center = (index: number): number =>
-        Number(((index + 0.5) * PLACE_BUBBLE_CELL_DEGREES).toFixed(5))
-      return cells.map(({ row, col, people, share, districtShare }) => ({
-        lat: center(row),
-        lng: center(col),
-        people,
-        share,
-        districtShare,
+      const center = (index: number, grain: number): number =>
+        Number(((index + 0.5) * grain * PLACE_BUBBLE_CELL_DEGREES).toFixed(5))
+      return cells.map(({ row, col, grain, ...counts }) => ({
+        lat: center(row, grain),
+        lng: center(col, grain),
+        ...counts,
       }))
     } catch (err) {
       this.logger.warn(

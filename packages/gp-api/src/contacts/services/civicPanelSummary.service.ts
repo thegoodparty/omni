@@ -53,7 +53,7 @@ const MIX_CACHE_MS = 15 * 60 * 1000
 
 // Part of every stored bubbles row's inputsKey. Bump it with any change to
 // how the bubbles are counted, so every office's refreshes on its next view.
-const BUBBLES_VERSION = 2
+const BUBBLES_VERSION = 3
 
 // Stored bubbles a view leaves alone, and how soon one the warehouse did not
 // give is tried again.
