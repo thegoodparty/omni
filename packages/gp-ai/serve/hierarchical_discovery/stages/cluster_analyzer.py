@@ -6,7 +6,6 @@ Handles cluster analysis using LLM-based theme extraction.
 """
 
 import asyncio
-import os
 import random
 from typing import List, Dict, Any, Optional
 from concurrent.futures import ThreadPoolExecutor
@@ -15,7 +14,6 @@ from pydantic import BaseModel, Field
 
 from shared.logger import get_logger
 from shared.llm_gemini_3 import Gemini3Client, GeminiModelType, ThinkingLevel
-from shared.braintrust import init_braintrust, flush_logs
 from ..models import ANSWER_CLUSTERING, NO_CLEAR_ANSWER_CLUSTERING, PipelineConfig, ClusterAnalysis, ClusterTheme, ClusteredMessage
 from .cluster_merger import cluster_merger_stage
 from .cluster_merger_analysis import analyze_cluster_merger
@@ -186,10 +184,6 @@ class ClusterAnalyzer:
             max_keepalive_connections=llm_config.get('max_keepalive_connections', 10)
         )
 
-        environment = os.getenv("ENVIRONMENT", "local")
-        logger.info(f"Braintrust environment: {environment}")
-        init_braintrust(project="hierarchical-discovery")
-
         self.max_example_messages = analysis_config.get('max_example_messages', 30)
         self.save_example_messages = analysis_config.get('save_example_messages', 5)
 
@@ -205,7 +199,6 @@ class ClusterAnalyzer:
         return False
 
     def cleanup(self):
-        flush_logs()
         if hasattr(self, 'llm_client') and hasattr(self.llm_client, 'close'):
             try:
                 self.llm_client.close()
@@ -462,7 +455,6 @@ class ClusterAnalyzer:
                     prompt=prompt,
                     response_schema=ClusterAnalysisResponse,
                     system_instruction=self._theme_system_instruction(),
-                    trace_name="cluster_analysis"
                 )
             )
 
@@ -653,7 +645,6 @@ Extract 1 quote from each message: ["Ridiculous property taxes", "Can't afford t
                     prompt=prompt,
                     response_schema=VerbatimQuotesResponse,
                     system_instruction="Extract verbatim quotes from citizen messages that represent the cluster theme. Keep quotes SHORT (max 15 words) and directly related to the theme.",
-                    trace_name="verbatim_quote_extraction"
                 )
             )
 
@@ -733,7 +724,6 @@ REQUIREMENTS:
                     prompt=prompt,
                     response_schema=ActionItemsResponse,
                     system_instruction="Generate specific, actionable items that local government or campaigns can implement to address citizen concerns.",
-                    trace_name="action_items_generation"
                 )
             )
 

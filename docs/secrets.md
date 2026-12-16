@@ -131,7 +131,7 @@ Do everything except the value write, in one PR.
    a secret. Put it in `environmentVariables` (gp-api) or a
    Terraform variable and skip the rest of this.
 2. **Name it** in `SCREAMING_SNAKE_CASE`, matching whatever the vendor calls it
-   (`BRAINTRUST_API_KEY`, not `BT_KEY`). The same name is used in every
+   (`SERVE_API_KEY`, not `SERVE_KEY`). The same name is used in every
    environment; the environment is the secret, not the key.
 3. **Wire it in code.**
    - gp-api: add the key to `packages/gp-api/deploy/gp-api-secret-keys.ts`

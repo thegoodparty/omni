@@ -220,7 +220,7 @@ Polls are unchanged. With no `SOURCE_TYPE` the pipeline reads phone numbers, pub
 
 ## Themes
 
-Both theme prompts live in `serve/hierarchical_discovery/stages/cluster_analyzer.py` (`POLL_ANALYSIS_PROMPT`, `FEEDBACK_ANALYSIS_PROMPT`); nothing is fetched from Braintrust, so a prompt change is a reviewed PR with tests in `tests/test_cluster_analyzer_theme_prompt.py`. Both share `_theme_rules`:
+Both theme prompts live in `serve/hierarchical_discovery/stages/cluster_analyzer.py` (`POLL_ANALYSIS_PROMPT`, `FEEDBACK_ANALYSIS_PROMPT`), so a prompt change is a reviewed PR with tests in `tests/test_cluster_analyzer_theme_prompt.py`. Both share `_theme_rules`:
 
 - A summary says what most of a theme's replies say. A reason appears only when most give it; when only some do, at most "some mention" it. A bare answer gets no reason.
 - Opposite answers to a question are never written up as one view, and a theme for a choice names that choice plainly.
