@@ -405,7 +405,7 @@ export class OutreachTextDeliveryService extends createPrismaBase(
         }))
     const reclaimStamp =
       claimed.count === 0 && claimStamp !== null
-        ? await this.reclaimAbandonedSend(outreachId, attemptStartedAt)
+        ? await this.reclaimAbandonedSend(outreachId, sendSeq, attemptStartedAt)
         : null
     if (claimed.count === 0 && !reclaimStamp) {
       const recheck = await this.funding.check(outreachId, sendSeq)
@@ -483,6 +483,7 @@ export class OutreachTextDeliveryService extends createPrismaBase(
    */
   private async reclaimAbandonedSend(
     outreachId: number,
+    sendSeq: number,
     attemptStartedAt: Date,
   ): Promise<Date | null> {
     const abandoned = await this.client.outreach.findFirst({
@@ -503,7 +504,7 @@ export class OutreachTextDeliveryService extends createPrismaBase(
         status: OutreachStatus.in_progress,
         sendClaimedAt: abandoned.sendClaimedAt,
         textRecipients: { none: {} },
-        textHandoff: { is: null },
+        textHandoffs: { none: { sendSeq } },
         AND: [fundedTextSendWhere()],
       },
       data: { sendClaimedAt: claimStamp },
@@ -628,7 +629,7 @@ export class OutreachTextDeliveryService extends createPrismaBase(
     const occurredAt = new Date()
     // The hand-off row rides the recipient map's transaction: a row the agent
     // can claim must never exist without the map its replies resolve through.
-    // `outreachId` is unique, so a redelivery is a no-op here too.
+    // `(outreachId, sendSeq)` is unique, so a redelivery is a no-op here too.
     await this.client.$transaction([
       ...(agentHandoff
         ? [
@@ -636,6 +637,7 @@ export class OutreachTextDeliveryService extends createPrismaBase(
               data: [
                 {
                   outreachId,
+                  sendSeq,
                   status: OutreachHandoffStatus.queued,
                   mode: agentHandoff.mode,
                   sendAt: agentHandoff.sendAt,

@@ -1490,7 +1490,7 @@ describe('a managed wave results upload', () => {
 
     expect(result.status).toBe(201)
     const row = await service.prisma.outreachTextHandoff.findUniqueOrThrow({
-      where: { outreachId },
+      where: { outreachId_sendSeq: { outreachId, sendSeq: 1 } },
     })
     expect(row.status).toBe('replies_submitted')
     expect(row.repliesSubmittedAt).toEqual(AFTER_WINDOW)
@@ -1516,7 +1516,7 @@ describe('a managed wave results upload', () => {
 
     expect(result.status).toBe(201)
     const row = await service.prisma.outreachTextHandoff.findUniqueOrThrow({
-      where: { outreachId },
+      where: { outreachId_sendSeq: { outreachId, sendSeq: 1 } },
     })
     expect(row.status).toBe('replies_submitted')
     expect(row.repliesSubmittedAt).toEqual(stamped)
@@ -1575,7 +1575,7 @@ describe('a managed wave results upload', () => {
 
     expect(result.status).toBe(201)
     const row = await service.prisma.outreachTextHandoff.findUniqueOrThrow({
-      where: { outreachId },
+      where: { outreachId_sendSeq: { outreachId, sendSeq: 1 } },
     })
     expect(row.status).toBe('queued')
     expect(row.repliesSubmittedAt).toBeNull()

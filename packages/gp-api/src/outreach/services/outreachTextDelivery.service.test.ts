@@ -860,6 +860,58 @@ describe('OutreachTextDeliveryService', () => {
       expect(handoffs).toHaveLength(1)
     })
 
+    it('writes the row under the send’s sendSeq, beside the first send’s row', async () => {
+      const { outreach, filter } = await seedSend()
+      vi.spyOn(contacts, 'findContactsForFilter').mockResolvedValue(
+        peoplePage([person('p-1', '5551230001')]),
+      )
+      await delivery.requestSend(
+        input(outreach.id, {
+          audience: { kind: 'savedFilter', voterFileFilterId: filter.id },
+          agentHandoff,
+        }),
+      )
+      await service.prisma.outreachPoll.create({
+        data: {
+          outreachId: outreach.id,
+          topic: 'roads',
+          audienceKind: PollAudienceKind.sample,
+          biasOverridden: false,
+        },
+      })
+      await service.prisma.outreachPollExpansion.create({
+        data: {
+          outreachId: outreach.id,
+          sendSeq: 2,
+          textCount: 1,
+          status: OutreachStatus.pending,
+          approvedAt: new Date(),
+          stripeCheckoutSessionId: 'cs_test_expansion',
+        },
+      })
+      const expansion = input(outreach.id, {
+        audience: { kind: 'savedFilter', voterFileFilterId: filter.id },
+        sendSeq: 2,
+        agentHandoff,
+      })
+
+      await delivery.requestSend(expansion)
+
+      expect(
+        (await handoffRows(outreach.id))
+          .map((row) => row.sendSeq)
+          .sort((a, b) => a - b),
+      ).toEqual([1, 2])
+
+      await service.prisma.outreachPollExpansion.update({
+        where: { outreachId_sendSeq: { outreachId: outreach.id, sendSeq: 2 } },
+        data: { status: OutreachStatus.pending },
+      })
+      await delivery.requestSend(expansion)
+
+      expect(await handoffRows(outreach.id)).toHaveLength(2)
+    })
+
     it('leaves no hand-off row when the recipient map write fails', async () => {
       const { outreach, filter } = await seedSend()
       vi.spyOn(contacts, 'findContactsForFilter').mockResolvedValue(
@@ -1276,6 +1328,30 @@ describe('OutreachTextDeliveryService', () => {
 
       expect(result.terminalReason).toBe('not_sendable')
       expect(handoffs).toHaveLength(0)
+    })
+
+    it('re-claims a later send though the first send’s hand-off row exists', async () => {
+      const { outreach } = await seedSend()
+      const old = new Date(Date.now() - 10 * MINUTE)
+      await strand(outreach.id, old)
+      await service.prisma.outreachTextHandoff.create({
+        data: {
+          outreachId: outreach.id,
+          sendSeq: 1,
+          handler: 'agent',
+          mode: 'shadow',
+          sendAt: new Date(),
+          timeZone: 'America/New_York',
+        },
+      })
+      const reclaim = (sendSeq: number) =>
+        delivery['reclaimAbandonedSend'](outreach.id, sendSeq, new Date())
+
+      expect(await reclaim(1)).toBeNull()
+      expect(await reclaim(2)).toBeInstanceOf(Date)
+      expect((await stampOf(outreach.id))?.getTime()).toBeGreaterThan(
+        old.getTime(),
+      )
     })
 
     it('does not post when its own claim was re-claimed mid-send', async () => {

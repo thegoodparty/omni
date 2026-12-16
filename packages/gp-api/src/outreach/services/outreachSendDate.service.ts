@@ -24,6 +24,8 @@ import { roundTwoDrawCutoff } from './outreachServeSmsCreate.service'
 
 const DAY = 'yyyy-MM-dd'
 
+const FIRST_SEND_SEQ = 1
+
 // The sends the results upload takes results for (outreachResultsAdmin's
 // UPLOADABLE_STATUSES and RESULTS_OUTREACH_TYPES): handed to fulfilment, so
 // there is a real day it went out.
@@ -43,7 +45,11 @@ const SEND_SELECT = {
   sentOn: true,
   sendDateCorrectedAt: true,
   sendDateCorrectedBy: true,
-  textHandoff: { select: { handler: true, sentAt: true, timeZone: true } },
+  textHandoffs: {
+    where: { sendSeq: FIRST_SEND_SEQ },
+    take: 1,
+    select: { handler: true, sentAt: true, timeZone: true },
+  },
 } satisfies Prisma.OutreachSelect
 
 type SendRow = Prisma.OutreachGetPayload<{ select: typeof SEND_SELECT }>
@@ -71,7 +77,7 @@ const SENDER_RECORDED =
 // the sweep (`s2wPanelWaveSweep`), in the hand-off's own zone. That is the
 // real day, so staff see it but cannot override it.
 const senderSentOn = (row: SendRow): string | null => {
-  const handoff = row.textHandoff
+  const handoff = row.textHandoffs[0]
   return handoff?.handler === OutreachHandoffHandler.api && handoff.sentAt
     ? formatInTimeZone(handoff.sentAt, handoff.timeZone, DAY)
     : null

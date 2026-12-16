@@ -171,6 +171,29 @@ describe('GET /v1/outreach/admin/results/sms/:id', () => {
     expect(await sentOnOf(send.id)).toBeNull()
   })
 
+  it('reads the first send’s hand-off, not an expansion’s', async () => {
+    const row = {
+      outreachId: send.id,
+      handler: OutreachHandoffHandler.api,
+      mode: 'auto',
+      sendAt: new Date('2026-12-09T16:00:00Z'),
+      timeZone: 'America/Denver',
+    }
+    await service.prisma.outreachTextHandoff.createMany({
+      data: [
+        { ...row, sendSeq: 2, sentAt: new Date('2026-12-14T17:00:00Z') },
+        { ...row, sendSeq: 1, sentAt: new Date('2026-12-10T17:00:00Z') },
+      ],
+    })
+
+    const read = await service.client.get(`${BASE}/sms/${send.id}`)
+
+    expect(read.data.sendDate).toMatchObject({
+      sentOn: '2026-12-10',
+      senderRecorded: true,
+    })
+  })
+
   it('has no send date for a text not handed to fulfilment', async () => {
     const pending = await createSend({
       status: OutreachStatus.pending,

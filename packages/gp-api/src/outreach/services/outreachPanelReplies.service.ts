@@ -17,6 +17,9 @@ import { checkResultsCsv } from '../util/outreachResultsCsv.util'
 import { S2wLoadSkipsSchema } from '../util/s2wCountCheck.util'
 import { OutreachTextIngestService } from './outreachTextIngest.service'
 
+// Panel waves are always first sends.
+const FIRST_SEND_SEQ = 1
+
 const REPLIES_KEY = /^agent-replies\/([1-9]\d*)\.csv$/
 
 // The agent wave's reply window, counted from its real first send. The manual
@@ -67,9 +70,15 @@ export class OutreachPanelRepliesService extends createPrismaBase(
 
     const outreach = await this.model.findUnique({
       where: { id: outreachId },
-      select: { textHandoff: { select: { handler: true } } },
+      select: {
+        textHandoffs: {
+          where: { sendSeq: FIRST_SEND_SEQ },
+          take: 1,
+          select: { handler: true },
+        },
+      },
     })
-    if (!isExportHandler(outreach?.textHandoff?.handler)) {
+    if (!isExportHandler(outreach?.textHandoffs[0]?.handler)) {
       this.logger.warn(
         { outreachId },
         'Panel replies upload for an outreach the agent does not handle',
@@ -143,7 +152,9 @@ export class OutreachPanelRepliesService extends createPrismaBase(
       where: { id: outreachId },
       select: {
         textCount: true,
-        textHandoff: {
+        textHandoffs: {
+          where: { sendSeq: FIRST_SEND_SEQ },
+          take: 1,
           select: {
             handler: true,
             timeZone: true,
@@ -163,7 +174,7 @@ export class OutreachPanelRepliesService extends createPrismaBase(
       },
     })
     const wave = outreach?.managedPanelWave
-    const handoff = outreach?.textHandoff
+    const handoff = outreach?.textHandoffs[0]
     if (!handoff || !isExportHandler(handoff.handler)) return
     const sentAt = firstOutboundAt ?? wave?.sentAt ?? null
     if (!wave || !sentAt) return
