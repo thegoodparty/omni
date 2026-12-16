@@ -1022,9 +1022,9 @@ jwIDAQAB
       // Federation; dev and previews read the dev foreign catalog, prod the
       // prod one.
       PEOPLE_DBX_FEDERATION_CATALOG: select({
-        preview: 'gp_api_dev_catalog',
-        dev: 'gp_api_dev_catalog',
-        prod: 'gp_api_prod_catalog',
+        preview: 'gp_api_pg_dev',
+        dev: 'gp_api_pg_dev',
+        prod: 'gp_api_pg',
       }),
       // Dev joins its residents. Preview stays off because a preview's
       // database (gpdb_pr_<n>) is unreachable by Databricks, so its reads

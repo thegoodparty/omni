@@ -16,7 +16,7 @@ export const PEOPLE_DBX_HOSTNAME = 'dbc-3d8ca484-79f3.cloud.databricks.com'
 // joins directly. Env-selected because dev and prod are different catalogs:
 // previews read dev's, as they always have.
 export const PEOPLE_DBX_FEDERATION_CATALOG_ENV = 'PEOPLE_DBX_FEDERATION_CATALOG'
-export const DEFAULT_PEOPLE_DBX_FEDERATION_CATALOG = 'gp_api_dev_catalog'
+export const DEFAULT_PEOPLE_DBX_FEDERATION_CATALOG = 'gp_api_pg_dev'
 const FEDERATION_CATALOG_RE = /^[A-Za-z0-9_]+$/
 
 export const peopleDbxFederationCatalog = (): string => {

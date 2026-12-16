@@ -20,7 +20,7 @@ superseded_by:
 
 `contactOverlayTable` joins gp-api's Postgres in the SQL gp-api writes, over
 the foreign catalog selected by `PEOPLE_DBX_FEDERATION_CATALOG`
-(`gp_api_dev_catalog` / `gp_api_prod_catalog`), and not through a dbt view.
+(`gp_api_pg_dev` / `gp_api_pg`), and not through a dbt view.
 There is no gp-data-platform change: the upload fold that the
 `gp_api_contact_overlay` view ran now lives in gp-api, and the resident branch
 joins `civic_panel_membership` -> `managed_civic_panel.organization_slug` ->
@@ -46,12 +46,13 @@ gp-api's `contact_upload_match` and `contact_upload`. #4587 added the resident
 columns behind `PEOPLE_DBX_RESIDENT_LAYER`, assuming that view would carry
 them.
 
-Reproducing against dev Databricks showed two things the view had hidden: the
+Reproducing against dev Databricks showed one thing the view had hidden: the
 connector fails `LOAD_TABLE` on `public.user` even though the selected columns
 are granted (it loads the whole table's schema before pruning), so a
-`GRANT SELECT (resident_person_id)` on `user` cannot work; and the connector
-catalogs are `gp_api_dev_catalog` / `gp_api_prod_catalog`, not the
-`gp_api_pg*` the Terraform still names.
+`GRANT SELECT (resident_person_id)` on `user` cannot work. The read uses the
+Terraform-managed foreign catalogs `gp_api_pg_dev` / `gp_api_pg`, the same
+ones the dbt view reads, so gp-api's service principal already holds
+`USE_CATALOG`, `USE_SCHEMA` and `SELECT` on them.
 
 ## Alternatives rejected
 

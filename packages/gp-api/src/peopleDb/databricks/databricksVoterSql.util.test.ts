@@ -1500,7 +1500,7 @@ describe('people table selection', () => {
 describe('contactOverlayTable', () => {
   const ID = '001252fe-fada-36f5-8fac-1044a4341bd5'
   const ORG = 'eo-123'
-  const FED = 'gp_api_dev_catalog.public'
+  const FED = 'gp_api_pg_dev.public'
   const MATCH = `${FED}.contact_upload_match`
   const UPLOAD = `${FED}.contact_upload`
   const PANEL = `${FED}.managed_civic_panel`
@@ -1540,7 +1540,7 @@ describe('contactOverlayTable', () => {
   const residentsOnly = { residentLayer: true } as const
 
   beforeEach(() => {
-    vi.stubEnv('PEOPLE_DBX_FEDERATION_CATALOG', 'gp_api_dev_catalog')
+    vi.stubEnv('PEOPLE_DBX_FEDERATION_CATALOG', 'gp_api_pg_dev')
   })
 
   afterEach(() => {

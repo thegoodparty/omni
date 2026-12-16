@@ -360,7 +360,7 @@ export const ENV_VAR_CONTRACT: Record<string, EnvVarSpec> = {
   // tables). Env-selected because dev and prod are different catalogs.
   PEOPLE_DBX_FEDERATION_CATALOG: {
     tier: 'optional',
-    default: 'gp_api_dev_catalog',
+    default: 'gp_api_pg_dev',
   },
   // Whether the people read joins the office's residents (the civic panel ->
   // user -> resident_profile branch and ContactSource). Off in prod until dev
