@@ -3,7 +3,7 @@ title: Non-panel Serve sends share the text hand-off step machine, one row per s
 status: active
 decided_by: [agent]
 date: 2026-12-16
-code: ['#TBD']
+code: ['#4588']
 scope:
   - packages/gp-api/prisma/schema/outreach.prisma
   - packages/gp-api/src/outreach/services/outreachTextDelivery.service.ts
