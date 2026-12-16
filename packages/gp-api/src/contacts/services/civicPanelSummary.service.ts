@@ -82,6 +82,7 @@ const JOINED_BY_BUCKET: Record<ContactStatusSource, keyof CivicPanelJoinedBy> =
     [ContactStatusSource.door_knock]: 'door',
     [ContactStatusSource.phone_banking]: 'phone',
     [ContactStatusSource.manual]: 'hand',
+    [ContactStatusSource.resident_signup]: 'hand',
   }
 
 // Serve's civic panel as a whole: how many are on it, how many can be

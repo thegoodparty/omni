@@ -117,6 +117,34 @@ describe('<StatusChangeActivityRow>', () => {
     ).toBeInTheDocument()
   })
 
+  // A resident who signed themselves up is on the panel: the row says so, and
+  // never credits it to an unnamed "Someone" (the event has no actor).
+  it('says a resident joined the civic panel by signing up', () => {
+    mockedUseUser.mockReturnValue([
+      { id: 99, email: 'other@goodparty.org' } as never,
+      vi.fn(),
+      false,
+    ])
+
+    render(
+      <StatusChangeActivityRow
+        activity={makeActivity({
+          field: 'civic_panel',
+          fromLabel: 'Not a member',
+          toLabel: 'Member',
+          actorName: null,
+          actorUserId: null,
+          source: 'resident_signup',
+        })}
+      />,
+    )
+
+    expect(
+      screen.getByText('Joined by signing up on the office’s page'),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/Someone/)).not.toBeInTheDocument()
+  })
+
   it('renders "You" when the viewing user made the change', () => {
     mockedUseUser.mockReturnValue([
       { id: 7, email: 'viewer@goodparty.org' } as never,

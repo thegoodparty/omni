@@ -40,20 +40,6 @@ const UNAVAILABLE: ResidentMatchResponse = {
   confirmable: false,
 }
 
-// Nobody to show, and nothing written. `residentPersonId` stays null so a later
-// visit re-runs the match: the column is write-once, global and `@unique`, and
-// the input behind a "nobody" is the resident's own typed name and address, so
-// a mint here would stamp a random id this account can never undo. A reject is
-// different: there the resident was shown somebody and said "that's not me",
-// which is an answer, and it mints (see `record`).
-const NEW: ResidentMatchResponse = {
-  outcome: 'new',
-  residentPersonId: null,
-  candidate: null,
-  match: null,
-  confirmable: false,
-}
-
 type ShownCandidate = ResidentMatchCandidate
 
 const matchRowOf = (
@@ -100,10 +86,13 @@ const matchRowOf = (
 // Nothing here writes `contact_upload_match`: that table needs a parent
 // ContactUpload, and one resident must not mint one.
 //
-// `User.residentPersonId` is written on ONE answer: an explicit reject of a
-// candidate the resident was shown. Confirming is off until a second channel
-// can corroborate it (ADR `2026-12-13-confirm-needs-a-second-channel`), and
-// "nobody to show" writes nothing either, so a later visit retries.
+// `User.residentPersonId` is written on an explicit reject of a candidate the
+// resident was shown, and on nobody to show (an empty or unshowable candidate
+// set) — both mint the resident their own uuid v7 under the write-once guard
+// (ADR `2026-12-17-a-nobody-match-mints-the-residents-own-id`). Confirming is
+// off until a second channel can corroborate it (ADR
+// `2026-12-13-confirm-needs-a-second-channel`), so the column is never set from
+// a claim.
 @Injectable()
 export class ResidentMatchService extends createPrismaBase(MODELS.User) {
   constructor(
@@ -119,8 +108,11 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
   // A reject is the resident telling us the offered candidate is not them:
   // they were shown somebody and said no, which is an affirmative answer about
   // themselves even though it names nobody, so it mints them their own id and
-  // the step is settled. "Nobody to show" is NOT an answer — the resident was
-  // never asked — so it writes nothing and a later visit retries.
+  // the step is settled. "Nobody to show" — an empty or unshowable candidate
+  // set — mints the same way (ADR 2026-12-17): the resident gave their name and
+  // address and has nobody in the file worth offering, and leaving the column
+  // null would leave them with no person at all. Both also seed them onto the
+  // office's civic panel in the contact status the CRM reads.
   async match(
     officeSlug: string,
     user: User,
@@ -133,8 +125,14 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
 
     // Already answered, on this visit or an earlier one. The step renders the
     // answer it already has rather than re-running a match the resident has no
-    // way to undo.
+    // way to undo. The seed is called here too: it only writes when the person
+    // has no civic_panel row at all, so it backfills a resident whose id was
+    // minted before this seed existed, and is a no-op for everyone else.
     if (user.residentPersonId) {
+      await this.residentJoin.seedPanelMember(
+        organization.slug,
+        user.residentPersonId,
+      )
       return {
         outcome: 'settled',
         residentPersonId: user.residentPersonId,
@@ -167,7 +165,8 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
     // The resident knows who they are and the candidate is not them: our own
     // record for them, minted now because they answered. Idempotent through
     // the write-once guard below, so a double-clicked reject mints one id.
-    if (decision === 'reject') return this.record(user, uuidv7(), 'new')
+    if (decision === 'reject')
+      return this.record(organization, user, uuidv7(), 'new')
 
     return this.runMatch(organization, user)
   }
@@ -179,7 +178,14 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
   ): Promise<ResidentMatchResponse> {
     const offered = await this.offerTo(organization, user)
     if (!offered) return UNAVAILABLE
-    if (!offered.candidate) return NEW
+    // Nobody to show is an ending, not a retry: the resident gave their name
+    // and address and the file has no one worth offering them, so we mint
+    // their own id exactly as an explicit reject does. The alternative — write
+    // nothing and ask again on a later visit — leaves every such resident with
+    // no person at all, so the office cannot reach them and nothing in the
+    // product can record who they are.
+    if (!offered.candidate || !offered.response)
+      return this.record(organization, user, uuidv7(), 'new')
     return offered.response
   }
 
@@ -188,7 +194,8 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
     user: User,
   ): Promise<{
     candidate: ResidentMatchCandidate | null
-    response: ResidentMatchResponse
+    // Null when no candidate survived to show: the caller mints instead.
+    response: ResidentMatchResponse | null
   } | null> {
     const profile = await this.client.residentProfile.findUnique({
       where: { userId: user.id },
@@ -225,8 +232,9 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
     // flip between two people, and several people sharing the name with
     // nothing agreeing is no single person to recognise. Both answer `new`
     // rather than ask. A surviving candidate with no read-back person is the
-    // same answer, and none of them writes anything.
-    if (!top || !shown) return { candidate: null, response: NEW }
+    // same answer. `new` here is the caller's cue to mint — the same ending as
+    // nobody at all (the caller records the mint).
+    if (!top || !shown) return { candidate: null, response: null }
 
     // A tie is not a match. The import engine requires the top candidate to
     // outscore every other, and the resident path needs that more than the
@@ -422,10 +430,12 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
   // of that race reads back the winner's answer, which is what the resident
   // ends up seeing either way.
   private async record(
+    organization: Organization,
     user: User,
     personId: string,
     outcome: 'settled' | 'new',
   ): Promise<ResidentMatchResponse> {
+    let recorded = personId
     try {
       const { count } = await this.client.user.updateMany({
         where: { id: user.id, residentPersonId: null },
@@ -436,6 +446,8 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
           where: { id: user.id },
           select: { residentPersonId: true },
         })
+        recorded = current?.residentPersonId ?? recorded
+        await this.residentJoin.seedPanelMember(organization.slug, recorded)
         return {
           outcome: 'settled',
           residentPersonId: current?.residentPersonId ?? null,
@@ -452,6 +464,7 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
       )
       return UNAVAILABLE
     }
+    await this.residentJoin.seedPanelMember(organization.slug, recorded)
     return {
       outcome,
       residentPersonId: personId,
