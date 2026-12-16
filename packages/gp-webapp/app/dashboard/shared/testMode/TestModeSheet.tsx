@@ -512,10 +512,9 @@ function OrgRow({
             </Button>
           )}
           <Button
-            variant="ghost"
+            variant="ghostDestructive"
             size="small"
             onClick={onDeleteRequest}
-            className="text-destructive hover:text-destructive"
           >
             Delete
           </Button>

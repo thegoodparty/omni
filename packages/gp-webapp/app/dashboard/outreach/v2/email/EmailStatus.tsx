@@ -361,8 +361,7 @@ export const EmailStatus = ({
       {CANCELABLE.includes(send.status) && !send.stopping && (
         <Button
           type="button"
-          variant="outline"
-          className="border-destructive text-destructive hover:bg-destructive/10"
+          variant="ghostDestructive"
           onClick={() => setConfirmingCancel(true)}
         >
           <CircleSlashIcon className="size-4" />
