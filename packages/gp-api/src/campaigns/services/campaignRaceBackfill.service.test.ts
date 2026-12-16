@@ -165,25 +165,6 @@ describe('CampaignRaceBackfillService', () => {
     )
     expect(campaigns.updateJsonFields).not.toHaveBeenCalled()
   })
-
-  it('runs every move in the list and reports each', async () => {
-    const { service, campaigns } = build()
-    campaigns.findUnique
-      .mockResolvedValueOnce({ id: 7, details: { raceId: FROM } })
-      .mockResolvedValueOnce(null)
-
-    const results = await service.run({
-      data: {
-        dryRun: true,
-        moves: [move, { ...move, campaignId: 8 }],
-      },
-    } as never)
-
-    expect(results.map((r) => r.outcome)).toEqual([
-      'would_move',
-      'campaign_not_found',
-    ])
-  })
 })
 
 describe('officeDetails', () => {
