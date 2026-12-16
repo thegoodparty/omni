@@ -118,7 +118,8 @@ new vercel.ProjectDeploymentRetention(
 
 // Challenge mode (ENG-11895): the bot filter flagged 79% of a week's requests,
 // almost all from data-center scrapers posing as browsers. Verified bots such
-// as Googlebot are never flagged, and real browsers pass the challenge unseen.
+// as Googlebot are never flagged. A flagged browser sees Vercel's Security
+// Checkpoint page while it solves a JavaScript check, then passes for an hour.
 // The bypass rules keep the two clients that cannot run a challenge.
 new vercel.FirewallConfig(
   'candidate-sites',
