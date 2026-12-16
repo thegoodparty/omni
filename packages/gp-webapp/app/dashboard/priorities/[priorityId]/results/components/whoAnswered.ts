@@ -127,27 +127,27 @@ export const areaHeadline = (rows: AnswerRow[]): string | null => {
   if (rows.every((row) => row.reach === 'few')) {
     return 'Too few answers yet to compare areas.'
   }
-  const most = named(
-    rows
-      .filter((row) => row.reach === 'met' && row.answers > 0)
-      .sort((a, b) => b.answers - a.answers),
-  ).slice(0, HEADLINE_NAMES)
-  const under = (reach: AnswerReach) =>
-    named(sortInBucket(rows.filter((row) => row.reach === reach))).slice(
-      0,
-      HEADLINE_NAMES,
-    )
-  const much = under('low')
-  const bit = much.length > 0 ? [] : under('short')
-  const short = much.length > 0 ? much : bit
+  // The top areas by answers, unless one with no name is among them.
+  const top = rows
+    .filter((row) => row.answers > 0)
+    .sort((a, b) => b.answers - a.answers)
+    .slice(0, HEADLINE_NAMES)
+  const most = top.every((row) => row.name !== null) ? named(top) : []
+  const lowRows = rows.filter((row) => row.reach === 'low')
+  const shortRows =
+    lowRows.length > 0 ? lowRows : rows.filter((row) => row.reach === 'short')
+  const degree = lowRows.length > 0 ? 'well' : 'a bit'
+  const short = named(sortInBucket(shortRows)).slice(0, HEADLINE_NAMES)
   const their = short.length === 1 ? 'its' : 'their'
   return [
     most.length > 0
       ? `Most answers came from ${listOf(most.map(fromArea), 'and')}.`
       : null,
-    short.length > 0
-      ? `${listOf(short.map(areaSubject), 'and')} answered ${much.length > 0 ? 'well' : 'a bit'} under ${their} share.`
-      : 'Every area answered about its share or more.',
+    shortRows.length === 0
+      ? 'Every area answered about its share or more.'
+      : short.length > 0
+        ? `${listOf(short.map(areaSubject), 'and')} answered ${degree} under ${their} share.`
+        : `Some areas answered ${degree} under their share.`,
   ]
     .filter(Boolean)
     .join(' ')
@@ -165,6 +165,9 @@ export const groupHeadline = (rows: AnswerRow[]): string | null => {
   )
   const low = named(
     sortInBucket(rows.filter((row) => row.reach === 'low' && row.answers > 0)),
+  ).slice(0, HEADLINE_NAMES)
+  const bit = named(
+    sortInBucket(rows.filter((row) => row.reach === 'short')),
   ).slice(0, HEADLINE_NAMES)
   const leaned = named(
     GROUP_DIMENSIONS.flatMap((dimension) => {
@@ -184,8 +187,8 @@ export const groupHeadline = (rows: AnswerRow[]): string | null => {
       ? `No answers yet from ${listOf(unheard, 'or')}.`
       : low.length > 0
         ? sentence(`${listOf(low, 'and')} answered well under their share`)
-        : rows.some((row) => row.reach === 'short')
-          ? null
+        : bit.length > 0
+          ? sentence(`${listOf(bit, 'and')} answered a bit under their share`)
           : 'Every group answered about its share or more.'
   const lean =
     leaned.length > 0 ? `Answers leaned toward ${listOf(leaned, 'and')}.` : null

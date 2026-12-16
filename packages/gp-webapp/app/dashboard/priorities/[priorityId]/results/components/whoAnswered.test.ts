@@ -81,6 +81,30 @@ describe('areaHeadline', () => {
     )
   })
 
+  it('names the areas with the most answers, even one under its share', () => {
+    expect(
+      areaHeadline([area('Main St', 60, 20), area('Oak St', 40, 28)]),
+    ).toBe(
+      'Most answers came from around Oak St and around Main St. Main St answered a bit under its share.',
+    )
+  })
+
+  it('still says some areas are under when those areas have no name', () => {
+    const unnamed = answerRow({
+      key: 'tract-1',
+      label: '',
+      name: null,
+      districtShare: 0.3,
+      answerShare: 0,
+      answers: 0,
+      answersTotal: TOTAL,
+      respondents: TOTAL,
+    })
+    expect(areaHeadline([unnamed, area('Oak St', 70, 48)])).toBe(
+      'Most answers came from around Oak St. Some areas answered well under their share.',
+    )
+  })
+
   it('says it is too early when every area is too few to tell', () => {
     expect(areaHeadline([area('Maple Ave', 1, 0)])).toBe(
       'Too few answers yet to compare areas.',
@@ -149,6 +173,23 @@ describe('groupHeadline', () => {
     expect(groupHeadline(rows)).toBe(
       'No answers yet from people 18 to 24 or Hispanic or Latino residents. Answers leaned toward people 55 to 64 and white residents.',
     )
+  })
+
+  it('names a group a bit under its share when nothing else stands out', () => {
+    const [row] = groupRows(
+      [
+        {
+          group: 'men',
+          districtShare: 0.5,
+          answerShare: 20 / 48,
+          answers: 20,
+          answersTotal: 48,
+        },
+      ],
+      (group) => group,
+      48,
+    )
+    expect(groupHeadline([row!])).toBe('Men answered a bit under their share.')
   })
 
   it('reads counts from shares on results served before counts', () => {

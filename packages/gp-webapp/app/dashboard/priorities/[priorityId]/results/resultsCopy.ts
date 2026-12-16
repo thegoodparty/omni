@@ -191,7 +191,7 @@ export const WHO_ANSWERED_COPY = {
   areaCaveat: (answers: number) =>
     `With ${answers.toLocaleString()} ${answers === 1 ? 'answer' : 'answers'}, a few people can swing an area's share, so read these as a direction. A gap of one answer either way counts as about right, and areas too small to expect two answers are marked too few to tell.`,
   groupCaveat: (answers: number) =>
-    `Same ${answers.toLocaleString()} ${answers === 1 ? 'answer' : 'answers'} as above, so the same caution applies. Age, gender and race are separate views of the same people, so each section adds up on its own.`,
+    `With ${answers.toLocaleString()} ${answers === 1 ? 'answer' : 'answers'}, a few people can swing a group's share, so read these as a direction. Age, gender and race are separate views of the same people, so each section adds up on its own.`,
   reach: WHO_ANSWERED_REACH,
   count: (answers: number, total: number) =>
     answers === 0

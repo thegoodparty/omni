@@ -298,6 +298,35 @@ const HEARD: maplibregl.FilterSpecification = ['>', ['get', 'people'], 0]
 
 const OUTLINE_SOURCE_ID = 'bubble-share-outline'
 
+// The district boundary can arrive after the map has loaded, change, or go.
+const syncOutline = (
+  map: maplibregl.Map,
+  outline: DistrictOutline | undefined,
+) => {
+  const source = map.getSource<maplibregl.GeoJSONSource>(OUTLINE_SOURCE_ID)
+  if (!outline) {
+    if (source) {
+      map.removeLayer(OUTLINE_SOURCE_ID)
+      map.removeSource(OUTLINE_SOURCE_ID)
+    }
+    return
+  }
+  if (source) {
+    source.setData(outline)
+    return
+  }
+  map.addSource(OUTLINE_SOURCE_ID, { type: 'geojson', data: outline })
+  map.addLayer(
+    {
+      id: OUTLINE_SOURCE_ID,
+      type: 'line',
+      source: OUTLINE_SOURCE_ID,
+      paint: { 'line-color': 'rgb(24, 24, 27)', 'line-width': 2.5 },
+    },
+    map.getLayer(BUBBLE_LAYER_ID) ? BUBBLE_LAYER_ID : placeLabelLayerOf(map),
+  )
+}
+
 const install = (
   map: maplibregl.Map,
   { data, everyone, color, outline }: Drawn,
@@ -316,18 +345,7 @@ const install = (
     },
   })
   const beforeId = placeLabelLayerOf(map)
-  if (outline) {
-    map.addSource(OUTLINE_SOURCE_ID, { type: 'geojson', data: outline })
-    map.addLayer(
-      {
-        id: OUTLINE_SOURCE_ID,
-        type: 'line',
-        source: OUTLINE_SOURCE_ID,
-        paint: { 'line-color': 'rgb(24, 24, 27)', 'line-width': 2.5 },
-      },
-      beforeId,
-    )
-  }
+  syncOutline(map, outline)
   map.addLayer(
     {
       id: BUBBLE_LAYER_ID,
@@ -531,6 +549,7 @@ export const BubbleCanvas = ({
       bubbleRadius(drawn.everyone),
     )
     map.setPaintProperty(BUBBLE_LAYER_ID, 'circle-color', drawn.color)
+    syncOutline(map, drawn.outline)
   }, [drawn])
 
   if (mapUnavailable) {

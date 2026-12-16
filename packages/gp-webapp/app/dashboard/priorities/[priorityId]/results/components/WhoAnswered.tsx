@@ -254,6 +254,8 @@ export const WhoAnsweredByArea = ({
   const hasBubbles = bubbles.some(({ people }) => people > 0)
   const scale = scaleOf(rows)
   const total = rows[0]?.total ?? respondents
+  // Bubble shares are of the people placed on the map.
+  const mapped = bubbles.reduce((sum, { people }) => sum + people, 0)
   const groups = ANSWER_REACH_ORDER.map((reach) => ({
     reach,
     rows: sortInBucket(rows.filter((row) => row.reach === reach)),
@@ -283,7 +285,7 @@ export const WhoAnsweredByArea = ({
                 label={RESULTS_COPY.placesMapLabel}
                 peopleText={RESULTS_COPY.bubblePeople}
                 copy={ANSWER_SHARE_COPY}
-                answersTotal={total}
+                answersTotal={mapped}
                 outline={outline}
               />
               <Legend>
