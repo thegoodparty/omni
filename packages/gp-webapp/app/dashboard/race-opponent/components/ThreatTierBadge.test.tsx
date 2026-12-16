@@ -4,27 +4,20 @@ import ThreatTierBadge, { threatTierLabel } from './ThreatTierBadge'
 
 describe('ThreatTierBadge', () => {
   it.each([
-    ['primary_threat', 'Main threat', 'text-primary', 'bg-primary'],
-    ['watch_closely', 'Watch closely', 'text-foreground', 'bg-warning-600'],
-    [
-      'low_priority',
-      'Low priority',
-      'text-foreground',
-      'bg-muted-foreground/50',
-    ],
+    ['primary_threat', 'Main threat', 'text-primary'],
+    ['watch_closely', 'Watch closely', 'text-warning-dark'],
+    ['low_priority', 'Low priority', 'text-muted-foreground'],
   ] as const)(
-    'renders the %s tier with its label and dot/text color tokens',
-    (tier, label, textClass, dotClass) => {
+    'renders the %s tier as status text with a circle icon',
+    (tier, label, textClass) => {
       render(<ThreatTierBadge tier={tier} />)
 
-      // getByText matches the outer <span> (the only element whose own
-      // normalized text equals the label — the dot span is empty).
-      const badge = screen.getByText(label)
-      expect(badge).toHaveClass(textClass)
-
-      const dot = badge.querySelector('span[aria-hidden]')
-      expect(dot).not.toBeNull()
-      expect(dot).toHaveClass(dotClass)
+      const status = screen.getByText(label)
+      expect(status).toHaveAttribute('data-slot', 'status-text')
+      expect(status).toHaveClass(textClass)
+      expect(
+        status.querySelector('[data-slot="status-text-icon"] svg'),
+      ).not.toBeNull()
     },
   )
 

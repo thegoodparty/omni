@@ -125,9 +125,11 @@ is `gap-4` from its content, and list rows are `gap-3` apart.
 - **Activation/UX (P4)**: `OpponentFreePreview` (above), `AddOpponentsForm`,
   `OpponentResearchProgress`.
 - **Opponent card v2 (P5, ENG-10635)**: `OpponentOverviewCard` (the accordion
-  trigger row) + `ThreatTierBadge` (a colored dot + label, right-aligned on
-  the row — `bg-primary`/`text-primary` for the primary threat, `bg-warning-600`
-  or `bg-muted-foreground/50` + `text-foreground` for the other two tiers).
+  trigger row) + `ThreatTierBadge` (the styleguide `StatusText` with a circle
+  icon, right-aligned on the row: `primary` for Main threat, `warning` for
+  Watch closely, `muted` for Low priority. Watch closely sets
+  `text-warning-dark` because the warning tone fails AA at 12px; that override
+  goes when C-22 fixes the tone).
   `RaceOpponentList`'s expanded detail body (`OpponentDetailBody` →
   `OpponentSummaryView`) is a **flat stack of sections** — no nested
   Accordion/Collapsible inside. Every section opens on a sentence-case

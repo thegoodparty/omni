@@ -78,7 +78,10 @@ const BASELINES = {
   // status tag drops a rounded-full Badge already has.
   // -1: the Applied filters values in the outreach and door-knocking details
   // are plain outline Badges, not badges resized to look like filters.
-  restyledComponents: 414,
+  // +1: Know Your Opponent's Watch closely tier sets text-warning-dark on
+  // StatusText, since the warning tone fails AA at 12px. Ends when C-22
+  // (docs/product-design-gaps.md Part 4) fixes the tone.
+  restyledComponents: 415,
 }
 
 const PACKAGE_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')

@@ -1,31 +1,13 @@
-import { cn } from '@styleguide'
+import { CircleIcon, StatusText } from '@styleguide'
 import type { RaceOpponentThreatTier } from '@goodparty_org/contracts'
 
-// The threat-tier label shown on the right of an opponent row: a colored dot
-// plus text. Card v2 (ENG-10635): the primary threat reads in the primary
-// token; the other two tiers read in foreground text with a colored dot
-// (matching the Lovable design). `warning-600` is the nearest registered
-// design token to Lovable's raw amber-500 — the styleguide forbids raw
-// Tailwind palette classes, and there is no `warning-500` token.
 const TIER_CONFIG: Record<
   RaceOpponentThreatTier,
-  { label: string; dot: string; text: string }
+  { label: string; tone: 'primary' | 'warning' | 'muted' }
 > = {
-  primary_threat: {
-    label: 'Main threat',
-    dot: 'bg-primary',
-    text: 'text-primary',
-  },
-  watch_closely: {
-    label: 'Watch closely',
-    dot: 'bg-warning-600',
-    text: 'text-foreground',
-  },
-  low_priority: {
-    label: 'Low priority',
-    dot: 'bg-muted-foreground/50',
-    text: 'text-foreground',
-  },
+  primary_threat: { label: 'Main threat', tone: 'primary' },
+  watch_closely: { label: 'Watch closely', tone: 'warning' },
+  low_priority: { label: 'Low priority', tone: 'muted' },
 }
 
 // The bare tier label (no dot/color), reused by the PDF export so the brief's
@@ -48,19 +30,19 @@ const ThreatTierBadge = ({
   const config = TIER_CONFIG[tier]
   if (!config) return null
   return (
-    <span
-      className={cn(
-        'flex items-center gap-1.5 text-xs font-medium',
-        config.text,
-        className,
-      )}
+    <StatusText
+      tone={config.tone}
+      icon={<CircleIcon aria-hidden />}
+      // StatusText's warning tone reads about 3.6:1 on white at 12px, under
+      // AA; -dark is the nearest token that passes until C-22 fixes the tone.
+      className={
+        config.tone === 'warning'
+          ? `text-warning-dark ${className ?? ''}`
+          : className
+      }
     >
-      <span
-        className={cn('size-2 shrink-0 rounded-full', config.dot)}
-        aria-hidden
-      />
       {config.label}
-    </span>
+    </StatusText>
   )
 }
 

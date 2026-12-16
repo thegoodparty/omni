@@ -2793,6 +2793,7 @@ next free C-ID and status `proposed`.
 - **Solves:** §9 status
 - **Job:** Move `StatusText`'s `warning` and `success` tones to a step that reads at 4.5:1 on white (they're about 3.5:1 at 12px today).
 - **Replaces today:** Nothing; a component fix.
+- **Also (2026-12-15):** `dashboard/race-opponent/components/ThreatTierBadge.tsx`, the Watch closely tier, sets `text-warning-dark` on `StatusText` (9.4:1) because `warning` measures 3.6:1. It drops the override when this ships.
 - **Exists in DS?** Partly.
 - **Priority:** high · **Status:** proposed · ClickUp: —
 - **Owner:** design, now
