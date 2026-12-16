@@ -304,19 +304,43 @@ export const seedResidentAddress = async (
   }
 
   // A plain name and a full address: the match gates on the last name and then
-  // on the address, so a `null` in either would test nothing.
-  const voter = data.people.find(
-    (person) =>
-      !person.isNewContact &&
-      /^[A-Za-z]+$/.test(person.firstName ?? '') &&
-      /^[A-Za-z]+$/.test(person.lastName ?? '') &&
-      person.address.line1 !== null &&
-      person.address.city !== null &&
-      person.address.state !== null &&
-      person.address.zip !== null,
-  )
+  // on the address, so a `null` in either would test nothing. AND a name no
+  // other person in the district shares, because the CRM typeahead keeps only
+  // the first eight hits ordered by id: a namesake can push the resident off
+  // that page and fail a test whose record is correct.
+  const hasPlainNameAndAddress = (person: (typeof data.people)[number]) =>
+    !person.isNewContact &&
+    /^[A-Za-z]+$/.test(person.firstName ?? '') &&
+    /^[A-Za-z]+$/.test(person.lastName ?? '') &&
+    person.address.line1 !== null &&
+    person.address.city !== null &&
+    person.address.state !== null &&
+    person.address.zip !== null
+  let voter = undefined as (typeof data.people)[number] | undefined
+  for (const person of data.people
+    .filter(hasPlainNameAndAddress)
+    .slice(0, 12)) {
+    // The typeahead's own query, verbatim: the CRM searches "first last" and
+    // keeps the first 8 hits by id. Asking the same question and requiring the
+    // person to be in the answer is the exact test — a namesake with a lower
+    // id is the only thing that can push them off that page.
+    const { data: searched } = await client.get<{
+      people: Array<{ id: string }>
+    }>('/v1/contacts', {
+      params: {
+        search: `${person.firstName} ${person.lastName}`,
+        resultsPerPage: 8,
+      },
+    })
+    if (searched.people.some((other) => other.id === person.id)) {
+      voter = person
+      break
+    }
+  }
   if (!voter?.address.line1 || !voter.address.city) {
-    throw new Error('No district voter with a full address to seed from')
+    throw new Error(
+      'No district voter with an uncommon name and a full address to seed from',
+    )
   }
   if (!voter.address.state || !voter.address.zip) {
     throw new Error('No district voter with a full address to seed from')
