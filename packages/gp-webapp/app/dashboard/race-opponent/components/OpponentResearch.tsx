@@ -218,6 +218,7 @@ const OpponentResearch = ({
   // activity payload has loaded. Track that view once it first renders.
   useEffect(() => {
     if (status !== 'completed' || activity === null) return
+    if (!hasActivityToShow(activity)) return
     if (activityViewedRef.current) return
     activityViewedRef.current = true
     trackEvent(EVENTS.RaceOpponent.OpponentActivityViewed, {

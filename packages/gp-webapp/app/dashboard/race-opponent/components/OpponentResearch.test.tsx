@@ -408,6 +408,29 @@ describe('<OpponentResearch>', () => {
     )
   })
 
+  it("does not fire the activity view event when What's new is hidden", () => {
+    render(
+      <OpponentResearch
+        opponentNames={['Jane Doe']}
+        initialProfile={completedProfile('Jane Doe')}
+        initialActivity={{
+          findings: [],
+          researchStatus: 'completed',
+          refresh: {
+            status: 'completed',
+            lastCompletedAt: '2026-06-27T12:05:00.000Z',
+          },
+        }}
+      />,
+    )
+
+    expect(screen.queryByText("What's new")).not.toBeInTheDocument()
+    expect(trackEvent).not.toHaveBeenCalledWith(
+      EVENTS.RaceOpponent.OpponentActivityViewed,
+      expect.anything(),
+    )
+  })
+
   it('does not fire the view events on the confirm gate', () => {
     render(
       <OpponentResearch
