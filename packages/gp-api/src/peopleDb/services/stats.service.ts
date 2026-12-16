@@ -26,7 +26,6 @@ export class StatsService {
     dataset: PeopleDataset,
     options: {
       countNewContacts?: boolean
-      countResidentSignups?: boolean
     } = {},
   ): Promise<ComputedDistrictStats | null> {
     return this.readLog.measure({

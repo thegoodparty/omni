@@ -386,10 +386,9 @@ describe('new contacts on Win', () => {
       }
     })
 
-    // Serve's own source value. It is orthogonal to the Win pair — a resident
-    // matched to an L2 row is in the voter file AND a sign-up — so the read
-    // selects it on the projected ContactSource column, not on is_new.
-    it('counts residents who signed themselves up for Serve', async () => {
+    // Serve's own source value selects the sign-ups that minted a person id;
+    // a resident matched to an L2 row is source l2 and counted as a voter.
+    it('counts residents whose sign-up minted their id for Serve', async () => {
       const slug = await createServeOrg()
       const query = stubWarehouse(true)
 

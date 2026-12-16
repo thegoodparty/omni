@@ -32,7 +32,9 @@ change, and the overlay's shapes need no second owner to keep in step.
 Precedence per column is `resident > upload > L2` for name, email, phone,
 address line, city and ZIP (the resident's typed name wins). A resident has no
 landline, so a landline stays an upload's or L2's. `ContactSource` says
-`residentSignup` for a resident and `ContactIsNew` stays false for them.
+`residentSignup` for a resident who minted their own id. (This record's
+ContactIsNew rule is superseded: see 2026-12-17, source is where the record
+came from.)
 
 `public.user` reads through the table-level grant #4611 restored once it
 dropped the two secret columns; before that it was a column-granted table and

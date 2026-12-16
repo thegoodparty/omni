@@ -27,7 +27,7 @@ export const dataSourceRoutingRules = (
             : []),
           ...(peopleDataset.residentLayer === true
             ? [
-                '  - Contact counts, saved lists and district records include people who signed themselves up for this office, and some of them are also in the voter file. The source dimension’s "residentSignup" value selects them; a count that includes them is a count of the office’s people, not of its voter file.',
+                '  - Contact counts, saved lists and district records include people who signed themselves up for this office, and some of them matched the voter file. The source dimension’s "residentSignup" value selects the sign-ups that minted a person id; a matched sign-up counts as a voter. A count that includes residents is a count of the office’s people, not of its voter file.',
               ]
             : []),
         ]),

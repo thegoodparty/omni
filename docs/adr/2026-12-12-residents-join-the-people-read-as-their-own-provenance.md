@@ -12,7 +12,7 @@ scope:
   - packages/contracts/src/people/Person.schema.ts
   - packages/contracts/src/people/PeopleFilters.schema.ts
 supersedes: []
-superseded_by: 2026-12-16-people-reads-join-the-federated-tables-directly.md
+superseded_by: 2026-12-17-source-is-where-the-record-came-from.md
 ---
 
 # Residents join the people read inside the existing overlay, as their own provenance column

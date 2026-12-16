@@ -21,10 +21,7 @@ vi.mock('helpers/analyticsHelper', async (importOriginal) => ({
   ...(await importOriginal<typeof import('helpers/analyticsHelper')>()),
   trackEvent: vi.fn(),
 }))
-// The civic-panel flag is what lets Serve offer the Source group at all; the
-// stats count (`residentSignupCount`) decides whether its one value could
-// match anyone. On here so the group renders and the count is what is
-// observed.
+// The civic-panel flag is what lets Serve offer its civic-panel filters.
 vi.mock('app/shared/experiments/serveCitizenPanelsFlag', () => ({
   useServeCitizenPanelsFlag: () => ({ ready: true, enabled: true }),
 }))
@@ -1777,43 +1774,10 @@ describe('CreateListWizard — district gating', () => {
   })
 })
 
-// Serve's Source value is offered only where the server says it can match
-// someone: the stats read reports a residentSignupCount only when it joins
-// the office's residents. Gating on the flag alone offered a pill that always
-// returned nobody, so these two read the server's own answer.
+// Serve has no Source filter value: a resident who signed up is a new contact
+// or a voter, so the Win pair does not name them.
 describe('CreateListWizard — the resident Source value', () => {
-  const mockStats = (residentSignupCount?: number) =>
-    api.mock('GET /v1/contacts/stats', {
-      status: 200,
-      data: {
-        districtId: 'district-1',
-        totalConstituents: 500,
-        totalConstituentsWithCellPhone: 400,
-        districtPopulation: null,
-        buckets: {
-          age: [],
-          homeowner: [],
-          education: [],
-          presenceOfChildren: [],
-          estimatedIncomeRange: [],
-        },
-        ...(residentSignupCount === undefined ? {} : { residentSignupCount }),
-      },
-    })
-
-  it('offers it on Serve when the office has residents who signed up', async () => {
-    mockStats(3)
-    setContext({ isWinContext: false, isElectedOfficial: true })
-
-    render(<CreateListWizard open onOpenChange={vi.fn()} />)
-
-    expect(
-      await screen.findByRole('button', { name: 'Signed up themselves' }),
-    ).toBeInTheDocument()
-  })
-
-  it('leaves it out when no resident could match, even with the panel on', async () => {
-    mockStats(0)
+  it('offers no source value on Serve', async () => {
     setContext({ isWinContext: false, isElectedOfficial: true })
 
     render(<CreateListWizard open onOpenChange={vi.fn()} />)
@@ -1822,19 +1786,12 @@ describe('CreateListWizard — the resident Source value', () => {
     expect(
       screen.getByRole('heading', { name: 'Build a constituent list' }),
     ).toBeInTheDocument()
-    // ...and offers no value that would return nobody.
+    // ...and offers no Source value.
     expect(
       screen.queryByRole('button', { name: 'Signed up themselves' }),
     ).not.toBeInTheDocument()
-  })
-
-  it('leaves it out while the stats are still loading', () => {
-    setContext({ isWinContext: false, isElectedOfficial: true })
-
-    render(<CreateListWizard open onOpenChange={vi.fn()} />)
-
     expect(
-      screen.queryByRole('button', { name: 'Signed up themselves' }),
+      screen.queryByRole('button', { name: 'Voter file' }),
     ).not.toBeInTheDocument()
   })
 })

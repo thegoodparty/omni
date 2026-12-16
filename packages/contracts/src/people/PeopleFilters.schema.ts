@@ -46,9 +46,9 @@ import { z } from 'zod'
  *   votedInElection's Yes and excluded by its No.
  * - source: ('voterFile' | 'imported' | 'residentSignup')[] — a plain array, no
  *   operator. voterFile is a person the voter file holds, imported a person
- *   only an import added (the overlay's ContactIsNew), residentSignup a person
- *   who signed themselves up for this org's office. Both or neither of
- *   voterFile/imported is no constraint.
+ *   the overlay minted an id for (the overlay's ContactIsNew, resident
+ *   sign-ups included), residentSignup a person whose sign-up minted the id.
+ *   Both or neither of voterFile/imported is no constraint.
  */
 export type IncomeRange = { min: number; max: number | null }
 

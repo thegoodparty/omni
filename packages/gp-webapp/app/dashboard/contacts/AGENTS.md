@@ -332,7 +332,8 @@ untouched: an upload never becomes a list card.
   email (gp-api), and a result whose email is the search shows it under the
   name (`ContactTypeahead`).
 - **New contacts on Win.** People an import added who match no voter
-  (`isNewContact`) are counted next to the voters, never inside them. gp-api's
+  (`isNewContact`, derived from `source !== 'l2'`) are counted next to the
+  voters, never inside them. gp-api's
   totals keep them in (`totalConstituents`, list-detail `people` and
   `reachability`, so pricing reads the total); `newContactsCount` (stats,
   list-detail `demographics`) and `newContactsReachable` (list-detail) are the

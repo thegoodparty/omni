@@ -105,12 +105,11 @@ export const DOOR_KNOCKING_LEGACY_UNIT_KEY_COLUMNS = [
 export const isLegacyDoorKnockingUnitKey = (addressKey: string): boolean =>
   addressKey.split('|').length === DOOR_KNOCKING_LEGACY_UNIT_KEY_COLUMNS.length
 
-// How this person came to be in the org's people read. `l2` is the voter or
-// constituent file itself; `imported` a person an import added (the overlay's
-// ContactIsNew); `residentSignup` a person who signed themselves up for one of
-// the org's offices and was matched to a civics person. Not a subclass of
-// isNewContact: a resident who is also an L2 voter is l2 in the file and
-// residentSignup here, and the two say different things.
+// Where the record came from, and the only provenance concept. `l2` is the
+// voter or constituent file itself (a sign-up or import that matched an L2
+// person is still l2); `imported` a person an upload minted the id for;
+// `residentSignup` a person a civic panel sign-up minted the id for.
+// isNewContact is derived from this: true whenever it is not `l2`.
 export const ContactSourceSchema = z.enum(['l2', 'imported', 'residentSignup'])
 export type ContactSource = z.infer<typeof ContactSourceSchema>
 
@@ -141,13 +140,11 @@ export const PersonSchema = z.object({
   landline: z.string().nullable(),
   // From the org's imported contacts (Import contacts); null without one.
   email: z.string().nullable(),
-  // A person an import added who is not in the voter or constituent file.
+  // A person the overlay minted an id for, and so not in the voter or
+  // constituent file. Derived from `source` (true whenever it is not 'l2').
   isNewContact: z.boolean(),
-  // Where this row came from. Deliberately its own field rather than a third
-  // state of isNewContact: a resident who signed up is often an L2 voter, and
-  // isNewContact drives "not in your voter file" labels and new-contact
-  // counts that would then be wrong about them. Defaults to 'l2' so every
-  // read without a resident layer is unchanged.
+  // Where this row came from. Defaults to 'l2' so every read without the
+  // overlay is unchanged.
   source: ContactSourceSchema.default('l2'),
   gender: z.enum(['Male', 'Female']).nullable(),
   // Absent (not null) for `eo-` (Serve) organizations: gp-api strips this key
