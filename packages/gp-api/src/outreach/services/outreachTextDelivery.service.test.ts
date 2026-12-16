@@ -21,6 +21,7 @@ import {
 } from '@/generated/prisma'
 import { OrganizationsService } from '@/organizations/services/organizations.service'
 import { SERVE_TEXT_SEND_API_FLAG } from '@/shared/util/servePanelWaveAgentFlag.util'
+import { SlackService } from '@/vendors/slack/services/slack.service'
 import { S3Service } from '@/vendors/aws/services/s3.service'
 import { VoterFileFilterService } from '@/voters/services/voterFileFilter.service'
 import { appEnvOverrides } from '@/shared/test-utils/appEnvOverrides'
@@ -34,6 +35,7 @@ import {
   sendTextDeliverySlackMessage,
 } from '../util/textDeliverySlack.util'
 import { OutreachTextDeliveryService } from './outreachTextDelivery.service'
+import { OutreachTextHandoffService } from './outreachTextHandoff.service'
 import { OutreachTextSendFundingService } from './outreachTextSendFunding.service'
 
 const service = useTestService()
@@ -1003,7 +1005,11 @@ describe('OutreachTextDeliveryService', () => {
       }
     }
 
+    const NOW = new Date('2026-10-01T12:00:00.000Z')
+
     beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(NOW)
       variant = 'on'
       getFeatureVariant = vi
         .spyOn(service.app.get(FeaturesService), 'getFeatureVariant')
@@ -1014,6 +1020,7 @@ describe('OutreachTextDeliveryService', () => {
     })
 
     afterEach(() => {
+      vi.useRealTimers()
       getFeatureVariant.mockRestore()
       getDistrictForOrgSlug.mockRestore()
     })
@@ -1060,13 +1067,24 @@ describe('OutreachTextDeliveryService', () => {
       })
     })
 
-    it('keeps a send date that is already past or on a weekend', async () => {
+    it('keeps a weekend send date', async () => {
       const { outreach, args } = await seedOwnedSend()
 
       await delivery.requestSend(args({ scheduledLocalDate: '2026-10-03' }))
 
       expect((await handoffRows(outreach.id))[0]?.sendAt).toEqual(
         new Date('2026-10-03T15:00:00.000Z'),
+      )
+    })
+
+    it('never dates a row before now when the send date is already past', async () => {
+      const { outreach, args } = await seedOwnedSend()
+      vi.setSystemTime(new Date('2026-10-20T13:30:00.000Z'))
+
+      await delivery.requestSend(args({ scheduledLocalDate: '2026-10-05' }))
+
+      expect((await handoffRows(outreach.id))[0]?.sendAt).toEqual(
+        new Date('2026-10-20T13:30:00.000Z'),
       )
     })
 
@@ -1130,7 +1148,7 @@ describe('OutreachTextDeliveryService', () => {
       expect(handoffs[0]?.agentHandoff).toEqual(plan)
     })
 
-    it('gives a poll expansion its own row beside the first send’s', async () => {
+    it('gives a poll expansion its own row, dated now rather than the old send date', async () => {
       const { outreach, args } = await seedOwnedSend()
       await delivery.requestSend(args())
       await service.prisma.outreachPoll.create({
@@ -1151,25 +1169,32 @@ describe('OutreachTextDeliveryService', () => {
           stripeCheckoutSessionId: 'cs_test_expansion_plan',
         },
       })
-
-      await delivery.requestSend(
-        args({ sendSeq: 2, scheduledLocalDate: '2026-10-12' }),
+      const approvedAt = new Date('2026-10-20T13:30:00.000Z')
+      vi.setSystemTime(approvedAt)
+      vi.spyOn(service.app.get(SlackService), 'message').mockResolvedValue(
+        undefined,
       )
 
-      expect(await handoffRows(outreach.id)).toEqual([
-        expect.objectContaining({
-          sendSeq: 1,
-          handler: 'api',
-          sendAt: new Date('2026-10-05T15:00:00.000Z'),
-        }),
-        expect.objectContaining({
-          sendSeq: 2,
-          handler: 'api',
-          apiStep: 'pending',
-          sendAt: new Date('2026-10-12T15:00:00.000Z'),
-          recipientCsvKey: `Some/${outreach.id}-2.csv`,
-        }),
-      ])
+      // The job passes the outreach's own date, set days before the expansion.
+      await delivery.requestSend(args({ sendSeq: 2 }))
+
+      const [first, expansion] = await handoffRows(outreach.id)
+      expect(first).toMatchObject({
+        sendSeq: 1,
+        handler: 'api',
+        sendAt: new Date('2026-10-05T15:00:00.000Z'),
+      })
+      expect(expansion).toMatchObject({
+        sendSeq: 2,
+        handler: 'api',
+        apiStep: 'pending',
+        sendAt: approvedAt,
+        recipientCsvKey: `Some/${outreach.id}-2.csv`,
+      })
+      await service.app.get(OutreachTextHandoffService).markOverdue(approvedAt)
+      const [firstAfter, expansionAfter] = await handoffRows(outreach.id)
+      expect(firstAfter?.needsHumanAt).not.toBeNull()
+      expect(expansionAfter?.needsHumanAt).toBeNull()
     })
 
     it('keeps one row when the same job is delivered twice', async () => {
@@ -1183,17 +1208,39 @@ describe('OutreachTextDeliveryService', () => {
       expect(handoffs).toHaveLength(2)
     })
 
-    it('keeps the first attempt’s row when the flag flips off before the retry', async () => {
+    it('posts the api note on the retry when the flag flips off after the row committed', async () => {
+      const filesUploadV2 = vi
+        .fn()
+        .mockRejectedValueOnce(new Error('slack down'))
+        .mockResolvedValue(undefined)
+      delivery = buildDelivery({
+        send: (handoff) =>
+          sendTextDeliverySlackMessage(
+            { filesUploadV2 } as unknown as WebClient,
+            handoff,
+          ),
+      })
       const { outreach, args } = await seedOwnedSend()
-      vi.mocked(handoffPort.send).mockRejectedValueOnce(new Error('slack down'))
 
       await expect(delivery.requestSend(args())).rejects.toThrow('slack down')
+      expect(await handoffRows(outreach.id)).toHaveLength(1)
       variant = 'off'
+      getDistrictForOrgSlug.mockResolvedValue({ ...DISTRICT, state: 'CA' })
       await delivery.requestSend(args())
 
       const rows = await handoffRows(outreach.id)
       expect(rows).toHaveLength(1)
-      expect(rows[0]).toMatchObject({ handler: 'api', apiStep: 'pending' })
+      expect(rows[0]).toMatchObject({
+        handler: 'api',
+        apiStep: 'pending',
+        timeZone: 'US/Eastern',
+        sendAt: new Date('2026-10-05T15:00:00.000Z'),
+      })
+      expect(filesUploadV2).toHaveBeenCalledTimes(2)
+      const retried = JSON.stringify(filesUploadV2.mock.calls[1]?.[0].blocks)
+      expect(retried).toContain(API_HANDLING_NOTE)
+      expect(retried).toContain('timeZone: US/Eastern')
+      expect(retried).toContain('sendAt: 2026-10-05T15:00:00.000Z')
     })
 
     it('falls back to Eastern when the org’s district no longer exists', async () => {

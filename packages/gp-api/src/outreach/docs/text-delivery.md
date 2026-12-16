@@ -39,12 +39,18 @@ never reads `serve-text-send-api` for it. Or it arrives with none, and
 value is no plan). The built plan is `{ handler: 'api', mode: 'shadow' }` with
 the zone `resolveSendWindowTimeZone` gives the org's district state and
 `sendAt` at 11:00 local on the job's `scheduledLocalDate` (`agentSendTimeOn`),
-which never rolls forward, so a past or weekend date still builds. It is
-written in the recipients transaction and passed to the Slack post, which
-then carries the "gp-api is building this" note. Redelivery is a no-op on
-`skipDuplicates`, so a flag that flips between attempts cannot add a second
-row. The row is evaluated at send time, not frozen at checkout: a flag turned
-on after purchase applies to a send that has not been handed off yet. Decision:
+but never before now (`max`): a poll expansion carries its outreach's original
+date, and a poll can be approved after its date, so an unclamped `sendAt` would
+be past the overdue cut-off and flagged on the next sweep. A weekend date is
+fine. It is written in the recipients transaction and passed to the Slack
+post, which then carries the "gp-api is building this" note. A retry first
+reads the `handler: api` row already stored for `(outreachId, sendSeq)` and
+rebuilds the plan from it, so a retry after a failed Slack post posts the same
+note and schedule even if the flag has since flipped off; the flag and the
+district are read only when no such row exists. Redelivery is a no-op on
+`skipDuplicates`, so it cannot add a second row. A send with no row yet is
+evaluated at send time, not frozen at checkout: a flag turned on after
+purchase applies to a send that has not been handed off yet. Decision:
 `docs/adr/2026-12-16-non-panel-serve-sends-share-the-text-handoff.md`.
 
 **What the job completes and what it retries.** Completed with a log line,
