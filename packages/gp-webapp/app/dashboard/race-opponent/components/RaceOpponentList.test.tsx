@@ -192,7 +192,7 @@ const nullSummary: RaceOpponentResponse = {
           opponentName: 'Jane Rival',
           sourceType: 'ballotpedia',
           sourceUrl: 'https://ballotpedia.org/Jane_Rival',
-          content: { bio: 'A short biography' },
+          content: { opponent_bio: 'A short biography' },
           collectedAt: '2026-06-20T12:00:00.000Z',
         },
         {
@@ -679,7 +679,7 @@ describe('<RaceOpponentList>', () => {
     expect(screen.getByText('Opponent website')).toBeInTheDocument()
 
     // Object content renders as readable key/value lines, not JSON.
-    expect(screen.getByText('bio')).toBeInTheDocument()
+    expect(screen.getByText('Opponent bio')).toBeInTheDocument()
     expect(screen.getByText('A short biography')).toBeInTheDocument()
     expect(screen.getByText('Plain text content')).toBeInTheDocument()
 

@@ -165,7 +165,12 @@ is `gap-4` from its content, and list rows are `gap-3` apart.
   legacy fallback (rich-first now that the wire always backfills `url`); see
   the transitional-type gotcha below.
 - **Strict engine (P1)**: `OpponentResearch`, `SelfResearch`, `SelfResearchIntakeForm`,
-  `SelfResearchReport`, `OpponentActivityFeed`.
+  `SelfResearchReport`, `OpponentActivityFeed`. A finding's topic shows by its
+  plain name from `findingLabels.ts` (`record` reads "Record in office",
+  `funding` "Campaign money"), never the stored enum value, and the report's
+  raw-research fallback turns field keys into words the same way
+  (`opponent_name` reads "Opponent name"). Labels are sentence-case 14px
+  semibold, never uppercase overlines.
 - **Source citations v2 (P5, ENG-10634)**: `SourceChip` + `SourceRow` are the
   redesigned citation primitive — a compact chip (favicon-letter + domain +
   "+N") that opens a Radix `HoverCard` carousel over every cited source

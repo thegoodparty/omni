@@ -2,6 +2,7 @@
 
 import { Card, ExternalLinkIcon, ShieldIcon } from '@styleguide'
 import type { SelfResearchFinding } from 'gpApi/api-endpoints'
+import { findingCategoryLabel } from './findingLabels'
 
 type Props = {
   findings: SelfResearchFinding[]
@@ -22,14 +23,14 @@ const FindingCard = ({
 }): React.JSX.Element => (
   <Card className="flex flex-col gap-3 p-5">
     <div className="flex flex-col gap-1">
-      <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-        {finding.category}
+      <span className="text-sm font-semibold text-muted-foreground">
+        {findingCategoryLabel(finding.category)}
       </span>
       <p className="text-base font-medium text-foreground">{finding.claim}</p>
     </div>
 
     <div className="flex flex-col gap-1 rounded-md bg-muted p-3">
-      <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+      <span className="text-sm font-semibold text-muted-foreground">
         Source
       </span>
       <p className="text-sm text-foreground">{finding.sourceExtract}</p>
@@ -48,7 +49,7 @@ const FindingCard = ({
 
     {finding.draftedResponse && (
       <div className="flex flex-col gap-1 rounded-md bg-muted p-3">
-        <span className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-primary">
+        <span className="flex items-center gap-1.5 text-sm font-semibold text-muted-foreground">
           <ShieldIcon className="size-3.5" aria-hidden />
           Drafted response
         </span>

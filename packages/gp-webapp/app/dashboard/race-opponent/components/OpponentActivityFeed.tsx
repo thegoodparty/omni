@@ -3,6 +3,7 @@
 import { Badge, Card, Skeleton } from '@styleguide'
 import { ExternalLinkIcon } from '@styleguide/components/ui/icons'
 import type { RaceOpponentActivityResponse } from 'gpApi/api-endpoints'
+import { findingCategoryLabel } from './findingLabels'
 
 type Props = {
   activity: RaceOpponentActivityResponse
@@ -28,8 +29,8 @@ const ActivityItem = ({
   <Card className="flex flex-col gap-2 p-4">
     <div className="flex items-start justify-between gap-3">
       <div className="flex min-w-0 flex-col gap-0.5">
-        <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-          {item.category}
+        <span className="text-sm font-semibold text-muted-foreground">
+          {findingCategoryLabel(item.category)}
         </span>
         <p className="text-sm font-medium text-foreground">{item.claim}</p>
       </div>

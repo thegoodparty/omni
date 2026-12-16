@@ -35,6 +35,7 @@ import AddOpponentsForm from './AddOpponentsForm'
 import type { ManualOpponentInput } from './AddOpponentsForm'
 import { downloadOpponentBriefsPdf } from '../pdf/downloadOpponentBriefPdf'
 import StandoutActionsSection from './StandoutActionsSection'
+import { plainLabel } from './findingLabels'
 
 const initialsFor = (name: string): string =>
   name
@@ -194,8 +195,8 @@ const RawContent = ({ content }: { content: unknown }): React.JSX.Element => {
       <dl className="flex w-full min-w-0 flex-col gap-1.5">
         {Object.entries(content).map(([key, value]) => (
           <div key={key} className="flex w-full min-w-0 flex-col gap-0.5">
-            <dt className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-              {key}
+            <dt className="text-sm font-semibold text-muted-foreground">
+              {plainLabel(key)}
             </dt>
             <dd className="w-full min-w-0 whitespace-pre-wrap break-words text-sm text-foreground">
               {typeof value === 'string' ? value : JSON.stringify(value)}
@@ -216,7 +217,7 @@ const RawSourceGroup = ({
   items: RaceOpponentItem[]
 }): React.JSX.Element => (
   <section className="flex w-full min-w-0 flex-col gap-2">
-    <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+    <h4 className="text-sm font-semibold text-foreground">
       {SOURCE_TYPE_LABELS[sourceType]}
     </h4>
     {items.map((item) => (

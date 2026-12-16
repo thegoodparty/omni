@@ -12,7 +12,7 @@ const sourced: SelfResearchFinding = {
   sourceExtract: 'The candidate was absent for three votes.',
   sourceTitle: 'Local News: Attendance record',
   sourceReachableAt: '2026-06-20T12:00:00.000Z',
-  category: 'Voting record',
+  category: 'record',
   occurredAt: '2021-05-01T00:00:00.000Z',
   draftedResponse: 'I was caring for a sick family member during that period.',
   createdAt: '2026-06-20T12:00:00.000Z',
@@ -52,6 +52,13 @@ describe('<SelfResearchReport>', () => {
         'I was caring for a sick family member during that period.',
       ),
     ).toBeInTheDocument()
+  })
+
+  it('names the finding topic in plain words', () => {
+    render(<SelfResearchReport findings={[sourced]} />)
+
+    expect(screen.getByText('Record in office')).toBeInTheDocument()
+    expect(screen.queryByText('record')).not.toBeInTheDocument()
   })
 
   it('does not render a finding without a source link (sourced-or-silent)', () => {

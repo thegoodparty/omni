@@ -3,6 +3,7 @@
 import { Card } from '@styleguide'
 import { ExternalLinkIcon } from '@styleguide/components/ui/icons'
 import type { SelfResearchFinding } from 'gpApi/api-endpoints'
+import { findingCategoryLabel } from './findingLabels'
 
 type Props = {
   // Null when a pass exists but its opponent name isn't on hand (the returning
@@ -29,7 +30,7 @@ const FindingCard = ({
     <p className="text-base font-medium text-foreground">{finding.claim}</p>
 
     <div className="flex flex-col gap-1 rounded-md bg-muted p-3">
-      <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+      <span className="text-sm font-semibold text-muted-foreground">
         Source
       </span>
       <p className="text-sm text-foreground">{finding.sourceExtract}</p>
@@ -100,8 +101,8 @@ const OpponentHandbook = ({
 
       {groups.map((group) => (
         <section key={group.category} className="flex flex-col gap-3">
-          <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-            {group.category}
+          <h3 className="text-sm font-semibold text-foreground">
+            {findingCategoryLabel(group.category)}
           </h3>
           <div className="flex flex-col gap-3">
             {group.findings.map((finding) => (
