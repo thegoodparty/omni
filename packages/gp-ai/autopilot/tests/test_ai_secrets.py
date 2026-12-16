@@ -28,7 +28,6 @@ def fake_client(monkeypatch):
         {
             "AUTOPILOT_CLICKUP_WEBHOOK_SECRET": "bundle-webhook-secret",
             "AUTOPILOT_SLACK_BOT_TOKEN": "xoxb-autopilot",
-            "SLACK_BOT_TOKEN": "xoxb-shared",
         }
     )
     monkeypatch.setattr(ai_secrets, "_secrets_client", lambda: client)
@@ -74,13 +73,6 @@ def test_slack_bot_token_prefers_autopilots_own_app(fake_client, monkeypatch):
     monkeypatch.delenv("SLACK_BOT_TOKEN", raising=False)
 
     assert ai_secrets.secret("SLACK_BOT_TOKEN") == "xoxb-autopilot"
-
-
-def test_slack_bot_token_falls_back_to_the_shared_key(fake_client, monkeypatch):
-    monkeypatch.delenv("SLACK_BOT_TOKEN", raising=False)
-    del fake_client.bundle["AUTOPILOT_SLACK_BOT_TOKEN"]
-
-    assert ai_secrets.secret("SLACK_BOT_TOKEN") == "xoxb-shared"
 
 
 def test_a_failed_fetch_is_logged_empty_and_retried_next_call(monkeypatch, capsys):

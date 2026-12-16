@@ -56,6 +56,9 @@ export const MEMBERSHIP_SOURCE: Record<
   door_knock: 'door',
   manual: 'manual',
   share_page: 'manual',
+  // The resident signed themselves up on the office's own link: no official
+  // and no canvasser acted, so it reads as a hand-entered membership.
+  resident_signup: 'manual',
 }
 
 // The activity feed (ContactEngagementService, ENG-10835) always needs the

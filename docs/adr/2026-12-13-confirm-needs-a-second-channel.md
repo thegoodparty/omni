@@ -17,16 +17,14 @@ superseded_by:
 
 `POST /v1/resident-join/match` refuses `decision: 'confirm'` with a 400, and
 `ResidentMatchResponse.confirmable` is always `false`. The route stays, the
-contract shape stays, and `reject` still works, and it is the ONE ending that
-writes `User.residentPersonId`: the resident was shown a candidate and said
-"That's not me", which is an answer, so the route mints them their own uuid v7
-under the write-once guard and the step is settled. Confirming is off, so the
-column is never set from a claim, and a match that finds nobody on a first run
-writes nothing either: nobody was shown, no answer was given, so the column
-stays null and a later visit retries.
+contract shape stays, and `reject` still works: the resident was shown a
+candidate and said "That's not me", which is an answer, so the route mints them
+their own uuid v7 under the write-once guard and the step is settled. Nobody to
+show mints too now (see 2026-12-17). Confirming is off, so the column is never
+set from a claim.
 
-The mint-on-reject change (only an explicit reject writes the column, not a
-first-run nobody) was approved by swain.
+The mint-on-reject change was approved by swain; the rule that a first-run
+nobody writes nothing was reversed by swain on 2026-12-17.
 
 The read is narrowed, not closed, and this record says what remains. The
 candidate this route returns is a name the resident typed (or the voter's first
@@ -88,11 +86,13 @@ nothing more.
 The same reasoning covers the answers that do not claim anybody else. A reject
 is not a claim about the voter file — the resident is saying the person offered
 is somebody else, and the identity recorded is a fresh id of their own that
-names nobody — so it is the one answer this route records. "Nobody in the file"
-is different: the resident was never shown a candidate and never answered, so a
-mint there would be our guess, not their answer, and would close matching for
-every office on the strength of a typo, a maiden name or a recent move. That is
-why the first run leaves the column null and only an explicit reject writes it.
+names nobody — so the route records it: it mints the resident their own id
+under the write-once guard. "Nobody in the file" is different: the resident was
+never shown a candidate and never answered, so a mint there was once weighed
+against the risk of closing matching for every office on the strength of a typo
+or a recent move. That rule was reversed — nobody to show mints too, because
+leaving the column null left those residents with no person at all; see
+`2026-12-17-a-nobody-match-mints-the-residents-own-id`.
 
 A wrong claim that is permanent and unrecoverable is worse than a button that is
 not there. The step's whole value is that a resident tells us who they are; a

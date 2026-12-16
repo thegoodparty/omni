@@ -32,11 +32,9 @@ SECRETS_NAME_ENV = "AI_SECRETS_NAME"
 # ("GP Autopilot", AUTOPILOT_SLACK_BOT_TOKEN), never the shared gp_ai_bot token
 # the other gp-ai bots use, so rotating or breaking one app can't take down the
 # other's posting. The runtime name stays SLACK_BOT_TOKEN (what supervisor.py
-# reads); only the SOURCE key differs. The fallback to the shared token keeps
-# autopilot working until the dedicated key lands in AI_SECRETS_<ENV>; drop it
-# after both envs carry it.
+# reads); only the SOURCE key differs.
 SOURCE_KEYS: dict[str, tuple[str, ...]] = {
-    "SLACK_BOT_TOKEN": ("AUTOPILOT_SLACK_BOT_TOKEN", "SLACK_BOT_TOKEN"),
+    "SLACK_BOT_TOKEN": ("AUTOPILOT_SLACK_BOT_TOKEN",),
 }
 
 # The first fetch can land on the webhook's fast-ack path (verifying the

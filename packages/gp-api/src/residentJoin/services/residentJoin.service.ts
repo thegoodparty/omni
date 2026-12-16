@@ -14,11 +14,15 @@ import {
   type ResidentProfileWriteRequest,
 } from '@goodparty_org/contracts'
 import {
+  CivicPanelStatus,
+  ContactStatusField,
+  ContactStatusSource,
   ManagedCivicPanelStatus,
   Organization,
   OrganizationRole,
   User,
 } from '../../generated/prisma'
+import { ContactStatusService } from '@/contactInteraction/services/contactStatus.service'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
 import { isUniqueConstraintError } from '@/prisma/util/prismaErrors.util'
 import { FeaturesService } from '@/features/services/features.service'
@@ -58,6 +62,7 @@ export class ResidentJoinService extends createPrismaBase(
   constructor(
     private readonly features: FeaturesService,
     private readonly organizations: OrganizationsService,
+    private readonly contactStatus: ContactStatusService,
   ) {
     super()
   }
@@ -312,6 +317,43 @@ export class ResidentJoinService extends createPrismaBase(
       )
     }
     return resolved
+  }
+
+  // Seed the resident's panel membership in the layered contact status the
+  // official's CRM shows ("On your civic panel", the civicPanelMember filter)
+  // and the panel readers count. The sign-up writes a CivicPanelMembership
+  // seat and consent; nothing on that path writes this table, so a freshly
+  // signed-up resident read as `left` there.
+  //
+  // Called on the server from the match, the moment `residentPersonId` is
+  // written — the status is keyed by person id, so that is the first moment it
+  // can be written, and doing it in the same request is what keeps a resident
+  // from being left off the panel by a dropped follow-up call.
+  //
+  // Seeds ONCE and never overwrites: a resident who has since left the panel
+  // (a STOP/LEAVE reply, a canvass answer, the official removing them) is a
+  // `left` row by then, and re-writing `member` would put someone who opted
+  // out back on the panel and into its sends.
+  async seedPanelMember(
+    organizationSlug: string,
+    personId: string,
+  ): Promise<void> {
+    const current = await this.contactStatus.currentStatusForPeople(
+      organizationSlug,
+      ContactStatusField.civic_panel,
+      [personId],
+    )
+    if (current.has(personId)) return
+    await this.contactStatus.changeStatus({
+      organizationSlug,
+      personId,
+      field: ContactStatusField.civic_panel,
+      toValue: CivicPanelStatus.member,
+      source: ContactStatusSource.resident_signup,
+      // The resident did this themselves; no official acted.
+      actorUserId: null,
+      fallbackFromValue: CivicPanelStatus.left,
+    })
   }
 
   private async resolveOfficeName(
