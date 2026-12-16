@@ -35,16 +35,16 @@ fixes track under ENG-10744.
   (`src/peopleDb/AGENTS.md`, "Imported contacts join the read"). Uploaded
   phone, address and email win; `Person.email` and `Person.isNewContact`
   carry the result. Uploads themselves live in `src/contactUploads/`.
-- **A resident who signed themselves up is its own provenance, not a new
-  contact.** For a Serve office with matched residents, the same overlay join
-  adds them, and `Person.source` says `'residentSignup'` where a voter-file
-  person is `'l2'` and an import-only person is `'imported'`. `isNewContact`
-  stays false for them on purpose (a resident is usually an L2 voter), so the
-  two are separate fields. Per-field "Came from" reads
+- **A resident who signed themselves up is joined into the read.** For a
+  Serve office with matched residents, the same overlay join adds them, and
+  `Person.source` says `'residentSignup'` when the sign-up minted the person
+  id and `'l2'` when the person matched an existing voter-file record.
+  `isNewContact` is derived from that: true whenever the source is not `'l2'`,
+  so a matched resident is not a new contact. Per-field "Came from" reads
   `{ kind: 'resident_signup' }` for the resident's own address. Gated exactly
   like imports, for the ENG-11574 reason: no residents, no join. See
   `src/peopleDb/AGENTS.md`, "Residents join the read".
-- **On Win, a person only an import added is a "new contact added", never a
+- **On Win, a person an import added is a "new contact added", never a
   voter.** Totals still count everyone. For a Win campaign with the overlay
   (`ContactsService.countsNewContacts`), `GET /v1/contacts/stats` and
   `POST /v1/contacts/count` add `newContactsCount`, and both list-detail
@@ -53,9 +53,10 @@ fixes track under ENG-10744.
   are the total less them. Serve, and Win without imports, omit them. The `source` filter
   (`voterFile` / `imported`, a `VoterFileFilter` column and a catalog
   dimension offered only with the overlay) keeps one side; `residentSignup`
-  joins it for a Serve office with residents, and Serve 400s on the Win values
-  like party.
-  `docs/adr/2026-10-30-win-new-contacts-counted-next-to-voters.md`.
+  selects the people whose sign-up minted their id, and Serve 400s on the Win
+  values like party.
+  `docs/adr/2026-10-30-win-new-contacts-counted-next-to-voters.md`,
+  `docs/adr/2026-12-17-source-is-where-the-record-came-from.md`.
 - **Enhancements live in gp-api Postgres**, keyed
   `(organizationSlug, personId)`: `ContactNote` plus the per-channel
   `ContactInteraction*` models. Orgs are legally isolated — outreach data

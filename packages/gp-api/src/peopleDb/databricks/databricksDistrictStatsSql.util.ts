@@ -33,13 +33,8 @@ export type ComputedDistrictStats = {
   districtPopulation: number | null
   buckets: DistrictStatsBuckets
   // Only when the read counts new contacts: of totalConstituents, the people
-  // only an import added.
+  // the overlay minted an id for.
   newContactsCount?: number
-  // Only when the read joins its residents: of totalConstituents, the people
-  // who signed themselves up for this office. Zero is a real answer and means
-  // the source filter can match nobody, which is what the list builder needs
-  // to know before it offers the value.
-  residentSignupCount?: number
 }
 
 export const STATS_DIMENSION_KEYS = [
@@ -163,23 +158,17 @@ export const TOTAL_DIMENSION = 'TOTAL'
 
 type DistrictStatsCountOptions = {
   countNewContacts?: boolean
-  countResidentSignups?: boolean
 }
 
 // Which trailing count columns the statement carries. Decided once so the SQL
-// and the mapper that reads its rows by position cannot disagree: a read that
-// counts residents without counting new contacts has no `new_count` column,
-// so the resident count sits directly after `with_cell`.
+// and the mapper that reads its rows by position cannot disagree.
 export const districtStatsCountFlags = (
   district: DbxDistrict,
   options: DistrictStatsCountOptions = {},
-): { countNew: boolean; countResidents: boolean } => ({
+): { countNew: boolean } => ({
   countNew:
     options.countNewContacts === true &&
     district.dataset.overlayUploads === true,
-  countResidents:
-    options.countResidentSignups === true &&
-    district.dataset.residentLayer === true,
 })
 
 // One statement, one scan. GROUPING SETS emits a row per bucket per dimension
@@ -189,19 +178,14 @@ export const districtStatsCountFlags = (
 //
 // With `countNewContacts` (a Win campaign with imported contacts, read
 // through the overlay) the TOTAL row's trailing new_count counts, of
-// everyone, the people only an import added. With `countResidentSignups` (an
-// office whose read joins its residents) a second trailing column counts,
-// of everyone, the people who signed themselves up. Both are no-ops without
-// the layer each one reads.
+// everyone, the people the overlay minted an id for. A no-op without the
+// upload overlay.
 export const buildDistrictStatsSql = (
   district: DbxDistrict,
   options: DistrictStatsCountOptions = {},
 ): DbxStatement => {
   const bag = createBag()
-  const { countNew, countResidents } = districtStatsCountFlags(
-    district,
-    options,
-  )
+  const { countNew } = districtStatsCountFlags(district, options)
   const scope = buildScopeSql(bag, {
     district,
     filters: { filters: [], filterValues: {}, filterOperators: {} },
@@ -218,15 +202,11 @@ export const buildDistrictStatsSql = (
     `WITH scoped AS (SELECT ${projections},` +
     ` ${col('VoterTelephones_CellPhoneFormatted')} AS cell` +
     (countNew ? `, coalesce(${col('ContactIsNew')}, false) AS is_new` : '') +
-    (countResidents ? `, ${col('ContactSource')} AS contact_source` : '') +
     ` FROM ${district.table} v ${scope})` +
     ` SELECT CASE ${dimensionCase} ELSE ${quote(TOTAL_DIMENSION)} END AS dimension,` +
     ` coalesce(${labelCoalesce}, ${quote('all')}) AS label,` +
     ` COUNT(*) AS count, COUNT(cell) AS with_cell` +
     (countNew ? ', COUNT_IF(is_new) AS new_count' : '') +
-    (countResidents
-      ? `, COUNT_IF(contact_source = 'residentSignup') AS resident_count`
-      : '') +
     ` FROM scoped GROUP BY GROUPING SETS (${groupingSets}, ())`
   return { sql, params: bag.params }
 }
@@ -244,9 +224,7 @@ const percentOf = (count: number, total: number): number =>
 // descending count so a rendered list is stable across calls.
 //
 // The optional trailing columns are read by position, so the caller passes the
-// same effective flags the statement was built with (`districtStatsCountFlags`);
-// a resident count alone arrives in the fifth column, where it would otherwise
-// be read as a new-contacts count.
+// same effective flags the statement was built with (`districtStatsCountFlags`).
 export const mapDistrictStatsRows = (
   districtId: string,
   rows: Array<Array<string | null>>,
@@ -254,12 +232,11 @@ export const mapDistrictStatsRows = (
   // so it defaults to null rather than becoming a required fourth caller
   // burden for every existing call site.
   districtPopulation: number | null = null,
-  counts: { countNew?: boolean; countResidents?: boolean } = {},
+  counts: { countNew?: boolean } = {},
 ): ComputedDistrictStats | null => {
   let total = 0
   let withCell = 0
   let newContactsCount: number | undefined
-  let residentSignupCount: number | undefined
   const collected: Record<StatsDimensionKey, DistrictStatsBucket[]> = {
     age: [],
     education: [],
@@ -268,17 +245,11 @@ export const mapDistrictStatsRows = (
     estimatedIncomeRange: [],
   }
   const pending: Array<[StatsDimensionKey, string, number]> = []
-  for (const [dimension, label, count, cell, first, second] of rows) {
+  for (const [dimension, label, count, cell, first] of rows) {
     if (dimension === TOTAL_DIMENSION) {
       total = Number(count ?? 0)
       withCell = Number(cell ?? 0)
-      const [newCount, residentCount] = !counts.countNew
-        ? [undefined, counts.countResidents ? first : undefined]
-        : [first, counts.countResidents ? second : undefined]
-      if (newCount !== undefined) newContactsCount = Number(newCount ?? 0)
-      if (residentCount !== undefined) {
-        residentSignupCount = Number(residentCount ?? 0)
-      }
+      if (counts.countNew) newContactsCount = Number(first ?? 0)
       continue
     }
     if (!dimension || !isDimensionKey(dimension)) continue
@@ -305,6 +276,5 @@ export const mapDistrictStatsRows = (
     districtPopulation,
     buckets: collected,
     ...(newContactsCount === undefined ? {} : { newContactsCount }),
-    ...(residentSignupCount === undefined ? {} : { residentSignupCount }),
   }
 }

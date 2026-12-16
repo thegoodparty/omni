@@ -650,7 +650,6 @@ export class DatabricksVoterService {
     dataset: PeopleDataset,
     options: {
       countNewContacts?: boolean
-      countResidentSignups?: boolean
     } = {},
   ): Promise<ComputedDistrictStats | null> {
     const district = await this.resolveDistrict(districtId, dataset)

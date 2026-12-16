@@ -215,12 +215,12 @@ const UPLOAD_FIRST_COLUMNS = [
 // columns from L2, so an imported person with no L2 row there falls out of the
 // scope filter.
 //
-// `ContactSource` ('l2' | 'imported' | 'residentSignup') is the provenance a
-// reader labels with, and it is a separate column on purpose: a resident who
-// signed up is usually an L2 voter, so `ContactIsNew` is false for them and
-// the two say different things. Counting them as new would also NULL their
-// Registered_Voter and inflate Win's new-contact totals, which are about
-// imports alone.
+// `ContactSource` ('l2' | 'imported' | 'residentSignup') is the create source
+// of the record: `l2` when the voter file holds the person, `imported` when an
+// upload minted their id, `residentSignup` when a civic panel sign-up did. A
+// sign-up or upload that matched an L2 person is still `l2`. `ContactIsNew` is
+// derived from it (`source <> 'l2'`), never a fact of its own, so a resident
+// who matched an L2 voter is not a new contact.
 //
 // The overlay side is read straight from gp-api's Postgres through Lakehouse
 // Federation, not through the dbt `gp_api_contact_overlay` view: one repo owns
@@ -318,21 +318,29 @@ export const contactOverlayTable = (
   const residentSignup = stringLiteral('residentSignup')
   // What the join may say a person is. An org that may not read its uploads
   // cannot call a person imported either, so its only sources are the file and
-  // a resident sign-up.
+  // a resident sign-up. A base row means the voter file holds the person, so
+  // the minted source only applies to someone the join minted an id for, which
+  // is only known once both sides have met, hence the decision here.
   const source = residents
-    ? `CASE WHEN o.${ident('is_resident')} THEN ${residentSignup}` +
+    ? `CASE WHEN b.${ident('id')} IS NOT NULL THEN ${stringLiteral('l2')}` +
+      ` WHEN o.${ident('is_resident')} THEN ${residentSignup}` +
       (uploads
         ? ` WHEN coalesce(o.${ident('is_new')}, false)` +
           ` THEN ${stringLiteral('imported')}`
         : '') +
       ` ELSE ${stringLiteral('l2')} END`
-    : `CASE WHEN coalesce(o.${ident('is_new')}, false)` +
+    : `CASE WHEN b.${ident('id')} IS NOT NULL THEN ${stringLiteral('l2')}` +
+      ` WHEN coalesce(o.${ident('is_new')}, false)` +
       ` THEN ${stringLiteral('imported')}` +
       ` ELSE ${stringLiteral('l2')} END`
-  // `ContactIsNew` is the import flag, never a resident's: a resident who is
-  // also an L2 voter would otherwise read as a fabricated contact. The merged
-  // overlay already sets `is_new` false for a resident row.
-  const contactIsNew = `coalesce(o.${ident('is_new')}, false)`
+  // Derived from the source: a person the overlay minted an id for, and so one
+  // the voter file does not hold.
+  const minted = residents
+    ? uploads
+      ? `(o.${ident('is_resident')} OR coalesce(o.${ident('is_new')}, false))`
+      : `o.${ident('is_resident')}`
+    : `coalesce(o.${ident('is_new')}, false)`
+  const contactIsNew = `(b.${ident('id')} IS NULL AND ${minted})`
   // A resident row carries an id in the overlay too, so presence cannot mean
   // "uploaded": the marker excludes a resident's row.
   const uploadedMarker = !uploads
@@ -493,10 +501,8 @@ const NO_OVERLAY_COLUMNS = new Map<string, string>([
 ])
 
 // gp_api_voters has no Registered_Voter column: everyone in it is
-// registered, except a person only an import added, whom no file holds.
-// A resident sign-up is not that: residents are usually L2 voters, and the
-// decision to leave ContactIsNew alone is what keeps their registration
-// reading as it did.
+// registered, except a person the overlay minted an id for, whom no file
+// holds.
 const registeredVoterSql = (district: DbxDistrict): string => {
   if (district.dataset.base === 'constituents') return col('Registered_Voter')
   return district.dataset.overlayOrgSlug === undefined
@@ -556,14 +562,14 @@ const buildHasEmailFilter = (
 
 const newContactSql = (): string => `coalesce(${col('ContactIsNew')}, false)`
 
-// voterFile is a person the voter file holds, imported a person only an
-// import added, residentSignup a person who signed themself up for this org's
-// office. The first two are the exhaustive split ContactIsNew draws, so
-// picking both constrains nothing, as before. residentSignup is orthogonal:
-// a resident matched to an L2 row is in the voter file AND a resident
-// sign-up, which is exactly why it is not a third state of ContactIsNew.
-// Without the overlay everyone is in the voter file and nobody is imported or
-// a resident of this org, so either alone matches no one rather than erroring.
+// voterFile is everyone the voter file holds, imported everyone it does not
+// (ContactIsNew is derived from ContactSource, so this includes resident
+// sign-ups), residentSignup the people who signed themselves up for this org.
+// Every resident sign-up is a new contact here, so voterFile with
+// residentSignup is just voterFile and imported with residentSignup is just
+// imported; voterFile with imported covers everyone. Without the overlay
+// everyone is in the voter file and nobody is a new contact, so either alone
+// matches no one rather than erroring.
 const buildSourceFilter = (
   hasContactOverlay: boolean,
   op?: FilterOperator,
@@ -580,22 +586,13 @@ const buildSourceFilter = (
   }
   const voterFile = picked.includes('voterFile')
   const imported = picked.includes('imported')
-  // The first two already cover everyone, so adding the third constrains
-  // nothing either. Stated before the clauses are built, because the
-  // voterFile/imported pair contributes no clause of its own and a lone
-  // resident clause would silently narrow the audience to residents.
   if (voterFile && imported) return null
-  const clauses: string[] = []
-  if (voterFile) clauses.push(`NOT ${newContactSql()}`)
-  if (imported) clauses.push(newContactSql())
+  if (voterFile) return `NOT ${newContactSql()}`
+  if (imported) return newContactSql()
   if (picked.includes('residentSignup')) {
-    clauses.push(`${col('ContactSource')} = ${stringLiteral('residentSignup')}`)
+    return `${col('ContactSource')} = ${stringLiteral('residentSignup')}`
   }
-  if (clauses.length === 0) return null
-  // Parenthesized even alone: buildScopeSql ANDs this onto the district
-  // predicate, and a bare `a OR b` there would widen the scope to every
-  // person the OR matches across the whole warehouse.
-  return clauses.length === 1 ? clauses[0]! : `(${clauses.join(' OR ')})`
+  return null
 }
 
 const anyPhonePresentSql = (): string =>

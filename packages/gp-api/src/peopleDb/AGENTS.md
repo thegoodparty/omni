@@ -77,12 +77,14 @@ table that carries `organization_slug`.
   `Person.email`, `Person.isNewContact` and `Person.source` are always present.
   The CSV export appends `Email` and `New Contact` only with the overlay. Search
   with an `@` matches `lower(Email)` when the overlay is on.
-- `ContactSource` (`'l2' | 'imported' | 'residentSignup'`) is provenance, and
-  it is a separate column from `ContactIsNew` on purpose. A resident who signs
-  themselves up for an office's civic panel is usually an L2 voter, so
-  `ContactIsNew` stays false for them: it drives the "not in your voter file"
-  labels, a NULL `Registered_Voter` and Win's new-contact counts, all of which
-  would be wrong about a voter. See "Residents join the read" below.
+- `ContactSource` (`'l2' | 'imported' | 'residentSignup'`) is where the record
+  came from, and the only provenance concept the product has: `l2` when the
+  voter file holds the person (even if a sign-up or upload matched them),
+  `imported` when an upload minted the id, `residentSignup` when a civic panel
+  sign-up did. `ContactIsNew` is derived from it — true whenever the source is
+  not `'l2'` — so it is no longer a fact of its own, and a resident who matched
+  an L2 voter is `l2` with `ContactIsNew` false. See "Residents join the read"
+  below.
 - New people (`is_new`, gp-api-minted uuid ids) get the district's State and
   district column written in, and appear only when the read's district is
   the org's own. Any other district filters them out and keeps L2's scope
@@ -127,11 +129,12 @@ table that carries `organization_slug`.
   is a no-op, so the statement is unchanged.
 - The `source` filter (`PeopleFilters.source`, a plain array, the one key
   `transformFilters` reads without an operator): `voterFile` is
-  `NOT coalesce(ContactIsNew, false)`, `imported` is
-  `coalesce(ContactIsNew, false)`, `residentSignup` is
-  `ContactSource = 'residentSignup'`. The first two are the exhaustive split
-  `ContactIsNew` draws, so picking both emits nothing; `residentSignup` is
-  orthogonal to them (a resident matched to an L2 row is both) and ORs in.
+  `NOT coalesce(ContactIsNew, false)` (the `'l2'` source), `imported` is
+  `coalesce(ContactIsNew, false)` (every new contact, resident sign-ups
+  included), and `residentSignup` is `ContactSource = 'residentSignup'`.
+  `voterFile` and `imported` are the exhaustive split, so picking both emits
+  nothing; every resident sign-up is a new contact, so `residentSignup` folds
+  into whichever of the two is picked and emits its own clause only alone.
   Without the overlay `imported` and `residentSignup` alone are `FALSE`
   (nobody, not an error) and `voterFile` alone emits nothing.
 - Turning the flag off returns the org to the plain table at once. That is
@@ -169,12 +172,19 @@ office can have residents and `serve-import-contacts` off — so
   upload row cannot join and no upload column is reachable — only residents.
 - Without `residentLayer` the resident branch is not referenced at all, so a
   read never names the resident tables unless the layer is on.
-- Upload-first projections then read L2 only (`b.\`…\``, no `coalesce`with`o.`— a fallback would still hand the office an upload's number for a person
-L2 left blank),`Email`projects NULL,`ContactIsNew`projects false, and`ContactSource`never says`imported`.
+- Upload-first projections then read L2 only (`b.\`…\``, no `coalesce` with
+  `o.` — a fallback would still hand the office an upload's number for a
+  person L2 left blank), `Email` projects NULL, and `ContactSource` never
+  says `imported`.
+- The source is decided after the join, because it depends on whether a base
+  L2 row exists: `b.id IS NOT NULL` is `l2`, else `is_resident` is
+  `residentSignup` (when the resident branch is on), else `is_new` is
+  `imported`. `ContactIsNew` projects `source <> 'l2'`.
 - The upload marker (`OnUploadedList`) is `o.id IS NOT NULL AND NOT
 o.is_resident` with both layers, never on mere presence of an overlay row: a
   resident row carries an id too, and `readUploadedContactCounts` would
-  otherwise count residents as uploaded contacts.
+  otherwise count residents as uploaded contacts. It stays keyed on the upload
+  row, not on source: a matched L2 import is `l2` and still on the list.
 
 Anything that asks "does this read see imports" keys on `overlayUploads`;
 anything that asks "does it see residents" keys on `residentLayer`. The
@@ -182,10 +192,11 @@ overlay's _presence_ only means the join happens at all.
 
 Two properties are load-bearing:
 
-- **`ContactIsNew` is not set for a resident.** It drives "not in your voter
-  file" labels, a NULL `Registered_Voter` and Win's new-contact counts, and a
-  resident who is also an L2 voter would be mislabelled by all three. The new
-  column carries the provenance instead.
+- **A resident the voter file holds is `l2`, not a new contact.** The source
+  is only `residentSignup` when the sign-up minted the id (no base L2 row), so
+  a resident who is also an L2 voter reads `l2` with `ContactIsNew` false and
+  none of the "not in your voter file" labels, the NULL `Registered_Voter` or
+  the new-contact counts apply to them.
 - **One row per id across the layers.** A person the office both imported and
   holds as a resident is common (residents are usually L2 voters), so the
   overlay side merges the upload fold and the resident branch on `id` by FULL
@@ -200,11 +211,6 @@ Two properties are load-bearing:
   (`ContactFieldSourceSchema`), because the membership row already carries the
   office and a field-level one would leak one office's affiliation onto a
   person another office can read.
-- **`GET /v1/contacts/stats` reports `residentSignupCount`** when the read
-  joins residents. Zero is a real answer, and it is what the list builder reads
-  to decide whether the Source filter's `residentSignup` value could match
-  anyone — the server's own answer, rather than a second flag check in the
-  button.
 
 The agent mart views `serve_agent_contact_overlay` / `win_agent_contact_overlay`
 in gp-data-platform still read the dbt `gp_api_contact_overlay` view and are

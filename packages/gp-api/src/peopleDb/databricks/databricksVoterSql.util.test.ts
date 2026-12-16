@@ -1608,8 +1608,10 @@ describe('contactOverlayTable', () => {
       " coalesce(b.`Residence_Addresses_State`, 'CA')" +
         ' AS `Residence_Addresses_State`,' +
         ' o.`upload_email` AS `Email`,' +
-        ' coalesce(o.`is_new`, false) AS `ContactIsNew`,' +
-        " CASE WHEN coalesce(o.`is_new`, false) THEN 'imported'" +
+        ' (b.`id` IS NULL AND coalesce(o.`is_new`, false))' +
+        ' AS `ContactIsNew`,' +
+        " CASE WHEN b.`id` IS NOT NULL THEN 'l2'" +
+        " WHEN coalesce(o.`is_new`, false) THEN 'imported'" +
         " ELSE 'l2' END AS `ContactSource`",
     )
   })
@@ -1759,8 +1761,10 @@ describe('contactOverlayTable', () => {
       )
       expect(table).toContain(
         ' coalesce(o.`resident_email`, o.`upload_email`) AS `Email`,' +
-          ' coalesce(o.`is_new`, false) AS `ContactIsNew`,' +
-          ` CASE WHEN o.\`is_resident\` THEN 'residentSignup'` +
+          ' (b.`id` IS NULL AND (o.`is_resident`' +
+          ' OR coalesce(o.`is_new`, false))) AS `ContactIsNew`,' +
+          ` CASE WHEN b.\`id\` IS NOT NULL THEN 'l2'` +
+          ` WHEN o.\`is_resident\` THEN 'residentSignup'` +
           ` WHEN coalesce(o.\`is_new\`, false) THEN 'imported'` +
           ` ELSE 'l2' END AS \`ContactSource\``,
       )
@@ -1780,16 +1784,32 @@ describe('contactOverlayTable', () => {
       expect(table).toContain(') r ON r.id = up.id')
     })
 
-    it('keeps ContactIsNew false for a resident, never a new contact', () => {
+    it('reads a resident the voter file holds as l2, never a new contact', () => {
       const { table } = layered(both)
 
-      // The resident branch forces is_new false before the projection reads it,
-      // so a resident who is also an L2 voter is never counted as a new contact.
+      // A base row makes the source l2 whatever the overlay holds, and
+      // ContactIsNew is only set where no base row exists.
       expect(table).toContain(
-        ' CASE WHEN r.id IS NOT NULL THEN false' +
-          ' ELSE coalesce(up.is_new, false) END AS is_new,',
+        ` CASE WHEN b.\`id\` IS NOT NULL THEN 'l2' WHEN o.\`is_resident\`` +
+          ` THEN 'residentSignup'`,
       )
-      expect(table).toContain('coalesce(o.`is_new`, false) AS `ContactIsNew`,')
+      expect(table).toContain(
+        '(b.`id` IS NULL AND (o.`is_resident`' +
+          ' OR coalesce(o.`is_new`, false))) AS `ContactIsNew`,',
+      )
+    })
+
+    it('reads a resident the voter file does not hold as residentSignup', () => {
+      const { table } = layered(residentsOnly)
+
+      expect(table).toContain(
+        ` CASE WHEN b.\`id\` IS NOT NULL THEN 'l2'` +
+          ` WHEN o.\`is_resident\` THEN 'residentSignup'` +
+          ` ELSE 'l2' END AS \`ContactSource\``,
+      )
+      expect(table).toContain(
+        '(b.`id` IS NULL AND o.`is_resident`) AS `ContactIsNew`,',
+      )
     })
 
     // The ENG-11574-adjacent trap this layer opened: the resident join and the
@@ -1813,8 +1833,9 @@ describe('contactOverlayTable', () => {
       )
       expect(table).toContain(
         'o.`resident_email` AS `Email`,' +
-          ' coalesce(o.`is_new`, false) AS `ContactIsNew`,' +
-          ` CASE WHEN o.\`is_resident\` THEN 'residentSignup'` +
+          ' (b.`id` IS NULL AND o.`is_resident`) AS `ContactIsNew`,' +
+          ` CASE WHEN b.\`id\` IS NOT NULL THEN 'l2'` +
+          ` WHEN o.\`is_resident\` THEN 'residentSignup'` +
           ` ELSE 'l2' END AS \`ContactSource\``,
       )
       expect(table).not.toContain("'imported'")
@@ -2011,9 +2032,7 @@ describe('contactOverlayTable', () => {
     })
 
     it('constrains nothing for all three either', () => {
-      // voterFile and imported already cover everyone, so adding the resident
-      // value cannot narrow them. A lone resident clause here would silently
-      // restrict the audience to residents.
+      // voterFile and imported already cover everyone.
       const unfiltered = scopeWith(district, [])
       expect(
         scopeWith(district, ['voterFile', 'imported', 'residentSignup']),
@@ -2026,15 +2045,14 @@ describe('contactOverlayTable', () => {
       )
     })
 
-    it('composes a resident sign-up with either voter-file value', () => {
-      // Orthogonal on purpose: a resident matched to an L2 row is in the voter
-      // file AND a resident sign-up, so the two predicates OR rather than
-      // exclude one another.
+    it('folds a resident sign-up into the new-contact side', () => {
+      // A resident sign-up is a new contact, so it adds nothing to voterFile
+      // and nothing to imported, and never emits a redundant OR.
       expect(scopeWith(district, ['voterFile', 'residentSignup'])).toMatch(
-        / AND \(NOT coalesce\(v\.`ContactIsNew`, false\) OR v\.`ContactSource` = 'residentSignup'\)$/,
+        / AND NOT coalesce\(v\.`ContactIsNew`, false\)$/,
       )
       expect(scopeWith(district, ['imported', 'residentSignup'])).toMatch(
-        / AND \(coalesce\(v\.`ContactIsNew`, false\) OR v\.`ContactSource` = 'residentSignup'\)$/,
+        / AND coalesce\(v\.`ContactIsNew`, false\)$/,
       )
     })
 
