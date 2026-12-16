@@ -1,5 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { PEOPLE_DBX_HOSTNAME, resolvePeopleDbxConfig } from './peopleDbx.config'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  PEOPLE_DBX_HOSTNAME,
+  peopleDbxFederationCatalog,
+  resolvePeopleDbxConfig,
+} from './peopleDbx.config'
 
 const DATABRICKS_ENV_KEYS = [
   'PEOPLE_DATABRICKS_WAREHOUSE_ID',
@@ -34,6 +38,7 @@ describe('peopleDbx config', () => {
       if (value === undefined) delete process.env[key]
       else process.env[key] = value
     }
+    vi.unstubAllEnvs()
   })
 
   describe('resolvePeopleDbxConfig', () => {
@@ -98,6 +103,30 @@ describe('peopleDbx config', () => {
       process.env.DATABRICKS_API_KEY = 'serve-pat'
 
       expect(resolvePeopleDbxConfig()).toBeNull()
+    })
+  })
+
+  describe('peopleDbxFederationCatalog', () => {
+    // One catalog per deploy environment. An inverted condition or a mistyped
+    // 'prod' would point prod's overlay at dev's Postgres with CI still green.
+    it('reads prod its own catalog', () => {
+      vi.stubEnv('OTEL_SERVICE_ENVIRONMENT', 'prod')
+
+      expect(peopleDbxFederationCatalog()).toBe('gp_api_pg')
+    })
+
+    it('reads dev and previews the dev catalog', () => {
+      vi.stubEnv('OTEL_SERVICE_ENVIRONMENT', 'dev')
+      expect(peopleDbxFederationCatalog()).toBe('gp_api_pg_dev')
+
+      vi.stubEnv('OTEL_SERVICE_ENVIRONMENT', 'preview')
+      expect(peopleDbxFederationCatalog()).toBe('gp_api_pg_dev')
+    })
+
+    it('falls back to the dev catalog when the environment is unset', () => {
+      vi.stubEnv('OTEL_SERVICE_ENVIRONMENT', '')
+
+      expect(peopleDbxFederationCatalog()).toBe('gp_api_pg_dev')
     })
   })
 })
