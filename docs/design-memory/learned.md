@@ -285,6 +285,12 @@ Rule 78 came from the priority results "Who answered" redesign on
     icon), never a raw `<button>` or a `Button` shrunk with `size-* p-0`. In
     a card that can also show a `size="small"` menu, both keep the card one
     height. Decided by Eugene 2026-12-16. (earned)
+81. A mobile menu's open and close buttons are `IconButton`: `ghost` (40px
+    in the dashboard, `size="large"` on the marketing site), never a raw
+    `<button>`. A close X that sits on top of another icon takes the
+    `neutral` fill so the icon under it does not show through; one on a dark
+    surface takes the styleguide's `dark` class to stay light, never a
+    `text-white` override. Decided by Eugene 2026-12-16. (earned)
 
 ---
 

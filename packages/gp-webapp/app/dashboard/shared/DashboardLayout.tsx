@@ -14,6 +14,7 @@ import { PlansSheetProvider } from '../plans/PlansSheet'
 import { usePathname, useRouter } from 'next/navigation'
 import { Campaign } from 'helpers/types'
 import {
+  IconButton,
   Separator,
   Sidebar,
   SidebarInset,
@@ -329,24 +330,27 @@ const MobileMenuTrigger = () => {
         </div>
         <div className="flex items-center gap-2">
           <MembershipChip />
-          <button
+          <IconButton
+            variant="ghost"
             data-testid="mobile-menu-trigger"
             onClick={() => setOpenMobile(true)}
-            className="flex items-center justify-center rounded-full size-9"
             aria-label="Open menu"
           >
             <MenuIcon size={20} />
-          </button>
+          </IconButton>
         </div>
       </div>
       {openMobile && (
-        <button
+        <IconButton
+          // A fill, not ghost: the X sits on top of the menu button, which
+          // would show through a transparent one.
+          variant="neutral"
           onClick={() => setOpenMobile(false)}
-          className="fixed z-[60] top-3 right-3.5 flex items-center justify-center size-10 rounded-full bg-white shadow-md"
+          className="fixed z-[60] top-3 right-3.5"
           aria-label="Close menu"
         >
           <XMarkIcon size={20} />
-        </button>
+        </IconButton>
       )}
     </>
   )
