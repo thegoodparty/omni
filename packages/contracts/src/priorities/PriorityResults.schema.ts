@@ -285,10 +285,15 @@ export type PriorityReadStatus = z.infer<typeof PriorityReadStatusSchema>
 
 // Shares are fractions, 0.25 is 25%. The page draws from them and never
 // prints a share.
+// `answers` is the people in the group with a coded answer, and
+// `answersTotal` everyone with a coded answer on its dimension, so the page
+// can say "4 of 48". Absent from results served before they existed.
 export const PriorityResultsGroupSchema = z.object({
   group: UnderrepresentedGroupSchema,
   districtShare: z.number(),
   answerShare: z.number(),
+  answers: z.number().int().optional(),
+  answersTotal: z.number().int().optional(),
 })
 export type PriorityResultsGroup = z.infer<typeof PriorityResultsGroupSchema>
 
@@ -302,6 +307,8 @@ export const PriorityResultsPlaceSchema = z.object({
   label: z.string().optional(),
   districtShare: z.number(),
   answerShare: z.number(),
+  answers: z.number().int().optional(),
+  answersTotal: z.number().int().optional(),
 })
 export type PriorityResultsPlace = z.infer<typeof PriorityResultsPlaceSchema>
 

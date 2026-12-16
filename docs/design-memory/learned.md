@@ -30,6 +30,8 @@ reviews on 2026-12-08 and 2026-12-09 (about 40 corrections across both designs);
 the same reviews rewrote rule 45, widened rule 49 and added rule 38's exception.
 Rules 67 to 73 came from the texting opt-out list design on 2026-12-10
 (16 corrections, 7 kept); the same review widened rule 64.
+Rule 78 came from the priority results "Who answered" redesign on
+2026-12-16 (8 corrections, 7 kept); the same review widened rule 63.
 
 ---
 
@@ -197,7 +199,14 @@ Rules 67 to 73 came from the texting opt-out list design on 2026-12-10
 62. No tabs or segmented controls to split a short page: people never see
     them. Stack the parts on one scroll. (earned)
 63. Breakdowns (shares of answers, counts by group) are charts, not a stack
-    of cards. A new item gets a blue dot, centered on its row. (earned)
+    of cards. A new item gets a blue dot, centered on its row. Show counts
+    ("4 of 48", "No answers") beside any share, never a bare percentage. Who
+    was heard from against who lives there is graded on one scale, best to
+    worst: about right or more (green), a bit less (yellow), much less (red),
+    too few to tell (gray). That scale is the exception to rule 30's "never
+    red" (`product-design.md` §9); every row keeps its label, so color is
+    never the only signal. Dots are filled. A map and its list stack, map
+    full width on top, at every width. (earned)
 64. Every screen a user can step into has a visible way back out, previews and
     "try it" modes included. A page opened from the middle of a flow returns
     to that flow step with the user's choices intact, not to the flow's
@@ -227,6 +236,10 @@ Rules 67 to 73 came from the texting opt-out list design on 2026-12-10
 77. Text never sits straight on the page's gray background: it goes in a
     white card (`bg-card`, with its border). A bordered block on a gray page
     is a card, so it is white too. (earned)
+78. A chart card's headline names what the data shows, the real gaps
+    ("Birch Ln and Orchard Way answered well under their share"), never a
+    description of the chart. Caveats about sample size go behind an (i)
+    `Tooltip` with `openOnClick`, not inline under the headline. (earned)
 
 ## Review
 

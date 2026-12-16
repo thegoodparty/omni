@@ -28,7 +28,7 @@ export interface ShareChartCopy {
   // Under the count in the flower's center.
   centerLabel: string
   shares: (residents: string, counted: string) => string
-  bloomLegend: Record<'low' | 'short' | 'met', string>
+  bloomLegend: Record<'low' | 'short' | 'met' | 'few', string>
   legendRing: string
   mapLegend: Record<'over' | 'under' | 'even', string>
   everyGroup: string
@@ -52,6 +52,7 @@ export const MEMBER_SHARE_COPY: ShareChartCopy = {
     low: 'Joined much less',
     short: 'Joined a bit less',
     met: 'About right or more',
+    few: 'Too few to tell',
   },
   legendRing: 'Your district',
   mapLegend: {

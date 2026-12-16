@@ -7,12 +7,15 @@ import {
   BUBBLE_LAYER_ID,
   BUBBLE_MAX_ZOOM,
   BUCKET_COLOR,
+  BubbleCanvas,
   BubbleShareMap,
+  REACH_COLOR,
+  answerReachColor,
   bubbleColor,
   judgedShares,
   placeMapItems,
 } from './BubbleShareMap'
-import type { BloomItem } from './panelCharts'
+import { answerReach, type BloomItem } from './panelCharts'
 import { MEMBER_SHARE_COPY } from '../citizensPanelCopy'
 
 // The basemap is stood in for, and records what it was given: what this
@@ -117,6 +120,17 @@ vi.mock('maplibre-gl', () => ({
       }
       addLayer(layer: RecordedLayer, before?: string) {
         construction.layers.push({ ...layer, before })
+      }
+      getLayer(id: string) {
+        return construction.layers.find((layer) => layer.id === id)
+      }
+      removeLayer(id: string) {
+        construction.layers = construction.layers.filter(
+          (layer) => layer.id !== id,
+        )
+      }
+      removeSource(id: string) {
+        delete construction.sources[id]
       }
       setPaintProperty() {
         return undefined
@@ -578,5 +592,101 @@ describe('placeMapItems', () => {
       memberShare: 1,
     })
     expect(empty).toMatchObject({ label: 'Precinct 01.2', memberShare: 0 })
+  })
+})
+
+describe('the Who answered map', () => {
+  const reachPaint = (
+    total: number,
+    properties: Record<string, number | boolean>,
+  ) => {
+    const compiled = expression.createExpression(
+      answerReachColor(total),
+      latest.paint_circle['circle-color'],
+    )
+    if (compiled.result !== 'success') throw new Error('bad expression')
+    return compiled.value.evaluate({ zoom: 12 }, { type: 'Point', properties })
+  }
+
+  // share and districtShare out of 48 answers: few, about right by count,
+  // much less, a bit less, and well over.
+  const CASES = [
+    { share: 0, districtShare: 0.02 },
+    { share: 0.1, districtShare: 0.125 },
+    { share: 0.02, districtShare: 0.2 },
+    { share: 0.15, districtShare: 0.25 },
+    { share: 0.4, districtShare: 0.1 },
+  ]
+
+  it('colors a lone cell and a cluster in the same bucket as the rows', () => {
+    const reaches = CASES.map(({ share, districtShare }) =>
+      answerReach({ districtShare, answers: share * 48, total: 48 }),
+    )
+    expect(reaches).toEqual(['few', 'met', 'low', 'short', 'met'])
+    CASES.forEach(({ share, districtShare }, i) => {
+      const expected = Color.parse(REACH_COLOR[reaches[i]!])
+      const lone = {
+        people: 3,
+        share: 0.01,
+        districtShare: 0.01,
+        areaShare: share,
+        areaDistrictShare: districtShare,
+      }
+      expect(reachPaint(48, lone)).toEqual(expected)
+      expect(
+        reachPaint(48, {
+          cluster: true,
+          cluster_id: 1,
+          point_count: 2,
+          people: 3,
+          share,
+          districtShare,
+        }),
+      ).toEqual(expected)
+    })
+  })
+
+  it('draws the district outline when it arrives after the map, and drops it', async () => {
+    const outline = {
+      type: 'Polygon' as const,
+      coordinates: [
+        [
+          [-95.91, 29.68],
+          [-95.89, 29.68],
+          [-95.89, 29.7],
+          [-95.91, 29.68],
+        ],
+      ],
+    }
+    const canvas = (withOutline: boolean) => (
+      <BubbleCanvas
+        bubbles={BUBBLES}
+        label={props.label}
+        peopleText={props.peopleText}
+        copy={MEMBER_SHARE_COPY}
+        answersTotal={48}
+        outline={withOutline ? outline : undefined}
+      />
+    )
+    const { rerender } = render(canvas(false))
+    await loaded()
+    expect(construction.sources['bubble-share-outline']).toBeUndefined()
+
+    rerender(canvas(true))
+    await waitFor(() =>
+      expect(construction.sources['bubble-share-outline']).toBeDefined(),
+    )
+    expect(
+      construction.layers.find(({ id }) => id === 'bubble-share-outline')
+        ?.before,
+    ).toBe(BUBBLE_LAYER_ID)
+
+    rerender(canvas(false))
+    await waitFor(() =>
+      expect(construction.sources['bubble-share-outline']).toBeUndefined(),
+    )
+    expect(
+      construction.layers.some(({ id }) => id === 'bubble-share-outline'),
+    ).toBe(false)
   })
 })
