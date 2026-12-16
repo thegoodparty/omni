@@ -39,7 +39,6 @@ import { AnalyticsService } from 'src/analytics/analytics.service'
 import { EVENTS } from 'src/vendors/segment/segment.types'
 import { PinoLogger } from 'nestjs-pino'
 import { ResponseSchema } from '@/shared/decorators/ResponseSchema.decorator'
-import { McpTool } from '@/mcp/decorators/McpTool.decorator'
 import {
   ComplianceStateOutputSchema,
   ResubmitComplianceOutputSchema,
@@ -77,18 +76,6 @@ export class CampaignTcrComplianceController {
   @UseCampaign()
   @UseInterceptors(ZodResponseInterceptor)
   @ResponseSchema(ComplianceStateOutputSchema)
-  @McpTool({
-    description:
-      "Read the calling campaign's full compliance-setup pipeline " +
-      'state: which stages are completed, in progress, or pending ' +
-      '(profile, domain purchase, domain verification, website ' +
-      'publish, TCR submission, CV PIN entry). Call this at the start ' +
-      'of every compliance_setup agent run to decide which steps to ' +
-      'skip and which still need work; the response is the canonical ' +
-      'view across Campaign, Website, Domain, and TcrCompliance ' +
-      'tables, so the agent does not have to read those individually. ' +
-      'Read-only; safe to call repeatedly during a run.',
-  })
   async getMyComplianceState(@ReqCampaign() campaign: Campaign) {
     return this.complianceStateService.findStateForCampaign(campaign.id)
   }
@@ -246,38 +233,6 @@ export class CampaignTcrComplianceController {
   @HttpCode(HttpStatus.OK)
   @UseInterceptors(ZodResponseInterceptor)
   @ResponseSchema(SubmitToPeerlyOutputSchema)
-  @McpTool({
-    description:
-      "Submit the candidate's TCR/Identity registration to Peerly for " +
-      '10DLC compliance. Precondition (enforced by the route): the ' +
-      'compliance stage must be `ready_to_submit` — i.e., the domain is ' +
-      "registered and the candidate's website is published and " +
-      'verified live and nothing has been submitted to Peerly yet, AND ' +
-      'the website content is genuine (a real bio ' +
-      'of at least 500 characters and at least one real, non-template ' +
-      'issue). Calls with any earlier stage return 422; calls with ' +
-      'generic or template content return 400. ' +
-      'No request body is needed: gp-api reads the EIN, committee name, ' +
-      'candidate name, office level, election filing details, contact ' +
-      "email and phone, and website host from the candidate's saved " +
-      'compliance record — just call it for the current campaign. ' +
-      'gp-api re-validates the saved filing URL and returns 400 if it ' +
-      'is a goodparty.org page, ' +
-      "the candidate's own campaign website, or (for non-federal " +
-      'candidates) an FEC filing URL (CampaignVerify rejects all of ' +
-      'those); the candidate must correct their saved filing details ' +
-      'before this can succeed. A 400 from this tool — including a ' +
-      'CampaignVerify rejection of the submitted data — is never ' +
-      'transient: do not retry it; record it as a rejection blocker. ' +
-      'Creates the Peerly Identity, Identity Profile, ' +
-      '10DLC Brand, and Campaign Verify Request; Peerly then sends a ' +
-      'PIN to the candidate via the contact channels supplied. ' +
-      'Returns the Peerly identity id, CV verification id, derived ' +
-      'compliance stage (`awaiting_pin`), and the PIN delivery ' +
-      'channels (from the persisted record) the candidate should ' +
-      'check. Idempotent on retry: a second call returns the existing ' +
-      'record without re-submitting to Peerly.',
-  })
   async submitToPeerly(@ReqCampaign() campaign: Campaign) {
     const user = await this.userService.findByCampaign(campaign)
     if (!user) {

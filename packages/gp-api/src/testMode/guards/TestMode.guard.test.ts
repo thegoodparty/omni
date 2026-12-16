@@ -53,12 +53,6 @@ describe('TestModeGuard', () => {
       ForbiddenException,
     )
   })
-
-  it('refuses an agent token', () => {
-    expect(() =>
-      guard.canActivate(contextFor({ user: staff, agentToken: true })),
-    ).toThrow(ForbiddenException)
-  })
 })
 
 describe('canUseTestMode', () => {

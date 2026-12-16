@@ -23,7 +23,6 @@ export const canUseTestMode = (req: IncomingRequest): boolean => {
     !user.impersonating &&
     !req.actorUser &&
     !req.m2mToken &&
-    !req.agentToken &&
     isInternalUser({ email: user.email }),
   )
 }

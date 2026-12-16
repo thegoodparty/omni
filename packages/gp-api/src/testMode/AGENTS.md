@@ -18,7 +18,7 @@ organization. TDD: ClickUp doc `2ky4jq2q-145653` (Implementation Notes
 
 Every route except `/access` is behind `TestModeGuard`, which authorizes on
 the **session** user (`req.user`): internal email, not impersonating, and not
-an M2M or agent token, on a non-prod deploy (`IS_NON_PROD_DEPLOY`, so prod
+an M2M token, on a non-prod deploy (`IS_NON_PROD_DEPLOY`, so prod
 and any unknown env refuse; test orgs stay out of prod analytics,
 `docs/adr/2026-12-08-test-mode-runs-only-on-non-prod-deploys.md`). The check
 is `canUseTestMode` in

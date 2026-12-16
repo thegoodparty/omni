@@ -385,24 +385,6 @@ describe('the grouped route alerts', () => {
     }
   })
 
-  // `mcp` generated no rule at all until 2026-09-17. Its only handler is
-  // `@All()`, which generate-route-types.ts did not recognise, so the
-  // controller reached CONTROLLER_NAMES with an empty ROUTE_MAP and the loop
-  // below it had nothing to iterate — while POST /v1/mcp served 24,736 requests
-  // in 30 days and GET another 69,016.
-  //
-  // Both live methods are named rather than just asserting a rule exists: the
-  // generator expands `@All()` across every method fastify registers, and a
-  // regression to one of them would still produce a rule that looks right and
-  // watches half the endpoint.
-  it('watches every method the mcp @All() handler answers', () => {
-    const group = groupFor('mcp')
-    const { expr } = alertFor(group.slug)
-
-    expect(expr).toContain('GET /v1/mcp')
-    expect(expr).toContain('POST /v1/mcp')
-  })
-
   // The rule reads the whole gp-api stream, so the endpoint pattern is the
   // only thing keeping a group to its own controllers. Without it a `contacts`
   // page would fire for a `polls` route, and every opted-out controller's
@@ -814,11 +796,7 @@ describe('which statuses count as an error', () => {
 
   // The floor has to sit between the two populations it separates: above any
   // real handler, and below the gateway's ~120s idle timeout, or it discards
-  // the timeouts the clause exists to catch along with the aborts. It is also
-  // load-bearing to the millisecond on `mcp`, whose no-status completions
-  // cluster at 30001-30007ms. That is the calling client's own deadline
-  // expiring rather than infrastructure severing the connection, so raising
-  // the floor at all silences that controller's entire measured error signal.
+  // the timeouts the clause exists to catch along with the aborts.
   it('puts the floor under the gateway timeout it has to catch', () => {
     for (const alert of ALERTS) {
       const floor = Number(/responseTimeMs > (\d+)/.exec(alert.expr)?.[1])

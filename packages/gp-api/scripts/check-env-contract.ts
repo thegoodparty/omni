@@ -3,9 +3,7 @@
  *
  * Asserts the two are in lockstep — every var the schema declares has a
  * line in .env.example and vice versa — and that every `required` var's
- * example line isn't left empty. Catches the drift ENG-11187 found:
- * AGENT_MCP_TOKEN_SECRET required at boot but missing from .env.example
- * entirely.
+ * example line isn't left empty.
  *
  * Deliberately does not compare against .env.test, which is a different,
  * test-shaped set on purpose (ENG-11187).
