@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common'
-import { subHours } from 'date-fns'
+import { subDays, subHours } from 'date-fns'
 import { formatInTimeZone } from 'date-fns-tz'
 import {
   OutreachHandoffHandler,
@@ -19,6 +19,7 @@ export const HANDOFF_OVERDUE_REASON = 'overdue'
 // So the only overdue signal is no replies by the end of the 48-hour reply
 // window plus a few hours for the swarm to export and upload them.
 const OVERDUE_AFTER_SEND_HOURS = 48 + 6
+const NON_PANEL_ALARM_DAYS = 7
 
 // Dev is where the metrics must show first and prod is what they protect. Not
 // previews: every PR stack would post the same rows at once.
@@ -102,9 +103,14 @@ export class OutreachTextHandoffService extends createPrismaBase(
           needsHumanAt: { not: null },
           // The alarm ends with the wave: once the wave job closes it without
           // replies there is nothing left to upload, and counting it forever
-          // would page with no way to clear it.
+          // would page with no way to clear it. A send with no wave has no
+          // such end, and the results upload refuses an empty file, so it
+          // drops off after a week instead.
           OR: [
-            { outreach: { managedPanelWave: { is: null } } },
+            {
+              outreach: { managedPanelWave: { is: null } },
+              sendAt: { gte: subDays(now, NON_PANEL_ALARM_DAYS) },
+            },
             { outreach: { managedPanelWave: { is: { closedAt: null } } } },
           ],
         },
