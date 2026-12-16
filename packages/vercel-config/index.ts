@@ -116,13 +116,47 @@ new vercel.ProjectDeploymentRetention(
   },
 )
 
+// Challenge mode (ENG-11895): the bot filter flagged 79% of a week's requests,
+// almost all from data-center scrapers posing as browsers. Verified bots such
+// as Googlebot are never flagged, and real browsers pass the challenge unseen.
+// The bypass rules keep the two clients that cannot run a challenge.
 new vercel.FirewallConfig(
   'candidate-sites',
   {
     projectId: candidateSites.id,
     enabled: true,
     managedRulesets: {
-      botProtection: { action: 'log', active: true },
+      botProtection: { action: 'challenge', active: true },
+    },
+    rules: {
+      rules: [
+        {
+          name: 'Allow gp-e2e',
+          description:
+            "gp-webapp's Playwright suite, which appends gp-e2e to its user agent and cannot pass a challenge.",
+          active: true,
+          action: { action: 'bypass' },
+          conditionGroups: [
+            {
+              conditions: [{ type: 'user_agent', op: 'sub', value: 'gp-e2e' }],
+            },
+          ],
+        },
+        {
+          name: 'Allow Forward Email',
+          description:
+            'forwardemail.net, about 9k requests a week. Kept open until we know whether candidate domains use it (ENG-11895).',
+          active: true,
+          action: { action: 'bypass' },
+          conditionGroups: [
+            {
+              conditions: [
+                { type: 'user_agent', op: 'sub', value: 'forward-email' },
+              ],
+            },
+          ],
+        },
+      ],
     },
   },
   { provider, protect: true },
