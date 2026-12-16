@@ -1,4 +1,7 @@
-import { CampaignsService } from '@/campaigns/services/campaigns.service'
+import {
+  CampaignRaceChangedError,
+  CampaignsService,
+} from '@/campaigns/services/campaigns.service'
 import { CrmCampaignsService } from '@/campaigns/services/crmCampaigns.service'
 import { CampaignTasksService } from '@/campaigns/tasks/services/campaignTasks.service'
 import { isActiveCampaign } from '@/campaigns/util/eligibility.util'
@@ -1240,5 +1243,114 @@ describe('CampaignsService.redeemFreeTexts', () => {
       where: { id: campaign.id },
     })
     expect(row.hasFreeTextsOffer).toBe(false)
+  })
+})
+
+// The race backfill decides what to write from an unlocked read and a
+// BallotReady round-trip, so it passes expectedRaceId and lets the row lock
+// decide: a user's office change committed while it waited must win.
+describe('CampaignsService.updateJsonFields expectedRaceId', () => {
+  const seedOnRace = async (raceId: string) => {
+    const { campaign } = await seedCampaign()
+    return service.prisma.campaign.update({
+      where: { id: campaign.id },
+      data: {
+        details: {
+          raceId,
+          electionDate: '2027-11-02',
+          filingPeriodsStart: '2027-06-01',
+          filingPeriodsEnd: '2027-06-15',
+          primaryElectionId: 'primary-2027',
+          party: 'Independent',
+        },
+      },
+    })
+  }
+
+  it('writes nothing when a user changes the race while the write waits for the lock', async () => {
+    const campaign = await seedOnRace('race-2027')
+    let lockTaken!: () => void
+    const locked = new Promise<void>((resolve) => (lockTaken = resolve))
+    let release!: () => void
+    const held = new Promise<void>((resolve) => (release = resolve))
+
+    // The user's save: takes the row lock first and holds it until released.
+    const userSave = service.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM campaign WHERE id = ${campaign.id} FOR UPDATE`
+      lockTaken()
+      await tx.campaign.update({
+        where: { id: campaign.id },
+        data: { details: { raceId: 'race-the-user-picked' } },
+      })
+      await held
+    })
+    await locked
+
+    const backfill = service.app
+      .get(CampaignsService)
+      .updateJsonFields(
+        campaign.id,
+        { details: { raceId: 'race-2028', electionDate: '2028-11-07' } },
+        false,
+        undefined,
+        undefined,
+        { expectedRaceId: 'race-2027' },
+      )
+      .then(
+        () => 'written',
+        (error: unknown) => error,
+      )
+    // The backfill is now blocked on FOR UPDATE behind the user's save.
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    release()
+    await userSave
+
+    expect(await backfill).toBeInstanceOf(CampaignRaceChangedError)
+    const row = await service.prisma.campaign.findUniqueOrThrow({
+      where: { id: campaign.id },
+    })
+    expect(row.details).toMatchObject({ raceId: 'race-the-user-picked' })
+  })
+
+  it('removes listed race fields the new race lacks, and keeps the rest', async () => {
+    const campaign = await seedOnRace('race-2027')
+
+    await service.app
+      .get(CampaignsService)
+      .updateJsonFields(
+        campaign.id,
+        { details: { raceId: 'race-2028', electionDate: '2028-11-07' } },
+        false,
+        undefined,
+        undefined,
+        {
+          resetStaleElectionResults: true,
+          resultChangeSkipsReset: true,
+          expectedRaceId: 'race-2027',
+          removeDetailsKeys: [
+            'raceId',
+            'electionDate',
+            'filingPeriodsStart',
+            'filingPeriodsEnd',
+            'primaryElectionId',
+          ],
+        },
+      )
+
+    const row = await service.prisma.campaign.findUniqueOrThrow({
+      where: { id: campaign.id },
+    })
+    expect(row.details).toMatchObject({
+      raceId: 'race-2028',
+      electionDate: '2028-11-07',
+      party: 'Independent',
+    })
+    for (const key of [
+      'filingPeriodsStart',
+      'filingPeriodsEnd',
+      'primaryElectionId',
+    ]) {
+      expect(row.details).not.toHaveProperty(key)
+    }
   })
 })
