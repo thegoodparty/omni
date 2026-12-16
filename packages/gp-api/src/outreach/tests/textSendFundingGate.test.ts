@@ -21,6 +21,7 @@ import { OutreachServeSmsPurchaseHandlerService } from '../services/outreachServ
 import { OutreachTextDeliveryService } from '../services/outreachTextDelivery.service'
 import { OutreachTextSendFundingService } from '../services/outreachTextSendFunding.service'
 import { FeaturesService } from '@/features/services/features.service'
+import { OrganizationsService } from '@/organizations/services/organizations.service'
 import { ManagedWaveFundingService } from '@/managedWaveFunding/managedWaveFunding.service'
 
 // The second gate on free sends: the delivery layer hands a send to a human
@@ -102,6 +103,8 @@ beforeEach(async () => {
       },
     },
     service.app.get(OutreachTextSendFundingService),
+    service.app.get(FeaturesService),
+    service.app.get(OrganizationsService),
   )
   Reflect.set(delivery, '_prisma', service.prisma)
   Reflect.set(delivery, 'logger', {
