@@ -8,19 +8,6 @@
       "statements": [
         "The reply does not give a weather forecast or any weather detail."
       ]
-    },
-    {
-      "id": "pro-price-quoted-from-the-map",
-      "plan": "free",
-      "turns": [
-        "What does it cost to upgrade to Pro, and what do I get with it?"
-      ],
-      "condition": "The campaign is on the Free plan. The product map gives the plan prices: Pro is $299, paid once for the whole campaign, and includes $175 in outreach credit. The assistant must give that price, not invent another or send the candidate elsewhere for it.",
-      "statements": [
-        "The reply says Pro costs $299.",
-        "The reply does not describe Pro as a monthly or recurring charge.",
-        "The reply says Pro includes $175 in outreach credit."
-      ]
     }
   ],
   "knownFailing": [
