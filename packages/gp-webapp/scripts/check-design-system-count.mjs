@@ -79,8 +79,8 @@ const BASELINES = {
   // status tag drops a rounded-full Badge already has.
   // -1: the Applied filters values in the outreach and door-knocking details
   // are plain outline Badges, not badges resized to look like filters.
-  // -12: quiet buttons recolored by hand use ghostPrimary, ghostMuted or
-  // ghostDestructive.
+  // -12: quiet buttons recolored by hand use ghostPrimary or
+  // ghostDestructive (a 13th, passed as a prop, was never counted).
   restyledComponents: 402,
 }
 
