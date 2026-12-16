@@ -94,21 +94,14 @@ const tcrWith = (status: TcrComplianceStatus | null): TcrCompliance => ({
   status,
 })
 
-const getDigitInputs = (): HTMLInputElement[] =>
-  screen
-    .queryAllByRole('textbox')
-    .filter((el) =>
-      (el.getAttribute('aria-label') ?? '').startsWith('Digit '),
-    ) as HTMLInputElement[]
+const getPinInputs = (): HTMLInputElement[] =>
+  screen.queryAllByRole('textbox', { name: 'PIN' }) as HTMLInputElement[]
 
 const fillPin = async (
   user: ReturnType<typeof userEvent.setup>,
   pin: string,
 ): Promise<void> => {
-  const inputs = getDigitInputs()
-  for (let i = 0; i < pin.length; i++) {
-    await user.type(inputs[i]!, pin.charAt(i))
-  }
+  await user.type(getPinInputs()[0]!, pin)
 }
 
 beforeEach(() => {
@@ -130,7 +123,7 @@ describe('EnterPin — gating', () => {
     mockGetTcrCompliance.mockResolvedValue(tcrWith('submitted'))
     render(<EnterPin />)
     await waitFor(() => {
-      expect(getDigitInputs()).toHaveLength(6)
+      expect(getPinInputs()).toHaveLength(1)
     })
     expect(screen.getByRole('button', { name: /submit/i })).toBeInTheDocument()
   })
@@ -205,7 +198,7 @@ describe('EnterPin — CampaignVerify PIN gate (ENG-10866)', () => {
 
     render(<EnterPin />)
 
-    await waitFor(() => expect(getDigitInputs()).toHaveLength(6))
+    await waitFor(() => expect(getPinInputs()).toHaveLength(1))
   })
 
   it.each([
@@ -226,7 +219,7 @@ describe('EnterPin — CampaignVerify PIN gate (ENG-10866)', () => {
           screen.getByText(/hasn’t issued your PIN yet/i),
         ).toBeInTheDocument()
       })
-      expect(getDigitInputs()).toHaveLength(0)
+      expect(getPinInputs()).toHaveLength(0)
       expect(screen.queryByRole('button', { name: /submit/i })).toBeNull()
       expect(mockTrackEvent).not.toHaveBeenCalledWith(
         EVENTS.ProUpgrade.Compliance.PinEntryViewed,
@@ -245,7 +238,7 @@ describe('EnterPin — CampaignVerify PIN gate (ENG-10866)', () => {
         screen.getByText(/hasn’t issued your PIN yet/i),
       ).toBeInTheDocument()
     })
-    expect(getDigitInputs()).toHaveLength(0)
+    expect(getPinInputs()).toHaveLength(0)
   })
 })
 
@@ -292,7 +285,7 @@ describe('EnterPin — submit flow', () => {
     )
 
     render(<EnterPin />)
-    await waitFor(() => expect(getDigitInputs()).toHaveLength(6))
+    await waitFor(() => expect(getPinInputs()).toHaveLength(1))
 
     await fillPin(user, '123456')
     await user.click(screen.getByRole('button', { name: /submit/i }))
@@ -325,7 +318,7 @@ describe('EnterPin — submit flow', () => {
     )
 
     render(<EnterPin />)
-    await waitFor(() => expect(getDigitInputs()).toHaveLength(6))
+    await waitFor(() => expect(getPinInputs()).toHaveLength(1))
 
     await fillPin(user, '123456')
     await user.click(screen.getByRole('button', { name: /submit/i }))
@@ -340,7 +333,7 @@ describe('EnterPin — submit flow', () => {
     expect(mockErrorSnackbar).not.toHaveBeenCalled()
     // Form re-enabled.
     expect(screen.getByRole('button', { name: /submit/i })).toBeEnabled()
-    expect(getDigitInputs()[0]).not.toBeDisabled()
+    expect(getPinInputs()[0]).not.toBeDisabled()
   })
 
   it('409 response: says no PIN was issued, never that the PIN was wrong', async () => {
@@ -353,7 +346,7 @@ describe('EnterPin — submit flow', () => {
     )
 
     render(<EnterPin />)
-    await waitFor(() => expect(getDigitInputs()).toHaveLength(6))
+    await waitFor(() => expect(getPinInputs()).toHaveLength(1))
 
     await fillPin(user, '123456')
     await user.click(screen.getByRole('button', { name: /submit/i }))
@@ -385,7 +378,7 @@ describe('EnterPin — submit flow', () => {
     )
 
     render(<EnterPin />)
-    await waitFor(() => expect(getDigitInputs()).toHaveLength(6))
+    await waitFor(() => expect(getPinInputs()).toHaveLength(1))
 
     await fillPin(user, '123456')
     await user.click(screen.getByRole('button', { name: /submit/i }))
@@ -418,7 +411,7 @@ describe('EnterPin — submit flow', () => {
     )
 
     render(<EnterPin />)
-    await waitFor(() => expect(getDigitInputs()).toHaveLength(6))
+    await waitFor(() => expect(getPinInputs()).toHaveLength(1))
 
     mockGetComplianceState.mockResolvedValue(
       stateWith(PeerlyCvVerificationStatus.IN_REVIEW),
@@ -430,7 +423,7 @@ describe('EnterPin — submit flow', () => {
     // The 409 invalidation re-fetches the gate query, so the form the
     // candidate cannot satisfy goes away instead of sitting next to an error
     // telling them there is nothing to submit.
-    await waitFor(() => expect(getDigitInputs()).toHaveLength(0))
+    await waitFor(() => expect(getPinInputs()).toHaveLength(0))
     expect(
       screen.getByText(/your registration is being verified/i),
     ).toBeInTheDocument()
@@ -448,7 +441,7 @@ describe('EnterPin — submit flow', () => {
     )
 
     render(<EnterPin />)
-    await waitFor(() => expect(getDigitInputs()).toHaveLength(6))
+    await waitFor(() => expect(getPinInputs()).toHaveLength(1))
 
     await fillPin(user, '123456')
     await user.click(screen.getByRole('button', { name: /submit/i }))

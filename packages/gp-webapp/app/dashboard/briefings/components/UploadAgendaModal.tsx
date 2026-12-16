@@ -199,7 +199,6 @@ export default function UploadAgendaModal({
             placeholder="Paste a link to the meeting packet"
             disabled={submitMutation.isPending}
             icon={<Link2Icon aria-hidden />}
-            className="h-12 rounded-full"
           />
 
           <div className="flex items-center gap-3 text-xs font-medium uppercase tracking-wide text-muted-foreground">
@@ -213,7 +212,7 @@ export default function UploadAgendaModal({
             variant="outline"
             onClick={openFilePicker}
             disabled={submitMutation.isPending}
-            className="h-12 w-full"
+            className="w-full"
           >
             <UploadIcon className="size-4 shrink-0" aria-hidden />
             <span className="truncate">

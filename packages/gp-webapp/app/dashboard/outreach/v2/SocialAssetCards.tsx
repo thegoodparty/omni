@@ -32,7 +32,8 @@ const ManualCopyField = ({ text }: { text: string }) => {
         readOnly
         value={text}
         onFocus={(e) => e.target.select()}
-        className="min-h-[120px]"
+        rows={3}
+        autoGrow
       />
       <p className="text-xs text-muted-foreground">
         Press {navigator.platform?.includes('Mac') ? '⌘C' : 'Ctrl+C'} to copy

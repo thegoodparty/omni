@@ -53,7 +53,8 @@ export const CommunityInputQuestionStep = ({
       </label>
       <Textarea
         id="community-input-question"
-        className="mt-2 min-h-24"
+        className="mt-2"
+        autoGrow
         value={question}
         maxLength={COMMUNITY_INPUT_QUESTION_MAX_LENGTH}
         placeholder={copy.placeholder}
