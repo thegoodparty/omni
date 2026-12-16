@@ -295,6 +295,7 @@ export const WARM_WELCOME_COPY = {
   back: 'Back',
   steps: 'Steps',
   brand: 'GoodParty.org',
+  adminSkip: 'Admin: skip',
   // Opens whichever of Priorities and Residents comes last in the visit.
   tease: 'One last thing',
   won: {
@@ -459,6 +460,7 @@ export const WARM_WELCOME_COPY = {
       year_or_more: 'A year or more',
     } satisfies Record<FirstWin, string>,
     searching: 'Finding issues in your community',
+    sources: 'Sources',
     start: 'Start with this',
     saveFailed: 'We couldn’t save your focus. Please try again.',
   },

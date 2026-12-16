@@ -4,6 +4,7 @@ import {
   PriorityFocusOptionKindSchema,
   ResidentInterestSchema,
 } from '../generated/enums'
+import { WebCitationSchema } from '../shared/WebCitation.schema'
 
 // `key` is a Priority id for `ran_on` and a CommunityIssue id for
 // `community`, as on the onboarding options. A fact is null until a search
@@ -17,6 +18,7 @@ export const FocusOptionSchema = z.object({
   firstWin: FirstWinHorizonSchema.nullable(),
   // Completes "We'll help you make progress on ___."
   recapLine: z.string(),
+  citations: z.array(WebCitationSchema).optional(),
 })
 
 export type FocusOption = z.infer<typeof FocusOptionSchema>
@@ -35,6 +37,7 @@ export const SavedFocusOptionSchema = z.object({
   title: z.string(),
   residentInterest: ResidentInterestSchema.nullable(),
   firstWin: FirstWinHorizonSchema.nullable(),
+  citations: z.array(WebCitationSchema).optional(),
   picked: z.boolean(),
 })
 

@@ -310,7 +310,12 @@ them is still running) and someone has answered, the Chief of Staff home shows
 one report back card for the priority ("Show people their voice counted on"
 the priority), to everyone who answered on any channel, each counted once. A
 new card shows each time the priority's read status changes, and its summary
-says where the read stands and what to do. It links here with
+says where the read stands and what to do. While the priority's own
+results card ("Your results are in:" the priority, "N people answered your
+question", See what we heard) is open, the report back waits behind it
+(gp-api `holdReportBacks`): the official sees what people said before being
+asked to tell them. That card leads the home, has Mark done and Ask about
+this but no Skip, and is never made for a send nobody answered. It links here with
 `?reportBack=<outreachId>`. `page.tsx` reads the param and the workspace sends `reportBackMessage(id)` (contracts,
 `REPORT_BACK_MARKER`) as one hidden turn: the opener on a fresh thread instead
 of the kickoff, otherwise queued behind any turn in flight, never twice for a
@@ -550,44 +555,56 @@ Grow your civic panel card.
   with outcome `answered`. A knock counts toward the walk whose envelope it
   was logged under (`ContactInteractionDoorKnock.outreachId`), never by the
   turf's stops, since a person can sit in two turfs.
-- **Where answers came from is a bubble map, never a point.**
-  `bubbles` is where the respondents live, one per tenth-mile cell holding
-  any at its center (a cell of one included), never an id or a point,
-  each weighed with its part of its half-mile square's unheard residents,
-  plus `people: 0` half-mile squares nobody answered in, summed into
-  clusters and never drawn, counted in the background
-  and stored by gp-api; `places` is each major tract of the
-  read (an area of tracts in a large district) with its share of the
-  district and of the coded answers and an optional `label`: the tract's
-  stored name, or "Around {name}" for an area. A place with no label reads
-  "A part of {place}" (`unnamedTract`), never a number. Drawn
-  with `BubbleShareMap` (`contacts/citizens-panel/components/`): close
-  cells cluster into one bubble with a count that unfolds on zoom or a
-  click, sized by respondents and colored from their summed shares (a
-  lone cell from its half-mile square's, `judgedShares`) blue over, orange under, darker gray about even, a legend ("Heard from more",
-  "Heard from less", "About right"), and the places listed by name under
-  it, furthest under first, each on two lines: the name, then "12% of
-  residents, 21% of answers" ("N people answered: x% of residents, y% of
-  answers" on hover or tap, `bubblePeople`). No bubbles yet
-  shows the list alone; no places and no bubbles says it shows up as
-  people reply (`docs/adr/2026-12-15-bubbles-cluster-on-tenth-mile-cells.md`,
+- **Who answered, by area** (`WhoAnsweredByArea`, `results/components/WhoAnswered.tsx`):
+  a headline naming where most answers came from and the areas furthest
+  under their share (`areaHeadline`, `whoAnswered.ts`), the small-sample
+  caveat behind an (i) `Tooltip` with `openOnClick`, then the bubble map
+  full width with the list under it. `bubbles` is where the
+  respondents live, one per tenth-mile cell holding any at its center (a
+  cell of one included), never an id or a point, each weighed with its
+  part of its half-mile square's unheard residents, plus `people: 0`
+  half-mile squares nobody answered in, summed into clusters and never
+  drawn, counted in the background and stored by gp-api. `BubbleCanvas`
+  (`contacts/citizens-panel/components/BubbleShareMap.tsx`) clusters close
+  cells into one bubble with a count that unfolds on zoom or a click, sized
+  by respondents and colored by the same buckets as the list
+  (`answerReachColor`). `places` is each major tract of the read (an area
+  of tracts in a large district) with its share of the district, its coded
+  answers and everyone with a coded answer on that dimension (`answers`,
+  `answersTotal`), and an optional `label`: the tract's stored name, or
+  "Around {name}" for an area. A place with no label reads "A part of
+  {place}" (`unnamedTract`), never a number. The list groups places About
+  right or more, Heard from a bit less, Heard from much less, Too few
+  answers to tell, in that order; a group over 3 rows shows 2 and "Show N
+  more". Each row: the name, "N of 48" or "No answers", the resident
+  share, and a small chart (tick at the resident share, dot at the answer
+  share, the gap shaded). The map's `outline` prop draws the district
+  boundary once one exists (DATA-2663); nothing passes it yet. No places
+  and no bubbles says it shows up as people reply
+  (`docs/adr/2026-12-15-bubbles-cluster-on-tenth-mile-cells.md`,
   `docs/adr/2026-12-15-bubble-clusters-count-unheard-residents.md`).
-- **Who you're hearing from is the read's own groups**, drawn as petals
-  (`CivicPanelBloom`, from the civic panel's components, reused with `showNext` off and
-  `ANSWER_SHARE_COPY`, which speaks of answers). `groups` on the response is each major
-  group the read counts by age band, gender, and race when it may be named
-  (no neighborhoods, no housing): its share of the district and of the coded
-  answers on that dimension (gp-api `answerGroups`). It is empty when the
-  district could not be read, and the page says the figures are not
-  available. A petal is red under half its share, yellow from half up to
-  about even, and green about even or more (`petalReach`); the center counts
-  the green ones ("5 of 12 / about right"). The charts never show a ratio:
-  each group shows two shares side by side, "49% of residents, 72% of
-  answers" (`sharePercent`: whole percents, "<1%" above none, "0%" for
-  none). Around the flower is the name alone; the shares are in the list
-  under it, every group at every width, furthest under first. A group with
-  no answers draws no fill, only its empty track, so it never reads as a
-  few; its row still says 0% of answers. The bubble map keeps blue, orange and gray (`petalBucket`).
+- **The buckets** (`answerReach`, `contacts/citizens-panel/components/panelCharts.ts`),
+  shared by the map, the lists and the petals: expected answers (resident
+  share times the dimension's answers) under 2 is gray, too few to tell; a
+  gap under 1.5 answers either way is green; else answers under half of
+  expected are red, under 85% yellow, else green. Red, yellow and green are
+  a deliberate exception to design rule 30, and color is never the only
+  signal: every row keeps its label and count. Results served before
+  `answers` read counts from shares of `respondents.total`.
+- **Who answered, by age, gender and race** (`WhoAnsweredByGroup`): the
+  read's own groups (`groups`, gp-api `answerGroups`: age band, gender,
+  and race when it may be named; no neighborhoods, no housing) drawn as
+  petals (`CivicPanelBloom` with `answers`). A petal's length is answer
+  share over resident share, capped at 2x; the dark ring is parity ("Your
+  district's share"); its color is its bucket; the center counts everyone
+  who answered. The headline names who has not answered yet (else who
+  answered well under their share) and who answers leaned toward, each
+  dimension's most over its share (`groupHeadline`). Under the flower the
+  groups are listed under Age, Gender and Race and ethnicity, each with its
+  dot, "N of 48" or "No answers", and resident share. Empty `groups` says
+  the figures are not available.
+- **Source lines** under each card say the baseline is registered voters
+  (L2) while the labels say residents, a known gap accepted for now.
 - **Themes are pooled across every send.** "Top themes" reads the
   priority's latest completed `priority`-scope synthesis run (gp-api
   `FeedbackSynthesisService.requestPriorityRun`): text replies, door notes

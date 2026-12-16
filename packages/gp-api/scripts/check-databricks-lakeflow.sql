@@ -106,16 +106,14 @@ $do$;
 -- someone adds it there too. This check cannot see Terraform, so it flags the
 -- likely cases and asks for a decision.
 --
--- The allow list holds the four columns the pipeline excludes, the LLM token
--- counts and the boolean flag whose names match but which hold no secret.
+-- The allow list holds the two columns the pipeline excludes and the LLM token
+-- counts.
 DO $$
 DECLARE
   offending text;
 BEGIN
   WITH excluded(table_name, column_name) AS (
     VALUES
-      ('user', 'password'),
-      ('user', 'password_reset_token'),
       ('peerly_phone_list', 'token'),
       ('outreach_email_sender', 'pending_forward_token_hash')
   ),
@@ -133,8 +131,7 @@ BEGIN
       ('ordinance', 'loop_output_tokens', 'LLM token count'),
       ('ordinance', 'qc_input_tokens', 'LLM token count'),
       ('ordinance', 'qc_output_tokens', 'LLM token count'),
-      ('ordinance_quality_iteration', 'tokens', 'LLM token count'),
-      ('user', 'has_password', 'boolean flag, not the hash')
+      ('ordinance_quality_iteration', 'tokens', 'LLM token count')
   )
   SELECT string_agg(format('public.%I.%I', c.table_name, c.column_name), ', ' ORDER BY c.table_name, c.column_name)
   INTO offending
@@ -177,8 +174,6 @@ BEGIN
   INTO offending
   FROM (
     VALUES
-      ('user', 'password'),
-      ('user', 'password_reset_token'),
       ('peerly_phone_list', 'token'),
       ('outreach_email_sender', 'pending_forward_token_hash')
   ) AS s(table_name, column_name)

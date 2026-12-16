@@ -44,37 +44,47 @@ are the same for both.
 ## Imported contacts join the read
 
 Any org, Serve or Win, whose owner has `serve-import-contacts` and that has
-at least one `contact_upload_match` row with a `personId` (a row the overlay
-view returns) gets `overlayOrgSlug` and `overlayDistrictId` (its own
-district, from its override district or position, as `ContactsService`
-resolves it) on the dataset. An org that has imported nobody reads the plain
-table, exactly as with the flag off. The check is a live, indexed Postgres
-read, so an upload shows on the next read. It exists because Databricks
-caches no federated query: with the join on every flagged org, dev's result
-cache hit rate fell from about 90% to about 15% and `wh-gp-api` queued
-reads for up to a minute while the release train's E2E ran (ENG-11574). A Win
-campaign keeps `voters` as the base, so its imported people read NULL, so
-unknown, in party, voter status, turnout and the other voter-only columns, and
-`Registered_Voter` reads NULL for them (`registeredVoterSql`). `resolveDistrict` then
-sets `district.table` to `contactOverlayTable(...)`: the district-filtered
-people table FULL OUTER JOIN the org's rows of
-`mart_gp_api.<PEOPLE_DBX_CONTACT_OVERLAY_VIEW>`, a dbt view over gp-api's
-`contact_upload_match` table through Lakehouse Federation
+at least one `contact_upload_match` row with a `personId` gets
+`overlayOrgSlug` and `overlayDistrictId` (its own district, from its override
+district or position, as `ContactsService` resolves it) on the dataset. An org
+that has imported nobody reads the plain table, exactly as with the flag off.
+The check is a live, indexed Postgres read, so an upload shows on the next
+read. It exists because Databricks caches no federated query: with the join on
+every flagged org, dev's result cache hit rate fell from about 90% to about
+15% and `wh-gp-api` queued reads for up to a minute while the release train's
+E2E ran (ENG-11574). A Win campaign keeps `voters` as the base, so its imported
+people read NULL, so unknown, in party, voter status, turnout and the other
+voter-only columns, and `Registered_Voter` reads NULL for them
+(`registeredVoterSql`). `resolveDistrict` then sets `district.table` to
+`contactOverlayTable(...)`: the district-filtered people table FULL OUTER JOIN
+the org's imported contacts and its residents, read **directly** from gp-api's
+Postgres through Lakehouse Federation (`gp_api_pg_dev.public` in dev and
+previews, `gp_api_pg.public` in prod), not from a dbt view — one repo owns the read
 (`docs/adr/2026-10-29-people-reads-join-the-contact-overlay-at-read-time.md`).
+The upload branch is the fold the old dbt view ran: `contact_upload_match`
+JOIN `contact_upload` on `upload_id` and `organization_slug`, one row per
+`(organization_slug, person_id)` with `bool_and(is_new_person)` and
+`max_by(col, struct(created_at, row_index)) FILTER (WHERE col IS NOT NULL)`
+per column. The org predicate is inlined into every federated branch, on each
+table that carries `organization_slug`.
 
 - Uploaded cell, landline, address line, city and ZIP win over L2; names,
-  district columns, location and demographics stay L2.
+  district columns, location and demographics stay L2. A resident's own
+  sign-up wins over both, per column (`resident > upload > L2`) for name,
+  email, phone, address line, city and ZIP; a resident has no landline.
 - The join adds `Email`, `ContactIsNew` and `ContactSource`. Reads without the
   overlay project `NULL`, `false` and `'l2'` (`projectColumn`), so
   `Person.email`, `Person.isNewContact` and `Person.source` are always present.
   The CSV export appends `Email` and `New Contact` only with the overlay. Search
   with an `@` matches `lower(Email)` when the overlay is on.
-- `ContactSource` (`'l2' | 'imported' | 'residentSignup'`) is provenance, and
-  it is a separate column from `ContactIsNew` on purpose. A resident who signs
-  themselves up for an office's civic panel is usually an L2 voter, so
-  `ContactIsNew` stays false for them: it drives the "not in your voter file"
-  labels, a NULL `Registered_Voter` and Win's new-contact counts, all of which
-  would be wrong about a voter. See "Residents join the read" below.
+- `ContactSource` (`'l2' | 'imported' | 'residentSignup'`) is where the record
+  came from, and the only provenance concept the product has: `l2` when the
+  voter file holds the person (even if a sign-up or upload matched them),
+  `imported` when an upload minted the id, `residentSignup` when a civic panel
+  sign-up did. `ContactIsNew` is derived from it — true whenever the source is
+  not `'l2'` — so it is no longer a fact of its own, and a resident who matched
+  an L2 voter is `l2` with `ContactIsNew` false. See "Residents join the read"
+  below.
 - New people (`is_new`, gp-api-minted uuid ids) get the district's State and
   district column written in, and appear only when the read's district is
   the org's own. Any other district filters them out and keeps L2's scope
@@ -119,11 +129,12 @@ people table FULL OUTER JOIN the org's rows of
   is a no-op, so the statement is unchanged.
 - The `source` filter (`PeopleFilters.source`, a plain array, the one key
   `transformFilters` reads without an operator): `voterFile` is
-  `NOT coalesce(ContactIsNew, false)`, `imported` is
-  `coalesce(ContactIsNew, false)`, `residentSignup` is
-  `ContactSource = 'residentSignup'`. The first two are the exhaustive split
-  `ContactIsNew` draws, so picking both emits nothing; `residentSignup` is
-  orthogonal to them (a resident matched to an L2 row is both) and ORs in.
+  `NOT coalesce(ContactIsNew, false)` (the `'l2'` source), `imported` is
+  `coalesce(ContactIsNew, false)` (every new contact, resident sign-ups
+  included), and `residentSignup` is `ContactSource = 'residentSignup'`.
+  `voterFile` and `imported` are the exhaustive split, so picking both emits
+  nothing; every resident sign-up is a new contact, so `residentSignup` folds
+  into whichever of the two is picked and emits its own clause only alone.
   Without the overlay `imported` and `residentSignup` alone are `FALSE`
   (nobody, not an error) and `voterFile` alone emits nothing.
 - Turning the flag off returns the org to the plain table at once. That is
@@ -134,23 +145,22 @@ people table FULL OUTER JOIN the org's rows of
 
 A Serve office whose residents signed themselves up for its civic panel gets
 its residents in the same overlay join, not a second table. The join walks
-`civic_panel_membership` -> `managed_civic_panel.organization_slug` to
+`civic_panel_membership` -> `managed_civic_panel.organization_slug` ->
+`user` -> `resident_profile`, keyed on
 `user.resident_person_id`: the civics Person the resident's own match wrote. A
 resident holds no organization membership (`src/residentJoin/AGENTS.md`), so
-the office comes from the panel. Nothing in gp-api writes into that join; the
-view does, and `contact_source` is how a row says it came from a sign-up.
+the office comes from the panel. The resident's address appends
+`address_line2` only when it is non-empty.
 
 It is gated exactly like imports, and for the reason ENG-11574 taught: a live
 `hasResidentLayer` existence check, so an office with no matched residents
-never joins the view, and reads the plain table as if the layer did not exist.
-The check is a `CivicPanelMembership` on the office's `ManagedCivicPanel`
-whose user has a `residentPersonId` — the view keys a resident row by that
-column, so a seat without one cannot appear, and opening the join for a panel
-of them would buy the ENG-11574 regression for nobody.
-A second, env-level switch (`PEOPLE_DBX_RESIDENT_LAYER`, off everywhere) holds
-the whole layer back until gp-data-platform ships the column: naming a column
-the view lacks fails every joined read, so the reference cannot go out ahead of
-it, and the same switch is the kill switch afterwards.
+never joins the resident tables, and reads the plain table as if the layer did
+not exist. The check is a `CivicPanelMembership` on the office's
+`ManagedCivicPanel` whose user has a `residentPersonId` — a seat without one
+cannot appear, and opening the join for a panel of them would buy the
+ENG-11574 regression for nobody. A second, env-level switch
+(`PEOPLE_DBX_RESIDENT_LAYER`) holds the whole layer back: on in dev and prod,
+off in preview, whose database is unreachable by Databricks.
 
 **The join has two flags, not one, and that is load-bearing.** The resident
 layer and the import overlay are gated by _different_ feature flags — a Serve
@@ -158,14 +168,22 @@ office can have residents and `serve-import-contacts` off — so
 `PeopleDataset` carries `overlayUploads` and `residentLayer` separately, and
 `contactOverlayTable` varies what the overlay side may reach on both:
 
-- Without `overlayUploads` the overlay subquery is filtered to
-  `contact_source = 'resident_signup'`, so an upload row cannot join at all.
-- Upload-first projections then read L2 only (`b.\`…\``, no `coalesce`with`o.`— a fallback would still hand the office an upload's number for a person
-L2 left blank),`Email`projects NULL,`ContactIsNew`projects false, and`ContactSource`never says`imported`.
-- The upload marker (`OnUploadedList`) keys on `o.id IS NOT NULL AND
-contact_source <> 'resident_signup'`, never on mere presence of a view row: a
+- Without `overlayUploads` the upload branch is not referenced at all, so an
+  upload row cannot join and no upload column is reachable — only residents.
+- Without `residentLayer` the resident branch is not referenced at all, so a
+  read never names the resident tables unless the layer is on.
+- Upload-first projections then read L2 only (`b.\`…\``, no `coalesce`with`o.`— a fallback would still hand the office an upload's number for a
+person L2 left blank),`Email`projects NULL, and`ContactSource`never
+says`imported`.
+- The source is decided after the join, because it depends on whether a base
+  L2 row exists: `b.id IS NOT NULL` is `l2`, else `is_resident` is
+  `residentSignup` (when the resident branch is on), else `is_new` is
+  `imported`. `ContactIsNew` projects `source <> 'l2'`.
+- The upload marker (`OnUploadedList`) is `o.id IS NOT NULL AND NOT
+o.is_resident` with both layers, never on mere presence of an overlay row: a
   resident row carries an id too, and `readUploadedContactCounts` would
-  otherwise count residents as uploaded contacts.
+  otherwise count residents as uploaded contacts. It stays keyed on the upload
+  row, not on source: a matched L2 import is `l2` and still on the list.
 
 Anything that asks "does this read see imports" keys on `overlayUploads`;
 anything that asks "does it see residents" keys on `residentLayer`. The
@@ -173,37 +191,25 @@ overlay's _presence_ only means the join happens at all.
 
 Two properties are load-bearing:
 
-- **`ContactIsNew` is not set for a resident.** It drives "not in your voter
-  file" labels, a NULL `Registered_Voter` and Win's new-contact counts, and a
-  resident who is also an L2 voter would be mislabelled by all three. The new
-  column carries the provenance instead.
-- **One row per `(organization_slug, id)` across the layers.** A person the
-  office both imported and holds as a resident is common (residents are
-  usually L2 voters), so the view must fold them into one row, the way it
-  already folds multiple upload rows: a `resident_signup` row keeps the upload's
-  contact columns (the resident's own address is the one precedence decision,
-  see the open question in the PR), and `is_new` stays false. gp-api's join
-  does no dedup of its own — a second row for the same `id` would double every
-  count and show the person twice on a page.
+- **A resident the voter file holds is `l2`, not a new contact.** The source
+  is only `residentSignup` when the sign-up minted the id (no base L2 row), so
+  a resident who is also an L2 voter reads `l2` with `ContactIsNew` false and
+  none of the "not in your voter file" labels, the NULL `Registered_Voter` or
+  the new-contact counts apply to them.
+- **One row per id across the layers.** A person the office both imported and
+  holds as a resident is common (residents are usually L2 voters), so the
+  overlay side merges the upload fold and the resident branch on `id` by FULL
+  OUTER JOIN, and `is_new` is false whenever the row is a resident. A second
+  row for the same id would double every count and show the person twice.
 - **The resident field source is the address, and it is the resident's own.**
   `ContactSourcesResponse.fields.address` reads `{ kind: 'resident_signup' }`
   only when the read can honour it — `hasResidentLayer` true _and_ this org
-  holding this resident — because until the view makes the resident's address
-  win over L2's, the field still returns L2's line and claiming otherwise
-  labels a value we never read. Their email and phones always stay the file's
-  or an upload's. The kind carries no office slug on purpose
+  holding this resident — because a claim the read cannot honour would label a
+  value we never read. The join now puts the resident's own address over
+  L2's, so the claim is accurate. The kind carries no office slug on purpose
   (`ContactFieldSourceSchema`), because the membership row already carries the
   office and a field-level one would leak one office's affiliation onto a
   person another office can read.
-- **`GET /v1/contacts/stats` reports `residentSignupCount`** when the read
-  joins residents. Zero is a real answer, and it is what the list builder reads
-  to decide whether the Source filter's `residentSignup` value could match
-  anyone — the server's own answer, rather than a second flag check in the
-  button.
-
-`gp-data-platform` must land the view change before the switch goes on; the
-PR that shipped this names the exact dbt shape under "What must land in
-gp-data-platform".
 
 A priority's read models its coded answers against the district
 (`districtCensusSql.util.ts`, read through `StatsService`):
@@ -601,7 +607,7 @@ re-sorts and skips everything before each page. `ListPeopleDTO.afterId`
 Each page is still one statement over the district (with the overlay join
 where there is one), but a top-n after a cursor rather than a deep sort and
 skip. Email outreach's prepare reads its audience this way, with `skipCount`.
-It relies on one row per `id`: the contact overlay view folds a person's
+It relies on one row per `id`: the overlay join folds a person's
 upload rows into one, which is also why it ANDs `is_new` across them. That
 holds across the two layers too: an office that imported a person AND holds
 them as a resident gets **one** row for that `id`, not one per layer (see
@@ -636,9 +642,9 @@ Chat and background use `query/peopleDataQuery.ts` through `PeopleDataService`.
 the override or position district. No district means no read; a statewide
 office is eligible only with an explicit matching State district mapping.
 
-Serve joins the live organization contact overlay when the owner flag is on
-and the organization has matched uploads. `people_data` exposes only its fixed
-product-visible projection, with bound district and state
+Serve and Win alike join the live organization contact overlay when the owner
+flag is on and the organization has matched uploads. `people_data` exposes only
+its fixed product-visible projection, with bound district and state
 predicates inside the server relation. The model’s SELECT cannot add tables or
 functions; predicates use the same visible fields and bound literals. A row
 read does not require `COUNT(*)`. A read fetches up to 500 rows plus one to

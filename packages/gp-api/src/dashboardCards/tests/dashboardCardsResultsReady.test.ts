@@ -126,10 +126,28 @@ describe("the Chief of Staff's results ready card", () => {
     const [card] = await listCards(slug)
 
     expect(card).toMatchObject({
-      title: 'Results are in for your text',
-      summary: '1 person replied to your text.',
+      title: 'Your results are in: Downtown parking',
+      summary:
+        '1 person answered your question. See what they said before you ' +
+        'tell them what you heard.',
       ctaHref: `/dashboard/priorities/${priority.id}/results`,
     })
+  })
+
+  it('makes none for a priority send nobody answered', async () => {
+    const slug = 'eo-results-ready-priority-empty'
+    const office = await seedOffice(slug)
+    const priority = await service.prisma.priority.create({
+      data: {
+        electedOfficeId: office.id,
+        title: 'Downtown parking',
+        description: 'Not enough of it.',
+        source: PrioritySource.user_stated,
+      },
+    })
+    await seedSend(slug, { priorityId: priority.id })
+
+    expect(await listCards(slug)).toHaveLength(0)
   })
 
   it('says so when nobody replied', async () => {

@@ -69,10 +69,9 @@ describe('the guard code map', () => {
 
   it('maps the shared directories to the suites they reach', () => {
     const row = (p: string) => CODE_MAP.find((r) => r.path === p)
-    const llmSuites = new Set(
-      evalSuites().filter((suite) => suite !== 'priority_focus_rating'),
+    expect(new Set(row('packages/gp-api/src/llm/')?.suites)).toEqual(
+      new Set(evalSuites()),
     )
-    expect(new Set(row('packages/gp-api/src/llm/')?.suites)).toEqual(llmSuites)
     expect(row('packages/gp-api/src/caseScout/')?.suites).toEqual([
       'caseScoutGate',
       'caseScoutDeidentifier',

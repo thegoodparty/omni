@@ -1,6 +1,6 @@
 ---
 title: People reads join an org's imported contacts at read time, in the SQL gp-api writes
-status: active
+status: superseded
 decided_by: [swain]
 date: 2026-10-29
 code: ['#3370', '#3580']
@@ -11,7 +11,7 @@ scope:
   - packages/gp-api/src/chats/general/chief-of-staff/services/constituentDataScope.ts
   - packages/gp-api/src/llm/tools/queryConstituentData.tool.ts
 supersedes: []
-superseded_by:
+superseded_by: 2026-12-16-people-reads-join-the-federated-tables-directly.md
 ---
 
 # People reads join an org's imported contacts at read time, in the SQL gp-api writes

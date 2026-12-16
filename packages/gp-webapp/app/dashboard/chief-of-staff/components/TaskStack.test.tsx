@@ -359,6 +359,55 @@ describe('<TaskStack>', () => {
     expect(completeMock).not.toHaveBeenCalled()
   })
 
+  describe('the results ready card', () => {
+    const results = card({
+      id: 'rr',
+      type: 'results_ready',
+      title: 'Your results are in: Downtown parking',
+      summary:
+        '48 people answered your question. See what they said before you tell them what you heard.',
+      ctaLabel: 'See what we heard',
+      ctaHref: '/dashboard/priorities/p1/results',
+      sourceExternalId: '77',
+      dueDate: '2026-09-30T18:00:00.000Z',
+    })
+
+    it('leads the deck, ahead of a report back on a good read', () => {
+      withCards([
+        card({}),
+        card({
+          id: 'rb',
+          type: 'report_back',
+          title: 'Show people their voice counted on Downtown parking',
+          sourceExternalId: 'p1',
+          sourceItemId: 'representative',
+        }),
+        results,
+      ])
+      render(<TaskStack onOpenCard={vi.fn()} />)
+      expect(
+        screen.getByRole('heading', { level: 3, name: results.title }),
+      ).toBeInTheDocument()
+    })
+
+    it('offers Mark done and Ask about this, but no Skip', () => {
+      withCards([results])
+      render(<TaskStack onOpenCard={vi.fn()} onDiscussCard={vi.fn()} />)
+      expect(
+        screen.getByRole('link', { name: 'See what we heard' }),
+      ).toHaveAttribute('href', '/dashboard/priorities/p1/results')
+      expect(
+        screen.getByRole('button', { name: 'Mark done' }),
+      ).toBeInTheDocument()
+      expect(
+        screen.getByRole('button', { name: 'Ask about this' }),
+      ).toBeInTheDocument()
+      expect(
+        screen.queryByRole('button', { name: 'Skip' }),
+      ).not.toBeInTheDocument()
+    })
+  })
+
   describe('the report back card', () => {
     const reportBack = card({
       id: 'rb',

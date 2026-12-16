@@ -746,6 +746,39 @@ describe('buildCampaignManagerSystemPrompt', () => {
     }
   })
 
+  // The people-data block has two branches: a Win scope whose read joins its
+  // imports, and one that does not. Assert the branch changes the prompt, not
+  // the sentences it writes — `docs/writing-tests.md` reserves prompt wording
+  // for evals.
+  it('changes the people-data block when the Win scope joins its overlay', () => {
+    const peopleTools = ['query_people_data', 'describe_people_data']
+    const base = {
+      mode: 'win' as const,
+      base: 'voters' as const,
+      state: 'CA',
+      districtType: 'City',
+      districtName: 'EXAMPLE',
+    }
+    const without = buildCampaignManagerSystemPrompt(
+      ctx({ peopleScope: base }),
+      peopleTools,
+    )
+    const withOverlay = buildCampaignManagerSystemPrompt(
+      ctx({
+        peopleScope: {
+          ...base,
+          overlay: {
+            organizationSlug: 'campaign-1',
+            districtId: 'district-1',
+            uploads: true,
+          },
+        },
+      }),
+      peopleTools,
+    )
+    expect(withOverlay).not.toEqual(without)
+  })
+
   it('advertises the CRM contact tools only when they are registered', () => {
     const off = buildCampaignManagerSystemPrompt(ctx())
     expect(off).not.toContain('count_contacts')

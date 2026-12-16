@@ -1,10 +1,11 @@
 import { Module } from '@nestjs/common'
 import { AgentsService } from './agents.service'
 import { AgentBrowserService } from './tools/agentBrowser.service'
-import { AgentWebService } from './tools/agentWeb.service'
+import { AgentWebModule } from './tools/agentWeb.module'
 
 @Module({
-  providers: [AgentsService, AgentWebService, AgentBrowserService],
+  imports: [AgentWebModule],
+  providers: [AgentsService, AgentBrowserService],
   exports: [AgentsService],
 })
 export class AgentsModule {}

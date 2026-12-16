@@ -23,11 +23,12 @@ export const dataSourceRoutingRules = (
                 ]
               : [
                   '  - Contact counts and saved lists include new contacts added unless filtered. count_contacts gives newContactsCount separately; subtract it from count for the voter count. The source dimension can select only one group.',
+                  '  - query_people_data rows and counts over these records also include new contacts added, and it has no column that separates them. Never report a query_people_data count as a count of voters.',
                 ]
             : []),
           ...(peopleDataset.residentLayer === true
             ? [
-                '  - Contact counts, saved lists and district records include people who signed themselves up for this office, and some of them are also in the voter file. The source dimension’s "residentSignup" value selects them; a count that includes them is a count of the office’s people, not of its voter file.',
+                '  - Contact counts, saved lists and district records include people who signed themselves up for this office, and some of them matched the voter file. The source dimension’s "residentSignup" value selects the sign-ups that minted a person id; a matched sign-up counts as a voter. A count that includes residents is a count of the office’s people, not of its voter file.',
               ]
             : []),
         ]),

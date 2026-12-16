@@ -100,7 +100,6 @@ export const ENV_VAR_CONTRACT: Record<string, EnvVarSpec> = {
   },
 
   GOOGLE_API_KEY: { tier: 'degradable', feature: 'google-services' },
-  GEMINI_API_KEY: { tier: 'degradable', feature: 'google-services' },
 
   SLACK_APP_ID: { tier: 'degradable', feature: 'slack-notifications' },
   SLACK_APP_BOT_TOKEN: { tier: 'degradable', feature: 'slack-notifications' },
@@ -288,6 +287,10 @@ export const ENV_VAR_CONTRACT: Record<string, EnvVarSpec> = {
 
   GEOAPIFY_API_KEY: { tier: 'optional' },
   BRAVE_API_KEY: { tier: 'optional' },
+  // The AgentCore Gateway in front of AWS's Web Answer connector. Set by the
+  // stack, including each PR preview; absent means web research is not
+  // configured and the flows that need it fail with a 502 instead of a guess.
+  AGENTCORE_WEB_ANSWER_GATEWAY_URL: { tier: 'optional' },
   SEGMENT_WRITE_KEY: { tier: 'optional' },
 
   STRIPE_SECRET_KEY: { tier: 'optional' },
@@ -355,27 +358,11 @@ export const ENV_VAR_CONTRACT: Record<string, EnvVarSpec> = {
   CHAT_ATTACHMENTS_BUCKET: { tier: 'optional' },
   // Original CSVs from Import contacts (src/contactUploads/AGENTS.md).
   CONTACT_UPLOADS_BUCKET: { tier: 'optional' },
-  // The dbt view the people reads join for orgs with serve-import-contacts
-  // on; dev reads the view over the dev federated catalog.
-  PEOPLE_DBX_CONTACT_OVERLAY_VIEW: {
-    tier: 'optional',
-    default: 'gp_api_contact_overlay',
-  },
-  // Whether that view carries the resident layer (contact_source and the
-  // office-membership join). Off until the gp-data-platform view lands, since
-  // reading a column the view lacks fails every joined read; on is what
-  // projects ContactSource as residentSignup and lets Serve filter on it.
+  // Whether the people read joins the office's residents (the civic panel ->
+  // user -> resident_profile branch and ContactSource). On in dev and prod;
+  // off in preview, whose database is unreachable from Databricks. Naming a
+  // table or column that is not there fails every joined read.
   PEOPLE_DBX_RESIDENT_LAYER: { tier: 'optional', default: 'false' },
-  // The same overlay for the Serve agents' mart, keyed by voter_key.
-  SERVE_AGENT_CONTACT_OVERLAY_VIEW: {
-    tier: 'optional',
-    default: 'serve_agent_contact_overlay',
-  },
-  // The same overlay for the Win Campaign Manager's mart.
-  WIN_AGENT_CONTACT_OVERLAY_VIEW: {
-    tier: 'optional',
-    default: 'win_agent_contact_overlay',
-  },
   // Resident comments for the Serve welcome's map, as catalog.schema.table.
   // A sandbox table until the data team publishes it; the read answers
   // empty while the people identity cannot select from it.

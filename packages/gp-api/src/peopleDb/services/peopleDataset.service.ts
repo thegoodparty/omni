@@ -21,9 +21,9 @@ export type PeopleDataset = {
   // join would otherwise hand it uploaded values and imported people the
   // flag says it may not read (`contactOverlayTable`).
   overlayUploads?: true
-  // Whether the org's residents are in the overlay view yet: it sets
-  // `contact_source`, the column that names a resident sign-up. Read only
-  // when true, because a view without the column fails every joined read.
+  // Whether the org's residents join the read: the resident branch is
+  // referenced only when this is set, so a read never names those tables
+  // unless it is. Off behind `PEOPLE_DBX_RESIDENT_LAYER`.
   residentLayer?: true
 }
 
@@ -58,7 +58,7 @@ export class PeopleDatasetService {
     const { organization, product, district, districtId } = target
     const [base, includeOverlay, residents] = await Promise.all([
       this.resolveBase(organization),
-      product === 'serve' && this.shouldJoinOverlay(organization),
+      this.shouldJoinOverlay(organization),
       product === 'serve' && this.hasResidentLayer(organization.slug),
     ])
     const scope = {
@@ -196,10 +196,10 @@ export class PeopleDatasetService {
       ? 'constituents'
       : 'voters'
 
-  // The overlay view reads Postgres through federation, and Databricks
+  // The overlay join reads Postgres through federation, and Databricks
   // caches no federated read, so the join makes every read run in full
-  // even when it adds nobody. Join only an org the view has a row for: the
-  // view's own condition, read live so an upload shows on the next read,
+  // even when it adds nobody. Join only an org that has a row to add: the
+  // join's own condition, read live so an upload shows on the next read,
   // and answered by the (organizationSlug, personId) index.
   private shouldJoinOverlay = async (
     organization: Pick<Organization, 'slug' | 'ownerId'>,
@@ -220,27 +220,33 @@ export class PeopleDatasetService {
   // the gate ENG-11574 bought for imports, applied to the resident layer
   // before it ships rather than after.
   //
-  // Also behind `PEOPLE_DBX_RESIDENT_LAYER`, off until the dbt view carries
-  // the resident columns: the reference alone fails every joined read, and a
-  // resident with no L2 row would join the view for nobody meanwhile. Turn it
-  // on per environment with the dbt change, and off again as the kill switch.
+  // Also behind `PEOPLE_DBX_RESIDENT_LAYER`, off everywhere but dev: the
+  // read needs the environment's foreign catalog to load `public.user` and
+  // `public.resident_profile` for gp-api's service principal, and until
+  // that holds the reference alone fails every joined read. The same switch
+  // is the kill switch.
   //
   // A resident's seat is a `CivicPanelMembership` on the office's
   // `ManagedCivicPanel` (its key is the panel, not the organization), so the
   // walk goes panel -> organizationSlug, never an `OrganizationMembership`
-  // with a `resident` role. The view keys a resident row by
+  // with a `resident` role. The resident branch keys a row by
   // `User.residentPersonId`, so a member without one cannot appear in it:
-  // only a member WITH one is a row the view will carry, which is what this
+  // only a member WITH one is a row the join will carry, which is what this
   // asks so a panel full of unmatched seats opens no join.
   //
   // Public because `ContactUploadMatchService` asks the same question before
   // it claims a field came from a sign-up: a claim the read cannot honour is
   // worse than no claim.
+  //
+  // `consentAcceptedAt` is required here for the same reason the join requires
+  // it: consent is per panel while `residentPersonId` is global, so a seat on
+  // this office without consent is not a resident row the read can return.
   hasResidentLayer = async (slug: string): Promise<boolean> =>
     process.env.PEOPLE_DBX_RESIDENT_LAYER === 'true' &&
     (await this.prisma.civicPanelMembership.findFirst({
       where: {
         civicPanel: { organizationSlug: slug },
+        consentAcceptedAt: { not: null },
         user: { residentPersonId: { not: null } },
       },
       select: { userId: true },

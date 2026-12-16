@@ -1,6 +1,6 @@
 ---
 title: A welcome card's two facts come from the onboarding search, estimated when it finds nothing, never a placeholder, with the source stored and never returned
-status: active
+status: superseded
 decided_by: [agent]
 date: 2026-11-25
 code: ['#4066']
@@ -14,7 +14,7 @@ scope:
   - packages/gp-webapp/app/serve/onboarding/warmWelcome/focusCards.ts
   - packages/contracts/src/priorities/PriorityFocus.schema.ts
 supersedes: []
-superseded_by:
+superseded_by: 2026-12-09-gp-api-one-offs-use-the-ai-sdk-and-brave.md
 ---
 
 # A welcome card's two facts come from the onboarding search, estimated when it finds nothing, never a placeholder, with the source stored and never returned

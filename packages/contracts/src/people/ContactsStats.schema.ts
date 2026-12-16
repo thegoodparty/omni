@@ -33,14 +33,9 @@ export const ContactsStatsSchema = z.object({
   totalConstituents: z.number(),
   totalConstituentsWithCellPhone: z.number(),
   districtPopulation: z.number().nullable(),
-  // Of totalConstituents, the people only a contact import added; absent
+  // Of totalConstituents, the people the overlay minted an id for; absent
   // without one.
   newContactsCount: z.number().optional(),
-  // Of totalConstituents, the people who signed themselves up for this
-  // office; absent when the read does not join its residents. Zero is a real
-  // answer, and it is what says the source filter's resident value would
-  // match nobody.
-  residentSignupCount: z.number().optional(),
   buckets: z.object({
     age: ContactStatsCategorySchema,
     homeowner: ContactStatsCategorySchema,

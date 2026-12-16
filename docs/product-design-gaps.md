@@ -3271,6 +3271,25 @@ next free C-ID and status `proposed`.
 - **Priority:** low · **Status:** approved by Bryan 2026-12-16 · ClickUp: —
 - **Owner:** design
 
+### C-58 Info tooltip (Popover dark)
+
+- **Solves:** the sources behind a card or a row are links a person has to
+  press, which a hover `Tooltip` cannot hold, and the white `Popover` reads as
+  a menu.
+- **Job:** `PopoverContent` `variant="dark"` with `showArrow`: the Tooltip's
+  dark look and small type, opened on a click, a tap or the keyboard, never
+  on hover. `PopoverTitle` is an optional title segment with a hairline rule
+  that runs edge to edge under it, and `PopoverBody` holds what sits below.
+  It grows out of its trigger and shrinks back into it
+  (`animate-grow-from-anchor`, `animate-shrink-to-anchor`).
+- **Replaces today:** nothing; first used by `shared/citations/SourceInfo`,
+  the source mark on Community Issues, Priorities, the Serve onboarding
+  priorities step, the warm welcome's Focus cards and the campaign plan's
+  Press & Media Outlets.
+- **Exists in DS?** Added with the source marks.
+- **Priority:** medium · **Status:** approved by Olly 2026-12-16 · ClickUp: —
+- **Owner:** design
+
 ## Existing DS components to adopt
 
 These exist in the styleguide but aren't used where they should be. Adopt

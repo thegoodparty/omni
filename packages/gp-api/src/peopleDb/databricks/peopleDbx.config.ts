@@ -12,6 +12,15 @@ export const PEOPLE_DBX_SCHEMA = 'mart_gp_api'
 // request rather than silently.
 export const PEOPLE_DBX_HOSTNAME = 'dbc-3d8ca484-79f3.cloud.databricks.com'
 
+// The foreign catalog over gp-api's own Postgres, which the contact overlay
+// joins directly. One catalog per deploy environment, so the deploy names it
+// the same way it names the environment (production is the only other one):
+// previews and dev read dev's, prod reads prod's.
+export const peopleDbxFederationCatalog = (): string =>
+  process.env.OTEL_SERVICE_ENVIRONMENT === 'prod'
+    ? 'gp_api_pg'
+    : 'gp_api_pg_dev'
+
 // The warehouse stays configurable, unlike the hostname. Two reasons: dev and
 // prod should be able to run on separate compute so preview traffic cannot
 // queue against prod page loads, and moving off a saturated warehouse mid

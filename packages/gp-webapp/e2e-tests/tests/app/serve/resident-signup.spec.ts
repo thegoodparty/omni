@@ -1,8 +1,14 @@
 import { expect, test } from 'src/fixtures/test'
+import { setFlagOverrides } from 'src/helpers/campaignStory.helper'
+import {
+  gotoCrmContacts,
+  openPersonViaTypeahead,
+} from 'src/helpers/crm-contacts-e2e'
 import { blockSlowScripts } from 'src/helpers/navigation.helper'
 import {
   RESIDENT_CONSENT_VERSION,
   RESIDENT_OFFICE_RACE,
+  RESIDENT_SIGN_UP_FLAG,
   residentFormData,
   residentJoinUrl,
   residentSetupUrl,
@@ -10,6 +16,7 @@ import {
   seedPanelOfficial,
   seedResidentAddress,
 } from 'src/helpers/resident.helper'
+import { eventually } from 'tests/utils/eventually'
 import { setupClerkTestingToken } from '@clerk/testing/playwright'
 import { withGatewayRetry } from '@goodparty_org/test-users'
 
@@ -23,10 +30,12 @@ const CLERK_TEST_OTP_CODE = '424242'
  * stranger signing up through it in a browser of their own, and the record the
  * office is left holding afterwards.
  *
- * The title deliberately says *holds their record*, not *sees where they came
- * from*. The office cannot see provenance yet — the resident layer is off — and
- * a title that claimed otherwise would be describing the `test.fixme` at the
- * bottom rather than this test.
+ * The title deliberately says *holds their record*. Provenance (the people
+ * read returning the resident with `ContactSource = 'residentSignup'`) cannot
+ * be asserted here: a PR preview writes to its own `gpdb_pr_<n>` database,
+ * which Databricks cannot reach, so the resident is never in the preview's
+ * read. It runs only on dev, in the `@dev-only` test at the bottom of this
+ * file, on the release train's post-merge run.
  *
  * **What is asserted for real here, and can actually fail:**
  *
@@ -45,23 +54,19 @@ const CLERK_TEST_OTP_CODE = '424242'
  * - the shell names this official, which `seedPanelOfficial` refuses to proceed
  *   without,
  * - `source: ['residentSignup']` is a legal filter for this office (never a 400)
- *   and with the layer off it answers `count: 0`, while the Win-only source
- *   values are refused for it,
+ *   and the Win-only source values are refused for it,
  * - when the match step asks (a reachable warehouse can really show a
  *   candidate), the resident rejects it and the route records
  *   `residentPersonId`, read back as `settled`. When it does not ask, that
  *   assertion is not made — nothing is asserted about a candidate that was
  *   never shown.
  *
- * **What is NOT asserted, and why:** provenance, in either of its two forms.
- * `PEOPLE_DBX_RESIDENT_LAYER` is `false` in every environment, so
- * `contactOverlayTable` never names the `contact_source` column the
- * `gp_api_contact_overlay` view does not have, and `sourcesFor` will not claim
- * `resident_signup` either (`hasResidentLayer` gates it). Measured: `sources`
- * answers `constituent_file` for the resident, for a real district person, and
- * for an id that exists nowhere — so no assertion available from that endpoint
- * could fail. Both provenance forms flip on that one switch, so both live in the
- * `test.fixme()` at the bottom, which names the exact switch and dbt change.
+ * **What is NOT asserted, and why:** provenance. This test runs on PR
+ * previews, and a preview's database is unreachable by Databricks, so the
+ * resident can never be in the preview's people read. `PEOPLE_DBX_RESIDENT_LAYER`
+ * is true on dev and false on previews (see `packages/gp-api/deploy/index.ts`),
+ * and the assertion lives in the `@dev-only` test below, which runs on the
+ * release train against dev and fails loudly if the resident is not visible.
  *
  * **The match step is driven both ways.** A run with a reachable warehouse and
  * a resident named after a real voter gets a candidate and waits for an answer;
@@ -460,19 +465,22 @@ test('a resident signs up through the office’s link, and the office holds thei
     ).not.toBe(400)
 
     if (residents.status >= 200 && residents.status < 300) {
-      // What the flag-off behaviour actually is, stated rather than assumed:
-      // this office has no imported contacts, so it has no overlay, and
-      // `buildSourceFilter` compiles `residentSignup` to `FALSE` without one
-      // (peopleDb AGENTS.md: "`imported` and `residentSignup` alone are FALSE
-      // (nobody, not an error)"). The resident exists in Postgres and the read
-      // still returns nobody, because the warehouse has not been told about
-      // them yet — exactly what `PEOPLE_DBX_RESIDENT_LAYER` being off means,
-      // and it must not change silently. Verified against a preview whose
-      // gp-api has a live warehouse: `{ count: 0 }`.
-      expect(
-        residents.data.count,
-        'with the resident layer off, the resident is not in the read yet',
-      ).toBe(0)
+      // What the count is depends on whether this environment's read can see
+      // the resident at all. A PR preview's database is unreachable by
+      // Databricks and `PEOPLE_DBX_RESIDENT_LAYER` is off there, so the read
+      // returns nobody (`{ count: 0 }`); dev has the layer on and a reachable
+      // warehouse, so the resident is counted. The dev-only test below owns
+      // the positive assertion; here keep the flag-off answer a real one, so a
+      // preview that somehow claimed the resident it cannot see fails.
+      const host = new URL(test.info().project.use.baseURL ?? '').hostname
+      if (host === 'dev.goodparty.org') {
+        expect(typeof residents.data.count).toBe('number')
+      } else {
+        expect(
+          residents.data.count,
+          'a preview cannot see its own resident in the read',
+        ).toBe(0)
+      }
     } else {
       // The only other honest outcome: the filter was accepted and this
       // environment's warehouse could not be reached (a local box with no
@@ -492,67 +500,247 @@ test('a resident signs up through the office’s link, and the office holds thei
 })
 
 /**
- * The assertion the flow is for, waiting on one thing that is not in this repo.
+ * The assertion the flow is for: once a resident is signed up for an office and
+ * the match step's explicit reject writes `residentPersonId`, the people read
+ * returns them with `ContactSource = 'residentSignup'` and `isNewContact` true.
  *
- * `test.fixme` rather than `test.skip`: it is reported as "skipped (fixme)", so
- * a green run never reads as though this passed, and un-skipping it while the
- * blocker still stands fails loudly instead of quietly passing.
+ * The minted id is what makes those two the same fact: `source` says where the
+ * record was created (`l2` is the voter file, `imported` a contact upload,
+ * `residentSignup` a panel sign-up) and `isNewContact` is derived from it — a
+ * person the file does not hold. A resident the file DOES hold would read `l2`
+ * and `isNewContact` false.
  *
- * **The exact blocker:** the `gp_api_contact_overlay` view
- * (`gp_api_contact_overlay_dev` on dev and previews) has no `contact_source`
- * column. `contactOverlayTable`
- * (`packages/gp-api/src/peopleDb/databricks/databricksVoterSql.util.ts`) reads
- * one only when `district.dataset.residentLayer` is true, and
- * `PeopleDatasetService.hasResidentLayer` returns false unless
- * `PEOPLE_DBX_RESIDENT_LAYER === 'true'` and the office holds a
- * `CivicPanelMembership` whose user carries a `residentPersonId`. That variable
- * is hardcoded `'false'` for every environment in
- * `packages/gp-api/deploy/index.ts`, because naming a column the view lacks
- * fails the whole statement — so the code lands ahead of the view and the
- * switch turns it on.
+ * The matched case is not reachable yet: `POST /v1/resident-join/match` refuses
+ * `decision: 'confirm'` with a 400 until a second channel can corroborate it
+ * (ADR 2026-12-13), and reject mints a fresh uuid rather than binding to the
+ * candidate. Every real sign-up today is therefore a net-new, unmatched one.
  *
- * **What turns it on:** gp-data-platform lands the resident layer on that view
- * — union the office's `civic_panel_membership` rows in by the panel's
- * `managed_civic_panel.organization_slug` and `user.resident_person_id`, set
- * `contact_source = 'resident_signup'` for them, keep `is_new` false for a
- * resident, and fold several residents of one office into one row per `id` —
- * and then `PEOPLE_DBX_RESIDENT_LAYER` flips to `'true'` for that environment.
- * The shape is spelled out in
- * `docs/adr/2026-12-12-residents-join-the-people-read-as-their-own-provenance.md`.
+ * `@dev-only` because a PR preview writes its data to its own `gpdb_pr_<n>`
+ * database, which Databricks cannot reach, so a preview's read can never see
+ * the resident it just created. The release train's post-merge run against
+ * dev (and this spec run locally against dev) is the only place the resident
+ * is visible in the read.
  *
- * **Until then**, the assertions in the test above are the strongest true thing
- * the suite can reach: the panel seat exists (`GET /v1/resident-join/panels`,
- * and no organization membership), the profile read back by the resident's own
- * session matches the address they typed with a server-stamped consent, the
- * shell names the official, the match step both renders and — when it asks —
- * records `residentPersonId` on a reject, and the read's `residentSignup`
- * filter is accepted where the Win-only values are refused and answers
- * `count: 0`.
- *
- * What is missing is provenance in both forms: a warehouse read returning the
- * resident with `ContactSource` `residentSignup`, and `sources` calling their
- * address the sign-up's. Both flip on the same switch, so this one test covers
- * both.
- *
- * This body itself performs no read. It throws, so that removing `fixme` fails
- * at once with the reason rather than passing on an empty function. Writing the
- * real assertion means replacing the throw.
+ * It fails loudly if the resident is not visible: the positive assertion is
+ * the point, not a skipped branch.
  */
-test.fixme('a warehouse read of the office’s people returns the resident with ContactSource residentSignup', async () => {
-  // `fixme` means this body does not run today, so it is skipped and reported
-  // as "skipped (fixme)". The throw is for the day someone removes `fixme.`:
-  // without it this body is two comments, Playwright runs it, and it reports a
-  // PASS — which would be a lie, because nothing below asserts anything.
-  //
-  // So un-skipping this before the blocker clears fails immediately, with the
-  // reason and the way out, instead of quietly going green. Deleting the throw
-  // is the point at which somebody has written the real assertions.
-  throw new Error(
-    'Resident provenance is not assertable yet: PEOPLE_DBX_RESIDENT_LAYER is ' +
-      'false in every environment and gp_api_contact_overlay has no ' +
-      'contact_source column, so both a residentSignup people read and the ' +
-      'per-field resident_signup claim would fail at the warehouse. Replace ' +
-      'this body with the warehouse assertion when that column lands — see the ' +
-      'comment above for the exact dbt shape — rather than removing the throw.',
-  )
+test('a warehouse read of the office’s people returns the resident as a new contact they signed up themselves @dev-only', async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(10 * 60 * 1000)
+
+  // A resident who exists as an L2 voter in the office's district, so the
+  // match step can show a candidate; rejecting it writes `residentPersonId`.
+  const official = await seedPanelOfficial({ page })
+  const voter = await seedResidentAddress(official.client, RESIDENT_OFFICE_RACE)
+  if (!voter.fromDistrict) {
+    throw new Error(
+      'The people read could not be read for this district, so the resident ' +
+        'cannot be matched and the provenance assertion cannot run.',
+    )
+  }
+  const form = residentFormData({
+    firstName: voter.firstName,
+    lastName: voter.lastName,
+  })
+
+  const baseURL = test.info().project.use.baseURL
+  if (!baseURL) throw new Error('BASE_URL is not set')
+  const residentContext = await browser.newContext({
+    storageState: test.info().project.use.storageState,
+    baseURL,
+    userAgent: test.info().project.use.userAgent,
+    serviceWorkers: 'block',
+  })
+  const residentApi = residentContext.request
+  const residentPage = await residentContext.newPage()
+
+  try {
+    await setupClerkTestingToken({ page: residentPage })
+    await residentContext.addCookies([
+      { name: 'cookiesAccepted', value: 'true', url: baseURL },
+    ])
+
+    await residentPage.goto(residentJoinUrl(official.officeSlug))
+    await residentPage.getByTestId('join-start').click()
+    await residentPage.getByTestId('join-form').waitFor()
+    await residentPage.locator('input[name=firstName]').fill(form.firstName)
+    await residentPage.locator('input[name=lastName]').fill(form.lastName)
+    await residentPage.locator('input[name=emailAddress]').fill(form.email)
+    await residentPage.locator('input[name=password]').fill(form.password)
+    await residentPage.getByTestId('join-terms').click()
+    await residentPage.getByTestId('join-submit').click()
+
+    const codeInput = residentPage.getByTestId('join-otp-input')
+    const askedForCode = await codeInput
+      .waitFor({ state: 'visible', timeout: 10_000 })
+      .then(() => true)
+      .catch(() => false)
+    if (askedForCode) {
+      await codeInput.fill('424242')
+      await residentPage.getByTestId('join-verify-submit').click()
+    }
+
+    await residentPage.waitForURL(
+      `**${residentSetupUrl(official.officeSlug)}`,
+      {
+        timeout: 90_000,
+      },
+    )
+
+    const profileResponse = await residentApi.put(
+      '/api/v1/resident-join/profile',
+      {
+        data: {
+          officeSlug: official.officeSlug,
+          addressLine1: voter.address.line1,
+          addressLine2: null,
+          city: voter.address.city,
+          state: voter.address.state,
+          zip: voter.address.zip,
+          consentVersion: RESIDENT_CONSENT_VERSION,
+        },
+      },
+    )
+    expect(profileResponse.ok()).toBe(true)
+
+    // Run the match, then reject the candidate it shows so `residentPersonId`
+    // is recorded. No candidate means no id was ever written and the resident
+    // cannot appear in the read, so that is a failure here, not a quiet pass.
+    const match = await residentApi.post('/api/v1/resident-join/match', {
+      data: { officeSlug: official.officeSlug },
+    })
+    expect(match.ok()).toBe(true)
+    const matchBody = (await match.json()) as { outcome: string }
+    if (
+      matchBody.outcome !== 'verified' &&
+      matchBody.outcome !== 'needs_confirmation'
+    ) {
+      throw new Error(
+        `Resident match ended ${matchBody.outcome} with no candidate to ` +
+          'reject, so residentPersonId was never recorded and the provenance ' +
+          'assertion cannot run.',
+      )
+    }
+    const rejected = await residentApi.post('/api/v1/resident-join/match', {
+      data: { officeSlug: official.officeSlug, decision: 'reject' },
+    })
+    expect(rejected.ok()).toBe(true)
+    const rejectedBody = (await rejected.json()) as {
+      outcome: string
+      residentPersonId: string | null
+    }
+    // A FIRST reject mints the id and answers `new`; `settled` is the repeat
+    // answer, once the column is already set.
+    expect(rejectedBody.outcome).toBe('new')
+    expect(rejectedBody.residentPersonId).toBeTruthy()
+
+    // Asking again is the idempotent read: the same id, and the step is done.
+    const again = await residentApi.post('/api/v1/resident-join/match', {
+      data: { officeSlug: official.officeSlug, decision: 'reject' },
+    })
+    expect(again.ok()).toBe(true)
+    const againBody = (await again.json()) as {
+      outcome: string
+      residentPersonId: string | null
+    }
+    expect(againBody.outcome).toBe('settled')
+    expect(againBody.residentPersonId).toBe(rejectedBody.residentPersonId)
+
+    // The people read for the office, under the residentSignup source filter,
+    // counts the resident, and reads them back by the id the match just
+    // recorded. Wrapped in `eventually` because the federated read can lag the
+    // Postgres write the sign-up just committed behind it.
+    const residentName = `${voter.firstName} ${voter.lastName}`
+    const residentPersonId = rejectedBody.residentPersonId!
+    await eventually(
+      { that: 'the office’s people read returns the resident', retries: 10 },
+      async () => {
+        const countResponse = await official.client.post<{ count: number }>(
+          '/v1/contacts/count',
+          { source: ['residentSignup'] },
+          { validateStatus: () => true },
+        )
+        expect(countResponse.status).toBe(201)
+        expect(
+          countResponse.data.count,
+          'the resident is visible to the office’s residentSignup source filter',
+        ).toBeGreaterThanOrEqual(1)
+
+        // Not by a surname search: the voter is whichever district voter the
+        // seed found, a common surname's rows can land past the first page,
+        // and a flake here gates the release train. The id is the one thing
+        // that cannot miss.
+        //
+        // `isNewContact` is derived from the source, so the person the file
+        // does not hold is a new contact.
+        const residentRead = await official.client.get<{
+          source?: string
+          firstName?: string | null
+          isNewContact?: boolean
+        }>(`/v1/contacts/${residentPersonId}`, {
+          validateStatus: () => true,
+        })
+        expect(residentRead.status).toBe(200)
+        expect(
+          residentRead.data.source,
+          'the resident appears in the people read with ContactSource residentSignup',
+        ).toBe('residentSignup')
+        expect(
+          residentRead.data.isNewContact,
+          'a resident we minted the id for is a new contact',
+        ).toBe(true)
+        expect(residentRead.data.firstName).toBe(voter.firstName)
+      },
+    )
+
+    // Once the API can see them, the official's own UI must find the resident
+    // and show the record the sign-up produced. Contacts is org-scoped through
+    // the cookie, and `seedPanelOfficial` leaves the campaign org selected, so
+    // the browser is pointed at the office's org first.
+    await page.context().addCookies([
+      {
+        name: 'organization-slug',
+        value: official.officeSlug,
+        domain: new URL(baseURL).hostname,
+        path: '/',
+        sameSite: 'Lax',
+      },
+    ])
+    await setFlagOverrides(page, {
+      [RESIDENT_SIGN_UP_FLAG]: 'on',
+      'serve-citizen-panels': 'on',
+    })
+    await gotoCrmContacts(page)
+    // The minted id is what the typeahead disambiguates on, so a namesake can
+    // never satisfy the search for the resident.
+    const panel = await openPersonViaTypeahead(page, {
+      id: residentPersonId,
+      firstName: voter.firstName,
+      lastName: voter.lastName,
+      nameSuffix: null,
+      age: null,
+      gender: null,
+      homeowner: null,
+      cellPhone: null,
+    })
+    await expect(
+      panel.getByRole('heading', { name: residentName, exact: true }),
+    ).toBeVisible()
+    // `RESIDENT_SIGNUP_LABEL` in importContactsCopy.ts, on the record because
+    // `source === 'residentSignup'`.
+    await expect(
+      panel.getByText('Signed up themselves', { exact: true }),
+    ).toBeVisible()
+    // `CivicPanelRow` renders only for a Serve org with the flag on. Only the
+    // row is asserted: the switch's checked state comes from
+    // `contact_current_status`, which the sign-up does not write, so a fresh
+    // resident reads `left` there.
+    await expect(
+      panel.getByRole('switch', { name: 'On your civic panel' }),
+    ).toBeVisible()
+  } finally {
+    await residentContext.close()
+  }
 })

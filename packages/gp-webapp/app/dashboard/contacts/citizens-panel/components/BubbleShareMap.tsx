@@ -19,9 +19,14 @@ import {
   type ShareChartCopy,
 } from '../citizensPanelCopy'
 import {
+  ABOUT_RIGHT_WITHIN,
+  BIT_LESS_UNDER,
   buildBloom,
   EVEN_WITHIN,
+  FEW_EXPECTED,
+  HALF_SHARE,
   sharePercent,
+  type AnswerReach,
   type BloomItem,
   type Petal,
 } from './panelCharts'
@@ -131,6 +136,40 @@ const RATIO: maplibregl.ExpressionSpecification = [
   ['/', SHARE, DISTRICT_SHARE],
   1,
 ]
+// The petals' red, yellow and green and the muted gray, written out like
+// BUCKET_COLOR.
+export const REACH_COLOR: Record<AnswerReach, string> = {
+  low: 'rgb(220, 38, 38)',
+  short: 'rgb(234, 179, 8)',
+  met: 'rgb(22, 163, 74)',
+  few: 'rgb(115, 115, 115)',
+}
+
+// answerReach over judgedShares, in the map's expression language: a
+// bubble's answers and expected answers out of `total`.
+export const answerReachColor = (
+  total: number,
+): maplibregl.ExpressionSpecification => {
+  const answers: maplibregl.ExpressionSpecification = ['*', SHARE, total]
+  const expected: maplibregl.ExpressionSpecification = [
+    '*',
+    DISTRICT_SHARE,
+    total,
+  ]
+  return [
+    'case',
+    ['<', expected, FEW_EXPECTED],
+    REACH_COLOR.few,
+    ['<', ['abs', ['-', answers, expected]], ABOUT_RIGHT_WITHIN],
+    REACH_COLOR.met,
+    ['<', ['/', answers, expected], HALF_SHARE],
+    REACH_COLOR.low,
+    ['<', ['/', answers, expected], BIT_LESS_UNDER],
+    REACH_COLOR.short,
+    REACH_COLOR.met,
+  ]
+}
+
 export const bubbleColor: maplibregl.ExpressionSpecification = [
   'case',
   ['<', ['abs', ['-', RATIO, 1]], EVEN_WITHIN],
@@ -244,15 +283,54 @@ const placeLabelLayerOf = (map: maplibregl.Map): string | undefined =>
         layer['source-layer'] === 'place',
     )?.id
 
+// The office's district boundary, once there is one to draw (DATA-2663).
+export type DistrictOutline = GeoJSON.Polygon | GeoJSON.MultiPolygon
+
 interface Drawn {
   data: GeoJSON.FeatureCollection<GeoJSON.Point, BubbleProps>
   everyone: number
+  color: maplibregl.ExpressionSpecification
+  outline?: DistrictOutline
 }
 
 // A cell or cluster with no people is residents only: summed, never drawn.
 const HEARD: maplibregl.FilterSpecification = ['>', ['get', 'people'], 0]
 
-const install = (map: maplibregl.Map, { data, everyone }: Drawn) => {
+const OUTLINE_SOURCE_ID = 'bubble-share-outline'
+
+// The district boundary can arrive after the map has loaded, change, or go.
+const syncOutline = (
+  map: maplibregl.Map,
+  outline: DistrictOutline | undefined,
+) => {
+  const source = map.getSource<maplibregl.GeoJSONSource>(OUTLINE_SOURCE_ID)
+  if (!outline) {
+    if (source) {
+      map.removeLayer(OUTLINE_SOURCE_ID)
+      map.removeSource(OUTLINE_SOURCE_ID)
+    }
+    return
+  }
+  if (source) {
+    source.setData(outline)
+    return
+  }
+  map.addSource(OUTLINE_SOURCE_ID, { type: 'geojson', data: outline })
+  map.addLayer(
+    {
+      id: OUTLINE_SOURCE_ID,
+      type: 'line',
+      source: OUTLINE_SOURCE_ID,
+      paint: { 'line-color': 'rgb(24, 24, 27)', 'line-width': 2.5 },
+    },
+    map.getLayer(BUBBLE_LAYER_ID) ? BUBBLE_LAYER_ID : placeLabelLayerOf(map),
+  )
+}
+
+const install = (
+  map: maplibregl.Map,
+  { data, everyone, color, outline }: Drawn,
+) => {
   if (map.getSource(SOURCE_ID)) return
   map.addSource(SOURCE_ID, {
     type: 'geojson',
@@ -267,6 +345,7 @@ const install = (map: maplibregl.Map, { data, everyone }: Drawn) => {
     },
   })
   const beforeId = placeLabelLayerOf(map)
+  syncOutline(map, outline)
   map.addLayer(
     {
       id: BUBBLE_LAYER_ID,
@@ -274,7 +353,7 @@ const install = (map: maplibregl.Map, { data, everyone }: Drawn) => {
       source: SOURCE_ID,
       filter: HEARD,
       paint: {
-        'circle-color': bubbleColor,
+        'circle-color': color,
         'circle-radius': bubbleRadius(everyone),
         'circle-opacity': 1,
         'circle-stroke-color': 'rgb(255, 255, 255)',
@@ -304,16 +383,25 @@ const install = (map: maplibregl.Map, { data, everyone }: Drawn) => {
   )
 }
 
-const BubbleCanvas = ({
+// `answersTotal` colors the bubbles as the results page's rows are
+// (answerReach) and leaves the legend to the page; without it, over, under
+// and about even.
+export const BubbleCanvas = ({
   bubbles,
   label,
   peopleText,
   copy,
+  answersTotal,
+  outline,
+  className,
 }: {
   bubbles: PlaceBubble[]
   label: string
   peopleText: (people: number) => string
   copy: ShareChartCopy
+  answersTotal?: number
+  outline?: DistrictOutline
+  className?: string
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const mapRef = useRef<maplibregl.Map | null>(null)
@@ -322,8 +410,13 @@ const BubbleCanvas = ({
     () => ({
       data: featuresOf(bubbles),
       everyone: bubbles.reduce((sum, { people }) => sum + people, 0),
+      color:
+        answersTotal === undefined
+          ? bubbleColor
+          : answerReachColor(answersTotal),
+      outline,
     }),
-    [bubbles],
+    [bubbles, answersTotal, outline],
   )
   const drawnRef = useRef(drawn)
   const peopleTextRef = useRef(peopleText)
@@ -455,11 +548,18 @@ const BubbleCanvas = ({
       'circle-radius',
       bubbleRadius(drawn.everyone),
     )
+    map.setPaintProperty(BUBBLE_LAYER_ID, 'circle-color', drawn.color)
+    syncOutline(map, drawn.outline)
   }, [drawn])
 
   if (mapUnavailable) {
     return (
-      <div className="flex h-80 w-full items-center justify-center rounded-lg border border-border p-8 text-center text-sm text-muted-foreground">
+      <div
+        className={cn(
+          'flex h-80 w-full items-center justify-center rounded-lg border border-border p-8 text-center text-sm text-muted-foreground',
+          className,
+        )}
+      >
         {MAP_UNAVAILABLE_MESSAGE}
       </div>
     )
@@ -471,22 +571,27 @@ const BubbleCanvas = ({
         ref={containerRef}
         role="img"
         aria-label={label}
-        className="h-80 w-full overflow-hidden rounded-lg border border-border"
+        className={cn(
+          'h-80 w-full overflow-hidden rounded-lg border border-border',
+          className,
+        )}
       />
-      <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-xs text-foreground">
-        <span className="flex items-center gap-1.5">
-          <Swatch className="bg-primary" />
-          {copy.mapLegend.over}
-        </span>
-        <span className="flex items-center gap-1.5">
-          <Swatch className="bg-warning" />
-          {copy.mapLegend.under}
-        </span>
-        <span className="flex items-center gap-1.5">
-          <Swatch className="bg-grayscale-700" />
-          {copy.mapLegend.even}
-        </span>
-      </div>
+      {answersTotal === undefined ? (
+        <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-xs text-foreground">
+          <span className="flex items-center gap-1.5">
+            <Swatch className="bg-primary" />
+            {copy.mapLegend.over}
+          </span>
+          <span className="flex items-center gap-1.5">
+            <Swatch className="bg-warning" />
+            {copy.mapLegend.under}
+          </span>
+          <span className="flex items-center gap-1.5">
+            <Swatch className="bg-grayscale-700" />
+            {copy.mapLegend.even}
+          </span>
+        </div>
+      ) : null}
     </>
   )
 }

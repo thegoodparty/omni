@@ -49,7 +49,7 @@ export const serverPeopleRelation = (
   bind: Bag['bind'],
   includeUploadMarker?: true,
 ): string => {
-  if (scope.mode !== 'serve' || !scope.overlay) return peopleTable(scope)
+  if (!scope.overlay) return peopleTable(scope)
   const { organizationSlug, districtId } = scope.overlay
   return contactOverlayTable(
     {

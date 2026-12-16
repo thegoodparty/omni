@@ -30,21 +30,15 @@ import {
 } from '@styleguide/components/ui/icons'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import { clientRequest } from 'gpApi/typed-request'
-import { ANSWER_SHARE_COPY, RESULTS_COPY } from '../resultsCopy'
+import { RESULTS_COPY } from '../resultsCopy'
 import {
   READ_STATUS_COPY,
   READ_STATUS_DOT,
   getAnswersHref,
 } from '../../readStatusCopy'
 import { READ_STATUS_PROPERTY } from '../../readStatusProperty'
-import {
-  CivicPanelBloom,
-  groupBloomItems,
-} from 'app/dashboard/contacts/citizens-panel/components/CivicPanelBloom'
-import { BubbleShareMap } from 'app/dashboard/contacts/citizens-panel/components/BubbleShareMap'
 import { useServePlace } from 'app/dashboard/contacts/citizens-panel/managedPanelCopy'
 import {
-  capitalizeFirst,
   CITIZENS_PANEL_PATH,
   SERVE_CITIZENS_PANEL_COPY,
 } from 'app/dashboard/contacts/citizens-panel/citizensPanelCopy'
@@ -55,6 +49,7 @@ import {
   PriorityCommentsDownload,
   PriorityThemeComments,
 } from './PriorityThemeComments'
+import { WhoAnsweredByArea, WhoAnsweredByGroup } from './WhoAnswered'
 
 const Section = ({
   title,
@@ -461,58 +456,9 @@ const HeardSections = ({
       )}
     </Section>
 
-    <Section title={RESULTS_COPY.mapTitle}>
-      {results.places.length === 0 && (results.bubbles ?? []).length === 0 ? (
-        <p className="text-sm text-muted-foreground">
-          {results.respondents.total > 0
-            ? RESULTS_COPY.mapNotReady
-            : RESULTS_COPY.mapEmpty}
-        </p>
-      ) : (
-        <BubbleShareMap
-          items={results.places.map(
-            ({ key, label, districtShare, answerShare }) => ({
-              key,
-              // A place with no name yet is a part of the place, never
-              // its number.
-              label: label
-                ? capitalizeFirst(label)
-                : SERVE_CITIZENS_PANEL_COPY.unnamedTract(
-                    place ?? SERVE_CITIZENS_PANEL_COPY.yourDistrict,
-                  ),
-              districtShare,
-              memberShare: answerShare,
-            }),
-          )}
-          bubbles={results.bubbles ?? []}
-          caption={ANSWER_SHARE_COPY.areasCaption.tract}
-          copy={ANSWER_SHARE_COPY}
-          label={RESULTS_COPY.placesMapLabel}
-          peopleText={RESULTS_COPY.bubblePeople}
-          testId="priority-places-map"
-        />
-      )}
-    </Section>
+    <WhoAnsweredByArea results={results} place={place} />
 
-    <Section title={RESULTS_COPY.representationTitle}>
-      {results.groups.length > 0 ? (
-        <CivicPanelBloom
-          items={groupBloomItems(
-            results.groups.map(({ group, districtShare, answerShare }) => ({
-              group,
-              districtShare,
-              memberShare: answerShare,
-            })),
-          )}
-          showNext={false}
-          copy={ANSWER_SHARE_COPY}
-        />
-      ) : (
-        <p className="text-sm text-muted-foreground">
-          {RESULTS_COPY.representationUnavailable}
-        </p>
-      )}
-    </Section>
+    <WhoAnsweredByGroup results={results} place={place} />
 
     {results.overview && (
       <section

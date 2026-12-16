@@ -36,10 +36,9 @@ import minted. A resident of the requesting org who signed themselves up adds
 `{ kind: 'resident_signup' }` for the address they typed, and only when the
 read can honour that claim: `PeopleDatasetService.hasResidentLayer` is true
 (the switch on, the office matching this person) as well as the membership row
-existing. Until the view makes the resident's address win over L2's, the field
-still returns L2's line, so claiming otherwise would label a value we never
-read. The kind carries no office slug because the membership row already has
-the office (`ContactFieldSourceSchema`).
+existing. The people read puts the resident's own address over L2's, so the
+claim matches what the read returns. The kind carries no office slug because
+the membership row already has the office (`ContactFieldSourceSchema`).
 
 The service takes `PeopleDatasetService` for that one check; both live in
 modules this one already imports, so nothing else changed.
@@ -298,11 +297,18 @@ and feed row. The E2E
 the API path, undoes it from the upload's page, and checks the person's
 sources and Import history. People reads are
 `e2e-tests/tests/app/contacts/import-contacts-people-reads.spec.ts`, tagged
-`@dev-only`: previews read dev's overlay (`gp_api_contact_overlay_dev`) but
+`@dev-only`: previews read the dev foreign catalog over dev's Postgres but
 write their own database, so a preview's imports never reach people reads.
 It runs on the release train against dev, and checks that new people and a
 matched voter's email show in search, person detail and counts (`source`,
 `hasEmail`, `newContactsCount`), then that undo takes them back out.
+`e2e-tests/tests/app/contacts/import-contacts-new-contact-ui.spec.ts` carries
+the same tag and proves a Win campaign's import reaches its CRM reads and the
+browser: the new contact comes back from search with `isNewContact`, the
+counts and `newContactsCount` include it, and the Win person record opens with
+the "Not in your voter file" badge. It covers the CRM path only — the Win
+agent's people_data scope has no deterministic HTTP surface, so
+`resolveAgentScope` and its join are pinned by unit tests.
 The wizard in a browser:
 `e2e-tests/tests/app/contacts/import-contacts-wizard.spec.ts` picks a CSV
 through the file input, maps its columns by hand, affirms consent, so the

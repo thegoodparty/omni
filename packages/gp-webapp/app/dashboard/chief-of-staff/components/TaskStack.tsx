@@ -244,7 +244,7 @@ const TaskStack = ({
       isManagedCivicPanelCard(card) ||
       isManagedCivicPanelHeadsUpCard(card) ||
       managedPanelProgressPhase(card) !== null,
-    leadsPanel: isGoodReadReportBackCard(card),
+    leadsPanel: card.type === 'results_ready' || isGoodReadReportBackCard(card),
     managedPanel: isManagedCivicPanelCard(card),
     managedProgress: managedPanelProgressPhase(card),
     headsUp: isManagedCivicPanelHeadsUpCard(card),
@@ -273,10 +273,14 @@ const TaskStack = ({
   // A new official meets their Chief of Staff before anything else, then
   // builds the panel, then sets priorities. A report back on a good read
   // leads the panel cards: there is something real to tell the people who
-  // answered. Before that it waits with the rest.
+  // answered. Before that it waits with the rest. Results that just came in
+  // lead too, and come before any report back.
   const deck: DeckCard[] = [
     ...onboardingCards.filter((card) => card.onboardingKey === 'meet'),
-    ...dashboardCards.filter((card) => card.leadsPanel),
+    ...dashboardCards.filter((card) => card.kind === 'results_ready'),
+    ...dashboardCards.filter(
+      (card) => card.leadsPanel && card.kind !== 'results_ready',
+    ),
     ...dashboardCards.filter((card) => card.peopleFirst),
     ...onboardingCards.filter((card) => card.onboardingKey !== 'meet'),
     ...dashboardCards.filter((card) => !card.peopleFirst && !card.leadsPanel),
@@ -601,7 +605,10 @@ const TaskStack = ({
                       Ask about this
                     </Button>
                   )}
+                {/* New results are opened or marked done, never skipped:
+                    they hold the priority's report back. */}
                 {!leaving &&
+                  front.kind !== 'results_ready' &&
                   (front.kind === 'civic_panel' ||
                   front.kind === 'report_back' ? (
                     <DropdownMenu>

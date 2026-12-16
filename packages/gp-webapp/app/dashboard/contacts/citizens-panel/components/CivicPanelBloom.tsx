@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import type { CivicPanelCompositionGroup } from '@goodparty_org/contracts'
 import { cn } from '@styleguide/lib/utils'
 import {
@@ -48,17 +49,23 @@ const CX = LABELED.width / 2
 const CY = LABELED.height / 2
 const LABEL_R = BLOOM_RMAX + 14
 
-const REACH: Record<Petal['reach'], { petal: string; swatch: string }> = {
-  low: { petal: 'fill-destructive', swatch: 'bg-destructive' },
-  short: { petal: 'fill-yellow-500', swatch: 'bg-yellow-500' },
-  met: { petal: 'fill-success', swatch: 'bg-success' },
-}
+export const REACH: Record<Petal['reach'], { petal: string; swatch: string }> =
+  {
+    low: { petal: 'fill-destructive', swatch: 'bg-destructive' },
+    short: { petal: 'fill-yellow-500', swatch: 'bg-yellow-500' },
+    met: { petal: 'fill-success', swatch: 'bg-success' },
+    few: { petal: 'fill-muted-foreground', swatch: 'bg-muted-foreground' },
+  }
 
-const REACH_ORDER = ['low', 'short', 'met'] as const
+const REACH_ORDER = ['low', 'short', 'met', 'few'] as const
+// Best to worst, as the results page groups its rows.
+export const ANSWER_REACH_ORDER = ['met', 'short', 'low', 'few'] as const
 
 // Color stays on the petals; a group short of its share is named in bold.
 const nameWeight = (petal: Petal) =>
-  petal.reach === 'met' ? 'font-medium' : 'font-semibold'
+  petal.reach === 'met' || petal.reach === 'few'
+    ? 'font-medium'
+    : 'font-semibold'
 
 const petalText = (copy: ShareChartCopy, petal: Petal) =>
   copy.shares(
@@ -72,7 +79,7 @@ const labeledPetals = (bloom: Bloom): Petal[] =>
   bloom.petals.length <= LABEL_ALL_UP_TO
     ? bloom.petals
     : bloom.petals
-        .filter((petal) => petal.reach !== 'met')
+        .filter((petal) => petal.reach !== 'met' && petal.reach !== 'few')
         .sort((a, b) => a.ratio - b.ratio)
         .slice(0, LIST_SIZE)
 
@@ -80,11 +87,13 @@ const Flower = ({
   bloom,
   labeled,
   copy,
+  answersTotal,
   className,
 }: {
   bloom: Bloom
   labeled: boolean
   copy: ShareChartCopy
+  answersTotal?: number
   className?: string
 }) => {
   const viewBox = labeled
@@ -97,22 +106,29 @@ const Flower = ({
       viewBox={viewBox}
       className={cn('h-auto w-full', className)}
       role="img"
-      aria-label={copy.groupsSummary(bloom.atShare, bloom.petals.length)}
+      aria-label={
+        answersTotal === undefined
+          ? copy.groupsSummary(bloom.atShare, bloom.petals.length)
+          : copy.groupsSummary(answersTotal, bloom.petals.length)
+      }
     >
       <path
         d={bloom.petals.map((petal) => sector(petal, BLOOM_RMAX)).join(' ')}
         className="fill-muted stroke-border"
       />
-      {REACH_ORDER.map((reach) => (
-        <path
-          key={reach}
-          d={bloom.petals
-            .filter((petal) => petal.reach === reach && petal.radius > BLOOM_R0)
-            .map((petal) => sector(petal, petal.radius))
-            .join(' ')}
-          className={REACH[reach].petal}
-        />
-      ))}
+      {REACH_ORDER.map((reach) => {
+        const petals = bloom.petals.filter(
+          (petal) => petal.reach === reach && petal.radius > BLOOM_R0,
+        )
+        // The gray of too few to tell is only for a priority's answers.
+        return reach !== 'few' || petals.length > 0 ? (
+          <path
+            key={reach}
+            d={petals.map((petal) => sector(petal, petal.radius)).join(' ')}
+            className={REACH[reach].petal}
+          />
+        ) : null
+      })}
       <circle
         cx={CX}
         cy={CY}
@@ -129,7 +145,9 @@ const Flower = ({
         textAnchor="middle"
         className="fill-foreground text-lg font-semibold"
       >
-        {`${bloom.atShare} of ${bloom.petals.length}`}
+        {answersTotal === undefined
+          ? `${bloom.atShare} of ${bloom.petals.length}`
+          : answersTotal.toLocaleString()}
       </text>
       <text
         x={CX}
@@ -171,54 +189,75 @@ const Swatch = ({ className }: { className: string }) => (
 // petals', so `showNext` only says every group has its share, and is off
 // when the status above names someone. A priority's results draw the same
 // petals from who answered, with their own `copy`.
+// `answers` draws a priority's answers judged on counts (each item's
+// `reach`): the center holds how many answered, the legend adds too few
+// to tell, and the caller lists the groups its own way.
 export const CivicPanelBloom = ({
   items,
   showNext,
   copy = MEMBER_SHARE_COPY,
   testId = 'civic-panel-bloom',
+  answers,
 }: {
   items: BloomItem[]
   showNext: boolean
   copy?: ShareChartCopy
   testId?: string
+  answers?: { total: number; list: ReactNode }
 }) => {
   const bloom = buildBloom(items)
+  const legend = answers
+    ? ANSWER_REACH_ORDER
+    : (['low', 'short', 'met'] as const)
   // Both shares are too long to sit around the flower, so the list carries
   // them for every petal, furthest under first, at every width.
   const listed = [...bloom.petals].sort((a, b) => a.ratio - b.ratio)
   return (
     <div className="flex flex-col gap-3" data-testid={testId}>
-      <p className="text-sm text-muted-foreground">{copy.groupsCaption}</p>
+      {answers ? null : (
+        <p className="text-sm text-muted-foreground">{copy.groupsCaption}</p>
+      )}
       <div className="mx-auto w-full max-w-[20rem] sm:max-w-[37.5rem]">
-        <Flower bloom={bloom} labeled copy={copy} className="hidden sm:block" />
+        <Flower
+          bloom={bloom}
+          labeled
+          copy={copy}
+          answersTotal={answers?.total}
+          className="hidden sm:block"
+        />
         <Flower
           bloom={bloom}
           labeled={false}
           copy={copy}
+          answersTotal={answers?.total}
           className="sm:hidden"
         />
       </div>
-      <ul className="flex flex-col gap-1">
-        {listed.map((petal) => {
-          return (
-            <li
-              key={petal.key}
-              className="flex items-center justify-between gap-3 text-sm"
-            >
-              <span
-                className={cn('min-w-0 text-foreground', nameWeight(petal))}
+      {answers ? (
+        answers.list
+      ) : (
+        <ul className="flex flex-col gap-1">
+          {listed.map((petal) => {
+            return (
+              <li
+                key={petal.key}
+                className="flex items-center justify-between gap-3 text-sm"
               >
-                {petal.label}
-              </span>
-              <span className="shrink-0 whitespace-nowrap text-foreground">
-                {petalText(copy, petal)}
-              </span>
-            </li>
-          )
-        })}
-      </ul>
+                <span
+                  className={cn('min-w-0 text-foreground', nameWeight(petal))}
+                >
+                  {petal.label}
+                </span>
+                <span className="shrink-0 whitespace-nowrap text-foreground">
+                  {petalText(copy, petal)}
+                </span>
+              </li>
+            )
+          })}
+        </ul>
+      )}
       <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-xs text-foreground">
-        {REACH_ORDER.map((reach) => (
+        {legend.map((reach) => (
           <span key={reach} className="flex items-center gap-1.5">
             <Swatch className={REACH[reach].swatch} />
             {copy.bloomLegend[reach]}

@@ -127,15 +127,23 @@ const reportBackCardContent = (
 // How long a results-ready card stays open after the last results file.
 export const RESULTS_READY_CARD_DAYS = 14
 
+// A priority's card leads its report back card: the official sees what
+// people said before they are asked to tell them what they heard.
 const resultsReadyCardContent = (
-  send: Pick<Outreach, 'id' | 'name' | 'priorityId'>,
+  send: Pick<Outreach, 'id' | 'name' | 'priorityId'> & {
+    priority: { title: string } | null
+  },
   people: number,
 ) => ({
-  title: send.name?.trim()
-    ? `Results are in: ${send.name.trim()}`
-    : 'Results are in for your text',
-  summary:
-    people === 0
+  title: send.priority
+    ? `Your results are in: ${send.priority.title}`
+    : send.name?.trim()
+      ? `Results are in: ${send.name.trim()}`
+      : 'Results are in for your text',
+  summary: send.priority
+    ? `${people} ${people === 1 ? 'person' : 'people'} answered your ` +
+      'question. See what they said before you tell them what you heard.'
+    : people === 0
       ? 'Nobody replied to your text this time.'
       : `${people} ${people === 1 ? 'person' : 'people'} replied to your text.`,
   ctaLabel: 'See what we heard',
@@ -482,6 +490,7 @@ export class DashboardCardsService extends createPrismaBase(
         id: true,
         name: true,
         priorityId: true,
+        priority: { select: { title: true } },
         resultsFinalAt: true,
       },
     })
@@ -510,6 +519,7 @@ export class DashboardCardsService extends createPrismaBase(
         const people = new Set(
           replies.filter(hasWords).map((reply) => reply.personId),
         ).size
+        if (send.priority && people === 0) continue
         await tx.dashboardCard.create({
           data: {
             electedOfficeId: electedOffice.id,
@@ -1059,7 +1069,7 @@ export class DashboardCardsService extends createPrismaBase(
     bucket: DashboardCardBucket,
     { includeCivicPanel = false }: { includeCivicPanel?: boolean } = {},
   ): Promise<DashboardCard[]> {
-    return this.findMany({
+    const rows = await this.findMany({
       where: {
         ...this.bucketWhere(electedOfficeId, bucket),
         // Off, the panel cards an office already has stay out of every list.
@@ -1074,6 +1084,41 @@ export class DashboardCardsService extends createPrismaBase(
       },
       orderBy: { dueDate: Prisma.SortOrder.asc },
     })
+    return bucket === 'done' || bucket === 'skipped'
+      ? rows
+      : this.holdReportBacks(electedOfficeId, rows)
+  }
+
+  // A priority's report back waits behind its open results card, so the
+  // official is never asked to share results they have not seen.
+  private async holdReportBacks(
+    electedOfficeId: string,
+    rows: DashboardCard[],
+  ): Promise<DashboardCard[]> {
+    if (!rows.some((card) => card.type === DashboardCardType.report_back)) {
+      return rows
+    }
+    const open = await this.findMany({
+      where: {
+        electedOfficeId,
+        type: DashboardCardType.results_ready,
+        dismissedAt: null,
+        completedAt: null,
+      },
+      select: { sourceExternalId: true },
+    })
+    const sendIds = open.map((card) => Number(card.sourceExternalId))
+    if (sendIds.length === 0) return rows
+    const sends = await this.client.outreach.findMany({
+      where: { id: { in: sendIds }, priorityId: { not: null } },
+      select: { priorityId: true },
+    })
+    const held = new Set(sends.map((send) => send.priorityId))
+    return rows.filter(
+      (card) =>
+        card.type !== DashboardCardType.report_back ||
+        !held.has(card.sourceExternalId),
+    )
   }
 
   private bucketWhere(

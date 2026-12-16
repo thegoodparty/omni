@@ -151,7 +151,11 @@ describe('fake identities for a test-owned organization', () => {
       ...synthetic,
       mode: 'serve',
       base: 'constituents',
-      overlay: { organizationSlug: 'eo-synthetic', districtId: 'district-1' },
+      overlay: {
+        organizationSlug: 'eo-synthetic',
+        districtId: 'district-1',
+        uploads: true,
+      },
     } as const
     const { sql } = buildPeopleDataStatement(PATHS.projection, scope)
     expect(sql).toContain('FULL OUTER JOIN')

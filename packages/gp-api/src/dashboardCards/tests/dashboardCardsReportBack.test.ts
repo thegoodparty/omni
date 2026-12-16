@@ -4,6 +4,7 @@ import {
   DashboardCardType,
   OutreachStatus,
   OutreachType,
+  PollIndividualMessageSender,
   PrioritySource,
   SynthesisRunStatus,
   SynthesisScope,
@@ -107,6 +108,50 @@ const listCards = async (orgSlug: string, bucket = 'active') => {
 }
 
 describe("the Chief of Staff's report back card", () => {
+  it("waits behind the priority's open results card", async () => {
+    const slug = 'eo-report-back-held'
+    const { priority } = await seedOffice(slug)
+    const send = await seedSend(slug, { priorityId: priority.id })
+    await service.prisma.outreach.update({
+      where: { id: send.id },
+      data: { resultsFinalAt: new Date() },
+    })
+    await service.prisma.pollIndividualMessage.create({
+      data: {
+        id: 'report-back-held-reply',
+        outreachId: send.id,
+        personId: 'person-1',
+        content: 'More parking',
+        sender: PollIndividualMessageSender.CONSTITUENT,
+        sentAt: new Date(),
+      },
+    })
+    const listAll = async (bucket = 'active') => {
+      const res = await service.client.get<DashboardCardsResponse>(
+        `/v1/dashboard/cards?bucket=${bucket}`,
+        { headers: { 'x-organization-slug': slug } },
+      )
+      return res.data.cards
+    }
+
+    const before = await listAll()
+    const results = before.find((card) => card.type === 'results_ready')
+    expect(results).toBeDefined()
+    expect(before.some((card) => card.type === 'report_back')).toBe(false)
+    const week = await listAll('this_week')
+    expect(week.some((card) => card.type === 'report_back')).toBe(false)
+
+    const done = await service.client.put(
+      `/v1/dashboard/cards/${results!.id}/complete`,
+      {},
+      { headers: { 'x-organization-slug': slug } },
+    )
+    expect(done.status).toBe(204)
+
+    const after = await listAll()
+    expect(after.some((card) => card.type === 'report_back')).toBe(true)
+  })
+
   it('appears once a priority text has its replies in, one card for the priority', async () => {
     const slug = 'eo-report-back-appears'
     const { priority } = await seedOffice(slug)

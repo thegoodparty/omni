@@ -32,6 +32,10 @@ import {
 } from './components/data-platform-jobs'
 import { createRobocallAudioBucket } from './components/robocall-audio-bucket'
 import { createService } from './components/service'
+import {
+  createWebAnswerGateway,
+  webAnswerGatewayUrl,
+} from './components/web-answer-gateway'
 import { createSitemapsBucket } from './components/sitemaps-bucket'
 import { createVpc } from './components/vpc'
 import { GP_API_SECRET_KEYS } from './gp-api-secret-keys'
@@ -804,6 +808,13 @@ export = async () => {
   const modelAgreements =
     environment === 'dev' ? await createBedrockModelAgreements(region) : []
 
+  // Each stack owns its Web Answer Gateway and service role, including each
+  // PR preview, so its task role invokes only the gateway in its own stack.
+  const webAnswerGateway =
+    environment === 'preview'
+      ? createWebAnswerGateway({ environment, prNumber: prNumber! })
+      : createWebAnswerGateway({ environment })
+
   const service = createService({
     modelAgreements,
     dependsOn: rdsInstance ? [rdsInstance] : [],
@@ -1018,27 +1029,13 @@ jwIDAQAB
         dev: '',
         prod: '73',
       }),
-      // Dev and previews read the overlay views over the dev federated
-      // catalog; prod reads the prod one.
-      PEOPLE_DBX_CONTACT_OVERLAY_VIEW: select({
-        preview: 'gp_api_contact_overlay_dev',
-        dev: 'gp_api_contact_overlay_dev',
-        prod: 'gp_api_contact_overlay',
-      }),
-      // Off in every environment until gp-data-platform ships the resident
-      // layer in those views; the read of a missing column fails the whole
-      // statement, so this is the switch that predates it and disables it
-      // after.
-      PEOPLE_DBX_RESIDENT_LAYER: 'false',
-      SERVE_AGENT_CONTACT_OVERLAY_VIEW: select({
-        preview: 'serve_agent_contact_overlay_dev',
-        dev: 'serve_agent_contact_overlay_dev',
-        prod: 'serve_agent_contact_overlay',
-      }),
-      WIN_AGENT_CONTACT_OVERLAY_VIEW: select({
-        preview: 'win_agent_contact_overlay_dev',
-        dev: 'win_agent_contact_overlay_dev',
-        prod: 'win_agent_contact_overlay',
+      // Dev and prod join their residents. Preview stays off because a
+      // preview's database (gpdb_pr_<n>) is unreachable by Databricks, so its
+      // reads could never see its own residents.
+      PEOPLE_DBX_RESIDENT_LAYER: select({
+        preview: 'false',
+        dev: 'true',
+        prod: 'true',
       }),
       SERVE_ANALYSIS_BUCKET_NAME: `serve-analyze-data-${environment === 'preview' ? 'dev' : environment}`,
       MEETING_PIPELINE_BUCKET: meetingPipelineBucketName,
@@ -1065,6 +1062,7 @@ jwIDAQAB
         ? `gpdb_pr_${prNumber}`
         : rdsCluster!.databaseName,
       SECRETS_MANAGER_KEYS: Object.keys(containerSecrets).join(','),
+      AGENTCORE_WEB_ANSWER_GATEWAY_URL: webAnswerGatewayUrl(webAnswerGateway),
       // Names, not credentials. The webhook accepts only this topic, and the
       // reply handler reads only this bucket.
       ...(environment !== 'preview'
@@ -1251,6 +1249,7 @@ jwIDAQAB
             },
           ]
         : []),
+      ...(webAnswerGateway ? [webAnswerGateway.invokePermission] : []),
     ],
   })
 
