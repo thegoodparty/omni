@@ -104,4 +104,12 @@ describe('PinForm', () => {
     await user.paste('123456')
     expect(getPinInput()).toHaveValue('123456')
   })
+
+  it('keeps only the digits of a formatted pasted code', async () => {
+    const user = userEvent.setup()
+    render(<PinForm channels={['email']} onSubmit={vi.fn()} />)
+    getPinInput().focus()
+    await user.paste('Your PIN: 123-456')
+    expect(getPinInput()).toHaveValue('123456')
+  })
 })

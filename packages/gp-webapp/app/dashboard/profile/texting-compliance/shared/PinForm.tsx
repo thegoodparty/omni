@@ -57,6 +57,9 @@ export default function PinForm({
           autoFocus
           aria-label="PIN"
           pattern={REGEXP_ONLY_DIGITS}
+          pasteTransformer={(pasted) =>
+            pasted.replace(/\D/g, '').slice(0, PIN_LENGTH)
+          }
         >
           <InputOTPGroup>
             {Array.from({ length: PIN_LENGTH }, (_, index) => (
