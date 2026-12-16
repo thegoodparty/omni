@@ -15,34 +15,32 @@ describe('SourceInfo', () => {
     expect(container).toBeEmptyDOMElement()
   })
 
-  it('opens its sources on hover, keeps them reachable for the pointer, and closes on leave', async () => {
+  it('stays closed on hover, and opens its sources as links on a click', async () => {
     const user = userEvent.setup()
     render(<SourceInfo citations={CITATIONS} label="Sources for the rule" />)
 
     const trigger = screen.getByRole('button', { name: 'Sources for the rule' })
     expect(trigger).toHaveAttribute('aria-expanded', 'false')
-    expect(screen.queryByRole('link')).not.toBeInTheDocument()
 
     await user.hover(trigger)
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('link')).not.toBeInTheDocument()
+
+    await user.click(trigger)
     expect(trigger).toHaveAttribute('aria-expanded', 'true')
     expect(screen.getByRole('link', { name: /Example A/ })).toHaveAttribute(
       'href',
       'https://example.com/a',
     )
-
-    // Crossing the gap to the popover keeps it open: the link is still there
-    // for the pointer to land on.
-    const popover = screen.getByRole('dialog')
-    await user.hover(popover)
     expect(screen.getAllByRole('link')).toHaveLength(2)
 
-    await user.unhover(popover)
+    await user.keyboard('{Escape}')
     await waitFor(() =>
       expect(trigger).toHaveAttribute('aria-expanded', 'false'),
     )
   })
 
-  it('pins on a click or a tap, so a phone can read the links', async () => {
+  it('stays open when the pointer leaves, and closes on a second click', async () => {
     const user = userEvent.setup()
     render(<SourceInfo citations={CITATIONS} />)
 

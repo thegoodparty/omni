@@ -81,7 +81,7 @@ const BASELINES = {
   // are plain outline Badges, not badges resized to look like filters.
   // -12: quiet buttons recolored by hand use ghostPrimary or
   // ghostDestructive (a 13th, passed as a prop, was never counted).
-  restyledComponents: 402,
+  restyledComponents: 401,
 }
 
 const PACKAGE_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')

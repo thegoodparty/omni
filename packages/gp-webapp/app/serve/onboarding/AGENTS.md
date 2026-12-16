@@ -477,8 +477,8 @@ A sourced issue's card carries one small `SourceInfo` mark at its top right, out
 the label that is the card's selection control, so opening the sources never picks
 the issue. The card reserves that corner (`pr-14` on the label) so a long title
 wraps under the mark rather than colliding with it on a phone. The mark is the
-same hover/click/keyboard popover every other source mark uses, and a card the
-search did not cite has none. On the warm welcome's Focus cards the same mark
+same click/keyboard popover every other source mark uses (it never opens on
+hover), and a card the search did not cite has none. On the warm welcome's Focus cards the same mark
 sits at the top right of each sourced option, in a sibling slot next to the
 radio card (`.pksrc` in `.pkslot`), so opening sources never changes the pick;
 its rating values remain in the selected card's verdict and an unsourced

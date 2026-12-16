@@ -265,7 +265,7 @@ describe('IssueFeedList', () => {
       screen.getByRole('link', { name: /First Issue/ }),
     ).not.toContainElement(sources)
 
-    await user.hover(sources)
+    await user.click(sources)
     expect(screen.getByRole('link', { name: /Rents rising/ })).toHaveAttribute(
       'href',
       'https://example.com/rents',

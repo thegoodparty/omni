@@ -115,7 +115,7 @@ describe('PlanSections press outlets', () => {
     const sources = screen.getByRole('button', {
       name: 'Sources for Press & Media Outlets',
     })
-    await user.hover(sources)
+    await user.click(sources)
 
     const links = await screen.findAllByRole('link')
     expect(links).toHaveLength(2)

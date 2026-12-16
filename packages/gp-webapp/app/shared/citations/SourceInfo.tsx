@@ -1,13 +1,14 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import type { WebCitation } from '@goodparty_org/contracts'
 import { IconButton } from '@styleguide/components/ui/icon-button'
 import {
   Popover,
-  PopoverAnchor,
+  PopoverBody,
   PopoverContent,
+  PopoverTitle,
+  PopoverTrigger,
 } from '@styleguide/components/ui/popover'
-import { ExternalLinkIcon, InfoIcon } from '@styleguide/components/ui/icons'
-import { cn } from '@styleguide/lib/utils'
+import { GlobeIcon, InfoIcon } from '@styleguide/components/ui/icons'
 
 // Structurally the contracts' WebCitation, declared here because gp-webapp
 // reads citations off three different responses and the field is optional on
@@ -20,14 +21,29 @@ export const citationsOf = (value: {
   citations?: CitationLink[] | null
 }): CitationLink[] => value.citations ?? []
 
-// Long enough for the pointer to cross the gap between the icon and the
-// popover on its way to a link.
-const CLOSE_DELAY_MS = 180
+// The site's own icon, from the same public service the styleguide's source
+// chip uses. A site with none, or a blocked request, shows a globe.
+const SiteIcon = ({ url }: { url: string }): React.JSX.Element => {
+  const [failed, setFailed] = useState(false)
+  const host = URL.parse(url)?.hostname
+  if (failed || !host) {
+    return <GlobeIcon aria-hidden className="size-3.5 shrink-0" />
+  }
+  return (
+    <img
+      src={`https://www.google.com/s2/favicons?domain=${host}&sz=64`}
+      alt=""
+      aria-hidden
+      className="size-3.5 shrink-0 rounded-sm"
+      onError={() => setFailed(true)}
+    />
+  )
+}
 
 // The one light source mark on a card or a row: a small muted info button
-// that opens the sources behind it. Hover opens it, so does a click or a
-// tap, and so does the keyboard (Enter or Space on the button); the links
-// stay reachable with the pointer and with Tab.
+// that opens the sources behind it. It opens on a click, a tap or the
+// keyboard (Enter or Space on the button), never on hover, and each source
+// is a chip that links to its page.
 export const SourceInfo = ({
   citations,
   className,
@@ -37,99 +53,47 @@ export const SourceInfo = ({
   className?: string
   label?: string
 }): React.JSX.Element | null => {
-  const [hovered, setHovered] = useState(false)
-  const [pinned, setPinned] = useState(false)
-  const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const trigger = useRef<HTMLButtonElement>(null)
-  const open = hovered || pinned
-
-  const cancelClose = useCallback(() => {
-    if (closeTimer.current) {
-      clearTimeout(closeTimer.current)
-      closeTimer.current = null
-    }
-  }, [])
-  const scheduleClose = useCallback(() => {
-    cancelClose()
-    closeTimer.current = setTimeout(() => setHovered(false), CLOSE_DELAY_MS)
-  }, [cancelClose])
-  useEffect(() => () => cancelClose(), [cancelClose])
-
   if (citations.length === 0) return null
 
   return (
-    <Popover
-      open={open}
-      onOpenChange={(next) => {
-        if (next) return
-        setPinned(false)
-        setHovered(false)
-        cancelClose()
-      }}
-    >
-      <PopoverAnchor asChild>
+    <Popover>
+      <PopoverTrigger asChild>
         <IconButton
-          ref={trigger}
           type="button"
           variant="ghostMuted"
           size="xSmall"
           aria-label={label}
-          aria-haspopup="dialog"
-          aria-expanded={open}
-          className={cn('cursor-help', className)}
-          onClick={() => {
-            // A hover has it open already; the click keeps it there, and the
-            // next one closes it.
-            if (pinned) {
-              setPinned(false)
-              setHovered(false)
-              return
-            }
-            setPinned(true)
-          }}
-          onMouseEnter={() => {
-            cancelClose()
-            setHovered(true)
-          }}
-          onMouseLeave={scheduleClose}
+          className={className}
         >
           <InfoIcon aria-hidden />
         </IconButton>
-      </PopoverAnchor>
+      </PopoverTrigger>
       <PopoverContent
-        align="start"
+        variant="dark"
+        showArrow
+        side="top"
         sideOffset={6}
+        collisionPadding={8}
         aria-label={label}
-        className="max-h-[var(--radix-popover-content-available-height)] w-72 overflow-y-auto overscroll-contain p-3"
-        onPointerDownOutside={(event) => {
-          // The trigger toggles itself; Radix would otherwise close on its
-          // press and the click after it would reopen.
-          if (trigger.current?.contains(event.target as Node)) {
-            event.preventDefault()
-          }
-        }}
-        onMouseEnter={cancelClose}
-        onMouseLeave={scheduleClose}
       >
-        <p className="text-xs font-medium text-muted-foreground">{label}</p>
-        <ul className="mt-2 flex flex-col gap-1.5">
-          {citations.map((citation) => (
-            <li key={`${citation.url}-${citation.label}`}>
-              <a
-                href={citation.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex items-start gap-1 text-sm font-semibold text-info-600 hover:underline"
-              >
-                <span className="min-w-0 break-words">{citation.label}</span>
-                <ExternalLinkIcon
-                  aria-hidden
-                  className="mt-0.5 size-3 shrink-0"
-                />
-              </a>
-            </li>
-          ))}
-        </ul>
+        <PopoverTitle>Sources</PopoverTitle>
+        <PopoverBody className="max-h-[calc(var(--radix-popover-content-available-height)-3.5rem)] overflow-y-auto overscroll-contain">
+          <ul className="flex flex-wrap gap-1.5">
+            {citations.map((citation) => (
+              <li key={`${citation.url}-${citation.label}`} className="min-w-0">
+                <a
+                  href={citation.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center gap-1.5 rounded-md bg-components-tooltip-foreground/10 px-2 py-1 font-medium outline-none hover:bg-components-tooltip-foreground/20 hover:no-underline focus-visible:ring-2 focus-visible:ring-components-tooltip-foreground/60"
+                >
+                  <SiteIcon url={citation.url} />
+                  <span className="min-w-0 truncate">{citation.label}</span>
+                </a>
+              </li>
+            ))}
+          </ul>
+        </PopoverBody>
       </PopoverContent>
     </Popover>
   )
