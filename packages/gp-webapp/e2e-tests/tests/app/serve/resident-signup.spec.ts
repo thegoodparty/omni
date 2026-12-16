@@ -624,7 +624,7 @@ test('a warehouse read of the office’s people returns the resident as a new co
       outcome: string
       residentPersonId: string | null
     }
-    expect(rejectedBody.outcome).toBe('settled')
+    expect(rejectedBody.outcome).toBe('new')
     expect(rejectedBody.residentPersonId).toBeTruthy()
 
     // The people read for the office, under the residentSignup source filter,
