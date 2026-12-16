@@ -222,14 +222,17 @@ export class OnboardingLocalNewsService {
     const key: LocalNewsJurisdiction = { office, city: city ?? '', state }
     const existing = await this.cache.findByJurisdiction(key)
 
+    const sourced = existing?.outlets?.every(
+      (outlet) => (outlet.citations?.length ?? 0) > 0,
+    )
+    if (existing?.status === 'ready' && existing.outlets && sourced) {
+      this.logger.info(
+        { ...key, outletCount: existing.outlets.length },
+        'getLocalNews cache hit',
+      )
+      return { status: 'ready', outlets: existing.outlets }
+    }
     if (existing) {
-      if (existing.status === 'ready' && existing.outlets) {
-        this.logger.info(
-          { ...key, outletCount: existing.outlets.length },
-          'getLocalNews cache hit',
-        )
-        return { status: 'ready', outlets: existing.outlets }
-      }
       if (
         existing.status === 'failed' &&
         existing.startedAt != null &&
@@ -372,9 +375,9 @@ export class OnboardingLocalNewsService {
   // statement closes the TOCTOU window a read-then-upsert leaves open: two
   // concurrent callers (React Strict-Mode double-mounts, multiple tabs) can no
   // longer both observe "no fresh pending marker" and both kick off a costly
-  // research run. The UPDATE arm only fires on a STALE PENDING row (never
-  // started, or past the TTL) or a FAILED row past the cooldown — crucially it
-  // must NOT touch a 'ready' row. writeReady sets started_at = NULL on ready
+  // research run. The UPDATE arm fires on a stale PENDING row, a FAILED row
+  // past the cooldown, or a READY row cached before sources were verified
+  // (whose outlets have no citations). A verified ready row is never touched. writeReady sets started_at = NULL on ready
   // rows, so a status-agnostic "started_at IS NULL" reclaim would clobber a
   // finished result back to pending and re-trigger a fetch; the status guards
   // prevent that. Returns the claim timestamp (null iff this caller lost) so
@@ -399,6 +402,18 @@ export class OnboardingLocalNewsService {
            OR (local_news_cache.status = 'failed'
                AND (local_news_cache.started_at IS NULL
                     OR ${now} - local_news_cache.started_at >= ${cooldownMs}))
+           OR (local_news_cache.status = 'ready'
+               AND CASE
+                     WHEN jsonb_typeof(local_news_cache.outlets) = 'array'
+                     THEN jsonb_array_length(local_news_cache.outlets) = 0
+                       OR EXISTS (
+                         SELECT 1
+                         FROM jsonb_array_elements(local_news_cache.outlets) AS outlet
+                         WHERE COALESCE(jsonb_typeof(outlet->'citations'), '') <> 'array'
+                            OR jsonb_array_length(outlet->'citations') = 0
+                       )
+                     ELSE TRUE
+                   END)
       RETURNING id
     `
     return claimed.length > 0 ? now : null

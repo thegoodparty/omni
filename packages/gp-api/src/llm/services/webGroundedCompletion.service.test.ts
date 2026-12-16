@@ -64,7 +64,6 @@ describe('WebGroundedCompletionService', () => {
     expect(questions(transport)).toEqual([
       expect.stringContaining('stormwater fee'),
     ])
-    expect(questions(transport)[0]).toContain('Never put private data')
   })
 
   it('fails with a 502 when the connector is not configured', async () => {

@@ -109,7 +109,9 @@ const seedRow = (data: {
   city?: string
   status: 'pending' | 'ready'
   startedAt: bigint | null
-  outlets?: ReturnType<typeof readyOutlets>
+  outlets?:
+    | ReturnType<typeof readyOutlets>
+    | Omit<ReturnType<typeof readyOutlets>[number], 'citations'>[]
 }) =>
   service.prisma.localNewsCache.create({
     data: { office: OFFICE, state: STATE, city: CITY, ...data },
@@ -135,6 +137,35 @@ describe('OnboardingLocalNewsService.getLocalNews', () => {
     expect(result).toEqual({ status: 'ready', outlets })
     expect(research).not.toHaveBeenCalled()
   })
+
+  it.each([
+    [
+      'no citations',
+      readyOutlets().map(({ citations: _citations, ...outlet }) => outlet),
+    ],
+    [
+      'an empty citations list',
+      readyOutlets().map((outlet) => ({ ...outlet, citations: [] })),
+    ],
+  ])(
+    'refetches a ready row cached with %s before rechecking its contacts',
+    async (_name, cached) => {
+      const { localNews, research } = setup()
+      await seedRow({ status: 'ready', startedAt: null, outlets: cached })
+
+      const result = await localNews.getLocalNews({
+        state: STATE,
+        office: OFFICE,
+        userId: USER_ID,
+      })
+
+      expect(result).toEqual({ status: 'pending' })
+      await vi.waitFor(async () => {
+        expect((await readRow()).outlets).toEqual(readyOutlets())
+      })
+      expect(research).toHaveBeenCalledTimes(1)
+    },
+  )
 
   it('does not serve a different jurisdiction — a Boulder fetch claims its own pending slot', async () => {
     // The bug this guards against: Denver City Council cache hit served to a
