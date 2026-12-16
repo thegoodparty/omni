@@ -1579,7 +1579,6 @@ record.
   (`dashboard/briefings/components/detail/FeedbackRow.tsx`), chat
   (`dashboard/shared/agent-chat/MessageActionBar.tsx`), race opponent,
   community issues.
-- **Also (audit 2026-11-12):** `dashboard/race-opponent/components/SourceChip.tsx:116`, and 2 more, see `product-design-gaps-locations.md`.
 - **Seen on screen (visual pass 2026-11-12):** Community issues (Serve, desktop and mobile); Know your opponent (Win, desktop and mobile).
 - **Proposal:** one pattern for generated content: label, regenerate (one
   name), feedback. C-05.
@@ -3269,6 +3268,19 @@ next free C-ID and status `proposed`.
   answer bars (`PriorityResultsView`).
 - **Exists in DS?** Added with the results page summary.
 - **Priority:** low · **Status:** approved by Bryan 2026-12-16 · ClickUp: —
+- **Owner:** design
+
+### C-58 SourceCitation with several sources
+
+- **Solves:** a claim backed by several sources needed a chip per source,
+  or Know Your Opponent's hand-built chip and carousel.
+- **Job:** `SourceCitation` `moreSources`, the other sources behind the same
+  claim. The chip adds a muted "+N" and the card steps through every source
+  with prev and next and "1 of 3". Without it the citation reads as before.
+- **Replaces today:** Know Your Opponent's `SourceChip` on the full report
+  (Overview, Their background, Issues).
+- **Exists in DS?** Added to `SourceCitation` with this change.
+- **Priority:** medium · **Status:** proposed · ClickUp: —
 - **Owner:** design
 
 ## Existing DS components to adopt

@@ -49,7 +49,7 @@ const BASELINES = {
   // -3: hidden file inputs use HiddenFileUploadInput; -1 removed earlier on
   // main without lowering the baseline.
   // -1: the checkout promo code's Remove is a ghostDestructive Button.
-  rawElements: 119,
+  rawElements: 118,
   hexClasses: 24,
   lucideImporters: 0,
   // 2026-11-11: initial baseline, measured on main.
@@ -81,7 +81,7 @@ const BASELINES = {
   // are plain outline Badges, not badges resized to look like filters.
   // -12: quiet buttons recolored by hand use ghostPrimary or
   // ghostDestructive (a 13th, passed as a prop, was never counted).
-  restyledComponents: 402,
+  restyledComponents: 399,
 }
 
 const PACKAGE_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')

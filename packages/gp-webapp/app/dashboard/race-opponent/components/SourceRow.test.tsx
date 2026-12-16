@@ -11,30 +11,33 @@ const source: SummarySource = {
 }
 
 describe('SourceRow', () => {
-  it('renders the italic "source:" label alongside the chip', () => {
+  it('cites a single source with the styleguide chip', () => {
     render(<SourceRow sources={[source]} />)
-    expect(screen.getByText('source:')).toBeInTheDocument()
-    expect(
-      screen.getByRole('button', { name: /1 source: ballotpedia\.org/i }),
-    ).toBeInTheDocument()
+    const chip = screen.getByRole('button', { name: 'ballotpedia.org' })
+    expect(chip).not.toHaveTextContent('+')
   })
 
-  it('renders nothing when there is no source and no internal entry', () => {
-    const { container } = render(<SourceRow sources={[]} />)
-    expect(container).toBeEmptyDOMElement()
-  })
-
-  it('renders the row for a non-linked entry alone', () => {
+  it('counts the other sources and drops repeated URLs', () => {
     render(
       <SourceRow
-        sources={[]}
-        nonLinkedSource={{ publisher: 'Good Party internal data' }}
+        sources={[
+          source,
+          source,
+          {
+            url: 'https://news.example.com/rival',
+            title: 'Rival enters the race',
+            publisher: 'Daily News',
+          },
+        ]}
       />,
     )
     expect(
-      screen.getByRole('button', {
-        name: /1 source: Good Party internal data/i,
-      }),
+      screen.getByRole('button', { name: /ballotpedia\.org\s*\+1/ }),
     ).toBeInTheDocument()
+  })
+
+  it('renders nothing when there is no source', () => {
+    const { container } = render(<SourceRow sources={[]} />)
+    expect(container).toBeEmptyDOMElement()
   })
 })

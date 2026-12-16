@@ -1,7 +1,7 @@
 'use client'
 
 import * as React from 'react'
-import { ExternalLink, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight, ExternalLink, X } from 'lucide-react'
 
 import { useIsMobile } from '@styleguide/hooks/use-mobile'
 import {
@@ -11,10 +11,19 @@ import {
   DrawerTitle,
   DrawerTrigger,
 } from './drawer'
+import { IconButton } from './icon-button'
 import { Popover, PopoverAnchor, PopoverContent } from './popover'
 import { cn } from '@styleguide/lib/utils'
 
 const CLOSE_DELAY_MS = 150
+
+interface SourceCitationSource {
+  organization: string
+  organizationLogo?: React.ReactNode
+  title: string
+  description?: string
+  url?: string
+}
 
 interface SourceCitationProps {
   organization: string
@@ -25,8 +34,13 @@ interface SourceCitationProps {
    */
   organizationLogo?: React.ReactNode
   title: string
-  description: string
+  description?: string
   url?: string
+  /**
+   * Further sources behind the same claim. The chip adds a "+N" count and the
+   * card steps through every source with prev and next.
+   */
+  moreSources?: SourceCitationSource[]
   chipLabel?: string
   internalFooter?: string
   className?: string
@@ -96,10 +110,7 @@ function resolveSource({
   organizationLogo,
   url,
   chipLabel,
-}: Pick<
-  SourceCitationProps,
-  'organization' | 'organizationLogo' | 'url' | 'chipLabel'
->): ResolvedSource {
+}: SourceCitationSource & { chipLabel?: string }): ResolvedSource {
   const isExternal = Boolean(url)
   const domain = url ? deriveDomain(url) : ''
   return {
@@ -118,35 +129,60 @@ function resolveSource({
 }
 
 interface SourceBodyProps {
-  organization: string
-  title: string
-  description: string
-  url?: string
+  sources: SourceCitationSource[]
   internalFooter: string
-  resolved: ResolvedSource
 }
 
 function SourceBody({
-  organization,
-  title,
-  description,
-  url,
+  sources,
   internalFooter,
-  resolved,
-}: SourceBodyProps): React.JSX.Element {
-  const { isExternal, domain, resolvedLogo } = resolved
+}: SourceBodyProps): React.JSX.Element | null {
+  const [index, setIndex] = React.useState(0)
+  const source = sources[index] ?? sources[0]
+  if (!source) return null
+  const { organization, title, description, url } = source
+  const { isExternal, domain, resolvedLogo } = resolveSource(source)
+  const count = sources.length
   return (
     <>
-      <div className="flex items-start justify-between gap-3">
+      <div className="flex items-center justify-between gap-3">
         <span className="text-xs font-medium text-muted-foreground">
           Source
         </span>
-        <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-          <span className="flex size-3.5 shrink-0 items-center justify-center">
-            {resolvedLogo}
+        {count > 1 ? (
+          <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+            <IconButton
+              type="button"
+              variant="ghostMuted"
+              size="xSmall"
+              aria-label="Previous source"
+              disabled={index === 0}
+              onClick={() => setIndex((i) => Math.max(0, i - 1))}
+            >
+              <ChevronLeft aria-hidden="true" />
+            </IconButton>
+            <span className="tabular-nums">
+              {index + 1} of {count}
+            </span>
+            <IconButton
+              type="button"
+              variant="ghostMuted"
+              size="xSmall"
+              aria-label="Next source"
+              disabled={index === count - 1}
+              onClick={() => setIndex((i) => Math.min(count - 1, i + 1))}
+            >
+              <ChevronRight aria-hidden="true" />
+            </IconButton>
           </span>
-          <span>1 source</span>
-        </span>
+        ) : (
+          <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+            <span className="flex size-3.5 shrink-0 items-center justify-center">
+              {resolvedLogo}
+            </span>
+            <span>1 source</span>
+          </span>
+        )}
       </div>
       <div className="flex items-center gap-2 text-sm text-foreground">
         <span className="flex size-4 shrink-0 items-center justify-center">
@@ -167,10 +203,44 @@ function SourceBody({
       ) : (
         <p className="text-base font-semibold text-foreground">{title}</p>
       )}
-      <p className="text-sm text-muted-foreground">{description}</p>
+      {description && (
+        <p className="text-sm text-muted-foreground">{description}</p>
+      )}
       <p className="text-xs text-muted-foreground">
         {isExternal ? domain : internalFooter}
       </p>
+    </>
+  )
+}
+
+const allSources = ({
+  organization,
+  organizationLogo,
+  title,
+  description,
+  url,
+  moreSources = [],
+}: SourceCitationProps): SourceCitationSource[] => [
+  { organization, organizationLogo, title, description, url },
+  ...moreSources,
+]
+
+function ChipContent({
+  resolved,
+  moreCount,
+}: {
+  resolved: ResolvedSource
+  moreCount: number
+}): React.JSX.Element {
+  return (
+    <>
+      <span className="flex size-4 shrink-0 items-center justify-center">
+        {resolved.resolvedLogo}
+      </span>
+      <span className="font-medium">{resolved.resolvedChipLabel}</span>
+      {moreCount > 0 && (
+        <span className="text-muted-foreground">+{moreCount}</span>
+      )}
     </>
   )
 }
@@ -180,15 +250,11 @@ const CHIP_CLASS_BASE =
 
 function DesktopSourceCitation(props: SourceCitationProps): React.JSX.Element {
   const {
-    organization,
-    title,
-    description,
-    url,
     internalFooter = 'Internal data — not publicly linkable.',
     className,
   } = props
   const resolved = resolveSource(props)
-  const { resolvedChipLabel, resolvedLogo } = resolved
+  const sources = allSources(props)
 
   const [hovered, setHovered] = React.useState(false)
   const [pinned, setPinned] = React.useState(false)
@@ -231,10 +297,7 @@ function DesktopSourceCitation(props: SourceCitationProps): React.JSX.Element {
           onMouseLeave={scheduleClose}
           className={cn(CHIP_CLASS_BASE, className)}
         >
-          <span className="flex size-4 shrink-0 items-center justify-center">
-            {resolvedLogo}
-          </span>
-          <span className="font-medium">{resolvedChipLabel}</span>
+          <ChipContent resolved={resolved} moreCount={sources.length - 1} />
         </button>
       </PopoverAnchor>
       <PopoverContent
@@ -245,14 +308,7 @@ function DesktopSourceCitation(props: SourceCitationProps): React.JSX.Element {
         onMouseEnter={cancelClose}
         onMouseLeave={scheduleClose}
       >
-        <SourceBody
-          organization={organization}
-          title={title}
-          description={description}
-          url={url}
-          internalFooter={internalFooter}
-          resolved={resolved}
-        />
+        <SourceBody sources={sources} internalFooter={internalFooter} />
       </PopoverContent>
     </Popover>
   )
@@ -260,15 +316,11 @@ function DesktopSourceCitation(props: SourceCitationProps): React.JSX.Element {
 
 function MobileSourceCitation(props: SourceCitationProps): React.JSX.Element {
   const {
-    organization,
-    title,
-    description,
-    url,
     internalFooter = 'Internal data — not publicly linkable.',
     className,
   } = props
   const resolved = resolveSource(props)
-  const { resolvedChipLabel, resolvedLogo } = resolved
+  const sources = allSources(props)
 
   return (
     <Drawer>
@@ -278,27 +330,19 @@ function MobileSourceCitation(props: SourceCitationProps): React.JSX.Element {
           aria-haspopup="dialog"
           className={cn(CHIP_CLASS_BASE, className)}
         >
-          <span className="flex size-4 shrink-0 items-center justify-center">
-            {resolvedLogo}
-          </span>
-          <span className="font-medium">{resolvedChipLabel}</span>
+          <ChipContent resolved={resolved} moreCount={sources.length - 1} />
         </button>
       </DrawerTrigger>
       <DrawerContent>
-        <DrawerTitle className="sr-only">Source: {organization}</DrawerTitle>
+        <DrawerTitle className="sr-only">
+          Source: {props.organization}
+        </DrawerTitle>
         <DrawerClose className="absolute top-4 right-4 rounded-sm opacity-70 transition-opacity hover:opacity-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
           <X className="size-5" aria-hidden="true" />
           <span className="sr-only">Close</span>
         </DrawerClose>
         <div className="space-y-2 px-4 pt-6 pb-8">
-          <SourceBody
-            organization={organization}
-            title={title}
-            description={description}
-            url={url}
-            internalFooter={internalFooter}
-            resolved={resolved}
-          />
+          <SourceBody sources={sources} internalFooter={internalFooter} />
         </div>
       </DrawerContent>
     </Drawer>
@@ -308,7 +352,8 @@ function MobileSourceCitation(props: SourceCitationProps): React.JSX.Element {
 /**
  * Pass url for a public source; without it the chip reads as internal data. It
  * opens a popover on desktop and a bottom drawer on mobile, so don't wrap it in
- * either.
+ * either. For a claim with several sources, pass the first as the main props
+ * and the rest as moreSources: one chip with "+N", not a chip per source.
  *
  * @summary Use to cite the source behind a factual claim, as a small chip beside
  * it that opens the source details. Every factual claim needs one.
@@ -322,4 +367,4 @@ function SourceCitation(props: SourceCitationProps): React.JSX.Element {
   )
 }
 
-export { SourceCitation, type SourceCitationProps }
+export { SourceCitation, type SourceCitationProps, type SourceCitationSource }

@@ -284,16 +284,16 @@ describe('<RaceOpponentList>', () => {
     render(<RaceOpponentList initialData={withSummary} />)
 
     // Each source chip's accessible name includes its section's own domain;
-    // the chip opens a hover-card carousel rather than a plain citation link.
+    // the chip opens the source card rather than a plain citation link.
     // background.sources can differ from overview.sources (e.g. Ballotpedia on
     // overview vs the opponent's site on background), so the background
     // section renders its own SourceRow — its citations must not be dropped
     // just because the overview also has one.
     expect(
-      screen.getByRole('button', { name: /source: ballotpedia\.org/i }),
-    ).toBeInTheDocument()
+      screen.getAllByRole('button', { name: /^ballotpedia\.org/i }).length,
+    ).toBeGreaterThan(0)
     expect(
-      screen.getByRole('button', { name: /source: janerival\.example\.com/i }),
+      screen.getByRole('button', { name: /^janerival\.example\.com/i }),
     ).toBeInTheDocument()
   })
 

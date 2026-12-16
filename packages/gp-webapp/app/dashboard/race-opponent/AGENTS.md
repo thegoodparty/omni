@@ -166,28 +166,13 @@ is `gap-4` from its content, and list rows are `gap-3` apart.
   the transitional-type gotcha below.
 - **Strict engine (P1)**: `OpponentResearch`, `SelfResearch`, `SelfResearchIntakeForm`,
   `SelfResearchReport`, `OpponentActivityFeed`.
-- **Source citations v2 (P5, ENG-10634)**: `SourceChip` + `SourceRow` are the
-  redesigned citation primitive — a compact chip (favicon-letter + domain +
-  "+N") that opens a Radix `HoverCard` carousel over every cited source
-  (`SummarySource` from `@goodparty_org/contracts`), with prev/next, a "1/N"
-  counter, and an external-link to the source currently shown. Opens on hover
-  and keyboard focus (a real `<button>` via `HoverCardTrigger asChild`, not
-  `HoverCardTrigger`'s own default `<a>`, so it's focusable and has the right
-  semantics); tap opens it only where the browser focuses buttons on tap —
-  Radix HoverCard ignores touch pointerenter and iOS Safari doesn't focus
-  buttons on tap, so the mobile affordance is an ENG-10635/QA concern.
-  `SourceChip` also accepts a `nonLinkedSource` — a leading entry with no URL
-  that renders in the chip and carousel without an anchor (added for the
-  removed field SWOT's "Good Party internal data" citation; no production
-  caller today, kept for the next sourced-but-unlinked section). It intentionally does NOT converge
-  with `app/shared/citations/SectionSourcePills.tsx` (the briefings pill +
-  single-source popover): the HoverCard + carousel design is pinned by the
-  Phase 5 Lovable design, so keep the components separate — they do share the
-  `hostnameFromUrl`/`sourceInitial` helpers from
-  `@shared/briefings/displaySource`. ENG-10635 wired `SourceRow` into the
-  opponent card's detail body (overview, background, and issues-that-matter
-  citations) via the `RaceOpponentSummarySourceRef`/`SummarySource` rich
-  fields (`url` directly, no `sourceUrl ??` fallback).
+- **Source citations**: `SourceRow` renders a section's `SummarySource[]`
+  as the styleguide `SourceCitation`: the first source on the chip, the rest
+  as `moreSources` (the chip's "+N" and the card's prev/next "1 of N"). It
+  drops repeated URLs first so the count and stepper agree. The card opens on
+  click and hover on desktop and as a bottom drawer on a phone. Overview,
+  background and issues-that-matter each render their own `SourceRow`, reading
+  `url` directly, no `sourceUrl ??` fallback.
 - **Field SWOT (P5 ENG-10636, removed P6 ENG-10661)**: the campaign-level SWOT
   ("How your campaign stacks up against the field") no longer renders anywhere
   — `FieldAnalysisSection` (+ its test) and the PDF's `buildFieldAnalysisBrief`
