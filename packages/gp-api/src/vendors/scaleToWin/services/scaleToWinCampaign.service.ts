@@ -21,6 +21,8 @@ export type CopyCampaignInput = {
   name: string
   script: string
   sendingPhoneNumber: string
+  // The token of an MMS_MEDIA upload to attach to the script.
+  mediaUploadToken?: string
   // Custom fields the template's response scripts use. The built-ins
   // first_name and last_name need not be listed.
   contactFields?: string[]
@@ -41,7 +43,12 @@ export class ScaleToWinCampaignService {
     const body = CopyCampaignBodySchema.parse({
       name: input.name,
       contactFields: input.contactFields ?? [],
-      scriptVariants: [{ script: input.script }],
+      scriptVariants: [
+        {
+          script: input.script,
+          mediaUploadToken: input.mediaUploadToken,
+        },
+      ],
       sendingPhoneNumber: input.sendingPhoneNumber,
     })
     const endpoint = `${CAMPAIGN_ENDPOINT}/copy`

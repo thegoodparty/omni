@@ -37,7 +37,10 @@ export type ScaleToWinJobStatus = z.infer<typeof ScaleToWinJobStatusSchema>
 // E.164, US only: every number we send from is a +1 number.
 const UsPhoneNumberSchema = z.string().regex(/^\+1\d{10}$/)
 
-export const ScaleToWinScriptVariantSchema = z.object({ script: z.string() })
+export const ScaleToWinScriptVariantSchema = z.object({
+  script: z.string(),
+  mediaUrl: z.string().nullish(),
+})
 
 export const CopyCampaignBodySchema = z.object({
   name: z.string().min(3).max(255),
@@ -51,7 +54,12 @@ export const CopyCampaignBodySchema = z.object({
     )
     .max(100),
   scriptVariants: z
-    .array(z.object({ script: z.string().min(1).max(5000) }))
+    .array(
+      z.object({
+        script: z.string().min(1).max(5000),
+        mediaUploadToken: z.string().min(1).optional(),
+      }),
+    )
     .min(1)
     .max(10),
   sendingPhoneNumber: UsPhoneNumberSchema,

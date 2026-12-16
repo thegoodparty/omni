@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common'
+import { MimeTypes } from 'http-constants-ts'
 import { Readable } from 'stream'
 import {
   JobStartedResponse,
@@ -10,6 +11,7 @@ import {
   PresignedPutResponse,
   PresignedPutResponseSchema,
   S2W_CONTACT_CSV_UPLOAD_TYPE,
+  S2W_MMS_MEDIA_UPLOAD_TYPE,
   S2W_PHONE_NUMBER_COLUMN,
   ScaleToWinLoadJob,
   ScaleToWinLoadJobSchema,
@@ -28,11 +30,23 @@ const CONTACT_FIELD_MAPPING = {
 const contactsPath = (campaignId: string) =>
   `/campaigns/${encodeURIComponent(campaignId)}/contacts`
 
+export type PresignedPutInput = {
+  type: typeof S2W_CONTACT_CSV_UPLOAD_TYPE | typeof S2W_MMS_MEDIA_UPLOAD_TYPE
+  contentType: string
+  fileName: string
+}
+
 export type PutCsvInput = {
   signedPutUrl: string
   body: Readable
   // Presigned S3 PUTs reject a chunked body, so the length is required.
   contentLength: number
+}
+
+export type PutMediaInput = PutCsvInput & {
+  // Must equal the contentType given to presignedPut, or the copy that
+  // references the upload fails.
+  contentType: string
 }
 
 export type CsvUploadInput = {
@@ -45,12 +59,10 @@ export class ScaleToWinContactsService {
   constructor(private readonly http: ScaleToWinHttpService) {}
 
   // The only call not under /subaccounts: the subaccount rides in the body.
-  async presignedPut(fileName: string): Promise<PresignedPutResponse> {
+  async presignedPut(input: PresignedPutInput): Promise<PresignedPutResponse> {
     const body = PresignedPutBodySchema.parse({
       subaccountId: this.http.subaccountId,
-      type: S2W_CONTACT_CSV_UPLOAD_TYPE,
-      contentType: 'text/csv',
-      fileName,
+      ...input,
     })
     return this.http.parse(
       PresignedPutResponseSchema,
@@ -64,7 +76,21 @@ export class ScaleToWinContactsService {
     body,
     contentLength,
   }: PutCsvInput): Promise<void> {
-    await this.http.putPresigned(signedPutUrl, body, contentLength)
+    await this.http.putPresigned(
+      signedPutUrl,
+      body,
+      contentLength,
+      MimeTypes.IMAGE_CSV,
+    )
+  }
+
+  async putMedia({
+    signedPutUrl,
+    body,
+    contentLength,
+    contentType,
+  }: PutMediaInput): Promise<void> {
+    await this.http.putPresigned(signedPutUrl, body, contentLength, contentType)
   }
 
   async csvUpload(

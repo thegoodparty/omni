@@ -1,7 +1,7 @@
 import { HttpService } from '@nestjs/axios'
 import { BadGatewayException, Injectable } from '@nestjs/common'
 import { AxiosRequestConfig, AxiosResponse, isAxiosError } from 'axios'
-import { Headers, MimeTypes } from 'http-constants-ts'
+import { Headers } from 'http-constants-ts'
 import { PinoLogger } from 'nestjs-pino'
 import { firstValueFrom } from 'rxjs'
 import { Readable } from 'stream'
@@ -94,13 +94,14 @@ export class ScaleToWinHttpService extends ScaleToWinBaseConfig {
     signedPutUrl: string,
     body: Readable,
     contentLength: number,
+    contentType: string,
   ): Promise<void> {
     try {
       await firstValueFrom(
         this.httpService.put(signedPutUrl, body, {
           timeout: this.httpTimeoutMs,
           headers: {
-            [Headers.CONTENT_TYPE]: MimeTypes.IMAGE_CSV,
+            [Headers.CONTENT_TYPE]: contentType,
             [Headers.CONTENT_LENGTH]: String(contentLength),
           },
         }),

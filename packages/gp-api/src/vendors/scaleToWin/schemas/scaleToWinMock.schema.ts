@@ -4,7 +4,11 @@ import {
   ScaleToWinJobStatusSchema,
   ScaleToWinScriptVariantSchema,
 } from './scaleToWinCampaign.schema'
-import { ScaleToWinLoadResultSchema } from './scaleToWinContacts.schema'
+import {
+  S2W_CONTACT_CSV_UPLOAD_TYPE,
+  S2W_MMS_MEDIA_UPLOAD_TYPE,
+  ScaleToWinLoadResultSchema,
+} from './scaleToWinContacts.schema'
 
 // `vendor_mock_record.kind` values for the Scale to Win mock. A campaign's
 // externalId is its campaign id; an upload's is its upload token.
@@ -35,6 +39,7 @@ export type ScaleToWinMockCampaignState = z.infer<
 >
 
 export const ScaleToWinMockUploadStateSchema = z.object({
+  type: z.enum([S2W_CONTACT_CSV_UPLOAD_TYPE, S2W_MMS_MEDIA_UPLOAD_TYPE]),
   fileName: z.string(),
   rowCount: z.number().int().nullable(),
 })

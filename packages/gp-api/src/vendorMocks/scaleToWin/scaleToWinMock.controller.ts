@@ -34,6 +34,10 @@ import {
 import {
   CsvUploadBodySchema,
   PresignedPutBodySchema,
+  S2W_CONTACT_CSV_UPLOAD_TYPE,
+  S2W_MMS_IMAGE_CONTENT_TYPES,
+  S2W_MMS_MEDIA_MAX_BYTES,
+  S2W_MMS_MEDIA_UPLOAD_TYPE,
 } from '@/vendors/scaleToWin/schemas/scaleToWinContacts.schema'
 import {
   SCALE_TO_WIN_MOCK_KIND,
@@ -93,17 +97,23 @@ export class ScaleToWinMockController {
     private readonly vendorMockRecord: VendorMockRecordService,
     httpAdapterHost: HttpAdapterHost,
   ) {
-    // Only the mock upload route takes a CSV body, so the parser stays off a
-    // live API where no route expects one.
+    // Only the mock upload route takes a CSV or image body, so the parsers
+    // stay off a live API where no route expects one.
     const fastify = httpAdapterHost.httpAdapter.getInstance<FastifyInstance>()
-    if (
-      !isVendorLive('scaleToWin') &&
-      !fastify.hasContentTypeParser(MimeTypes.IMAGE_CSV)
-    ) {
+    if (isVendorLive('scaleToWin')) return
+    if (!fastify.hasContentTypeParser(MimeTypes.IMAGE_CSV)) {
       fastify.addContentTypeParser(
         MimeTypes.IMAGE_CSV,
         { parseAs: 'string', bodyLimit: MAX_CSV_BYTES },
         (_req, body, done) => done(null, body.toString()),
+      )
+    }
+    for (const contentType of S2W_MMS_IMAGE_CONTENT_TYPES) {
+      if (fastify.hasContentTypeParser(contentType)) continue
+      fastify.addContentTypeParser(
+        contentType,
+        { parseAs: 'buffer', bodyLimit: S2W_MMS_MEDIA_MAX_BYTES * 2 },
+        (_req, body, done) => done(null, body),
       )
     }
   }
@@ -118,6 +128,14 @@ export class ScaleToWinMockController {
     this.assertMockMode()
     this.assertAuth(auth)
     const input = parseBody(CopyCampaignBodySchema, body)
+    const scriptVariants = await Promise.all(
+      input.scriptVariants.map(async ({ script, mediaUploadToken }) => ({
+        script,
+        ...(mediaUploadToken && {
+          mediaUrl: await this.resolveMediaUrl(mediaUploadToken),
+        }),
+      })),
+    )
     // Scale to Win copies the source's texting hours. A template a test
     // seeded is copied the same way; an unknown one copies none.
     const template = await this.vendorMockRecord.findOne(
@@ -132,7 +150,7 @@ export class ScaleToWinMockController {
     const state: ScaleToWinMockCampaignState = {
       name: input.name,
       status: 'DRAFT',
-      scriptVariants: input.scriptVariants,
+      scriptVariants,
       sendingPhoneNumber: input.sendingPhoneNumber,
       contactFields: input.contactFields,
       textingHoursTimezone: hours?.textingHoursTimezone ?? null,
@@ -214,14 +232,14 @@ export class ScaleToWinMockController {
       VendorMockVendor.scale_to_win,
       SCALE_TO_WIN_MOCK_KIND.upload,
       token,
-      { fileName: input.fileName, rowCount: null },
+      { type: input.type, fileName: input.fileName, rowCount: null },
     )
     const base = vendorBaseUrl('scaleToWin', S2W_API_BASE_URL)
     return { signedPutUrl: `${base}/mock-uploads/${token}`, token }
   }
 
   // Stands in for the presigned S3 PUT, which carries no auth header: the
-  // token in the path is the credential. Only the row count is kept.
+  // token in the path is the credential. Only a CSV's row count is kept.
   @Put('mock-uploads/:token')
   @HttpCode(HttpStatus.OK)
   async putUpload(@Param('token') token: string, @Body() body: string) {
@@ -232,6 +250,8 @@ export class ScaleToWinMockController {
       token,
     )
     if (!record) throw new NotFoundException()
+    const { type } = ScaleToWinMockUploadStateSchema.parse(record.state)
+    if (type !== S2W_CONTACT_CSV_UPLOAD_TYPE) return
     await this.vendorMockRecord.patchState(
       VendorMockVendor.scale_to_win,
       SCALE_TO_WIN_MOCK_KIND.upload,
@@ -389,6 +409,26 @@ export class ScaleToWinMockController {
       { route: 'send-full' },
     )
     return this.toCampaign(id, next)
+  }
+
+  private async resolveMediaUrl(token: string) {
+    const upload = await this.vendorMockRecord.findOne(
+      VendorMockVendor.scale_to_win,
+      SCALE_TO_WIN_MOCK_KIND.upload,
+      token,
+    )
+    if (
+      !upload ||
+      ScaleToWinMockUploadStateSchema.parse(upload.state).type !==
+        S2W_MMS_MEDIA_UPLOAD_TYPE
+    ) {
+      throw vendorError(
+        HttpStatus.BAD_REQUEST,
+        'No upload with the given token',
+        'BAD_REQUEST',
+      )
+    }
+    return `${vendorBaseUrl('scaleToWin', S2W_API_BASE_URL)}/mock-media/${token}`
   }
 
   private async loadCampaign(id: string) {

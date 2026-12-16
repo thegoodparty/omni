@@ -510,8 +510,8 @@ describe('s2wPanelWaveSweep build, load and check', () => {
     const origin = useMockOrigin()
     const contacts = service.app.get(ScaleToWinContactsService)
     const presignedPut = contacts.presignedPut.bind(contacts)
-    vi.spyOn(contacts, 'presignedPut').mockImplementation(async (fileName) => {
-      const presigned = await presignedPut(fileName)
+    vi.spyOn(contacts, 'presignedPut').mockImplementation(async (input) => {
+      const presigned = await presignedPut(input)
       const { pathname } = new URL(presigned.signedPutUrl)
       return { ...presigned, signedPutUrl: `${origin}${pathname}` }
     })
