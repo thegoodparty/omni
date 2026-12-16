@@ -346,13 +346,15 @@ export const TurfCard = ({
                 layerClassName={dialogLayerClassName}
                 onRemove={onRemove}
               >
-                <button
+                <IconButton
                   type="button"
+                  variant="ghost"
+                  size="small"
                   aria-label={`Delete ${deleteLabel}`}
-                  className="shrink-0 rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-destructive"
+                  className="shrink-0"
                 >
                   <Trash2Icon className="size-4" />
-                </button>
+                </IconButton>
               </RemoveTurfDialog>
             )
           )}

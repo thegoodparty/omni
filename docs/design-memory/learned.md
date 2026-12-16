@@ -280,6 +280,11 @@ Rule 78 came from the priority results "Who answered" redesign on
     size="small"`, never ghost at the inline size, which hugs the text. Keep the
     look it had: an icon only where it had one, medium where it was 16px.
     Decided by Eugene 2026-12-15. (earned)
+79. A remove or delete icon in a row or card (a filter condition, a turf, a
+    list item) is `IconButton variant="ghost" size="small"` (32px, dark
+    icon), never a raw `<button>` or a `Button` shrunk with `size-* p-0`. In
+    a card that can also show a `size="small"` menu, both keep the card one
+    height. Decided by Eugene 2026-12-16. (earned)
 80. A row or card menu is `IconButton variant="ghost"` with the vertical
     three dots (`EllipsisVerticalIcon`, 16px): `size="small"` (32px) on cards,
     rows and headers, `size="xSmall"` (24px) where it sits on a title's line

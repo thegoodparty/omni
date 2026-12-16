@@ -1,6 +1,6 @@
 'use client'
 
-import { Card, Input, Label, Textarea } from '@styleguide'
+import { Card, IconButton, Input, Label, Textarea } from '@styleguide'
 import { XMarkIcon } from '@styleguide/components/ui/icons'
 import type { WebsiteIssue } from 'helpers/types'
 import { useDictationAppend } from 'app/dashboard/shared/dictation/useDictationAppend'
@@ -61,14 +61,16 @@ export default function StoryIssueRow({
         <h3 className="text-lg font-semibold text-foreground">
           Priority {index + 1}
         </h3>
-        <button
+        <IconButton
           type="button"
+          variant="ghost"
+          size="small"
           aria-label="Remove policy priority"
           onClick={onRemove}
-          className="flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-grayscale-100 hover:text-foreground"
+          className="shrink-0"
         >
           <XMarkIcon className="size-4" aria-hidden />
-        </button>
+        </IconButton>
       </div>
 
       <div className="flex flex-col gap-1.5">
