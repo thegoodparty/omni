@@ -109,7 +109,7 @@ describe("the Chief of Staff's results ready card", () => {
     ).toBe(14)
   })
 
-  it("opens a priority send's results on the priority", async () => {
+  it("opens a priority send's results in the priority's conversation", async () => {
     const slug = 'eo-results-ready-priority'
     const office = await seedOffice(slug)
     const priority = await service.prisma.priority.create({
@@ -130,7 +130,7 @@ describe("the Chief of Staff's results ready card", () => {
       summary:
         '1 person answered your question. See what they said before you ' +
         'tell them what you heard.',
-      ctaHref: `/dashboard/priorities/${priority.id}/results`,
+      ctaHref: `/dashboard/priorities/${priority.id}?results=${send.id}`,
     })
   })
 

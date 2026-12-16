@@ -24,6 +24,7 @@ import {
   GET_ANSWERS_MESSAGE,
   isGetAnswersMessage,
   isReportBackMessage,
+  isResultsInMessage,
   isToolRefusal,
   MANAGED_CIVIC_PANEL_BACKED_OUT_MESSAGE,
   MANAGED_CIVIC_PANEL_SET_UP_MESSAGE,
@@ -99,6 +100,7 @@ import {
 } from '../data/statusUpdates'
 import { priorityToolLabel } from '../data/toolLabels'
 import { queueManagedPanelTurn } from '../data/managedPanelTurn'
+import { resultsInTurn } from '../data/resultsInTurn'
 import {
   AUTHORITY_TOOL,
   COMPARABLES_TOOL,
@@ -186,6 +188,7 @@ const isAppTurn = (content: string): boolean =>
   isProposalSentMessage(content) ||
   isReportBackMessage(content) ||
   isGetAnswersMessage(content) ||
+  isResultsInMessage(content) ||
   content === MANAGED_CIVIC_PANEL_SET_UP_MESSAGE ||
   content === MANAGED_CIVIC_PANEL_BACKED_OUT_MESSAGE
 
@@ -224,6 +227,8 @@ type PriorityWorkspaceProps = {
   reportBackOutreachId?: number | null
   // The results page's Get answers opened this priority.
   getAnswersOnOpen?: boolean
+  // The send a results card opened this priority on, if one did.
+  resultsOutreachId?: number | null
 }
 
 const PriorityWorkspaceBody = ({
@@ -235,6 +240,7 @@ const PriorityWorkspaceBody = ({
   initialCurrentStep,
   reportBackOutreachId = null,
   getAnswersOnOpen = false,
+  resultsOutreachId = null,
 }: PriorityWorkspaceProps): React.JSX.Element => {
   const router = useRouter()
   const queryClient = useQueryClient()
@@ -244,6 +250,7 @@ const PriorityWorkspaceBody = ({
   // queued, so a reload never asks twice.
   const reportBackRef = useRef(reportBackOutreachId)
   const getAnswersRef = useRef(getAnswersOnOpen)
+  const resultsRef = useRef(resultsOutreachId)
   // Answers against a good read, fetched here rather than in the server
   // render, so the page never waits on it. Null until it lands, and with
   // serve-citizen-panels off.
@@ -568,11 +575,13 @@ const PriorityWorkspaceBody = ({
         reportBackRef.current = null
         const getAnswers = getAnswersRef.current
         getAnswersRef.current = false
+        const resultsId = resultsRef.current
+        resultsRef.current = null
         // Dropped in place, not with router.replace: a navigation re-renders
         // the page under a new search-param key and remounts this workspace
         // while this open is still settling, which reopened a report back
         // on the error screen.
-        if (reportBackId !== null || getAnswers) {
+        if (reportBackId !== null || getAnswers || resultsId !== null) {
           window.history.replaceState(
             null,
             '',
@@ -582,6 +591,13 @@ const PriorityWorkspaceBody = ({
         const reportBackTurn =
           reportBackId === null ? null : reportBackMessage(reportBackId)
         const getAnswersTurn = getAnswers ? GET_ANSWERS_MESSAGE : null
+        // Answers that landed while nobody was here: the thread last said it
+        // was waiting on them, so it picks back up on what was heard. A
+        // report back or Get answers turn already leads with it.
+        const resultsTurn =
+          read === null && resultsId === null
+            ? null
+            : resultsInTurn(history, read?.answeredOutreachIds ?? [], resultsId)
         const trackGetAnswers = () => {
           trackEvent(EVENTS.Priorities.GetAnswersClicked, {
             priorityId,
@@ -593,10 +609,10 @@ const PriorityWorkspaceBody = ({
           if (reportBackTurn === null && getAnswersTurn !== null) {
             trackGetAnswers()
           }
-          sendRef.current(reportBackTurn ?? getAnswersTurn ?? KICKOFF, {
-            hidden: true,
-            idOverride: id,
-          })
+          sendRef.current(
+            reportBackTurn ?? getAnswersTurn ?? resultsTurn ?? KICKOFF,
+            { hidden: true, idOverride: id },
+          )
           return
         }
         if (
@@ -621,6 +637,15 @@ const PriorityWorkspaceBody = ({
           trackGetAnswers()
           pendingSent.current.push(getAnswersTurn)
           setGetAnswersQueued(true)
+          setSentTick((tick) => tick + 1)
+        }
+        if (
+          resultsTurn !== null &&
+          !pendingSent.current.some(
+            (turn) => isReportBackMessage(turn) || isGetAnswersMessage(turn),
+          )
+        ) {
+          pendingSent.current.push(resultsTurn)
           setSentTick((tick) => tick + 1)
         }
         if (history[history.length - 1]?.role !== 'user') return

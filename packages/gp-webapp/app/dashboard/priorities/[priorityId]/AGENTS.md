@@ -20,6 +20,7 @@ they see the whole path rather than only the step they are on.
 | `readStatusCopy.ts`                 | Read status copy and links, shared with `results/`                                  |
 | `data/statusUpdates.ts`             | The `update_priority_status` merge, mirrored from the server, and the marker diff   |
 | `data/statusReplay.ts`              | Replays the transcript's status calls so a reloaded thread shows the same markers   |
+| `data/resultsInTurn.ts`             | The hidden results in turn: the answered sends the thread has not heard about       |
 | `data/chat-api.ts`                  | `createAgentChatClient('priority_flow', ...)`                                       |
 | `data/toolLabels.ts`                | Which tools show a pill, and what it says                                           |
 
@@ -315,7 +316,8 @@ results card ("Your results are in:" the priority, "N people answered your
 question", See what we heard) is open, the report back waits behind it
 (gp-api `holdReportBacks`): the official sees what people said before being
 asked to tell them. That card leads the home, has Mark done and Ask about
-this but no Skip, and is never made for a send nobody answered. It links here with
+this but no Skip, is never made for a send nobody answered, and opens this
+conversation with `?results=` (see "Results in"). The report back card links here with
 `?reportBack=<outreachId>`. `page.tsx` reads the param and the workspace sends `reportBackMessage(id)` (contracts,
 `REPORT_BACK_MARKER`) as one hidden turn: the opener on a fresh thread instead
 of the kickoff, otherwise queued behind any turn in flight, never twice for a
@@ -336,6 +338,32 @@ gets it. The card's list is everyone the send reached minus opt-outs since
 (see `outreach/AGENTS.md`). `<report_backs>` tells the agent, every turn,
 which sends are reported back on already, and the Chief of Staff reads the
 same list so neither asks what the record answers.
+
+## Results in
+
+Behind `serve-citizen-panels`, answers that land while nobody is in the
+thread pick it back up when the official next opens the priority. The thread
+last said it was waiting on them, and nothing else starts a turn.
+
+- **When.** On open, once the read status lands: every send in
+  `readStatus.answeredOutreachIds` (gp-api: a send on the priority someone
+  answered) the transcript has not been told about (`resultsInTurn`). Told
+  means a results in turn named it, or a report back on it. The home's
+  results card ("Your results are in:" the priority) links here with
+  `?results=<outreachId>`, which counts even before the read lists it, and is
+  dropped from the address like `?reportBack=`.
+- **The turn.** One hidden `resultsInMessage(ids)` (contracts,
+  `RESULTS_IN_MARKER`), ending on the ids so a reload sends it once. On a
+  fresh thread it opens in place of the kickoff, unless a report back or Get
+  answers turn does; otherwise it queues behind any turn in flight, and never
+  beside a report back or Get answers turn, which already lead with what was
+  heard. Filtered from the
+  transcript like the other app turns.
+- **The agent** (`RESULTS_IN_BLOCK` in `priorityFlow.prompt.ts`, inside WHAT
+  WE HEARD) reads `read_outreach_feedback`, opens with how many answered,
+  then the themes, trade-off and signal, and ends on one
+  `ask_clarify_question` about what is next, offering back first any work it
+  offered while waiting, changed by what was heard. No outreach in that turn.
 
 ## A good read
 

@@ -8,6 +8,7 @@ import {
   PRIORITY_SIGNAL_LINES,
   READ_REPRESENTATIVENESS_LABELS,
   REPORT_BACK_MARKER,
+  RESULTS_IN_MARKER,
   underrepresentedGroupName,
   joinGroupNames,
   type PriorityReadStatus,
@@ -505,6 +506,16 @@ const GET_ANSWERS_BLOCK = `GET ANSWERS (a detour that returns)
 - The official sends each card from its button: never say anything was sent, and never send anything yourself.
 - End with one line that goes back to the step, naming the thing you were doing from the active step in <status> and the thread, for example "Back to the calls: start with the Historic Resources Commission." Never reopen a settled step.`
 
+// Results landed while nobody was in the thread. The official opens a
+// conversation that last said it was waiting on them, so the agent picks it
+// back up: what was heard, then what is next.
+const RESULTS_IN_BLOCK = `RESULTS IN (pick the thread back up)
+- A message that starts with ${RESULTS_IN_MARKER} comes from the app, not the official: they opened this priority and answers came in on the sends whose ids end it since this thread last heard about them. Start on it right away, without restating the message, and never say the app told you.
+- Call read_outreach_feedback first. Your first sentence says how many people answered, and of how many asked when the record gives it, for example "41 of your 243 civic panel members answered." This replaces "your first sentence is the top theme" for this turn only. Then the top themes, the trade-off and the signal, as WHAT WE HEARD says.
+- If this thread already went over what was heard on these answers, skip the themes: one line that the answers are in and how many, then the question below.
+- Then ask what they want to do next, with ask_clarify_question, 2 to 4 options drawn from the thread and what was heard. If an earlier turn offered work to do while waiting on replies (the next step, say), offer it back first, changed by what people said, and say in one clause how what was heard bears on it. Never write a next step they have not chosen.
+- In this turn, propose no outreach, size no text and present no outreach card: more answers come from Get answers or when they ask. Record a step confirmed or revised only as WHAT WE HEARD allows.`
+
 // Behind serve-citizen-panels, with the read status in <priority>. The read
 // and its signal are decided in gp-api (groupReadStatus), never by the
 // model. The signal is a label on what was heard, never a gate on it
@@ -523,7 +534,7 @@ const buildWhatWeHeardBlock = (
     '  2. The trade-off: in one or two sentences, where people split or what they weighed against each other. If they did not split, say so.',
     `  3. The signal, in one line, last. Name it as <priority> gives it, for example "${PRIORITY_SIGNAL_LINES.some}". Unless Heard enough is yes, add which groups to hear from next and that what people said so far may not reflect all of <place>, ${SHORT_CIVIC_PANEL_PLACE}. With signal not yet, say there are not enough answers yet to call it, then the same. When <priority> says Short civic panel: yes, every answer came from their civic panel, which is short of its goal: say "${SHORT_CIVIC_PANEL_WARNING}" in place of the groups and the caveat.`,
     '- Then stop. No quotes unless they ask for them, no splits by group, and never offer more outreach or press for more answers or a stronger signal unprompted. More answers come when the official presses Get answers or asks for them, as GET ANSWERS says.',
-    '- Once <priority> says People who answered is 1 or more: the signal is said once, in that last line, never fixed with an offer. Your first sentence is the top theme, never the signal or who is missing. Until the official asks for more answers or presses Get answers, never size a text, never call size_round_one or size_outreach_sample, and never present an outreach card, on this step or any other. While People who answered is 0, this does not apply: build and offer the check as the other blocks say.',
+    '- Once <priority> says People who answered is 1 or more: the signal is said once, in that last line, never fixed with an offer. Your first sentence is the top theme (on a RESULTS IN turn, how many answered), never the signal or who is missing. Until the official asks for more answers or presses Get answers, never size a text, never call size_round_one or size_outreach_sample, and never present an outreach card, on this step or any other. While People who answered is 0, this does not apply: build and offer the check as the other blocks say.',
     '- Record a step confirmed or revised on what came back only when <priority> says Heard enough: yes or Short civic panel: yes; before that, what was heard is shared, not settled.',
     '- When they ask for more answers, aim the outreach with the filters for the groups to hear from next: an age band, or men or women. For "people in some parts of your district", set areaTarget to unreached on the proposal and keep the other filters as they are; the app draws the area. Count the audience the usual way: if the area changes the count, the tool says the right one. White, Black, Hispanic or Latino, and Asian residents have no filter: never filter on ethnicity or a stand-in for it (language, surname, a neighborhood), and offer more of the same outreach to the whole audience instead.',
     '- Never mention weights, weighting, raking, models, quotas or confidence ranges, and never give a count of answers toward one.',
@@ -532,6 +543,7 @@ const buildWhatWeHeardBlock = (
       ? '- If their civic panel comes up, follow THEIR CIVIC PANEL ON THIS PRIORITY.'
       : `- This thread never starts, offers or sets up the civic panel. If their civic panel comes up, say in one line that their civic panel page shows it, linked as ${PANEL_PAGE_LINK}, and go back to the priority.`,
     ...(canPropose ? [GET_ANSWERS_BLOCK] : []),
+    RESULTS_IN_BLOCK,
   ].join('\n')
 
 // Asking a civic panel on a priority: a text to its members, which the flow
