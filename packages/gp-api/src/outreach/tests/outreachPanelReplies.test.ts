@@ -76,7 +76,7 @@ const wave = () =>
   service.prisma.managedPanelWave.findUniqueOrThrow({ where: { id: waveId } })
 const handoff = () =>
   service.prisma.outreachTextHandoff.findUniqueOrThrow({
-    where: { outreachId },
+    where: { outreachId_sendSeq: { outreachId, sendSeq: 1 } },
   })
 const replyCount = () =>
   service.prisma.pollIndividualMessage.count({ where: { outreachId } })
@@ -299,7 +299,7 @@ describe('panelRepliesUploaded', () => {
 
     it('dates the window and records Wave Sent as api when the sweep never saw the send', async () => {
       await service.prisma.outreachTextHandoff.update({
-        where: { outreachId },
+        where: { outreachId_sendSeq: { outreachId, sendSeq: 1 } },
         data: {
           loadedCount: 2,
           loadSkips: {

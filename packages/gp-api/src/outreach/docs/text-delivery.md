@@ -25,7 +25,11 @@ product-shaped half of the input is assembled there on purpose:
 it a random sample without the layer learning what a poll is.
 `agentHandoff` is the one field that is not an id: a managed wave's agent
 plan (`mode`, `sendAt`, `timeZone`), decided when the wave was claimed and
-stored nowhere until delivery writes the hand-off row from it.
+stored nowhere until delivery writes the hand-off row from it. A hand-off
+row belongs to one send: it is keyed by `(outreachId, sendSeq)`, so a poll
+expansion, which reuses its outreach under a higher `sendSeq`, gets its own
+row, and a managed wave (always `sendSeq` 1) reads its row with
+`sendSeq: 1`. Only a send that arrives with an `agentHandoff` gets a row.
 
 **What the job completes and what it retries.** Completed with a log line,
 because no retry can change the outcome: the outreach does not exist; the row
@@ -88,7 +92,8 @@ refuse every retry. The job is grouped per outreach, so a job that finds the
 row claimed runs after the attempt that claimed it died or passed its
 timeout. `requestSend` re-claims the spine row in one conditional
 `updateMany` on the exact `Outreach.sendClaimedAt` stamp when no
-`OutreachTextRecipient` rows and no `OutreachTextHandoff` row exist, and
+`OutreachTextRecipient` rows and no `OutreachTextHandoff` row for the job's
+`sendSeq` exist, and
 writes its own stamp. The stamp is there for an expired attempt that is still
 running: right before the Slack post a send checks it still holds its own
 stamp and throws if not, and its hand-back and its fail are scoped to its own

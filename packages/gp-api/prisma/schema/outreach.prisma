@@ -301,7 +301,7 @@ model Outreach {
   managedPanelConfirmationForId     String?                            @unique @map("managed_panel_confirmation_for_id")
   managedPanelConfirmationFor       ManagedCivicPanel?                 @relation(fields: [managedPanelConfirmationForId], references: [id], onDelete: NoAction)
   priorityAnswers                   PriorityAnswer[]
-  textHandoff                       OutreachTextHandoff?
+  textHandoffs                      OutreachTextHandoff[]
   creditReservedCents               Int                                @default(0) @map("credit_reserved_cents")
   creditSettledAt                   DateTime?                          @map("credit_settled_at")
   // What settle drew from the reserve; the amount a refund of the send gives back.
@@ -346,8 +346,11 @@ model OutreachTextHandoff {
   id                 String                 @id @default(uuid(7))
   createdAt          DateTime               @default(now()) @map("created_at")
   updatedAt          DateTime               @updatedAt @map("updated_at")
-  outreachId         Int                    @unique @map("outreach_id")
+  outreachId         Int                    @map("outreach_id")
   outreach           Outreach               @relation(fields: [outreachId], references: [id], onDelete: Cascade)
+  // One row per send: a poll expansion reuses its outreach under a higher
+  // sendSeq. Existing rows are first sends, which the default backfills.
+  sendSeq            Int                    @default(1) @map("send_seq")
   handler            OutreachHandoffHandler
   status             OutreachHandoffStatus  @default(queued)
   // "shadow" | "auto", frozen from the flag at creation.
@@ -369,6 +372,7 @@ model OutreachTextHandoff {
   previewSentAt      DateTime?               @map("preview_sent_at")
   sentAt             DateTime?               @map("sent_at")
 
+  @@unique([outreachId, sendSeq])
   @@index([status, sendAt])
   @@index([handler, apiStep])
   @@map("outreach_text_handoff")
