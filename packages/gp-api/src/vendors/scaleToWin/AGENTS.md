@@ -87,9 +87,8 @@ a pg-boss retry. Any other status stops the row for a person with reason
   confirmations, and the `{Serve} TEMPLATE <zone>` ones for every other send,
   each in the sandbox and the main account. `resolveTemplateCampaignId` and
   `resolveServeTemplateCampaignId` pick by `IS_PROD_DEPLOY`. A template
-  recreated in either dashboard must be changed here by hand. The `{Serve}`
-  ids are empty until those drafts exist, and a non-panel send in a zone
-  with an empty id stops `no_template_for_zone`.
+  recreated in either dashboard must be changed here by hand. A non-panel
+  send in a zone with an empty id stops `no_template_for_zone`.
 - **The preview needs `S2W_PREVIEW_PHONE`** (a +1 number) set per
   environment. Unset, the sweep skips the preview and says so in the
   "built" notice.
