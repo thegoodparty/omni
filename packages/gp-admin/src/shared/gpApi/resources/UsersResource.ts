@@ -4,7 +4,6 @@ import type {
   ListUsersPagination,
   PaginatedList,
   ReadUserOutput,
-  UpdatePasswordInput,
   UpdateUserInput,
 } from '@goodparty_org/contracts'
 import { BaseResource } from './BaseResource'
@@ -37,7 +36,4 @@ export class UsersResource extends BaseResource {
 
   delete = (id: number): Promise<void> =>
     this.deleteRequest<void>(`${this.resourceBasePath}/${id}`)
-
-  updatePassword = (id: number, input: UpdatePasswordInput): Promise<void> =>
-    this.putRequest<void>(`${this.resourceBasePath}/${id}/password`, input)
 }

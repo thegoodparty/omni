@@ -441,60 +441,6 @@ describe('UsersService', () => {
     })
   })
 
-  describe('updatePassword', () => {
-    it('should hash and update the password', async () => {
-      const originalUser = await usersService.findUser({ id: service.user.id })
-      expect(originalUser?.password).toBeNull()
-
-      await usersService.updatePassword(service.user.id, 'newPassword123')
-
-      const updatedUser = await usersService.findUser({ id: service.user.id })
-      expect(updatedUser?.password).not.toBeNull()
-      expect(updatedUser?.password).not.toBe('newPassword123') // Should be hashed
-    })
-
-    it('should clear reset token when specified', async () => {
-      await usersService.setResetToken(service.user.id, 'reset-token-123')
-
-      let user = await usersService.findUser({ id: service.user.id })
-      expect(user?.passwordResetToken).toBe('reset-token-123')
-
-      await usersService.updatePassword(service.user.id, 'newPassword', true)
-
-      user = await usersService.findUser({ id: service.user.id })
-      expect(user?.passwordResetToken).toBeNull()
-    })
-  })
-
-  describe('setResetToken', () => {
-    it('should set the password reset token', async () => {
-      await usersService.setResetToken(service.user.id, 'my-reset-token')
-
-      const user = await usersService.findUser({ id: service.user.id })
-      expect(user?.passwordResetToken).toBe('my-reset-token')
-    })
-  })
-
-  describe('findUserByResetToken', () => {
-    it('should find user by email and reset token', async () => {
-      await usersService.setResetToken(service.user.id, 'valid-token')
-
-      const user = await usersService.findUserByResetToken(
-        'tests@goodparty.org',
-        'valid-token',
-      )
-      expect(user.id).toBe(service.user.id)
-    })
-
-    it('should throw for invalid token', async () => {
-      await usersService.setResetToken(service.user.id, 'valid-token')
-
-      await expect(
-        usersService.findUserByResetToken('tests@goodparty.org', 'wrong-token'),
-      ).rejects.toThrow()
-    })
-  })
-
   describe('resolveClerkIdByEmail', () => {
     let clerkClient: ClerkClient
 

@@ -4,10 +4,8 @@ import { UsersController } from './users.controller'
 import { UsersService } from './services/users.service'
 import { S3Service } from 'src/vendors/aws/services/s3.service'
 import { FileUpload } from 'src/files/files.types'
-import { AuthenticationService } from '../authentication/authentication.service'
 import { M2MOnly } from '@/authentication/guards/M2MOnly.guard'
 import { UserOwnerOrAdminGuard } from './guards/UserOwnerOrAdmin.guard'
-import { type UpdatePasswordInput } from '@goodparty_org/contracts'
 import {
   BadRequestException,
   NotFoundException,
@@ -28,11 +26,11 @@ const mockUser: User = {
   avatar: null,
   password: null,
   hasPassword: false,
+  passwordResetToken: null,
   email: 'john@example.com',
   phone: '5555555555',
   zip: '12345',
   metaData: null,
-  passwordResetToken: null,
   clerkId: 'user_controller_test',
   personId: null,
   residentPersonId: null,
@@ -50,7 +48,6 @@ describe('UsersController', () => {
   let controller: UsersController
   let usersService: UsersService
   let s3Service: S3Service
-  let authService: AuthenticationService
 
   beforeEach(() => {
     const usersServiceMock: Partial<UsersService> = {
@@ -59,7 +56,6 @@ describe('UsersController', () => {
       findUser: vi.fn(),
       deleteUser: vi.fn(),
       patchUserMetaData: vi.fn(),
-      updatePassword: vi.fn(),
     }
     usersService = usersServiceMock as UsersService
 
@@ -72,15 +68,9 @@ describe('UsersController', () => {
     }
     s3Service = s3ServiceMock as S3Service
 
-    const authServiceMock: Partial<AuthenticationService> = {
-      validatePassword: vi.fn(),
-    }
-    authService = authServiceMock as AuthenticationService
-
     controller = new UsersController(
       usersService,
       s3Service,
-      authService,
       createMockLogger(),
     )
   })
@@ -103,11 +93,6 @@ describe('UsersController', () => {
 
     it('protects delete with UserOwnerOrAdminGuard', () => {
       const guards = getGuards('delete')
-      expect(guards).toContain(UserOwnerOrAdminGuard)
-    })
-
-    it('protects updatePassword with UserOwnerOrAdminGuard', () => {
-      const guards = getGuards('updatePassword')
       expect(guards).toContain(UserOwnerOrAdminGuard)
     })
 
@@ -148,10 +133,8 @@ describe('UsersController', () => {
     })
 
     it('returns raw user data from the service', async () => {
-      const userWithPassword = { ...mockUser, password: 'secret123' }
-
       vi.spyOn(usersService, 'listUsers').mockResolvedValue({
-        data: [userWithPassword],
+        data: [mockUser],
         meta: { total: 1, offset: 0, limit: 10 },
       })
 
@@ -232,20 +215,14 @@ describe('UsersController', () => {
     })
 
     it('returns raw data from the service', async () => {
-      const userWithPassword = {
-        ...mockUser,
-        password: 'hashed_secret',
-        hasPassword: true,
-      }
-
-      vi.spyOn(usersService, 'updateUser').mockResolvedValue(userWithPassword)
+      vi.spyOn(usersService, 'updateUser').mockResolvedValue(mockUser)
 
       const result = await controller.updateUser(
         { id: userId },
         { firstName: 'Test' },
       )
 
-      expect(result).toHaveProperty('hasPassword', true)
+      expect(result).toHaveProperty('id', userId)
     })
   })
 
@@ -276,13 +253,8 @@ describe('UsersController', () => {
     })
 
     it('returns raw data from the service for DB-fetched user', async () => {
-      const userWithPassword = {
-        ...mockUser,
-        id: 2,
-        email: 'other@example.com',
-        password: 'secret',
-      }
-      vi.spyOn(usersService, 'findUser').mockResolvedValue(userWithPassword)
+      const otherUser = { ...mockUser, id: 2, email: 'other@example.com' }
+      vi.spyOn(usersService, 'findUser').mockResolvedValue(otherUser)
 
       const result = await controller.findOne({ id: 2 }, mockUser)
 
@@ -468,96 +440,6 @@ describe('UsersController', () => {
       await expect(
         controller.generateSignedUploadUrl(null as never, args),
       ).rejects.toThrow(UnauthorizedException)
-    })
-  })
-
-  describe('updatePassword', () => {
-    it('updates password when user has no existing password', async () => {
-      vi.spyOn(usersService, 'updatePassword').mockResolvedValue(mockUser)
-
-      await controller.updatePassword(
-        { newPassword: 'NewPass123' } as UpdatePasswordInput,
-        mockUser,
-      )
-
-      expect(authService.validatePassword).not.toHaveBeenCalled()
-      expect(usersService.updatePassword).toHaveBeenCalledWith(
-        userId,
-        'NewPass123',
-      )
-    })
-
-    it('validates against empty string when user has no existing password but oldPassword is provided', async () => {
-      vi.spyOn(authService, 'validatePassword').mockResolvedValue(true)
-      vi.spyOn(usersService, 'updatePassword').mockResolvedValue(mockUser)
-
-      await controller.updatePassword(
-        { newPassword: 'NewPass123', oldPassword: 'SomePass1' },
-        mockUser,
-      )
-
-      expect(authService.validatePassword).toHaveBeenCalledWith('SomePass1', '')
-      expect(usersService.updatePassword).toHaveBeenCalledWith(
-        userId,
-        'NewPass123',
-      )
-    })
-
-    it('throws BadRequestException when user has password but oldPassword is not provided', async () => {
-      const userWithPassword = {
-        ...mockUser,
-        hasPassword: true,
-        password: 'hashed',
-      }
-
-      await expect(
-        controller.updatePassword(
-          { newPassword: 'NewPass123' } as UpdatePasswordInput,
-          userWithPassword,
-        ),
-      ).rejects.toThrow(BadRequestException)
-    })
-
-    it('validates old password and updates when correct', async () => {
-      const userWithPassword = {
-        ...mockUser,
-        hasPassword: true,
-        password: 'hashed_old',
-      }
-      vi.spyOn(authService, 'validatePassword').mockResolvedValue(true)
-      vi.spyOn(usersService, 'updatePassword').mockResolvedValue(mockUser)
-
-      await controller.updatePassword(
-        { newPassword: 'NewPass123', oldPassword: 'OldPass123' },
-        userWithPassword,
-      )
-
-      expect(authService.validatePassword).toHaveBeenCalledWith(
-        'OldPass123',
-        'hashed_old',
-      )
-      expect(usersService.updatePassword).toHaveBeenCalledWith(
-        userId,
-        'NewPass123',
-      )
-    })
-
-    it('throws UnauthorizedException when old password is incorrect', async () => {
-      const userWithPassword = {
-        ...mockUser,
-        hasPassword: true,
-        password: 'hashed_old',
-      }
-      vi.spyOn(authService, 'validatePassword').mockResolvedValue(false)
-
-      await expect(
-        controller.updatePassword(
-          { newPassword: 'NewPass123', oldPassword: 'WrongPass1' },
-          userWithPassword,
-        ),
-      ).rejects.toThrow(UnauthorizedException)
-
-      expect(usersService.updatePassword).not.toHaveBeenCalled()
     })
   })
 })

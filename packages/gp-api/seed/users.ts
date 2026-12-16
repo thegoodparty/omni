@@ -4,7 +4,7 @@ import pmap from 'p-map'
 import { userFactory } from './factories/user.factory'
 import {
   ensureBcryptHash,
-  hashPasswordSync,
+  generateRandomPassword,
 } from '../src/users/util/passwords.util'
 import { clerkThrottle } from '../src/vendors/clerk/util/clerkThrottle.util'
 
@@ -25,8 +25,6 @@ const ADMIN_FIRST_NAME = 'Test'
 const ADMIN_LAST_NAME = 'Admin'
 export const ADMIN_USER = {
   email: ADMIN_EMAIL,
-  password: hashPasswordSync(ADMIN_PASSWORD),
-  hasPassword: true,
   firstName: ADMIN_FIRST_NAME,
   lastName: ADMIN_LAST_NAME,
   name: `${ADMIN_FIRST_NAME} ${ADMIN_LAST_NAME}`,
@@ -35,39 +33,36 @@ export const ADMIN_USER = {
   },
 }
 
-const SALES_PASSWORD = 'iDoTalkAboutFightClub1'
 const SALES_USER = {
   email: 'sales@fightclub.org',
-  password: hashPasswordSync(SALES_PASSWORD),
-  hasPassword: true,
 }
 
 const CANDIDATE_USER = {
   email: CANDIDATE_EMAIL,
-  password: hashPasswordSync(CANDIDATE_PASSWORD),
-  hasPassword: true,
   firstName: 'Test',
   lastName: 'Candidate',
   name: 'Test Candidate',
 }
 
-const SERVE_PASSWORD = 'serveFightClubGreatAgain123'
 export const SERVE_USER = {
   email: 'serve@fightclub.org',
-  password: hashPasswordSync(SERVE_PASSWORD),
-  hasPassword: true,
 }
 
-const VISITOR_PASSWORD = 'tellMeAllAboutFightClub123'
 const USER_W_NO_CAMPAIGN = {
   email: 'visitor@fightclub.org',
-  password: hashPasswordSync(VISITOR_PASSWORD),
-  hasPassword: true,
+}
+
+const FIXED_USER_PASSWORDS: Record<string, string> = {
+  [ADMIN_EMAIL]: ADMIN_PASSWORD,
+  [CANDIDATE_EMAIL]: CANDIDATE_PASSWORD,
+  'sales@fightclub.org': 'iDoTalkAboutFightClub1',
+  'serve@fightclub.org': 'serveFightClubGreatAgain123',
+  'visitor@fightclub.org': 'tellMeAllAboutFightClub123',
 }
 
 export interface ClerkSeedUser {
   email: string
-  passwordDigest: string
+  password: string
   firstName: string
   lastName: string
 }
@@ -91,7 +86,7 @@ export const ensureClerkUser = async (
     const clerkUser = await clerkThrottle(() =>
       clerk.users.createUser({
         emailAddress: [userData.email],
-        passwordDigest: ensureBcryptHash(userData.passwordDigest),
+        passwordDigest: ensureBcryptHash(userData.password),
         passwordHasher: 'bcrypt' as const,
         skipPasswordChecks: true,
         firstName: userData.firstName,
@@ -178,7 +173,6 @@ const FIXED_USERS: Partial<User>[] = [
     firstName: 'Homer',
     lastName: 'Simpson',
     email: HOMER_EMAIL,
-    hasPassword: false,
   },
 ]
 
@@ -190,8 +184,6 @@ export default async function seedUsers(prisma: PrismaClient) {
       clerkId: seedClerkId(ADMIN_USER.email!),
     },
     update: {
-      password: ADMIN_USER.password,
-      hasPassword: ADMIN_USER.hasPassword,
       firstName: ADMIN_USER.firstName,
       lastName: ADMIN_USER.lastName,
       name: ADMIN_USER.name,
@@ -206,8 +198,6 @@ export default async function seedUsers(prisma: PrismaClient) {
       clerkId: seedClerkId(CANDIDATE_USER.email!),
     },
     update: {
-      password: CANDIDATE_USER.password,
-      hasPassword: CANDIDATE_USER.hasPassword,
       firstName: CANDIDATE_USER.firstName,
       lastName: CANDIDATE_USER.lastName,
       name: CANDIDATE_USER.name,
@@ -216,23 +206,28 @@ export default async function seedUsers(prisma: PrismaClient) {
 
   await ensureClerkUser(prisma, adminUser.id, {
     email: ADMIN_EMAIL,
-    passwordDigest: adminUser.password!,
+    password: ADMIN_PASSWORD,
     firstName: ADMIN_FIRST_NAME,
     lastName: ADMIN_LAST_NAME,
   })
 
   await ensureClerkUser(prisma, candidateUser.id, {
     email: CANDIDATE_EMAIL,
-    passwordDigest: candidateUser.password!,
+    password: CANDIDATE_PASSWORD,
     firstName: 'Test',
     lastName: 'Candidate',
   })
 
   const fakeUsers = new Array(NUM_USERS)
+  const generatedPasswords = new Map<string, string>()
 
   for (let i = 0; i < NUM_USERS; i++) {
     const fake = userFactory(FIXED_USERS[i])
     fakeUsers[i] = { ...fake, clerkId: seedClerkId(fake.email) }
+    generatedPasswords.set(
+      fake.email,
+      FIXED_USER_PASSWORDS[fake.email] ?? generateRandomPassword(),
+    )
   }
 
   const createdUsers = await prisma.user.createManyAndReturn({
@@ -245,11 +240,11 @@ export default async function seedUsers(prisma: PrismaClient) {
   )
 
   await pmap(
-    createdUsers.filter((u) => u.password && u.firstName && u.lastName),
+    createdUsers.filter((u) => u.firstName && u.lastName),
     (user) =>
       ensureClerkUser(prisma, user.id, {
         email: user.email,
-        passwordDigest: user.password!,
+        password: generatedPasswords.get(user.email)!,
         firstName: user.firstName!,
         lastName: user.lastName!,
       }),

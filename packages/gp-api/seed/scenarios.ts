@@ -8,13 +8,11 @@
  */
 import { Prisma, PrismaClient } from '../src/generated/prisma'
 import { buildSlug } from '../src/shared/util/slug.util'
-import { hashPasswordSync } from '../src/users/util/passwords.util'
 import { getUserFullName } from '../src/users/util/users.util'
 import { campaignFactory } from './factories/campaign.factory'
 import { campaignPlanVersionFactory } from './factories/campaignPlanVersion.factory'
 import { userFactory } from './factories/user.factory'
 
-const PASSWORD = 'testPassword123'
 const prisma = new PrismaClient()
 
 async function createUserWithCampaign(
@@ -23,8 +21,6 @@ async function createUserWithCampaign(
 ) {
   const userData = userFactory({
     email,
-    password: hashPasswordSync(PASSWORD),
-    hasPassword: true,
   })
 
   const user = await prisma.user.upsert({
@@ -60,18 +56,14 @@ async function pro() {
     isPro: true,
     isVerified: true,
   })
-  console.log(
-    `pro user:       ${user.email} / ${PASSWORD}  (campaign id: ${campaign.id})`,
-  )
+  console.log(`pro user:       ${user.email}  (campaign id: ${campaign.id})`)
 }
 
 async function demo() {
   const { user, campaign } = await createUserWithCampaign('demo@test.local', {
     isDemo: true,
   })
-  console.log(
-    `demo user:      ${user.email} / ${PASSWORD}  (campaign id: ${campaign.id})`,
-  )
+  console.log(`demo user:      ${user.email}  (campaign id: ${campaign.id})`)
 }
 
 async function freeTexts() {
@@ -79,9 +71,7 @@ async function freeTexts() {
     'freetexts@test.local',
     { hasFreeTextsOffer: true },
   )
-  console.log(
-    `freeTexts user: ${user.email} / ${PASSWORD}  (campaign id: ${campaign.id})`,
-  )
+  console.log(`freeTexts user: ${user.email}  (campaign id: ${campaign.id})`)
 }
 
 const scenarios: Record<string, () => Promise<void>> = { pro, demo, freeTexts }

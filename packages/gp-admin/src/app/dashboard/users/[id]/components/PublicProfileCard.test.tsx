@@ -34,7 +34,6 @@ const user: User = {
   firstName: 'Josh',
   lastName: 'Santeramo',
   email: 'josh@example.com',
-  hasPassword: false,
   createdAt: new Date('2026-10-13'),
   avatar: null,
   zip: null,

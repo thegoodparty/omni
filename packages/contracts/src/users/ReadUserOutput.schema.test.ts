@@ -8,7 +8,6 @@ const validUser = {
   lastName: 'Hensley',
   email: 'dante@example.com',
   roles: [],
-  hasPassword: true,
   metaData: {},
   createdAt: new Date('2026-01-01T00:00:00Z'),
   // `makeOptional` unions in `z.undefined()` rather than calling `.optional()`,

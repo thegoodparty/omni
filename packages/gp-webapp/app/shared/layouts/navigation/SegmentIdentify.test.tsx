@@ -70,7 +70,6 @@ const fullUser: User = {
   email: 'jane@example.com',
   phone: '555-1234',
   zip: '90210',
-  hasPassword: true,
 }
 
 const fullUserTraits = {

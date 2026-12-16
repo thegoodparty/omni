@@ -21,7 +21,6 @@ const mockUser: User = {
   phone: null,
   zip: null,
   avatar: null,
-  hasPassword: true,
   metaData: null,
   createdAt: new Date('2025-01-01T00:00:00Z'),
 }

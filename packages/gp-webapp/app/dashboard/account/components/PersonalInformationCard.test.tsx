@@ -35,7 +35,6 @@ const baseUser: User = {
   updatedAt: '2024-01-01',
   firstName: 'Jane',
   lastName: 'Doe',
-  hasPassword: true,
   email: 'jane@example.com',
 }
 

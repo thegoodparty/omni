@@ -13,6 +13,7 @@ import { campaignPlanVersionFactory } from './factories/campaignPlanVersion.fact
 import { campaignUpdateHistoryFactory } from './factories/campaignUpdateHistory.factory'
 import { userFactory } from './factories/user.factory'
 import { ClerkSeedUser, ensureClerkUser } from './users'
+import { generateRandomPassword } from '../src/users/util/passwords.util'
 import fixedCampaigns from './fixedCampaigns.json'
 
 const NUM_GENERATED_CAMPAIGNS = 100
@@ -159,12 +160,12 @@ async function handleUserCreation(
           userData.metaData !== null ? userData.metaData : Prisma.JsonNull,
       },
     })
-    if (user.firstName && user.lastName && userData.password) {
+    if (user.firstName && user.lastName) {
       pendingClerkSyncs.push({
         localUserId: user.id,
         userData: {
           email: user.email,
-          passwordDigest: userData.password,
+          password: generateRandomPassword(),
           firstName: user.firstName,
           lastName: user.lastName,
         },

@@ -48,7 +48,6 @@ const mockUser: User = {
   firstName: 'John',
   lastName: 'Doe',
   email: 'john@example.com',
-  hasPassword: true,
   createdAt: new Date('2024-01-01'),
   avatar: null,
   zip: null,

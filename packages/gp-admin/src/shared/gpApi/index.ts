@@ -9,7 +9,6 @@ export type {
   PaginationOptions,
   ReadUserOutput,
   ReadUserOutput as User,
-  UpdatePasswordInput,
   UpdateUserInput,
   UserMetaData,
   ListUsersPagination,

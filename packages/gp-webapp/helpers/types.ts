@@ -40,13 +40,10 @@ export interface User {
   lastName?: string | null
   name?: string | null
   avatar?: string | null
-  password?: string | null
-  hasPassword: boolean
   email: string
   phone?: string | null
   zip?: string | null
   metaData?: UserMetaData | null
-  passwordResetToken?: string | null
 }
 
 // ===== CampaignUpdateHistory Types =====

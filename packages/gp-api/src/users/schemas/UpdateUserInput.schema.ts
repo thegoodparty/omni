@@ -10,7 +10,6 @@ import { createZodDto } from 'nestjs-zod'
 // the key, so a stale client that still sends it saves everything else.
 export class UpdateUserInputSchema extends createZodDto(
   CreateUserInputSchema.omit({
-    password: true,
     email: true,
   }).partial(),
 ) {}
@@ -18,7 +17,7 @@ export class UpdateUserInputSchema extends createZodDto(
 // No email here either: staff change it through PUT /v1/users/:id/email,
 // which moves Clerk and HubSpot with it.
 export class UpdateUserAdminInputSchema extends createZodDto(
-  CreateUserInputSchema.omit({ password: true, email: true }).partial().extend({
+  CreateUserInputSchema.omit({ email: true }).partial().extend({
     metaData: UserMetaDataSchema,
   }),
 ) {}

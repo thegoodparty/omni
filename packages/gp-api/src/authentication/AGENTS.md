@@ -1,6 +1,6 @@
 # Authentication Module
 
-JWT + Clerk M2M + Vercel and GitHub Actions OIDC auth, role enforcement, and user-facing auth flows (set/reset password). The actual directory name is `src/authentication/` (not `src/auth/`).
+JWT + Clerk M2M + Vercel and GitHub Actions OIDC auth and the guards that enforce it. The actual directory name is `src/authentication/` (not `src/auth/`).
 
 Auth state is enforced globally via global guards registered in order. Most routes are protected by default; opt-out is explicit via `@PublicAccess()`.
 
@@ -9,7 +9,6 @@ Auth state is enforced globally via global guards registered in order. Most rout
 | Path                                     | Purpose                                                                                           |
 | ---------------------------------------- | ------------------------------------------------------------------------------------------------- |
 | `authentication.module.ts`               | Registers global guards as `APP_GUARD`, requires `AUTH_SECRET` at boot                            |
-| `authentication.service.ts`              | JWT sign/verify, password reset token issuance, bcrypt compare                                    |
 | `authentication.consts.ts`               | `M2M_TOKEN_PREFIX = 'mt_'`                                                                        |
 | `decorators/PublicAccess.decorator.ts`   | Skip auth on a controller or route                                                                |
 | `decorators/ReqUser.decorator.ts`        | Inject the authed `User`                                                                          |
@@ -84,7 +83,6 @@ Auth state is enforced globally via global guards registered in order. Most rout
   like the Vercel path otherwise, including the one warn on a bad token. The
   request log `user` reads `github:<repo>:<workflow file basename>`.
 - **Auth is all-or-nothing per route.** A route without `@PublicAccess()` needs a valid session or machine token; `routeIsPublic.util.ts` is what lets a `@PublicAccess()` route answer anonymously. There is no role tier — admin access is a machine token or nothing.
-- Password resets issue a **short-lived JWT**, not a DB-stored token. Side effects after consumption must be done in the same request.
 - **Org-scoping guards resolve `request.user.id`, never `effectiveUser`.** Four
   of the five guards behind `X-Organization-Slug` — `UseOrganization`,
   `UseCampaign`, `UseEngagementContext`, `CanDownloadVoterFile` — resolve a

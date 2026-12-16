@@ -67,23 +67,14 @@ describe('GET /v1/users/:id', () => {
         email: 'other@goodparty.org',
         firstName: 'Other',
         lastName: 'Person',
-        password: 'other-hash',
-        passwordResetToken: 'other-reset-token',
       },
     })
 
-  it('returns the owner without the password or reset token', async () => {
-    await service.prisma.user.update({
-      where: { id: service.user.id },
-      data: { password: 'stored-hash', passwordResetToken: 'reset-token' },
-    })
-
+  it('returns the owner', async () => {
     const res = await service.client.get(`/v1/users/${service.user.id}`)
 
     expect(res.status).toBe(HttpStatus.OK)
     expect(res.data.id).toBe(service.user.id)
-    expect(res.data).not.toHaveProperty('password')
-    expect(res.data).not.toHaveProperty('passwordResetToken')
   })
 
   it("403s a non-admin reading another user's record", async () => {
@@ -107,8 +98,6 @@ describe('GET /v1/users/:id', () => {
 
     expect(res.status).toBe(HttpStatus.OK)
     expect(res.data.id).toBe(other.id)
-    expect(res.data).not.toHaveProperty('password')
-    expect(res.data).not.toHaveProperty('passwordResetToken')
   })
 })
 

@@ -3,7 +3,6 @@ import { BadGatewayException, Injectable } from '@nestjs/common'
 import { EmailData, MailgunService } from './mailgun.service'
 import {
   getBasicEmailContent,
-  getRecoverPasswordEmailContent,
   getTeamMemberAddedEmailContent,
 } from './util/content.util'
 import { User } from '../generated/prisma'
@@ -69,37 +68,6 @@ export class EmailService {
     }
 
     return await this.sendEmailWithRetry(data)
-  }
-
-  async sendRecoverPasswordEmail(user: User) {
-    const { firstName, lastName, email, passwordResetToken } = user
-    const encodedEmail = email.replace('+', '%2b')
-    const link = encodeURI(
-      `${APP_ROOT}/reset-password?email=${encodedEmail}&token=${passwordResetToken}`,
-    )
-    const name = `${firstName} ${lastName}`
-    const subject = 'Reset your password - GoodParty.org'
-    const message = getRecoverPasswordEmailContent(name, link)
-
-    return await this.sendEmail({ to: user.email, subject, message })
-  }
-
-  async sendSetPasswordEmail(user: User) {
-    const { firstName, email, passwordResetToken } = user
-    const encodedEmail = email.replace('+', '%2b')
-    const link = encodeURI(
-      `${APP_ROOT}/set-password?email=${encodedEmail}&token=${passwordResetToken}`,
-    )
-    const variables = {
-      name: firstName,
-      link,
-    }
-
-    return await this.sendTemplateEmail({
-      to: email,
-      template: EmailTemplateName.setPassword,
-      variables,
-    })
   }
 
   // Existing-account invite branch: Clerk can only invite an email with no

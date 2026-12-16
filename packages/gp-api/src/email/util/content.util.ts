@@ -12,60 +12,6 @@ function escapeHtml(value: string): string {
     .replace(/'/g, '&#39;')
 }
 
-export function getRecoverPasswordEmailContent(name: string, link: string) {
-  return `<table border="0" cellpadding="0" cellspacing="0" height="100%" width="100%">
-              <tbody>
-                <tr>
-                  <td>
-                    <p
-                      style="
-                        font-size: 16px;
-                        font-family: Arial, sans-serif;
-                        margin-top: 0;
-                        margin-bottom: 5px;
-                      "
-                    >
-                    Hi ${name}!<br/> <br>
-                    </p>
-                  </td>
-                </tr>
-                <tr>
-                  <td>
-                    <p
-                      style="
-                        font-size: 16px;
-                        font-family: Arial, sans-serif;
-                        margin-top: 0;
-                        margin-bottom: 5px;
-                      "
-                    >
-                    You told us you forgot your password. If you really did, click here to reset it:
-                    <a href="${link}">Reset Your Password</a>
-                    </p>
-                  </td>
-                </tr>
-                <tr>
-                  <td>
-                    <br /><br /><a
-                      href="${link}"
-                      style="
-                        padding: 16px 32px;
-                        background: black;
-                        color: #fff;
-                        font-size: 16px;
-                        border-radius: 8px;
-                        text-decoration: none;
-                      "
-                    >
-                      Reset Your Password
-                    </a>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-            `
-}
-
 // UI labels for the roles a direct-add can grant. "Campaign Manager" —
 // never "Admin" — is the locked label for campaignAdmin.
 const TEAM_ROLE_LABELS: Record<TeamInviteRole, string> = {

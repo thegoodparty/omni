@@ -58,9 +58,6 @@ const createMockUser = (overrides: Partial<User> = {}): User => {
     lastName: 'Doe',
     name: 'Jane Doe',
     zip: '62701',
-    password: null,
-    hasPassword: false,
-    passwordResetToken: null,
     clerkId: 'user_peerly_test',
     ...overrides,
   })

@@ -27,7 +27,6 @@ const user: User = {
   firstName: 'Kat',
   lastName: 'Camara',
   email: 'old@example.com',
-  hasPassword: false,
   createdAt: new Date('2026-11-10'),
   avatar: null,
   zip: null,
