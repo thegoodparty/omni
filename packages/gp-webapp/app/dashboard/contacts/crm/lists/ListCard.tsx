@@ -78,7 +78,12 @@ export default function ListCard({ segment }: ListCardProps) {
         </h3>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <IconButton variant="ghost" size="small" aria-label="List options">
+            <IconButton
+              variant="ghost"
+              size="small"
+              aria-label="List options"
+              className="shrink-0"
+            >
               <EllipsisVerticalIcon className="size-4" />
             </IconButton>
           </DropdownMenuTrigger>

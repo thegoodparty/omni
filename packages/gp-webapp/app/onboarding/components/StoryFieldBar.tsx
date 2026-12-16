@@ -3,6 +3,7 @@
 import {
   Button,
   CheckIcon,
+  IconButton,
   LoaderCircleIcon,
   MicIcon,
   SquareIcon,
@@ -132,36 +133,29 @@ export default function StoryFieldBar({
             </Button>
           )}
 
-          {dictation.active ? (
-            <button
-              type="button"
-              aria-label="Stop recording"
-              onClick={() => void dictation.toggle()}
-              // Live through requesting_mic/connecting/recording so the stop
-              // control responds immediately; only the flush window
-              // ('stopping') disables it.
-              disabled={isStopping}
-              className="flex size-9 shrink-0 items-center justify-center rounded-full bg-red-500 text-grayscale-950 disabled:opacity-70"
-            >
-              {isStopping ? (
-                <LoaderCircleIcon
-                  className="size-4 animate-spin text-white"
-                  aria-hidden
-                />
-              ) : (
-                <SquareIcon className="size-4 fill-current" aria-hidden />
-              )}
-            </button>
-          ) : (
-            <button
-              type="button"
-              aria-label="Record voice"
-              onClick={() => void dictation.toggle()}
-              className="flex size-9 shrink-0 items-center justify-center rounded-full text-foreground transition-colors hover:bg-grayscale-100 disabled:pointer-events-none disabled:opacity-50"
-            >
-              <MicIcon className="size-5" aria-hidden />
-            </button>
-          )}
+          {/* Looks like the shared DictationMicButton, but keys off
+              `active` so Stop shows the moment the mic is tapped, which the
+              shared button only does once recording starts. */}
+          <IconButton
+            type="button"
+            variant={dictation.active ? 'destructive' : 'ghost'}
+            size="small"
+            aria-label={dictation.active ? 'Stop recording' : 'Record voice'}
+            onClick={() => void dictation.toggle()}
+            // Live through requesting_mic/connecting/recording so the stop
+            // control responds immediately; only the flush window
+            // ('stopping') disables it.
+            disabled={isStopping}
+            className="shrink-0"
+          >
+            {isStopping ? (
+              <LoaderCircleIcon className="size-4 animate-spin" aria-hidden />
+            ) : dictation.active ? (
+              <SquareIcon className="size-4 fill-current" aria-hidden />
+            ) : (
+              <MicIcon className="size-4" aria-hidden />
+            )}
+          </IconButton>
         </div>
       </div>
     </div>

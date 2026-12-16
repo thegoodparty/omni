@@ -47,7 +47,7 @@ describe('<DictationMicButton>', () => {
     ).toBeInTheDocument()
   })
 
-  it('renders a red, blinking stop icon while recording', () => {
+  it('renders a red stop button while recording', () => {
     render(
       <DictationMicButton
         dictation={makeDictation({ status: 'recording', active: true })}
@@ -55,11 +55,8 @@ describe('<DictationMicButton>', () => {
         recordingLabel="Stop dictation"
       />,
     )
-    const icon = screen
-      .getByRole('button', { name: /stop dictation/i })
-      .querySelector('svg')
-    expect(icon?.getAttribute('class')).toMatch(/text-red-500/)
-    expect(icon?.getAttribute('class')).toMatch(/animate-pulse/)
+    const button = screen.getByRole('button', { name: /stop dictation/i })
+    expect(button.getAttribute('class')).toMatch(/bg-destructive/)
   })
 
   it('invokes toggle when clicked', async () => {

@@ -270,6 +270,7 @@ export default function ListDetailSheet({
                     variant="ghost"
                     size="small"
                     aria-label="Edit list"
+                    className="shrink-0"
                     onClick={() => editList(segment)}
                   >
                     <PencilIcon className="size-4" />
@@ -281,6 +282,7 @@ export default function ListDetailSheet({
                       variant="ghost"
                       size="small"
                       aria-label="More actions"
+                      className="shrink-0"
                     >
                       <EllipsisVerticalIcon className="size-4" />
                     </IconButton>
