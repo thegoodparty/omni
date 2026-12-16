@@ -2441,6 +2441,50 @@ describe('GET /v1/contacts/:personId/sources', () => {
     expect(res.data.uploadRows).toEqual([])
   })
 
+  it('says nothing for a seat on an office the resident never consented to', async () => {
+    vi.stubEnv('PEOPLE_DBX_RESIDENT_LAYER', 'true')
+    // The resident consented to another office (consent is per panel) and the
+    // id is global, so their seat here has no consent of its own.
+    const otherSlug = `eo-import-${randomUUID()}`
+    await service.prisma.organization.create({
+      data: { slug: otherSlug, ownerId: service.user.id },
+    })
+    await seatResident(otherSlug, PERSON_A)
+    const otherPanel = await service.prisma.managedCivicPanel.findUniqueOrThrow(
+      {
+        where: { organizationSlug: otherSlug },
+      },
+    )
+    const otherSeat =
+      await service.prisma.civicPanelMembership.findFirstOrThrow({
+        where: { civicPanelId: otherPanel.id },
+      })
+    const panel = await service.prisma.managedCivicPanel.create({
+      data: {
+        organizationSlug: slug,
+        inviteMessage: 'Reply JOIN to hear from me.',
+        consentVersion: 'test-v1',
+        approvedAt: new Date(),
+        goalMembers: 100,
+      },
+    })
+    await service.prisma.civicPanelMembership.create({
+      data: {
+        civicPanelId: panel.id,
+        userId: otherSeat.userId,
+        consentAcceptedAt: null,
+        consentVersion: null,
+      },
+    })
+
+    const res = await service.client.get(`/v1/contacts/${PERSON_A}/sources`, {
+      headers: { [HEADER]: slug },
+    })
+
+    expect(res.status).toBe(HttpStatus.OK)
+    expect(res.data.fields.address).toEqual({ kind: 'constituent_file' })
+  })
+
   it('says nothing when the switch is off, because the read cannot honour it', async () => {
     // The layer is off, so the read still returns L2's address: claiming the
     // sign-up supplied it would label a value we never read.
@@ -2725,7 +2769,8 @@ describe('Win campaigns', () => {
     expect(sql).toContain(
       'FROM (SELECT * FROM goodparty_data_catalog.mart_gp_api.gp_api_voters',
     )
-    expect(sql).toContain(`WHERE organization_slug = '${winSlug}'`)
+    expect(sql).toContain(`matches.organization_slug = '${winSlug}'`)
+    expect(sql).toContain(`uploads.organization_slug = '${winSlug}'`)
   })
 
   it('still reads a voter-file person with no party as Other', async () => {
@@ -2778,7 +2823,8 @@ describe('Win campaigns', () => {
     }
 
     const withImports = await countSql()
-    expect(withImports).toContain(`WHERE organization_slug = '${winSlug}'`)
+    expect(withImports).toContain(`matches.organization_slug = '${winSlug}'`)
+    expect(withImports).toContain(`uploads.organization_slug = '${winSlug}'`)
     expect(withImports).toContain(
       '(v.`Parties_Description` IS NULL OR v.`Parties_Description` NOT IN',
     )

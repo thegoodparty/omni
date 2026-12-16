@@ -52,6 +52,18 @@ CI while the role can read a listed secret column.
 `user.password_reset_token` were dropped, so it is on the plain table-level
 grant like every other table.
 
+**A column-granted table cannot be read through federation at all.** The
+PostgreSQL connector resolves a table's schema across every column when it
+loads it, so a table with only column-level grants fails before any column
+pruning reaches Postgres:
+`[FAILED_JDBC.LOAD_TABLE] Failed JDBC ... Load the table public.user` — even
+when selecting only granted columns (verified 2026-12-16 against the dev
+connection, for `user`, `peerly_phone_list` and `outreach_email_sender`). That
+is why `user` had to go back to a table grant rather than a wider column list.
+Readers of a table that must stay column-granted (`peerly_phone_list`,
+`outreach_email_sender`) need a **view** over the safe columns with a
+table-level grant. Add a view, not a table grant, for those.
+
 ## Security
 
 The NLB's security group allows 5432 only from Databricks' us-west-2

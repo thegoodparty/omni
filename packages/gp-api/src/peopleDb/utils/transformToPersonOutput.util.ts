@@ -150,8 +150,8 @@ export const mapVoterStatus = (
   return value
 }
 
-// Anything unexpected is 'l2', so a read that predates the column, or one from
-// a view that has not shipped it yet, is unchanged rather than wrong.
+// Anything unexpected is 'l2', so a read without the overlay (or predating
+// the column) is unchanged rather than wrong.
 export const mapContactSource = (
   value: string | null | undefined,
 ): PersonOutputFormat['source'] => {

@@ -12,6 +12,23 @@ export const PEOPLE_DBX_SCHEMA = 'mart_gp_api'
 // request rather than silently.
 export const PEOPLE_DBX_HOSTNAME = 'dbc-3d8ca484-79f3.cloud.databricks.com'
 
+// The foreign catalog over gp-api's own Postgres, which the contact overlay
+// joins directly. Env-selected because dev and prod are different catalogs:
+// previews read dev's, as they always have.
+export const PEOPLE_DBX_FEDERATION_CATALOG_ENV = 'PEOPLE_DBX_FEDERATION_CATALOG'
+export const DEFAULT_PEOPLE_DBX_FEDERATION_CATALOG = 'gp_api_pg_dev'
+const FEDERATION_CATALOG_RE = /^[A-Za-z0-9_]+$/
+
+export const peopleDbxFederationCatalog = (): string => {
+  const catalog =
+    process.env[PEOPLE_DBX_FEDERATION_CATALOG_ENV] ||
+    DEFAULT_PEOPLE_DBX_FEDERATION_CATALOG
+  if (!FEDERATION_CATALOG_RE.test(catalog)) {
+    throw new Error(`Refusing to read a federation catalog named ${catalog}`)
+  }
+  return catalog
+}
+
 // The warehouse stays configurable, unlike the hostname. Two reasons: dev and
 // prod should be able to run on separate compute so preview traffic cannot
 // queue against prod page loads, and moving off a saturated warehouse mid

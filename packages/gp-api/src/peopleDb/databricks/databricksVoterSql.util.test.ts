@@ -1500,8 +1500,13 @@ describe('people table selection', () => {
 describe('contactOverlayTable', () => {
   const ID = '001252fe-fada-36f5-8fac-1044a4341bd5'
   const ORG = 'eo-123'
-  const OVERLAY_VIEW =
-    'goodparty_data_catalog.mart_gp_api.gp_api_contact_overlay_dev'
+  const FED = 'gp_api_pg_dev.public'
+  const MATCH = `${FED}.contact_upload_match`
+  const UPLOAD = `${FED}.contact_upload`
+  const PANEL = `${FED}.managed_civic_panel`
+  const SEAT = `${FED}.civic_panel_membership`
+  const USER = `${FED}.user`
+  const PROFILE = `${FED}.resident_profile`
   // The import overlay as the dataset carries it: uploads reachable. The
   // resident layer is a separate flag and the describes below vary it.
   const overlaid = (
@@ -1517,36 +1522,25 @@ describe('contactOverlayTable', () => {
     const identity = { ...district, dataset }
     return { ...identity, table: contactOverlayTable(identity) }
   }
-  const UPLOAD_FIRST =
-    ' coalesce(o.`cell_phone`, b.`VoterTelephones_CellPhoneFormatted`)' +
-    ' AS `VoterTelephones_CellPhoneFormatted`,' +
-    ' coalesce(o.`landline`, b.`VoterTelephones_LandlineFormatted`)' +
-    ' AS `VoterTelephones_LandlineFormatted`,' +
-    ' coalesce(o.`address_line`, b.`Residence_Addresses_AddressLine`)' +
-    ' AS `Residence_Addresses_AddressLine`,' +
-    ' coalesce(o.`city`, b.`Residence_Addresses_City`)' +
-    ' AS `Residence_Addresses_City`,' +
-    ' coalesce(o.`zip`, b.`Residence_Addresses_Zip`)' +
-    ' AS `Residence_Addresses_Zip`,'
-  const REPLACED_TAIL =
-    ' `id`, `FirstName`, `LastName`, `VoterTelephones_CellPhoneFormatted`,' +
-    ' `VoterTelephones_LandlineFormatted`, `Residence_Addresses_AddressLine`,' +
-    ' `Residence_Addresses_City`, `Residence_Addresses_Zip`,' +
-    ' `Residence_Addresses_State`)'
-  const MERGED =
-    ' coalesce(b.`id`, o.`id`) AS `id`,' +
-    ' coalesce(b.`FirstName`, o.`first_name`) AS `FirstName`,' +
-    ' coalesce(b.`LastName`, o.`last_name`) AS `LastName`,' +
-    UPLOAD_FIRST +
-    " coalesce(b.`Residence_Addresses_State`, 'CA')" +
-    ' AS `Residence_Addresses_State`,' +
-    ' o.`email` AS `Email`,' +
-    ' coalesce(o.`is_new`, false) AS `ContactIsNew`,' +
-    ' CASE WHEN coalesce(o.`is_new`, false) THEN ' +
-    "'imported' ELSE 'l2' END AS `ContactSource`"
+  const layered = (
+    flags: { overlayUploads?: true; residentLayer?: true },
+    target: DbxDistrict = CONGRESSIONAL,
+    overlayDistrictId = target.districtId,
+  ): DbxDistrict => {
+    const dataset = {
+      base: target.dataset.base,
+      overlayOrgSlug: ORG,
+      overlayDistrictId,
+      ...flags,
+    }
+    const identity = { ...target, dataset }
+    return { ...identity, table: contactOverlayTable(identity) }
+  }
+  const both = { overlayUploads: true, residentLayer: true } as const
+  const residentsOnly = { residentLayer: true } as const
 
   beforeEach(() => {
-    vi.stubEnv('PEOPLE_DBX_CONTACT_OVERLAY_VIEW', 'gp_api_contact_overlay_dev')
+    vi.stubEnv('PEOPLE_DBX_FEDERATION_CATALOG', 'gp_api_pg_dev')
   })
 
   afterEach(() => {
@@ -1557,38 +1551,80 @@ describe('contactOverlayTable', () => {
     expect(contactOverlayTable(CONGRESSIONAL)).toBe(VOTERS_TABLE)
   })
 
-  it('joins the org overlay with new people in the org own district', () => {
+  it('joins the org upload fold directly over the federated tables', () => {
     const district = overlaid(CONGRESSIONAL, CONGRESSIONAL.districtId)
 
-    expect(district.table).toBe(
-      '(SELECT b.* EXCEPT (`State`, `US_Congressional_District`,' +
-        REPLACED_TAIL +
-        ", 'CA' AS `State`, '29' AS `US_Congressional_District`," +
-        MERGED +
-        ` FROM (SELECT * FROM ${VOTERS_TABLE}` +
-        " WHERE `State` = 'CA' AND `US_Congressional_District` = '29') b" +
-        ` FULL OUTER JOIN (SELECT * FROM ${OVERLAY_VIEW}` +
-        " WHERE organization_slug = 'eo-123') o ON o.`id` = b.`id`)",
+    // The same fold the dbt view ran, inlined: one row per person, is_new
+    // ANDed, latest non-null value by upload time then row.
+    expect(district.table).toContain(
+      `(SELECT up.id AS id, coalesce(up.is_new, false) AS is_new,` +
+        ` false AS is_resident,` +
+        ` up.first_name AS upload_first_name,` +
+        ` up.last_name AS upload_last_name,` +
+        ` up.email AS upload_email,` +
+        ` up.cell_phone AS upload_cell_phone,` +
+        ` up.landline AS upload_landline,` +
+        ` up.address_line AS upload_address_line,` +
+        ` up.city AS upload_city,` +
+        ` up.zip AS upload_zip` +
+        ` FROM (SELECT matches.person_id AS id,` +
+        ` bool_and(matches.is_new_person) AS is_new,`,
+    )
+    expect(district.table).toContain(
+      ` FROM ${MATCH} matches` +
+        ` INNER JOIN ${UPLOAD} uploads` +
+        ` ON matches.upload_id = uploads.id` +
+        ` AND matches.organization_slug = uploads.organization_slug` +
+        ` WHERE matches.person_id IS NOT NULL` +
+        ` AND matches.organization_slug = '${ORG}'` +
+        ` AND uploads.organization_slug = '${ORG}'` +
+        ` GROUP BY matches.person_id) up`,
+    )
+    expect(district.table).not.toContain('contact_overlay')
+    expect(district.table).not.toContain(`INNER JOIN ${FED}.user`)
+  })
+
+  it('keeps upload precedence over L2 and L2 names for a matched person', () => {
+    const district = overlaid(CONGRESSIONAL, CONGRESSIONAL.districtId)
+
+    expect(district.table).toContain(
+      ' coalesce(b.`FirstName`, o.`upload_first_name`) AS `FirstName`,' +
+        ' coalesce(b.`LastName`, o.`upload_last_name`) AS `LastName`,' +
+        ' coalesce(o.`upload_cell_phone`,' +
+        ' b.`VoterTelephones_CellPhoneFormatted`)' +
+        ' AS `VoterTelephones_CellPhoneFormatted`,' +
+        ' coalesce(o.`upload_landline`,' +
+        ' b.`VoterTelephones_LandlineFormatted`)' +
+        ' AS `VoterTelephones_LandlineFormatted`,' +
+        ' coalesce(o.`upload_address_line`,' +
+        ' b.`Residence_Addresses_AddressLine`)' +
+        ' AS `Residence_Addresses_AddressLine`,' +
+        ' coalesce(o.`upload_city`, b.`Residence_Addresses_City`)' +
+        ' AS `Residence_Addresses_City`,' +
+        ' coalesce(o.`upload_zip`, b.`Residence_Addresses_Zip`)' +
+        ' AS `Residence_Addresses_Zip`,',
+    )
+    expect(district.table).toContain(
+      " coalesce(b.`Residence_Addresses_State`, 'CA')" +
+        ' AS `Residence_Addresses_State`,' +
+        ' o.`upload_email` AS `Email`,' +
+        ' coalesce(o.`is_new`, false) AS `ContactIsNew`,' +
+        " CASE WHEN coalesce(o.`is_new`, false) THEN 'imported'" +
+        " ELSE 'l2' END AS `ContactSource`",
     )
   })
 
-  it('drops new people and keeps L2 scope columns in another district', () => {
+  it('drops new people in another district and keeps L2 scope columns', () => {
     const district = overlaid(
       CONGRESSIONAL,
       'ffffffff-0000-0000-0000-000000000000',
     )
 
-    expect(district.table).toBe(
-      '(SELECT b.* EXCEPT (' +
-        REPLACED_TAIL.trimStart() +
-        ',' +
-        MERGED +
-        ` FROM (SELECT * FROM ${VOTERS_TABLE}` +
-        " WHERE `State` = 'CA' AND `US_Congressional_District` = '29') b" +
-        ` FULL OUTER JOIN (SELECT * FROM ${OVERLAY_VIEW}` +
-        " WHERE organization_slug = 'eo-123' AND NOT is_new) o" +
-        ' ON o.`id` = b.`id`)',
-    )
+    // Any other district drops the import-only rows, so an imported person
+    // with no L2 row there falls out of the scope filter.
+    expect(district.table).toContain('(SELECT * FROM (SELECT up.id AS id,')
+    expect(district.table).toContain(') m WHERE NOT m.is_new) o')
+    expect(district.table).not.toContain("'CA' AS `State`")
   })
 
   it('writes only State onto a statewide district', () => {
@@ -1599,7 +1635,7 @@ describe('contactOverlayTable', () => {
     expect(district.table).toContain(
       ` FROM (SELECT * FROM ${VOTERS_TABLE} WHERE \`State\` = 'CA') b`,
     )
-    expect(district.table).not.toContain('AND NOT is_new')
+    expect(district.table).not.toContain('WHERE NOT m.is_new')
   })
 
   it('escapes a quote in the district name', () => {
@@ -1625,50 +1661,135 @@ describe('contactOverlayTable', () => {
     }
   })
 
-  it('projects ContactSource without naming the resident column', () => {
+  it('projects ContactSource without naming a resident table', () => {
     const district = overlaid(CONGRESSIONAL, CONGRESSIONAL.districtId)
 
     expect(district.table).toContain('AS `ContactSource`')
-    expect(district.table).not.toContain('contact_source')
+    expect(district.table).not.toContain(USER)
+  })
+
+  it('refuses a federation catalog that is not a bare identifier', () => {
+    vi.stubEnv('PEOPLE_DBX_FEDERATION_CATALOG', 'bad name; DROP TABLE x')
+
+    expect(() => overlaid(CONGRESSIONAL, CONGRESSIONAL.districtId)).toThrow()
+  })
+
+  it('leaves the plain read projecting l2 with no column named', () => {
+    const { sql } = buildPersonSql({
+      district: CONGRESSIONAL,
+      filters: noFilters(),
+      columns: ['id', 'ContactSource'],
+      id: ID,
+    })
+
+    expect(sql).toContain("'l2' AS `ContactSource`")
   })
 
   describe('with the resident layer', () => {
-    const layered = (
-      flags: { overlayUploads?: true; residentLayer?: true },
-      target: DbxDistrict = CONGRESSIONAL,
-      overlayDistrictId = target.districtId,
-    ): DbxDistrict => {
-      const dataset = {
-        base: target.dataset.base,
-        overlayOrgSlug: ORG,
-        overlayDistrictId,
-        ...flags,
-      }
-      const identity = { ...target, dataset }
-      return { ...identity, table: contactOverlayTable(identity) }
-    }
-    const both = { overlayUploads: true, residentLayer: true } as const
-    const residentsOnly = { residentLayer: true } as const
-
-    it('reads the source column and says residentSignup first', () => {
-      const { table } = layered(both)
+    it('reads residents through the panel, the view and their profile', () => {
+      const { table } = layered(residentsOnly)
 
       expect(table).toContain(
-        "CASE WHEN o.`contact_source` = 'resident_signup'" +
-          " THEN 'residentSignup'" +
-          " WHEN coalesce(o.`is_new`, false) THEN 'imported'" +
-          " ELSE 'l2' END AS `ContactSource`",
+        ` FROM ${SEAT} m` +
+          ` INNER JOIN ${PANEL} p` +
+          ` ON p.id = m.civic_panel_id` +
+          ` AND p.organization_slug = '${ORG}'` +
+          ` INNER JOIN ${USER} u` +
+          ` ON u.id = m.user_id` +
+          ` LEFT JOIN ${PROFILE} rp` +
+          ` ON rp.user_id = m.user_id` +
+          ` WHERE u.resident_person_id IS NOT NULL` +
+          ` AND m.consent_accepted_at IS NOT NULL`,
+      )
+      // The address appends addressLine2 only when it is non-empty.
+      expect(table).toContain(
+        ` nullif(trim(concat_ws(' ', rp.address_line1,` +
+          ` nullif(trim(rp.address_line2), ''))), '') AS address_line,`,
       )
     })
 
-    it('keeps ContactIsNew import-only, so a resident is never new', () => {
+    it('requires this office’s own consent on the seat, not just a global id', () => {
+      const { table } = layered(residentsOnly)
+
+      // resident_person_id is set once per user while consent is per panel, so
+      // a seat on this office without its own consent is not a resident row.
+      expect(table).toContain(' AND m.consent_accepted_at IS NOT NULL')
+    })
+
+    it('formats the resident phone from E.164 into the L2 cell shape', () => {
+      const { table } = layered(residentsOnly)
+
+      expect(table).toContain(
+        " CASE WHEN (length(regexp_replace(u.phone, '[^0-9]', '')) = 10" +
+          " OR (length(regexp_replace(u.phone, '[^0-9]', '')) = 11" +
+          " AND left(regexp_replace(u.phone, '[^0-9]', ''), 1) = '1'))" +
+          " AND right(regexp_replace(u.phone, '[^0-9]', ''), 10)" +
+          " RLIKE '^[2-9][0-9]{2}[2-9][0-9]{6}$'" +
+          " THEN concat('(', substring(right(regexp_replace(u.phone," +
+          " '[^0-9]', ''), 10), 1, 3), ') '," +
+          ' substring(right(regexp_replace(u.phone,' +
+          " '[^0-9]', ''), 10), 4, 3), '-'," +
+          ' substring(right(regexp_replace(u.phone,' +
+          " '[^0-9]', ''), 10), 7, 4)) ELSE NULL END AS cell_phone,",
+      )
+    })
+
+    it('puts a resident first for every column, then upload, then L2', () => {
       const { table } = layered(both)
 
-      // The resident branch never feeds is_new: a resident who is an L2 voter
-      // would otherwise read NULL Registered_Voter and count as a new contact.
-      expect(table).toContain('coalesce(o.`is_new`, false) AS `ContactIsNew`')
-      const isNew = table.match(/[^,]*AS `ContactIsNew`/)?.[0] ?? ''
-      expect(isNew).not.toContain('contact_source')
+      expect(table).toContain(
+        ' coalesce(o.`resident_first_name`, b.`FirstName`,' +
+          ' o.`upload_first_name`) AS `FirstName`,' +
+          ' coalesce(o.`resident_last_name`, b.`LastName`,' +
+          ' o.`upload_last_name`) AS `LastName`,' +
+          ' coalesce(o.`resident_cell_phone`, o.`upload_cell_phone`,' +
+          ' b.`VoterTelephones_CellPhoneFormatted`)' +
+          ' AS `VoterTelephones_CellPhoneFormatted`,' +
+          // A resident has no landline: it stays an upload's or L2's.
+          ' coalesce(o.`upload_landline`,' +
+          ' b.`VoterTelephones_LandlineFormatted`)' +
+          ' AS `VoterTelephones_LandlineFormatted`,' +
+          ' coalesce(o.`resident_address_line`, o.`upload_address_line`,' +
+          ' b.`Residence_Addresses_AddressLine`)' +
+          ' AS `Residence_Addresses_AddressLine`,' +
+          ' coalesce(o.`resident_city`, o.`upload_city`,' +
+          ' b.`Residence_Addresses_City`) AS `Residence_Addresses_City`,' +
+          ' coalesce(o.`resident_zip`, o.`upload_zip`,' +
+          ' b.`Residence_Addresses_Zip`) AS `Residence_Addresses_Zip`,',
+      )
+      expect(table).toContain(
+        ' coalesce(o.`resident_email`, o.`upload_email`) AS `Email`,' +
+          ' coalesce(o.`is_new`, false) AS `ContactIsNew`,' +
+          ` CASE WHEN o.\`is_resident\` THEN 'residentSignup'` +
+          ` WHEN coalesce(o.\`is_new\`, false) THEN 'imported'` +
+          ` ELSE 'l2' END AS \`ContactSource\``,
+      )
+      // One row per id across the two layers: the branches are merged on it.
+      expect(table).toContain(
+        ' CASE WHEN r.id IS NOT NULL THEN false' +
+          ' ELSE coalesce(up.is_new, false) END AS is_new,' +
+          ' (r.id IS NOT NULL) AS is_resident,',
+      )
+      expect(table).toContain(
+        ` FROM (SELECT matches.person_id AS id,` +
+          ` bool_and(matches.is_new_person) AS is_new,`,
+      )
+      expect(table).toContain(
+        ') up FULL OUTER JOIN (SELECT u.resident_person_id',
+      )
+      expect(table).toContain(') r ON r.id = up.id')
+    })
+
+    it('keeps ContactIsNew false for a resident, never a new contact', () => {
+      const { table } = layered(both)
+
+      // The resident branch forces is_new false before the projection reads it,
+      // so a resident who is also an L2 voter is never counted as a new contact.
+      expect(table).toContain(
+        ' CASE WHEN r.id IS NOT NULL THEN false' +
+          ' ELSE coalesce(up.is_new, false) END AS is_new,',
+      )
+      expect(table).toContain('coalesce(o.`is_new`, false) AS `ContactIsNew`,')
     })
 
     // The ENG-11574-adjacent trap this layer opened: the resident join and the
@@ -1678,63 +1799,64 @@ describe('contactOverlayTable', () => {
     it('never reaches an upload when only the resident layer is on', () => {
       const { table } = layered(residentsOnly)
 
-      // The overlay side is the org's residents alone...
+      expect(table).not.toContain(`${MATCH} matches`)
+      expect(table).not.toContain(`${UPLOAD} uploads`)
+      expect(table).not.toContain('upload_')
+      // Resident values still beat L2's; only an upload is unreachable, and a
+      // landline is therefore L2's alone.
       expect(table).toContain(
-        '(SELECT * FROM ' +
-          'goodparty_data_catalog.mart_gp_api.gp_api_contact_overlay_dev' +
-          " WHERE organization_slug = 'eo-123'" +
-          " AND `contact_source` = 'resident_signup')",
+        'coalesce(o.`resident_cell_phone`, ' +
+          'b.`VoterTelephones_CellPhoneFormatted`)' +
+          ' AS `VoterTelephones_CellPhoneFormatted`, ' +
+          'b.`VoterTelephones_LandlineFormatted`' +
+          ' AS `VoterTelephones_LandlineFormatted`',
       )
-      // ...so no upload column is reachable at all, not even as a fallback for
-      // a person L2 left blank, and no row can read as imported.
       expect(table).toContain(
-        'b.`VoterTelephones_CellPhoneFormatted` AS `VoterTelephones_CellPhoneFormatted`',
+        'o.`resident_email` AS `Email`,' +
+          ' coalesce(o.`is_new`, false) AS `ContactIsNew`,' +
+          ` CASE WHEN o.\`is_resident\` THEN 'residentSignup'` +
+          ` ELSE 'l2' END AS \`ContactSource\``,
       )
-      expect(table).not.toContain('o.`cell_phone`')
-      expect(table).toContain('CAST(NULL AS STRING) AS `Email`')
-      expect(table).toContain('false AS `ContactIsNew`')
-      expect(table).not.toContain("THEN 'imported'")
+      expect(table).not.toContain("'imported'")
+    })
+
+    it('never reaches a resident table when only the upload layer is on', () => {
+      const { table } = layered({ overlayUploads: true })
+
+      expect(table).toContain(`${MATCH} matches`)
+      expect(table).not.toContain(USER)
+      expect(table).not.toContain(SEAT)
+      expect(table).not.toContain('residentSignup')
     })
 
     it('keeps an org with imports reading every overlay row', () => {
       const { table } = layered(both)
 
       expect(table).toContain(
-        "WHERE organization_slug = 'eo-123') o ON o.`id` = b.`id`)",
+        ' coalesce(o.`resident_cell_phone`, o.`upload_cell_phone`,',
       )
-      expect(table).toContain('coalesce(o.`cell_phone`')
-      expect(table).toContain('o.`email` AS `Email`')
+      expect(table).toContain('o.`upload_email`')
       expect(table).toContain("THEN 'imported'")
     })
 
     it('counts only upload rows as uploaded, never a resident', () => {
-      const withBoth = layered(both)
-      const withResidentsOnly = layered(residentsOnly)
       const marker = (district: DbxDistrict) =>
         contactOverlayTable(district, undefined, {
           bind: createBag().bind,
           includeUploadMarker: true,
         })
-      // A resident row carries an id in the view too, so presence cannot mean
-      // "uploaded": with imports the marker excludes a resident's row, and
-      // without imports no row can be an upload at all.
-      expect(marker(withBoth)).toContain(
-        "(o.`id` IS NOT NULL AND o.`contact_source` <> 'resident_signup')",
+      // A resident row carries an id in the overlay too, so presence cannot
+      // mean "uploaded": with both layers the marker excludes a resident's
+      // row, and with residents alone no row can be an upload at all.
+      expect(marker(layered(both))).toContain(
+        '(o.`id` IS NOT NULL AND NOT o.`is_resident`) AS `OnUploadedList`',
       )
-      expect(marker(withResidentsOnly)).toContain(
-        '(o.`id` IS NOT NULL AND FALSE)',
+      expect(marker(layered(residentsOnly))).toContain(
+        'false AS `OnUploadedList`',
       )
-    })
-
-    it('leaves the plain read projecting l2 with no column named', () => {
-      const { sql } = buildPersonSql({
-        district: CONGRESSIONAL,
-        filters: noFilters(),
-        columns: ['id', 'ContactSource'],
-        id: ID,
-      })
-
-      expect(sql).toContain("'l2' AS `ContactSource`")
+      expect(marker(layered({ overlayUploads: true }))).toContain(
+        '(o.`id` IS NOT NULL) AS `OnUploadedList`',
+      )
     })
   })
 
@@ -2042,8 +2164,10 @@ describe('contactOverlayTable', () => {
       ` FROM (SELECT * FROM ${VOTERS_TABLE}` +
         " WHERE `State` = 'CA' AND `US_Congressional_District` = '29'" +
         ' AND `id` = :p2) b' +
-        ` FULL OUTER JOIN (SELECT * FROM ${OVERLAY_VIEW}` +
-        " WHERE organization_slug = 'eo-123' AND `id` = :p2) o",
+        ' FULL OUTER JOIN (SELECT up.id AS id,',
+    )
+    expect(sql).toContain(
+      ' AND matches.person_id = :p2 GROUP BY matches.person_id',
     )
     expect(sql).toMatch(/ AND v\.`id` = :p2 LIMIT 1$/)
     expect(sql).not.toContain(district.table)
@@ -2064,8 +2188,9 @@ describe('contactOverlayTable', () => {
     })
 
     expect(sql).toContain(
-      " WHERE organization_slug = 'eo-123' AND NOT is_new AND `id` = :p2) o",
+      ' AND matches.person_id = :p2 GROUP BY matches.person_id',
     )
+    expect(sql).toContain(') m WHERE NOT m.is_new) o ON o.`id` = b.`id`)')
   })
 
   it('reads the plain table for a person without the overlay', () => {
