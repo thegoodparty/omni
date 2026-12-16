@@ -1192,7 +1192,9 @@ describe('s2wPanelWaveSweep build, load and check', () => {
       expect(copied.name).toContain(
         `{Serve-Civic Panel} Panel wave #${row.outreachId} - `,
       )
-      expect(presign).toHaveBeenCalledWith(`outreach-${row.outreachId}.csv`)
+      expect(presign).toHaveBeenCalledWith(
+        expect.objectContaining({ fileName: `outreach-${row.outreachId}.csv` }),
+      )
     })
 
     it('names the campaign and CSV of each send of one outreach apart', async () => {
@@ -1213,7 +1215,7 @@ describe('s2wPanelWaveSweep build, load and check', () => {
       )
       expect(names[0]).toContain(`{Serve} Poll #${first.outreachId}-1 - `)
       expect(names[1]).toContain(`{Serve} Poll #${first.outreachId}-2 - `)
-      expect(presign.mock.calls.map(([fileName]) => fileName)).toEqual([
+      expect(presign.mock.calls.map(([input]) => input.fileName)).toEqual([
         `outreach-${first.outreachId}-1.csv`,
         `outreach-${first.outreachId}-2.csv`,
       ])
