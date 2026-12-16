@@ -28,11 +28,6 @@ import {
   DateRangeFilter,
 } from './schemas/AdminUserList.schema'
 
-const SENSITIVE_USER_FIELDS = {
-  password: true,
-  passwordResetToken: true,
-} as const
-
 @Controller('admin/users')
 @UseGuards(M2MOnly)
 @UsePipes(ZodValidationPipe)
@@ -46,9 +41,8 @@ export class AdminUsersController {
 
   @Get()
   async list(@Query() { dateRange }: AdminUserListSchema) {
-    const omit = SENSITIVE_USER_FIELDS
     if (!dateRange || dateRange === DateRangeFilter.allTime) {
-      return this.usersService.findMany({ omit })
+      return this.usersService.findMany()
     }
     let date = new Date()
     if (dateRange === DateRangeFilter.last12Months) {
@@ -63,7 +57,6 @@ export class AdminUsersController {
 
     return this.usersService.findMany({
       where: { createdAt: { gt: date } },
-      omit,
     })
   }
 
@@ -81,7 +74,6 @@ export class AdminUsersController {
   async get(@Param('id', ParseIntPipe) id: number) {
     return this.usersService.findUniqueOrThrow({
       where: { id },
-      omit: SENSITIVE_USER_FIELDS,
     })
   }
 
