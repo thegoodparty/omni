@@ -99,7 +99,7 @@ const DEFAULT_OFFICE_LABEL = 'your elected office'
 // has and keeps checking in the background so late issues still appear.
 const STARTER_ISSUES_WAIT_MS = 10_000
 const STARTER_ISSUES_POLL_MS = 4_000
-const STARTER_ISSUES_POLL_LIMIT_MS = 120_000
+const STARTER_ISSUES_POLL_LIMIT_MS = 180_000
 
 // Screens whose "Viewed" event fires once on view (in a useEffect). The two
 // selection screens (`inOffice`, `party`) are deliberately absent: their

@@ -111,7 +111,7 @@ export class CommunityIssuesController {
   /**
    * Serve onboarding calls this once the office is known, and returns before the
    * paid work runs: a grounded web research pass for starter issues, then the
-   * full runs, took 25 to 55 seconds and a mobile browser gave up on the
+   * full runs, takes long enough that a mobile browser gives up on the
    * connection first. The
    * priorities step already polls for issues that land late, so the work moved
    * to the communityIssueOnboarding job and this only queues it.

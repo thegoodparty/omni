@@ -21,6 +21,7 @@ import { PrioritiesService } from './priorities.service'
 
 const MAX_COMMUNITY_ISSUES = 10
 const MAX_DISTRICT_ISSUES = 8
+const STRUCTURED_TIMEOUT_MS = 30_000
 
 const BASES = [FocusFactSource.local_sources, FocusFactSource.estimate] as const
 
@@ -170,6 +171,7 @@ export const generateFocusRatings = async (
     messages: [{ role: 'user', content: structuredPrompt }],
     schema: FocusRatingsSchema,
     models: [WEB_RESEARCH_MODEL],
+    abortSignal: AbortSignal.timeout(STRUCTURED_TIMEOUT_MS),
   })
   return {
     ratings: object.ratings,

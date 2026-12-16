@@ -20,6 +20,7 @@ import { cleanRecapLine } from '@/priorities/util/focusCards.util'
 import { DetailSchema } from '../communityIssueArtifact.validation'
 
 const MAX_STARTER_ISSUES = 5
+const STRUCTURED_TIMEOUT_MS = 30_000
 
 const StarterIssuesSchema = z.object({
   issues: z.array(
@@ -228,6 +229,7 @@ export class CommunityIssueStarterService extends createPrismaBase(
       messages: [{ role: 'user', content: structuredPrompt }],
       schema: StarterIssuesSchema,
       models: [WEB_RESEARCH_MODEL],
+      abortSignal: AbortSignal.timeout(STRUCTURED_TIMEOUT_MS),
     })
     return {
       issues: object.issues.slice(0, MAX_STARTER_ISSUES),

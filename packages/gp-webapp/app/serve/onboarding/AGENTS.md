@@ -169,7 +169,7 @@ order:
   comes on show, and the step says "Finding issues in your community" until
   every card is rated. That wait is on this step only where the flow has no
   Residents step to go first (above); there, a search still running with no
-  cards after 120 seconds (`FOCUS_POLL_LIMIT_MS`) takes the step out and the
+  cards after 180 seconds (`FOCUS_POLL_LIMIT_MS`) takes the step out and the
   flow moves on by itself. After 20 seconds on screen (`FOCUS_WAIT_LIMIT_MS`,
   `focusTiming.ts`) it shows the cards with titles only, and a pick's
   verdict claims nothing ("Good choice. We'll help you work toward it.").
@@ -456,8 +456,8 @@ The priorities step's issues come from `POST /v1/community-issues/onboarding`,
 started as soon as the office is on the org. gp-api queues the paid search and
 answers before it runs, so that call returning tells the step nothing about
 whether issues exist. The step waits 10 seconds for it, then reads
-`GET /v1/priorities/onboarding` once and polls it every 4 seconds for up to 120
-(a real starter search takes 25 to 55 seconds). A failed start retries once on
+`GET /v1/priorities/onboarding` once and polls it every 4 seconds for up to 180
+(web research and its structured extraction are capped at 120 seconds). A failed start retries once on
 its own. That read is also where the step learns whether the search is over:
 the queue is the only thing that knows, so every read's `searchPending` sets
 `starterSearchPending` (true on a start, cleared when the job is gone from the

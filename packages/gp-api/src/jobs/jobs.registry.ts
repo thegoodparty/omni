@@ -384,8 +384,8 @@ export const JOBS = {
     maxConcurrent: 10,
   }),
   // Serve onboarding's own start, off the request path: the original starter
-  // search plus both dispatches took 25 to 55 seconds, longer than a mobile
-  // browser held the fetch open (ENG-11702).
+  // search plus both dispatches took longer than a mobile browser held the
+  // fetch open (ENG-11702).
   communityIssueOnboarding: defineJob({
     schema: z.object({ organizationSlug: z.string().min(1) }),
     worker: (job, { get }) =>

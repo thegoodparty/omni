@@ -20,7 +20,7 @@ export const WEB_RESEARCH_MODEL: BedrockModelId =
 
 export type WebResearchResult = WebAnswer
 
-const RESEARCH_BUDGET_MS = 180_000
+const RESEARCH_BUDGET_MS = 90_000
 const CITED_PAGE_BUDGET_MS = 60_000
 const CITED_PAGE_TIMEOUT_MS = 15_000
 const MAX_CITED_PAGES = 8

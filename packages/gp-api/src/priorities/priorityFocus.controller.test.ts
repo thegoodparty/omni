@@ -178,6 +178,85 @@ describe('welcome focus cards', () => {
     })
   })
 
+  it('cites starter issue sources and focus rating sources, not a full run detail', async () => {
+    const starter = await service.prisma.communityIssue.create({
+      data: {
+        organizationSlug: eoOrgSlug,
+        list: CommunityIssueList.top_community,
+        category: CommunityIssueCategory.housing_and_development,
+        priority: CommunityIssuePriority.medium,
+        title: 'Starter issue',
+        summary: 'Starter summary.',
+        rank: 1,
+        firstWin: FirstWinHorizon.weeks,
+        firstWinSource: FocusFactSource.local_sources,
+        detail: {
+          sources: [
+            {
+              id: 's1',
+              name: 'Starter source',
+              url: 'https://news.example.com/starter',
+              retrieved_at: '2026-12-10T00:00:00Z',
+              retrieved_text_or_snapshot: 'Starter summary.',
+              source_type: 'news',
+            },
+          ],
+          overview: { source_ids: ['s1'], summary: 'Starter summary.' },
+        },
+      },
+    })
+    const full = await service.prisma.communityIssue.create({
+      data: {
+        organizationSlug: eoOrgSlug,
+        list: CommunityIssueList.top_community,
+        category: CommunityIssueCategory.housing_and_development,
+        priority: CommunityIssuePriority.medium,
+        title: 'Full run issue',
+        summary: 'Full run summary.',
+        rank: 2,
+        firstWin: FirstWinHorizon.weeks,
+        firstWinSource: FocusFactSource.local_sources,
+        lastRefreshedRunId: 'run-1',
+        focusCitationUrls: ['https://news.example.com/rating'],
+        detail: {
+          sources: [
+            {
+              id: 's1',
+              name: 'Full run source',
+              url: 'https://news.example.com/full-run',
+              retrieved_at: '2026-12-10T00:00:00Z',
+              retrieved_text_or_snapshot: 'Full run summary.',
+              source_type: 'news',
+            },
+          ],
+          overview: { source_ids: ['s1'], summary: 'Full run summary.' },
+        },
+      },
+    })
+
+    const focus = await getFocus()
+
+    expect(
+      focus.options.map(({ key, citations }) => ({ key, citations })),
+    ).toEqual([
+      {
+        key: starter.id,
+        citations: [
+          {
+            url: 'https://news.example.com/starter',
+            label: 'news.example.com',
+          },
+        ],
+      },
+      {
+        key: full.id,
+        citations: [
+          { url: 'https://news.example.com/rating', label: 'news.example.com' },
+        ],
+      },
+    ])
+  })
+
   it('leaves out a community issue the official dismissed', async () => {
     const dismissed = await createIssue('Not mine', 1)
     await service.prisma.communityIssue.update({

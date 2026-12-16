@@ -17,7 +17,7 @@ import {
 } from '../../generated/prisma'
 import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
 import { AnalyticsService } from '@/analytics/analytics.service'
-import { DetailSchema } from '@/communityIssues/communityIssueArtifact.validation'
+import { communityIssueCitations } from '@/communityIssues/communityIssueCitations'
 import { webCitations } from '@/shared/util/webCitations.util'
 import { EVENTS } from 'src/vendors/segment/segment.types'
 import type { SegmentTrackEventProperties } from 'src/vendors/segment/segment.types'
@@ -82,10 +82,6 @@ const ranOnCard = (row: Priority): FocusCard => {
 // from resident attention in local sources.
 const communityCard = (issue: CommunityIssue): FocusCard => {
   const firstWin = ratedFact(issue.firstWin, issue.firstWinSource)
-  const detail = DetailSchema.safeParse(issue.detail)
-  const issueUrls = detail.success
-    ? detail.data.sources.flatMap(({ url }) => (url ? [url] : []))
-    : []
   return {
     key: issue.id,
     kind: PriorityFocusOptionKind.community,
@@ -96,7 +92,7 @@ const communityCard = (issue: CommunityIssue): FocusCard => {
     firstWin: firstWin.value,
     firstWinSource: firstWin.source,
     recapLine: cleanRecapLine(issue.recapLine) ?? issue.title,
-    citations: webCitations([...issueUrls, ...issue.focusCitationUrls]),
+    citations: communityIssueCitations(issue),
   }
 }
 

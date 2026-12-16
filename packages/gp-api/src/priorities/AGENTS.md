@@ -83,9 +83,12 @@ and
   estimates. The response includes public citation links for the selected card,
   but not the two internal basis columns. Each card links only the URLs its own
   rating named and the research actually cited (deduplicated), never the whole
-  run's citation list, and the same URLs are what a save keeps. A
-  failed search is logged at error and leaves the cards unrated; the next
-  onboarding start tries again.
+  run's citation list, and the same URLs are what a save keeps. Community
+  issue citations come from the shared `communityIssueCitations` rule used by
+  the issue list and onboarding options. Research is capped at 90 seconds and
+  structured extraction at 30, inside the onboarding poll limit. A failed
+  search is logged at error and leaves the cards unrated; the next onboarding
+  start tries again.
 - **Saving** (`PUT /v1/priorities/onboarding/focus`,
   `{ shownKeys, ratedKeys, focusKey }`). `ratedKeys` is the cards that had
   their two facts on screen at the pick.

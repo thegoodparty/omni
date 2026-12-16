@@ -116,19 +116,20 @@ All routes under `@Controller('community-issues')` → `/v1/community-issues`.
   `PrioritiesModule` here would close a cycle through `ElectedOfficeModule`):
   a second search that rates what the winner ran on, see
   `priorities/AGENTS.md` § The welcome's one focus. The work moved off the
-  request in ENG-11702 because the search took 25 to 55 seconds and a mobile
-  browser gave up on the fetch first, then retried into the same handler; the
-  priorities step's own poll of `GET /v1/priorities/onboarding` (two minutes)
-  is what shows starter issues that land after the list first loads, so it
-  needs no count from this route. That read also answers `searchPending`, the
+  request in ENG-11702 because the search took longer than a mobile browser
+  held the fetch open, then retried into the same handler. Research is capped
+  at 90 seconds and its structured extraction at 30, and the priorities step's
+  own poll of `GET /v1/priorities/onboarding` (three minutes) is what shows
+  starter issues that land after the list first loads, so it needs no count
+  from this route. That read also answers `searchPending`, the
   job's own state (`JobsService.getJobState` on the org-slug key, read by the priorities service as waiting, retrying or running), so the
   step says "searching" for as long as the queue still has the work and only
   reports nothing found once the job is over, however long it waited. The job
   is keyed by org slug, so a client that retries and the tasks a burst lands
   on queue one job, not one paid generation each; that key is what prevents a
   duplicate generation, not a concurrency limit. The queue does run 15 of them
-  per task, since one slot would queue every burst behind a 25 to 55 second
-  search while each official waits. Onboarding creates the
+  per task, so one slot does not queue every burst behind the research while
+  each official waits. Onboarding creates the
   office before it has a position, so the create-time dispatch finds no serve
   context and skips; with the flag on, this is the dispatch that actually
   fires for those users.
@@ -236,6 +237,14 @@ reads them back through `GET_community_issues`, carries the IDs it can
 verify, adds what the quick pass missed, re-ranks the whole list, and
 archives the rest by omission. A starter row the official prioritized in
 onboarding is kept, per the instruction's "never drop a prioritized issue".
+
+All three citation reads (the issue list and detail, onboarding options and
+welcome focus cards) use `communityIssueCitations`. Only starter rows
+(`lastRefreshedRunId: null`) take URL links from `detail.sources`, because
+only starter details were filtered against Web Answer citations. A rated
+issue keeps its verified `focusCitationUrls` on those surfaces, including
+after a full run rewrites its detail. The issue detail page still renders the
+full run's own `detail.sources` as before.
 
 So a starter row is not a generation: `wasFirstGenerationForList` and the
 Initial Issues Generated check count only rows with a `lastRefreshedRunId`.

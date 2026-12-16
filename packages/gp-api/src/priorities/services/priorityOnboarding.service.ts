@@ -15,8 +15,7 @@ import {
   communityIssueWelcomeResearchJobName,
 } from '@/communityIssues/services/communityIssueDispatch.service'
 import { JobsService } from '@/jobs/jobs.service'
-import { DetailSchema } from '@/communityIssues/communityIssueArtifact.validation'
-import { webCitations } from '@/shared/util/webCitations.util'
+import { communityIssueCitations } from '@/communityIssues/communityIssueCitations'
 import { EVENTS } from 'src/vendors/segment/segment.types'
 import type { SegmentTrackEventProperties } from 'src/vendors/segment/segment.types'
 import {
@@ -110,12 +109,7 @@ export class PriorityOnboardingService extends createPrismaBase(
         selected: true,
       }))
     const community = issues.map((issue) => {
-      const detail = DetailSchema.safeParse(issue.detail)
-      const citations = detail.success
-        ? webCitations(
-            detail.data.sources.flatMap(({ url }) => (url ? [url] : [])),
-          )
-        : []
+      const citations = communityIssueCitations(issue)
       return {
         key: issue.id,
         kind: 'community' as const,
