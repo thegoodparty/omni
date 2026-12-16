@@ -31,7 +31,7 @@ export function DictationMicButton({
   return (
     <IconButton
       type="button"
-      variant="ghost"
+      variant={isRecording ? 'destructive' : 'ghost'}
       size={size}
       aria-label={label}
       disabled={disabled || dictation.status === 'stopping'}
@@ -43,10 +43,7 @@ export function DictationMicButton({
       {dictation.busy ? (
         <Loader2Icon className={cn(iconSize, 'animate-spin')} aria-hidden />
       ) : isRecording ? (
-        <SquareIcon
-          className={cn(iconSize, 'animate-pulse text-red-500')}
-          aria-hidden
-        />
+        <SquareIcon className={cn(iconSize, 'fill-current')} aria-hidden />
       ) : (
         <MicIcon className={iconSize} aria-hidden />
       )}
