@@ -651,6 +651,44 @@ describe('POST /v1/resident-join/match', () => {
     expect(read).not.toHaveBeenCalled()
   })
 
+  // The settled path backfills the panel status: a resident who already has a
+  // person id but no civic_panel row (minted before the seed existed) is
+  // seeded `member` on their next visit, not left reading as `left`.
+  it('seeds the panel status for an id recorded before the seed existed', async () => {
+    const slug = await asResident()
+    await nameCaller('Jane', 'Doe')
+    await writeAddress(slug)
+    const recorded = '0c0c0c0c-0000-4000-8000-00000000000d'
+    await service.prisma.user.update({
+      where: { id: service.user.id },
+      data: { residentPersonId: recorded },
+    })
+
+    const res = await match(slug)
+
+    expect(res.data.outcome).toBe('settled')
+    expect(
+      await service.prisma.contactCurrentStatus.findUnique({
+        where: {
+          organizationSlug_personId_field: {
+            organizationSlug: slug,
+            personId: recorded,
+            field: 'civic_panel',
+          },
+        },
+      }),
+    ).toMatchObject({ value: 'member' })
+    expect(
+      await service.prisma.contactStatusEvent.findFirst({
+        where: {
+          organizationSlug: slug,
+          personId: recorded,
+          field: 'civic_panel',
+        },
+      }),
+    ).toMatchObject({ source: 'resident_signup', toValue: 'member' })
+  })
+
   // Consent is an agreement with ONE office, and the match writes one global
   // column. A resident of two offices who agreed to the first owes the second
   // its own consent, and the UI asks for it before this step; the API has to

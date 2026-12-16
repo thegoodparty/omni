@@ -86,10 +86,13 @@ const matchRowOf = (
 // Nothing here writes `contact_upload_match`: that table needs a parent
 // ContactUpload, and one resident must not mint one.
 //
-// `User.residentPersonId` is written on ONE answer: an explicit reject of a
-// candidate the resident was shown. Confirming is off until a second channel
-// can corroborate it (ADR `2026-12-13-confirm-needs-a-second-channel`), and
-// "nobody to show" writes nothing either, so a later visit retries.
+// `User.residentPersonId` is written on an explicit reject of a candidate the
+// resident was shown, and on nobody to show (an empty or unshowable candidate
+// set) — both mint the resident their own uuid v7 under the write-once guard
+// (ADR `2026-12-17-a-nobody-match-mints-the-residents-own-id`). Confirming is
+// off until a second channel can corroborate it (ADR
+// `2026-12-13-confirm-needs-a-second-channel`), so the column is never set from
+// a claim.
 @Injectable()
 export class ResidentMatchService extends createPrismaBase(MODELS.User) {
   constructor(
