@@ -1,8 +1,14 @@
 import { expect, test } from 'src/fixtures/test'
+import { setFlagOverrides } from 'src/helpers/campaignStory.helper'
+import {
+  gotoCrmContacts,
+  openPersonViaTypeahead,
+} from 'src/helpers/crm-contacts-e2e'
 import { blockSlowScripts } from 'src/helpers/navigation.helper'
 import {
   RESIDENT_CONSENT_VERSION,
   RESIDENT_OFFICE_RACE,
+  RESIDENT_SIGN_UP_FLAG,
   residentFormData,
   residentJoinUrl,
   residentSetupUrl,
@@ -10,6 +16,7 @@ import {
   seedPanelOfficial,
   seedResidentAddress,
 } from 'src/helpers/resident.helper'
+import { eventually } from 'tests/utils/eventually'
 import { setupClerkTestingToken } from '@clerk/testing/playwright'
 import { withGatewayRetry } from '@goodparty_org/test-users'
 
@@ -642,42 +649,97 @@ test('a warehouse read of the office’s people returns the resident as a new co
     expect(againBody.residentPersonId).toBe(rejectedBody.residentPersonId)
 
     // The people read for the office, under the residentSignup source filter,
-    // counts the resident...
-    const countResponse = await official.client.post<{ count: number }>(
-      '/v1/contacts/count',
-      { source: ['residentSignup'] },
-      { validateStatus: () => true },
-    )
-    expect(countResponse.status).toBe(201)
-    expect(
-      countResponse.data.count,
-      'the resident is visible to the office’s residentSignup source filter',
-    ).toBeGreaterThanOrEqual(1)
+    // counts the resident, and reads them back by the id the match just
+    // recorded. Wrapped in `eventually` because the federated read can lag the
+    // Postgres write the sign-up just committed behind it.
+    const residentName = `${voter.firstName} ${voter.lastName}`
+    const residentPersonId = rejectedBody.residentPersonId!
+    await eventually(
+      { that: 'the office’s people read returns the resident', retries: 10 },
+      async () => {
+        const countResponse = await official.client.post<{ count: number }>(
+          '/v1/contacts/count',
+          { source: ['residentSignup'] },
+          { validateStatus: () => true },
+        )
+        expect(countResponse.status).toBe(201)
+        expect(
+          countResponse.data.count,
+          'the resident is visible to the office’s residentSignup source filter',
+        ).toBeGreaterThanOrEqual(1)
 
-    // ...and reads them back by the id the match just recorded. Not by a
-    // surname search: the voter is whichever district voter the seed found,
-    // a common surname's rows can land past the first page, and a flake here
-    // gates the release train. The id is the one thing that cannot miss.
-    //
-    // `isNewContact` is derived from the source, so the person the file does
-    // not hold is a new contact.
-    const residentRead = await official.client.get<{
-      source?: string
-      firstName?: string | null
-      isNewContact?: boolean
-    }>(`/v1/contacts/${rejectedBody.residentPersonId}`, {
-      validateStatus: () => true,
+        // Not by a surname search: the voter is whichever district voter the
+        // seed found, a common surname's rows can land past the first page,
+        // and a flake here gates the release train. The id is the one thing
+        // that cannot miss.
+        //
+        // `isNewContact` is derived from the source, so the person the file
+        // does not hold is a new contact.
+        const residentRead = await official.client.get<{
+          source?: string
+          firstName?: string | null
+          isNewContact?: boolean
+        }>(`/v1/contacts/${residentPersonId}`, {
+          validateStatus: () => true,
+        })
+        expect(residentRead.status).toBe(200)
+        expect(
+          residentRead.data.source,
+          'the resident appears in the people read with ContactSource residentSignup',
+        ).toBe('residentSignup')
+        expect(
+          residentRead.data.isNewContact,
+          'a resident we minted the id for is a new contact',
+        ).toBe(true)
+        expect(residentRead.data.firstName).toBe(voter.firstName)
+      },
+    )
+
+    // Once the API can see them, the official's own UI must find the resident
+    // and show the record the sign-up produced. Contacts is org-scoped through
+    // the cookie, and `seedPanelOfficial` leaves the campaign org selected, so
+    // the browser is pointed at the office's org first.
+    await page.context().addCookies([
+      {
+        name: 'organization-slug',
+        value: official.officeSlug,
+        domain: new URL(baseURL).hostname,
+        path: '/',
+        sameSite: 'Lax',
+      },
+    ])
+    await setFlagOverrides(page, {
+      [RESIDENT_SIGN_UP_FLAG]: 'on',
+      'serve-citizen-panels': 'on',
     })
-    expect(residentRead.status).toBe(200)
-    expect(
-      residentRead.data.source,
-      'the resident appears in the people read with ContactSource residentSignup',
-    ).toBe('residentSignup')
-    expect(
-      residentRead.data.isNewContact,
-      'a resident we minted the id for is a new contact',
-    ).toBe(true)
-    expect(residentRead.data.firstName).toBe(voter.firstName)
+    await gotoCrmContacts(page)
+    // The minted id is what the typeahead disambiguates on, so a namesake can
+    // never satisfy the search for the resident.
+    const panel = await openPersonViaTypeahead(page, {
+      id: residentPersonId,
+      firstName: voter.firstName,
+      lastName: voter.lastName,
+      nameSuffix: null,
+      age: null,
+      gender: null,
+      homeowner: null,
+      cellPhone: null,
+    })
+    await expect(
+      panel.getByRole('heading', { name: residentName, exact: true }),
+    ).toBeVisible()
+    // `RESIDENT_SIGNUP_LABEL` in importContactsCopy.ts, on the record because
+    // `source === 'residentSignup'`.
+    await expect(
+      panel.getByText('Signed up themselves', { exact: true }),
+    ).toBeVisible()
+    // `CivicPanelRow` renders only for a Serve org with the flag on. Only the
+    // row is asserted: the switch's checked state comes from
+    // `contact_current_status`, which the sign-up does not write, so a fresh
+    // resident reads `left` there.
+    await expect(
+      panel.getByRole('switch', { name: 'On your civic panel' }),
+    ).toBeVisible()
   } finally {
     await residentContext.close()
   }
