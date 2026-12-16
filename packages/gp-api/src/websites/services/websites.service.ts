@@ -442,9 +442,15 @@ type LiveFetchResult = {
   errorCode: string | null
 }
 
+// The candidate-sites firewall challenges bots, and a server-side fetch cannot
+// pass a challenge. Its "Allow gp-api live check" rule in vercel-config lets
+// this user agent through on GET /. Change both together.
+export const LIVE_CHECK_USER_AGENT = 'GoodParty-LiveCheck/1.0'
+
 const fetchLiveHtml = async (url: string): Promise<LiveFetchResult> => {
   try {
     const res = await axios.get<string>(url, {
+      headers: { 'User-Agent': LIVE_CHECK_USER_AGENT },
       timeout: 10_000,
       responseType: 'text',
       validateStatus: () => true,
