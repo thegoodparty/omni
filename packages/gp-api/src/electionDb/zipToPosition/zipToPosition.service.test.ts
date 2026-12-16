@@ -190,6 +190,7 @@ describe('ZipToPositionService.search', () => {
     raceFindMany.mockResolvedValue([
       {
         id: 'race-1',
+        brHashId: 'br-hash-1',
         positionId: 'pos-1',
         electionDate: new Date('2026-11-03'),
         isPrimary: false,
@@ -204,6 +205,10 @@ describe('ZipToPositionService.search', () => {
       {
         id: 'race-1',
         brPositionId: 'br-pos-1',
+        // What the office picker compares a campaign's saved race against:
+        // `details.raceId` and `organization.positionId`.
+        brHashId: 'br-hash-1',
+        positionId: 'pos-1',
         position: { name: 'Mayor', level: 'City', state: 'CA' },
         election: { electionDay: '2026-11-03' },
         isPrimary: false,

@@ -1,6 +1,8 @@
 export type RaceListItem = {
   id: string
   brPositionId: string
+  brHashId: string | null
+  positionId: string | null
   position: {
     name: string
     level: string

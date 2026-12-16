@@ -23,6 +23,7 @@ import { useSnackbar } from 'helpers/useSnackbar'
 import { reportClientError } from '@shared/observability/reportClientError'
 import { FetchError } from 'ofetch'
 import { dateUsHelper } from 'helpers/dateHelper'
+import { Button } from '@styleguide'
 
 interface BallotRacesCampaign extends Campaign {
   currentStep?: number
@@ -107,42 +108,49 @@ const getHighlightedText = (text: string, searchTerm: string): ReactNode => {
 // most likely replaced it: the same position, on the nearest election day.
 // BallotReady sometimes moves a race to a new election (a city shifting its
 // elections to even years), and the office search stops listing the old one.
-// Only judged against the campaign's own ZIP with no level filter, since a
-// different search can leave the saved race out for ordinary reasons.
+//
+// Compared on ids both sides really share: the campaign saves the race's
+// BallotReady hash as `details.raceId` and the elections-db position id as
+// `organization.positionId`, and the list carries both as `brHashId` and
+// `positionId`. (The list's `brPositionId` is BallotReady's position id, which
+// the campaign does not store, so it cannot be used here.)
 //
 // The list only holds races from today to SEARCH_HORIZON_YEARS out (gp-api's
 // `future` timeframe), so a saved race outside that window is never listed:
-// one whose election has passed simply took place. Those are not judged.
+// one whose election has passed simply took place. Those are not judged, and
+// neither is a list from a gp-api that predates `brHashId`.
 const SEARCH_HORIZON_YEARS = 3
+
+export interface SavedOffice {
+  raceId?: string | null
+  electionDay?: string | null
+  positionId?: string | null
+}
 
 export const findMissingSavedOffice = (
   races: Race[],
-  selectedOffice: SelectedOffice | false,
+  saved: SavedOffice,
   now: Date = new Date(),
 ): { replacement: Race | null } | null => {
-  if (!selectedOffice || races.length === 0) return null
-  const saved = selectedOffice as Race
-  const savedDay = saved.election?.electionDay
-  if (!savedDay) return null
+  const { raceId, electionDay, positionId } = saved
+  if (!raceId || !electionDay || races.length === 0) return null
+  if (!races.some((race) => race.brHashId)) return null
   const today = now.toISOString().slice(0, 10)
   const horizon = new Date(now)
   horizon.setUTCFullYear(horizon.getUTCFullYear() + SEARCH_HORIZON_YEARS)
-  if (savedDay < today || savedDay > horizon.toISOString().slice(0, 10)) {
+  if (electionDay < today || electionDay > horizon.toISOString().slice(0, 10)) {
     return null
   }
-  if (races.some((race) => matchesSelected(race, selectedOffice))) return null
-  const savedPosition = saved.brPositionId ?? saved.position?.id
-  if (!savedPosition) return { replacement: null }
+  if (races.some((race) => race.brHashId === raceId)) return null
+  if (!positionId) return { replacement: null }
   const distance = (race: Race) =>
     Math.abs(
       new Date(race.election?.electionDay ?? '').getTime() -
-        new Date(savedDay).getTime(),
+        new Date(electionDay).getTime(),
     )
   const sameOffice = races
     .filter(
-      (race) =>
-        (race.brPositionId ?? race.position?.id) === savedPosition &&
-        race.election?.electionDay,
+      (race) => race.positionId === positionId && race.election?.electionDay,
     )
     .sort((a, b) => distance(a) - distance(b))
   return { replacement: sameOffice[0] ?? null }
@@ -365,7 +373,11 @@ export default function BallotRaces({
 
   const missingSavedOffice =
     !level && zip === campaign?.details?.zip
-      ? findMissingSavedOffice(races, selectedOffice ?? false)
+      ? findMissingSavedOffice(races, {
+          raceId: campaign?.details?.raceId,
+          electionDay: campaign?.details?.electionDate,
+          positionId: campaign?.organization?.positionId,
+        })
       : null
   const replacement = missingSavedOffice?.replacement ?? null
 
@@ -402,13 +414,13 @@ export default function BallotRaces({
                     {dateUsHelper(replacement.election?.electionDay)}
                   </strong>
                   .{' '}
-                  <button
+                  <Button
                     type="button"
-                    className="text-blue-600 hover:text-blue-700 underline"
+                    variant="link"
                     onClick={() => handleSelect(replacement)}
                   >
                     Select it
-                  </button>
+                  </Button>
                 </p>
               )}
             </div>

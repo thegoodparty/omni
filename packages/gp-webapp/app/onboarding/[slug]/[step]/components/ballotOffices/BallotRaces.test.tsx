@@ -392,38 +392,47 @@ describe('BallotRaces', () => {
       vi.useRealTimers()
     })
 
-    it('only judges saved races inside the list window', () => {
-      const now = new Date('2026-12-16T12:00:00Z')
-      const at = (electionDay: string) =>
-        findMissingSavedOffice(
-          [mayor],
-          { ...saved2027, election: { id: 'e', electionDay } },
-          now,
-        )
-      expect(at('2026-12-15')).toBeNull()
-      expect(at('2026-12-16')).toEqual({ replacement: null })
-      expect(at('2029-12-16')).toEqual({ replacement: null })
-      expect(at('2029-12-17')).toBeNull()
-    })
-
+    // As in production, each side carries its own kind of position id: the
+    // list has BallotReady's (`brPositionId`) and the elections-db one
+    // (`positionId`); the campaign stores only the elections-db one.
     const council2028: Race = {
       id: 'zip-to-pos-uuid-2028',
-      brPositionId: 'br-pos-council-4',
+      brPositionId: 'Z2lkOi8vYmFsbG90LWZhY3RvcnkvUG9zaXRpb24vMTIz',
+      brHashId: 'br-race-hash-2028',
+      positionId: 'elections-db-position-council-4',
       position: { id: 'pos-4', name: 'City Council - District 4' },
       election: { id: 'elec-2028', electionDay: '2028-11-07' },
     }
     const mayor: Race = {
       id: 'zip-to-pos-uuid-mayor',
-      brPositionId: 'br-pos-mayor',
+      brPositionId: 'Z2lkOi8vYmFsbG90LWZhY3RvcnkvUG9zaXRpb24vOTk5',
+      brHashId: 'br-race-hash-mayor',
+      positionId: 'elections-db-position-mayor',
       position: { id: 'pos-1', name: 'Mayor' },
       election: { id: 'elec-1', electionDay: '2026-11-03' },
     }
-    // The campaign saved the 2027 race, which BallotReady moved to 2028.
-    const saved2027 = {
-      id: 'br-race-hash-2027',
-      election: { id: 'elec-2027', electionDay: '2027-11-02' },
-      brPositionId: 'br-pos-council-4',
-    }
+
+    // A campaign on the 2027 race, which BallotReady moved to 2028.
+    const savedCampaign = (
+      overrides: { raceId?: string; electionDate?: string } = {},
+    ) =>
+      ({
+        ...campaign,
+        details: {
+          ...campaign.details,
+          raceId: 'br-race-hash-2027',
+          electionDate: '2027-11-02',
+          ...overrides,
+        },
+        organization: { positionId: 'elections-db-position-council-4' },
+      }) as unknown as Campaign
+    const selectedFrom = (c: Campaign) => ({
+      id: c.details?.raceId ?? undefined,
+      election: { id: 'elec', electionDay: c.details?.electionDate },
+      brPositionId:
+        (c as { organization?: { positionId?: string } }).organization
+          ?.positionId ?? undefined,
+    })
 
     const listRaces = (races: Race[]) =>
       useQueryMock.mockReturnValue({
@@ -434,6 +443,47 @@ describe('BallotRaces', () => {
         },
       })
 
+    const renderPicker = (
+      c: Campaign,
+      props: { zip?: string; level?: string } = {},
+    ) =>
+      render(
+        <BallotRaces
+          campaign={c}
+          onSelect={vi.fn()}
+          zip={props.zip ?? '78701'}
+          level={props.level}
+          selectedOffice={selectedFrom(c)}
+        />,
+      )
+
+    it('only judges saved races inside the list window', () => {
+      const now = new Date('2026-12-16T12:00:00Z')
+      const at = (electionDay: string) =>
+        findMissingSavedOffice(
+          [mayor],
+          { raceId: 'br-race-hash-2027', electionDay, positionId: 'x' },
+          now,
+        )
+      expect(at('2026-12-15')).toBeNull()
+      expect(at('2026-12-16')).toEqual({ replacement: null })
+      expect(at('2029-12-16')).toEqual({ replacement: null })
+      expect(at('2029-12-17')).toBeNull()
+    })
+
+    it('stays quiet when the saved race is listed, though its position ids differ', () => {
+      listRaces([mayor, council2028])
+
+      renderPicker(
+        savedCampaign({
+          raceId: 'br-race-hash-2028',
+          electionDate: '2028-11-07',
+        }),
+      )
+
+      expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    })
+
     it('says so and offers the same office on its new date', async () => {
       listRaces([mayor, council2028])
       vi.mocked(clientRequest).mockResolvedValueOnce({
@@ -443,13 +493,14 @@ describe('BallotRaces', () => {
         headers: new Headers(),
       } as any)
       const onSelect = vi.fn()
+      const c = savedCampaign()
 
       render(
         <BallotRaces
-          campaign={campaign}
+          campaign={c}
           onSelect={onSelect}
           zip="78701"
-          selectedOffice={saved2027}
+          selectedOffice={selectedFrom(c)}
         />,
       )
 
@@ -472,14 +523,7 @@ describe('BallotRaces', () => {
     it('still says so when no race for the same office is listed', () => {
       listRaces([mayor])
 
-      render(
-        <BallotRaces
-          campaign={campaign}
-          onSelect={vi.fn()}
-          zip="78701"
-          selectedOffice={saved2027}
-        />,
-      )
+      renderPicker(savedCampaign())
 
       expect(
         screen.getByText(/your saved office is no longer listed/i),
@@ -489,37 +533,22 @@ describe('BallotRaces', () => {
       ).not.toBeInTheDocument()
     })
 
-    it('stays quiet when the saved office is listed', () => {
-      listRaces([mayor, council2028])
-
-      render(
-        <BallotRaces
-          campaign={campaign}
-          onSelect={vi.fn()}
-          zip="78701"
-          selectedOffice={{ ...saved2027, election: council2028.election }}
-        />,
-      )
-
-      expect(screen.queryByRole('status')).not.toBeInTheDocument()
-    })
-
     it('stays quiet for a saved race whose election has already passed', () => {
       // The list only offers future races, so a past one is never in it: the
       // election took place, it was not moved or cancelled.
       listRaces([mayor, council2028])
 
-      render(
-        <BallotRaces
-          campaign={campaign}
-          onSelect={vi.fn()}
-          zip="78701"
-          selectedOffice={{
-            ...saved2027,
-            election: { id: 'elec-2024', electionDay: '2024-11-05' },
-          }}
-        />,
-      )
+      renderPicker(savedCampaign({ electionDate: '2024-11-05' }))
+
+      expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    })
+
+    it('stays quiet when the list predates brHashId', () => {
+      const { brHashId: _a, ...mayorOld } = mayor
+      const { brHashId: _b, ...councilOld } = council2028
+      listRaces([mayorOld as Race, councilOld as Race])
+
+      renderPicker(savedCampaign())
 
       expect(screen.queryByRole('status')).not.toBeInTheDocument()
     })
@@ -527,25 +556,11 @@ describe('BallotRaces', () => {
     it('stays quiet for a search outside the campaign ZIP or level', () => {
       listRaces([mayor])
 
-      const { rerender } = render(
-        <BallotRaces
-          campaign={campaign}
-          onSelect={vi.fn()}
-          zip="10001"
-          selectedOffice={saved2027}
-        />,
-      )
+      const { unmount } = renderPicker(savedCampaign(), { zip: '10001' })
       expect(screen.queryByRole('status')).not.toBeInTheDocument()
+      unmount()
 
-      rerender(
-        <BallotRaces
-          campaign={campaign}
-          onSelect={vi.fn()}
-          zip="78701"
-          level="CITY"
-          selectedOffice={saved2027}
-        />,
-      )
+      renderPicker(savedCampaign(), { level: 'CITY' })
       expect(screen.queryByRole('status')).not.toBeInTheDocument()
     })
   })
