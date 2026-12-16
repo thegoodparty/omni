@@ -100,7 +100,6 @@ export class ZipToPositionService extends createElectionDbBase(
       },
       select: {
         id: true,
-        brHashId: true,
         positionId: true,
         electionDate: true,
         isPrimary: true,
@@ -119,8 +118,6 @@ export class ZipToPositionService extends createElectionDbBase(
         {
           id: race.id,
           brPositionId: meta.position.brPositionId,
-          brHashId: race.brHashId,
-          positionId: race.positionId,
           position: {
             name: meta.name,
             level: meta.displayOfficeLevel,

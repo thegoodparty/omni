@@ -40,11 +40,6 @@ export interface FilingPeriod {
 export interface Race {
   id: string
   brPositionId?: string
-  // From the office list only: the race's BallotReady hash (what a campaign
-  // saves as `details.raceId`) and its elections-db position id (what
-  // `organization.positionId` holds).
-  brHashId?: string | null
-  positionId?: string | null
   position: RacePosition
   election: RaceElection
   filingPeriods?: FilingPeriod[]

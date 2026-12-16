@@ -22,8 +22,6 @@ import { Race } from './types'
 import { useSnackbar } from 'helpers/useSnackbar'
 import { reportClientError } from '@shared/observability/reportClientError'
 import { FetchError } from 'ofetch'
-import { dateUsHelper } from 'helpers/dateHelper'
-import { Button } from '@styleguide'
 
 interface BallotRacesCampaign extends Campaign {
   currentStep?: number
@@ -102,62 +100,6 @@ const getHighlightedText = (text: string, searchTerm: string): ReactNode => {
       part
     ),
   )
-}
-
-// A saved office whose race the list no longer offers, and the listed race that
-// most likely replaced it: the same position, on the nearest election day.
-// BallotReady sometimes moves a race to a new election (a city shifting its
-// elections to even years), and the office search stops listing the old one.
-//
-// Compared on ids both sides really share: the campaign saves the race's
-// BallotReady hash as `details.raceId` and the elections-db position id as
-// `organization.positionId`, and the list carries both as `brHashId` and
-// `positionId`. (The list's `brPositionId` is BallotReady's position id, which
-// the campaign does not store, so it cannot be used here.)
-//
-// The list only holds races from today to SEARCH_HORIZON_YEARS out (gp-api's
-// `future` timeframe), so a saved race outside that window is never listed:
-// one whose election has passed simply took place. Those are not judged, and
-// neither is a list from a gp-api that predates `brHashId`.
-const SEARCH_HORIZON_YEARS = 3
-
-export interface SavedOffice {
-  raceId?: string | null
-  electionDay?: string | null
-  positionId?: string | null
-}
-
-export const findMissingSavedOffice = (
-  races: Race[],
-  saved: SavedOffice,
-  now: Date = new Date(),
-): { replacement: Race | null } | null => {
-  const { raceId, electionDay, positionId } = saved
-  if (!raceId || !electionDay || races.length === 0) return null
-  if (!races.some((race) => race.brHashId)) return null
-  const today = now.toISOString().slice(0, 10)
-  const horizon = new Date(now)
-  horizon.setUTCFullYear(horizon.getUTCFullYear() + SEARCH_HORIZON_YEARS)
-  if (electionDay < today || electionDay > horizon.toISOString().slice(0, 10)) {
-    return null
-  }
-  // A campaign saved before the office-picker fix holds the list row's `id`
-  // instead of the BallotReady hash.
-  if (races.some((race) => race.brHashId === raceId || race.id === raceId)) {
-    return null
-  }
-  if (!positionId) return { replacement: null }
-  const distance = (race: Race) =>
-    Math.abs(
-      new Date(race.election?.electionDay ?? '').getTime() -
-        new Date(electionDay).getTime(),
-    )
-  const sameOffice = races
-    .filter(
-      (race) => race.positionId === positionId && race.election?.electionDay,
-    )
-    .sort((a, b) => distance(a) - distance(b))
-  return { replacement: sameOffice[0] ?? null }
 }
 
 // Composite (brPositionId, electionDay) match when available; id fallback
@@ -375,16 +317,6 @@ export default function BallotRaces({
     }
   }
 
-  const missingSavedOffice =
-    !level && zip === campaign?.details?.zip
-      ? findMissingSavedOffice(races, {
-          raceId: campaign?.details?.raceId,
-          electionDay: campaign?.details?.electionDate,
-          positionId: campaign?.organization?.positionId,
-        })
-      : null
-  const replacement = missingSavedOffice?.replacement ?? null
-
   const racesLength = filteredRaces?.length || 0
   const countMessage = `${racesLength} office${
     racesLength === 1 ? '' : 's'
@@ -401,34 +333,6 @@ export default function BallotRaces({
         </div>
       ) : (
         <Body2>
-          {missingSavedOffice && (
-            <div
-              role="status"
-              className="mb-4 rounded-lg border border-amber-300 bg-amber-50 p-4"
-            >
-              <p>
-                Your saved office is no longer listed. Its election may have
-                been moved or cancelled.
-              </p>
-              {replacement && (
-                <p className="mt-2">
-                  It may now be{' '}
-                  <strong>
-                    {replacement.position?.name},{' '}
-                    {dateUsHelper(replacement.election?.electionDay)}
-                  </strong>
-                  .{' '}
-                  <Button
-                    type="button"
-                    variant="link"
-                    onClick={() => handleSelect(replacement)}
-                  >
-                    Select it
-                  </Button>
-                </p>
-              )}
-            </div>
-          )}
           <span className="mb-4 block">{countMessage}</span>
           {racesLength === 0 ? (
             <div className="bg-white rounded-lg p-6 border border-gray-200 mt-4">

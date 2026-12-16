@@ -3,13 +3,6 @@ import { z } from 'zod'
 export const RaceListItemSchema = z.object({
   id: z.string(),
   brPositionId: z.string(),
-  // The race's BallotReady hash, which is what a campaign saves as
-  // `details.raceId`, and its elections-db position id, which is what
-  // `organization.positionId` holds. Together they let the office picker tell
-  // whether a campaign's saved race is still listed, and find the same office
-  // on another date. Nullish for the same deploy-ordering window as isPrimary.
-  brHashId: z.string().nullish(),
-  positionId: z.string().nullish(),
   position: z.object({
     name: z.string(),
     level: z.string(),
