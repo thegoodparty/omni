@@ -2157,7 +2157,9 @@ describe('PriorityFlowHandler', () => {
       expect(prompt).toContain('lead with what was heard, whatever the read')
       expect(prompt).toContain('The top themes, at most three')
       expect(prompt).toContain('The trade-off')
-      expect(prompt).toContain('- Then stop.')
+      expect(prompt).toContain(
+        '- Then stop, except on a RESULTS IN turn, which ends on its question.',
+      )
       // The signal is the last of the three, after the themes.
       const block = prompt.slice(prompt.indexOf('WHAT WE HEARD'))
       expect(block.indexOf('  1. The top themes')).toBeGreaterThan(-1)
