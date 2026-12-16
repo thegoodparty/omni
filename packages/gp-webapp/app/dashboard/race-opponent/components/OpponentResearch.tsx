@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Button, LoaderCircleIcon, TriangleAlertIcon } from '@styleguide'
+import { Button, EmptyState, Spinner, TriangleAlertIcon } from '@styleguide'
 import { clientRequest } from 'gpApi/typed-request'
 import { useSnackbar } from 'helpers/useSnackbar'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
@@ -284,18 +284,15 @@ const OpponentResearch = ({
       )}
 
       {!showConfirm && isGenerating && (
-        <div className="flex flex-col items-center gap-3 rounded-lg border border-border bg-card p-8 text-center">
-          <LoaderCircleIcon className="size-8 animate-spin text-primary" />
-          <p className="text-base font-medium text-foreground">
-            {confirmedName
+        <EmptyState
+          icon={<Spinner />}
+          title={
+            confirmedName
               ? `Researching ${confirmedName}`
-              : 'Researching your opponent'}
-          </p>
-          <p className="text-sm text-muted-foreground">
-            This can take a few minutes. You can leave this page and come back —
-            we&apos;ll pick up where it left off.
-          </p>
-        </div>
+              : 'Researching your opponent'
+          }
+          message="This can take a few minutes. You can leave and come back."
+        />
       )}
 
       {!showConfirm && status === 'failed' && (

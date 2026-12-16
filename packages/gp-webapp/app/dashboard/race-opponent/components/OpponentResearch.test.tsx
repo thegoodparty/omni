@@ -318,6 +318,17 @@ describe('<OpponentResearch>', () => {
 
       // Starts on the spinner (queued), not the Handbook.
       expect(screen.getByText('Researching Jane Doe')).toBeInTheDocument()
+      expect(
+        screen.getByText(
+          'This can take a few minutes. You can leave and come back.',
+        ),
+      ).toBeInTheDocument()
+      expect(
+        screen
+          .getByText('Researching Jane Doe')
+          .closest('[data-slot="empty-state"]')
+          ?.querySelector('[data-slot="spinner"]'),
+      ).toBeInTheDocument()
 
       await vi.advanceTimersByTimeAsync(5000)
       await vi.advanceTimersByTimeAsync(5000)

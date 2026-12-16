@@ -29,7 +29,7 @@ describe('<OpponentResearchProgress>', () => {
   it('shows a spinner (not a checkmark) while a step is in progress', () => {
     const { container } = render(<OpponentResearchProgress />)
 
-    expect(container.querySelector('svg.animate-spin')).toBeInTheDocument()
+    expect(container.querySelector('[data-slot="spinner"]')).toBeInTheDocument()
     expect(container.querySelector('svg.text-success')).not.toBeInTheDocument()
   })
 
@@ -44,7 +44,9 @@ describe('<OpponentResearchProgress>', () => {
     })
 
     expect(container.querySelector('svg.text-success')).toBeInTheDocument()
-    expect(container.querySelector('svg.animate-spin')).not.toBeInTheDocument()
+    expect(
+      container.querySelector('[data-slot="spinner"]'),
+    ).not.toBeInTheDocument()
     expect(getByText('Researching ballot data')).toBeInTheDocument()
     expect(getByText('0 of 4 steps complete')).toBeInTheDocument()
   })
@@ -93,7 +95,7 @@ describe('<OpponentResearchProgress>', () => {
     expect(queryByText('Your opponent report is ready')).not.toBeInTheDocument()
     // The last step must keep spinning (never show a completed check) until the
     // real run lands.
-    expect(container.querySelector('svg.animate-spin')).toBeInTheDocument()
+    expect(container.querySelector('[data-slot="spinner"]')).toBeInTheDocument()
     expect(container.querySelector('svg.text-success')).not.toBeInTheDocument()
   })
 

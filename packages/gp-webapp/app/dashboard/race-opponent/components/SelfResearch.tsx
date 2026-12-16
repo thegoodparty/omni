@@ -3,8 +3,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Button,
-  LoaderCircleIcon,
+  EmptyState,
   Skeleton,
+  Spinner,
   TriangleAlertIcon,
 } from '@styleguide'
 import { clientRequest } from 'gpApi/typed-request'
@@ -138,16 +139,11 @@ const SelfResearch = ({
       )}
 
       {isGenerating && (
-        <div className="flex flex-col items-center gap-3 rounded-lg border border-border bg-card p-8 text-center">
-          <LoaderCircleIcon className="size-8 animate-spin text-primary" />
-          <p className="text-base font-medium text-foreground">
-            Running your self-research pass
-          </p>
-          <p className="text-sm text-muted-foreground">
-            This can take a few minutes. You can leave this page and come back —
-            we&apos;ll pick up where it left off.
-          </p>
-        </div>
+        <EmptyState
+          icon={<Spinner />}
+          title="Researching your public record"
+          message="This can take a few minutes. You can leave and come back."
+        />
       )}
 
       {status === 'failed' && (

@@ -1,8 +1,8 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { Progress } from '@styleguide'
-import { CheckIcon, Loader2Icon } from '@styleguide/components/ui/icons'
+import { Progress, Spinner } from '@styleguide'
+import { CheckIcon } from '@styleguide/components/ui/icons'
 
 // The cosmetic step sequence. These advance on a timer independent of the real
 // collection/summary run — there are no backend events to wire them to. The
@@ -100,10 +100,7 @@ const OpponentResearchProgress = ({
         {showCheck ? (
           <CheckIcon className="size-5 shrink-0 text-success" aria-hidden />
         ) : (
-          <Loader2Icon
-            className="size-5 shrink-0 animate-spin text-primary"
-            aria-hidden
-          />
+          <Spinner aria-hidden className="shrink-0" />
         )}
         <span className="text-base font-medium text-muted-foreground">
           {label}
