@@ -295,6 +295,7 @@ export const WARM_WELCOME_COPY = {
   back: 'Back',
   steps: 'Steps',
   brand: 'GoodParty.org',
+  adminSkip: 'Admin: skip',
   // Opens whichever of Priorities and Residents comes last in the visit.
   tease: 'One last thing',
   won: {

@@ -141,15 +141,16 @@ export const WarmWelcomeShell = ({
   steps,
   step,
   onGoTo,
-  notice,
+  onSkip,
   exiting = false,
   children,
 }: {
   steps: WarmWelcomeStepId[]
   step: WarmWelcomeStepId
   onGoTo: (step: WarmWelcomeStepId) => void
-  // A message above the stage, outside the flow itself.
-  notice?: ReactNode
+  // Shown only to an impersonating admin: leaves the flow without
+  // finishing it. Drawn as quiet text after the breadcrumb.
+  onSkip?: () => void
   // Done was pressed: everything on screen fades out in place. False again
   // if the save failed, which fades it back.
   exiting?: boolean
@@ -279,9 +280,12 @@ export const WarmWelcomeShell = ({
                   </Tap>
                 ))}
               </nav>
+              {onSkip && (
+                <Tap className="skip" onClick={onSkip}>
+                  {WARM_WELCOME_COPY.adminSkip}
+                </Tap>
+              )}
             </header>
-
-            {notice && <div className="notice">{notice}</div>}
 
             <main className="stage">
               {(leaving ? [leaving, shown] : [shown]).map((id) => (

@@ -9,13 +9,7 @@ import {
 import { useRouter } from 'next/navigation'
 import { queryOptions, useQuery } from '@tanstack/react-query'
 import { startOfDay } from 'date-fns'
-import { Button, Spinner } from '@styleguide'
-import {
-  Alert,
-  AlertAction,
-  AlertDescription,
-} from '@styleguide/components/ui/alert'
-import { InfoIcon } from '@styleguide/components/ui/icons'
+import { Spinner } from '@styleguide'
 import {
   MANAGED_PANEL_FIRST_SEND_MAX_DAYS,
   MANAGED_PANEL_PLAN_MAX_DAYS,
@@ -645,27 +639,14 @@ const WarmWelcomeFlow = ({
 
   if (!start || !step) return <WelcomeWait />
 
-  const notice: ReactNode = isImpersonating ? (
-    <Alert variant="info" icon={<InfoIcon />}>
-      <AlertDescription>
-        Impersonation mode: leave this without finishing it. It won&apos;t
-        change the account, and they&apos;ll still see it next time.
-      </AlertDescription>
-      <AlertAction>
-        <Button
-          type="button"
-          variant="alertFilled"
-          size="small"
-          onClick={() => {
-            dismissElectionResult()
-            router.push('/dashboard')
-          }}
-        >
-          Dismiss
-        </Button>
-      </AlertAction>
-    </Alert>
-  ) : null
+  // An impersonating admin can leave without finishing. It changes nothing
+  // on the account, and the winner still sees the welcome next time.
+  const skip = isImpersonating
+    ? () => {
+        dismissElectionResult()
+        router.push('/dashboard')
+      }
+    : undefined
 
   const copy = WARM_WELCOME_COPY.recap
   const pickedCard = options.find((each) => each.key === picked)
@@ -727,7 +708,7 @@ const WarmWelcomeFlow = ({
         if (id === 'warm-priorities') setPrioritiesAt('see')
         setStep(id)
       }}
-      notice={notice}
+      onSkip={skip}
       exiting={exiting}
     >
       {(id) => {
