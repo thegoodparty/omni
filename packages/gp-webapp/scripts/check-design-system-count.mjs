@@ -52,7 +52,9 @@ const BASELINES = {
   // -3: form fields as they ship: the texting PIN is InputOTP, the public
   // profile priority status is Select, the checkout promo code is
   // InputWithButton.
-  rawElements: 116,
+  // -12: hidden file inputs left after the first pass use
+  // HiddenFileUploadInput.
+  rawElements: 104,
   hexClasses: 24,
   lucideImporters: 0,
   // 2026-11-11: initial baseline, measured on main.

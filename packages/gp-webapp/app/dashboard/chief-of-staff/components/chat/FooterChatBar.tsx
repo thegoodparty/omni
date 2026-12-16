@@ -9,6 +9,7 @@ import {
 } from '@styleguide/components/ui/icons'
 import ChatHistoryPopover from './ChatHistoryPopover'
 import type { AgentChatClient } from '../../../shared/agent-chat/chatClient'
+import { HiddenFileUploadInput } from '@shared/inputs/HiddenFileUploadInput'
 
 interface Props {
   firstName?: string
@@ -104,18 +105,15 @@ export default function FooterChatBar({
             >
               <PaperclipIcon className="size-5" aria-hidden />
             </IconButton>
-            <input
+            <HiddenFileUploadInput
               ref={fileInputRef}
-              type="file"
               accept=".pdf,.docx,.txt,image/jpeg,image/png"
-              className="hidden"
               aria-hidden
               tabIndex={-1}
               data-testid="footer-chat-file-input"
-              onChange={(e) => {
-                const file = e.target.files?.[0]
-                e.target.value = ''
-                if (file) onAttachFile(file)
+              onChange={(file) => {
+                if (fileInputRef.current) fileInputRef.current.value = ''
+                onAttachFile(file)
               }}
             />
             <IconButton
