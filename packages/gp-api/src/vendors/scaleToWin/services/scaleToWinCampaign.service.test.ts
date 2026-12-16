@@ -98,6 +98,80 @@ describe('ScaleToWinCampaignService', () => {
     })
   })
 
+  it('copies with the media upload token on the first script variant', async () => {
+    http.post.mockReturnValue(of(ok(recordedCampaign)))
+
+    await service.copy(TEMPLATE_ID, {
+      name: 'Panel wave',
+      script: 'Hi',
+      sendingPhoneNumber: '+16122388359',
+      mediaUploadToken: 'media-token',
+    })
+
+    expect(http.post.mock.calls[0]?.[1].scriptVariants).toEqual([
+      { script: 'Hi', mediaUploadToken: 'media-token' },
+    ])
+  })
+
+  it('omits the media upload token key when none is given', async () => {
+    http.post.mockReturnValue(of(ok(recordedCampaign)))
+
+    await service.copy(TEMPLATE_ID, {
+      name: 'Panel wave',
+      script: 'Hi',
+      sendingPhoneNumber: '+16122388359',
+    })
+
+    const [, body] = http.post.mock.calls[0] ?? []
+    expect(JSON.stringify(body)).not.toContain('mediaUploadToken')
+  })
+
+  it('surfaces the 400 for a media upload token it never issued', async () => {
+    http.post.mockReturnValue(
+      throwError(() =>
+        axiosError(400, {
+          message: 'No upload with the given token',
+          code: 'BAD_REQUEST',
+        }),
+      ),
+    )
+
+    await expect(
+      service.copy(TEMPLATE_ID, {
+        name: 'Panel wave',
+        script: 'Hi',
+        sendingPhoneNumber: '+16122388359',
+        mediaUploadToken: 'stale',
+      }),
+    ).rejects.toMatchObject({
+      constructor: ScaleToWinApiError,
+      vendorStatus: 400,
+      code: 'BAD_REQUEST',
+    })
+  })
+
+  it('parses the media url when present and tolerates its absence', async () => {
+    http.get.mockReturnValueOnce(
+      of(
+        ok({
+          ...recordedCampaign,
+          scriptVariants: [
+            { id: 'v1', script: 'Hi', mediaUrl: 'https://media.example/a.png' },
+          ],
+        }),
+      ),
+    )
+    http.get.mockReturnValueOnce(of(ok(recordedCampaign)))
+
+    const withMedia = await service.get(CAMPAIGN_ID)
+    const without = await service.get(CAMPAIGN_ID)
+
+    expect(withMedia.scriptVariants[0]?.mediaUrl).toBe(
+      'https://media.example/a.png',
+    )
+    expect(without.scriptVariants[0]?.mediaUrl).toBeUndefined()
+  })
+
   it('rejects a sending number that is not +1 E.164 before calling', async () => {
     await expect(
       service.copy(TEMPLATE_ID, {

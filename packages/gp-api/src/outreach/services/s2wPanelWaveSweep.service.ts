@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common'
 import { formatInTimeZone } from 'date-fns-tz'
+import { MimeTypes } from 'http-constants-ts'
 import { z } from 'zod'
 import {
   OutreachHandoffApiStep,
@@ -20,6 +21,7 @@ import {
   resolveTemplateCampaignId,
 } from '@/vendors/scaleToWin/config/templates.config'
 import { ScaleToWinCampaignStatus } from '@/vendors/scaleToWin/schemas/scaleToWinCampaign.schema'
+import { S2W_CONTACT_CSV_UPLOAD_TYPE } from '@/vendors/scaleToWin/schemas/scaleToWinContacts.schema'
 import { ScaleToWinCampaignService } from '@/vendors/scaleToWin/services/scaleToWinCampaign.service'
 import { ScaleToWinContactsService } from '@/vendors/scaleToWin/services/scaleToWinContacts.service'
 import { ScaleToWinApiError } from '@/vendors/scaleToWin/services/scaleToWinHttp.service'
@@ -596,9 +598,11 @@ export class S2wPanelWaveSweepService extends createPrismaBase(
     )
     if (!object) return false
     try {
-      const { signedPutUrl, token } = await this.contacts.presignedPut(
-        `outreach-${row.outreachId}.csv`,
-      )
+      const { signedPutUrl, token } = await this.contacts.presignedPut({
+        type: S2W_CONTACT_CSV_UPLOAD_TYPE,
+        contentType: MimeTypes.IMAGE_CSV,
+        fileName: `outreach-${row.outreachId}.csv`,
+      })
       await this.contacts.putCsv({
         signedPutUrl,
         body: object.body,

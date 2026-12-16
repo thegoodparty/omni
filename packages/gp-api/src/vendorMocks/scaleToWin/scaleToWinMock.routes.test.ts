@@ -73,6 +73,40 @@ const loadContacts = async (campaignId: string, csv = CSV) => {
   expect(upload.data).toEqual({ status: 'RUNNING' })
 }
 
+const uploadMedia = async (contentType = 'image/png') => {
+  const presigned = await service.client.post(
+    `${BASE}/uploads/presigned-put`,
+    {
+      subaccountId: 'mock-subaccount',
+      type: 'MMS_MEDIA',
+      contentType,
+      fileName: 'flyer.png',
+    },
+    AUTH,
+  )
+  expect(presigned.status).toBe(HttpStatus.OK)
+  const { signedPutUrl, token } = presigned.data
+  const put = await service.client.put(
+    new URL(signedPutUrl).pathname,
+    Buffer.from([0x89, 0x50, 0x4e, 0x47]),
+    { headers: { 'Content-Type': contentType } },
+  )
+  expect(put.status).toBe(HttpStatus.OK)
+  return token as string
+}
+
+const copyWithMedia = (mediaUploadToken: string) =>
+  service.client.post(
+    `${CAMPAIGNS}/${TEMPLATE_ID}/copy`,
+    {
+      name: 'Panel wave #1',
+      contactFields: [],
+      scriptVariants: [{ script: 'Hi', mediaUploadToken }],
+      sendingPhoneNumber: '+16122388359',
+    },
+    AUTH,
+  )
+
 describe('Scale to Win mock', () => {
   it('copies a template into a DRAFT campaign', async () => {
     const id = await copyCampaign()
@@ -248,6 +282,81 @@ describe('Scale to Win mock', () => {
 
     expect(res.status).toBe(HttpStatus.BAD_REQUEST)
     expect(res.data.code).toBe('INVALID_UPLOAD_TOKEN')
+  })
+
+  it('returns the media url when a copy references an MMS_MEDIA token', async () => {
+    const token = await uploadMedia()
+
+    const copy = await copyWithMedia(token)
+
+    expect(copy.status).toBe(HttpStatus.OK)
+    const mediaUrl = copy.data.scriptVariants[0].mediaUrl
+    expect(mediaUrl).toContain(token)
+    const read = await service.client.get(`${CAMPAIGNS}/${copy.data.id}`, AUTH)
+    expect(read.data.scriptVariants[0].mediaUrl).toBe(mediaUrl)
+  })
+
+  it('reuses one media token across two copies', async () => {
+    const token = await uploadMedia('image/jpeg')
+
+    const first = await copyWithMedia(token)
+    const second = await copyWithMedia(token)
+
+    expect(second.status).toBe(HttpStatus.OK)
+    expect(second.data.scriptVariants[0].mediaUrl).toBe(
+      first.data.scriptVariants[0].mediaUrl,
+    )
+  })
+
+  it('returns no media url on a copy without a token', async () => {
+    const id = await copyCampaign()
+
+    const read = await service.client.get(`${CAMPAIGNS}/${id}`, AUTH)
+
+    expect(read.data.scriptVariants[0].mediaUrl ?? null).toBeNull()
+  })
+
+  it('400s a copy that names a media token it never issued', async () => {
+    const res = await copyWithMedia('never-issued')
+
+    expect(res.status).toBe(HttpStatus.BAD_REQUEST)
+    expect(res.data).toMatchObject({
+      message: 'No upload with the given token',
+      code: 'BAD_REQUEST',
+    })
+  })
+
+  it('400s a copy that names a CSV upload token as media', async () => {
+    const presigned = await service.client.post(
+      `${BASE}/uploads/presigned-put`,
+      {
+        subaccountId: 'mock-subaccount',
+        type: 'CONTACT_CSV',
+        contentType: 'text/csv',
+        fileName: 'wave-1.csv',
+      },
+      AUTH,
+    )
+
+    const res = await copyWithMedia(presigned.data.token)
+
+    expect(res.status).toBe(HttpStatus.BAD_REQUEST)
+  })
+
+  it('rejects an MMS_MEDIA presigned PUT with a video content type', async () => {
+    const res = await service.client.post(
+      `${BASE}/uploads/presigned-put`,
+      {
+        subaccountId: 'mock-subaccount',
+        type: 'MMS_MEDIA',
+        contentType: 'video/mp4',
+        fileName: 'clip.mp4',
+      },
+      AUTH,
+    )
+
+    expect(res.status).toBe(HttpStatus.BAD_REQUEST)
+    expect(res.data.code).toBe('VALIDATION_ERROR')
   })
 
   it('404s a PUT to an upload token it never issued', async () => {

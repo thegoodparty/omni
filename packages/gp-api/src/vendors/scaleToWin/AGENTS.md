@@ -20,7 +20,7 @@ a pg-boss retry. Any other status stops the row for a person with reason
 | `config/templates.config.ts`             | Template campaign per send-window zone, and each zone's IANA name      |
 | `services/scaleToWinHttp.service.ts`     | Basic auth, retry, `ScaleToWinApiError`, enforce-mode response parsing |
 | `services/scaleToWinCampaign.service.ts` | `copy`, `get`, `previewMessages`, `start`, `getStartJob`, `sendFull`   |
-| `services/scaleToWinContacts.service.ts` | `presignedPut`, `putCsv`, `csvUpload`, `getLoadJob`                    |
+| `services/scaleToWinContacts.service.ts` | `presignedPut`, `putCsv`, `putMedia`, `csvUpload`, `getLoadJob`        |
 | `services/scaleToWinKey.service.ts`      | `testKey` (`GET /test-key`: key id and scopes), `hasKeys`              |
 | `schemas/`                               | Request and response Zod schemas, plus the mock's stored state         |
 
@@ -51,10 +51,19 @@ a pg-boss retry. Any other status stops the row for a person with reason
 - **Errors are `{ message, code, issues? }`.** The HTTP service maps them to
   `ScaleToWinApiError` (a 502) carrying `vendorStatus` and `code`. A 409 on
   `csv-upload` means a load or start job is already running.
-- **The presigned PUT is a credential.** `putCsv` sends no auth header and no
-  base URL, streams the body with an explicit `Content-Length`, and never
-  retries (a stream cannot be replayed). Never log the URL, the upload token
-  or the auth header. Recipient phone numbers go only in the CSV body.
+- **The presigned PUT is a credential.** `putCsv` and `putMedia` send no auth
+  header and no base URL, stream the body with an explicit `Content-Length`,
+  and never retry (a stream cannot be replayed). Never log the URL, the
+  upload token or the auth header. Recipient phone numbers go only in the CSV
+  body.
+- **MMS media is an `MMS_MEDIA` upload, then a token on the copy.**
+  `presignedPut` takes `{ type, contentType, fileName }`; for `MMS_MEDIA` the
+  schema allows only jpeg, jpg, png and gif (S2W also takes mp4 and vcard).
+  `putMedia` must send the same `contentType` as `presignedPut`, or the copy
+  fails with a 400. The 5 MB cap (`S2W_MMS_MEDIA_MAX_BYTES`) is checked by S2W
+  only when the media is used, so the caller enforces it. Pass the token as
+  `copy`'s `mediaUploadToken`; one token can back several copies. An unknown
+  token is a 400 `No upload with the given token`.
 - **Contact load and start are background jobs.** `csvUpload` and `start`
   return at once. Poll `getLoadJob` and `getStartJob` until `DONE` or
   `FAILED`, and read the skip counts from the load result.
