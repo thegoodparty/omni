@@ -627,6 +627,19 @@ test('a warehouse read of the office’s people returns the resident as a new co
     expect(rejectedBody.outcome).toBe('new')
     expect(rejectedBody.residentPersonId).toBeTruthy()
 
+    // Replaying the match once the reject is recorded returns the earlier
+    // answer: `settled`, with the same person id the reject minted.
+    const replay = await residentApi.post('/api/v1/resident-join/match', {
+      data: { officeSlug: official.officeSlug },
+    })
+    expect(replay.ok()).toBe(true)
+    const replayBody = (await replay.json()) as {
+      outcome: string
+      residentPersonId: string | null
+    }
+    expect(replayBody.outcome).toBe('settled')
+    expect(replayBody.residentPersonId).toBe(rejectedBody.residentPersonId)
+
     // The people read for the office, under the residentSignup source filter,
     // counts the resident...
     const countResponse = await official.client.post<{ count: number }>(
