@@ -29,7 +29,29 @@ stored nowhere until delivery writes the hand-off row from it. A hand-off
 row belongs to one send: it is keyed by `(outreachId, sendSeq)`, so a poll
 expansion, which reuses its outreach under a higher `sendSeq`, gets its own
 row, and a managed wave (always `sendSeq` 1) reads its row with
-`sendSeq: 1`. Only a send that arrives with an `agentHandoff` gets a row.
+`sendSeq: 1`. A send gets a row in two cases. It arrives with an
+`agentHandoff` (a managed wave), and that plan is used as given: delivery
+never reads `serve-text-send-api` for it. Or it arrives with none, and
+`runClaimedSend` builds one when the org owner (`loadSendContext`'s
+`official`, not an approver: paid sends and polls have none) is not
+`isInternalUser` and `getFeatureVariant` reads `serve-text-send-api` as `on`
+(`off` is the default; no variant, an unconfigured Amplitude or any other
+value is no plan). The built plan is `{ handler: 'api', mode: 'shadow' }` with
+the zone `resolveSendWindowTimeZone` gives the org's district state and
+`sendAt` at 11:00 local on the job's `scheduledLocalDate` (`agentSendTimeOn`),
+but never before now (`max`): a poll expansion carries its outreach's original
+date, and a poll can be approved after its date, so an unclamped `sendAt` would
+be past the overdue cut-off and flagged on the next sweep. A weekend date is
+fine. It is written in the recipients transaction and passed to the Slack
+post, which then carries the "gp-api is building this" note. A retry first
+reads the `handler: api` row already stored for `(outreachId, sendSeq)` and
+rebuilds the plan from it, so a retry after a failed Slack post posts the same
+note and schedule even if the flag has since flipped off; the flag and the
+district are read only when no such row exists. Redelivery is a no-op on
+`skipDuplicates`, so it cannot add a second row. A send with no row yet is
+evaluated at send time, not frozen at checkout: a flag turned on after
+purchase applies to a send that has not been handed off yet. Decision:
+`docs/adr/2026-12-16-non-panel-serve-sends-share-the-text-handoff.md`.
 
 **What the job completes and what it retries.** Completed with a log line,
 because no retry can change the outcome: the outreach does not exist; the row

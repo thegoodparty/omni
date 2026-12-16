@@ -302,6 +302,11 @@ export const nextAgentSendSlot = (
   }
 }
 
+// 11am in the zone on a date that is already fixed. Unlike agentSendSlotOn it
+// never rolls forward, so a send whose day was chosen earlier keeps it.
+export const agentSendTimeOn = (date: string, timeZone: string): Date =>
+  fromZonedTime(`${date}T${AGENT_SEND_HOUR}`, timeZone)
+
 // An agent-handled first wave on the official's chosen day: 11am in their
 // zone that day, or the next slot when that is under two hours away.
 export const agentSendSlotOn = (
@@ -309,7 +314,7 @@ export const agentSendSlotOn = (
   now: Date,
   timeZone: string,
 ): { sendAt: Date; scheduledLocalDate: string } => {
-  const sendAt = fromZonedTime(`${date}T${AGENT_SEND_HOUR}`, timeZone)
+  const sendAt = agentSendTimeOn(date, timeZone)
   return sendAt.getTime() - now.getTime() >= AGENT_SEND_MIN_LEAD_MS
     ? { sendAt, scheduledLocalDate: date }
     : nextAgentSendSlot(now, timeZone)

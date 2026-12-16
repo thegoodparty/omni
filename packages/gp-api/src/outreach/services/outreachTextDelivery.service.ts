@@ -6,7 +6,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common'
-import { format, isValid, parseISO } from 'date-fns'
+import { format, isValid, max, parseISO } from 'date-fns'
 import parseCsv from 'neat-csv'
 import { MAX_RESOLVED_ID_SET_SIZE } from '@/contactInteraction/resolvedIdSetCap.const'
 import { ContactInteractionTextService } from '@/contactInteraction/services/contactInteractionText.service'
@@ -25,8 +25,13 @@ import {
   Prisma,
   User,
 } from '@/generated/prisma'
+import { FeaturesService } from '@/features/services/features.service'
+import { OrganizationsService } from '@/organizations/services/organizations.service'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
 import { csvEscape } from '@/shared/util/csv.util'
+import { SERVE_TEXT_SEND_API_FLAG } from '@/shared/util/servePanelWaveAgentFlag.util'
+import { resolveSendWindowTimeZone } from '@/shared/util/sendWindowTimeZone.util'
+import { isInternalUser } from '@/users/util/users.util'
 import {
   normalizePhoneNumber,
   phoneDigitsKey,
@@ -41,6 +46,7 @@ import {
   TEXT_DELIVERY_HANDOFF_PORT,
   TextDeliveryHandoffPort,
 } from '../interfaces/textDeliveryHandoff.interface'
+import { agentSendTimeOn } from './outreachServeSmsCreate.service'
 import {
   fundedTextSendWhere,
   OutreachTextSendFundingService,
@@ -70,6 +76,14 @@ export type TextDeliveryAudience =
   | { kind: 'savedFilter'; voterFileFilterId: number }
   | { kind: 'sample'; size: number; excludePersonIds?: string[] }
 
+export type AgentHandoffPlan = {
+  /** Missing reads as 'agent'. */
+  handler?: 'agent' | 'api'
+  mode: 'shadow' | 'auto'
+  sendAt: Date
+  timeZone: string
+}
+
 export interface RequestSendInput {
   /** The envelope. Org-scoped; a Serve row carries no campaignId. */
   outreachId: number
@@ -95,13 +109,7 @@ export interface RequestSendInput {
    * console. Delivery records the hand-off row the agent polls and says so in
    * the Slack post; it never learns why the caller chose the agent.
    */
-  agentHandoff?: {
-    /** Missing reads as 'agent'. */
-    handler?: 'agent' | 'api'
-    mode: 'shadow' | 'auto'
-    sendAt: Date
-    timeZone: string
-  }
+  agentHandoff?: AgentHandoffPlan
   /**
    * The job's abort signal. Checked while the audience resolves and before
    * anything is handed off, so a send cut short by a deploy hands its claim
@@ -252,8 +260,73 @@ export class OutreachTextDeliveryService extends createPrismaBase(
     @Inject(TEXT_DELIVERY_HANDOFF_PORT)
     private readonly handoffPort: TextDeliveryHandoffPort,
     private readonly funding: OutreachTextSendFundingService,
+    private readonly features: FeaturesService,
+    private readonly organizations: OrganizationsService,
   ) {
     super()
+  }
+
+  /**
+   * A send that arrives with no plan goes to the Scale to Win API handler
+   * when the organization's owner has `serve-text-send-api` on. Staff owners
+   * stay manual, and anything but the `on` variant (including an unconfigured
+   * or unreachable Amplitude) is no plan.
+   *
+   * An api row an earlier attempt already committed wins over the live flag:
+   * that attempt's Slack post can still have failed, and the retry must post
+   * the note the row's own handler calls for, not read the flag again.
+   */
+  private async resolveServeApiPlan(
+    official: User,
+    organization: Organization,
+    outreachId: number,
+    sendSeq: number,
+    scheduledLocalDate: string,
+  ): Promise<AgentHandoffPlan | undefined> {
+    const existing = await this.client.outreachTextHandoff.findFirst({
+      where: { outreachId, sendSeq, handler: OutreachHandoffHandler.api },
+      select: { mode: true, timeZone: true, sendAt: true },
+    })
+    if (existing) {
+      return {
+        handler: 'api',
+        mode: existing.mode === 'auto' ? 'auto' : 'shadow',
+        timeZone: existing.timeZone,
+        sendAt: existing.sendAt,
+      }
+    }
+    if (isInternalUser({ email: official.email })) {
+      return undefined
+    }
+    const variant = await this.features.getFeatureVariant({
+      user: official,
+      feature: SERVE_TEXT_SEND_API_FLAG,
+    })
+    if (variant !== 'on') {
+      return undefined
+    }
+    // A stale position or district id 404s. That is no reason to fail a paid
+    // send; it falls back to the default zone like an org with no district.
+    let state: string | undefined
+    try {
+      state = (
+        await this.organizations.getDistrictForOrgSlug(organization.slug)
+      )?.state
+    } catch (error) {
+      if (!(error instanceof NotFoundException)) {
+        throw error
+      }
+    }
+    const timeZone = resolveSendWindowTimeZone(state)
+    // A poll expansion carries its outreach's original date, usually days old,
+    // and a poll can be approved after its date. A sendAt more than the
+    // overdue window in the past would be flagged on the next sweep.
+    return {
+      handler: 'api',
+      mode: 'shadow',
+      timeZone,
+      sendAt: max([agentSendTimeOn(scheduledLocalDate, timeZone), new Date()]),
+    }
   }
 
   private async refuseUnfunded(
@@ -541,11 +614,19 @@ export class OutreachTextDeliveryService extends createPrismaBase(
       scheduledLocalDate,
       sendSeq,
       paidRecipientCap,
-      agentHandoff,
       signal,
     } = input
     const { organization, official, sendKey, claimStamp } = context
     const organizationSlug = organization.slug
+    const agentHandoff =
+      input.agentHandoff ??
+      (await this.resolveServeApiPlan(
+        official,
+        organization,
+        outreachId,
+        sendSeq,
+        scheduledLocalDate,
+      ))
 
     const excludePersonIds = await this.resolveOptOutScrub(organizationSlug)
     const phoneScrub = await this.resolvePhoneScrub(

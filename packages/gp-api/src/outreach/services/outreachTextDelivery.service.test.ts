@@ -1,13 +1,27 @@
 import type { PeopleListResponse, Person } from '@goodparty_org/contracts'
+import { NotFoundException } from '@nestjs/common'
+import type { WebClient } from '@slack/web-api'
 import { PinoLogger } from 'nestjs-pino'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  type MockInstance,
+  vi,
+} from 'vitest'
 import { ContactInteractionTextService } from '@/contactInteraction/services/contactInteractionText.service'
 import { ContactsService } from '@/contacts/services/contacts.service'
+import { FeaturesService } from '@/features/services/features.service'
 import {
   OutreachStatus,
   OutreachType,
   PollAudienceKind,
 } from '@/generated/prisma'
+import { OrganizationsService } from '@/organizations/services/organizations.service'
+import { SERVE_TEXT_SEND_API_FLAG } from '@/shared/util/servePanelWaveAgentFlag.util'
+import { SlackService } from '@/vendors/slack/services/slack.service'
 import { S3Service } from '@/vendors/aws/services/s3.service'
 import { VoterFileFilterService } from '@/voters/services/voterFileFilter.service'
 import { appEnvOverrides } from '@/shared/test-utils/appEnvOverrides'
@@ -16,7 +30,12 @@ import {
   TextDeliveryHandoff,
   TextDeliveryHandoffPort,
 } from '../interfaces/textDeliveryHandoff.interface'
+import {
+  API_HANDLING_NOTE,
+  sendTextDeliverySlackMessage,
+} from '../util/textDeliverySlack.util'
 import { OutreachTextDeliveryService } from './outreachTextDelivery.service'
+import { OutreachTextHandoffService } from './outreachTextHandoff.service'
 import { OutreachTextSendFundingService } from './outreachTextSendFunding.service'
 
 const service = useTestService()
@@ -67,12 +86,36 @@ describe('OutreachTextDeliveryService', () => {
   let handoffPort: TextDeliveryHandoffPort
   let warn: ReturnType<typeof vi.fn>
 
+  // Hand-built so the vendor edges (S3, the hand-off port) are stubbed, and
+  // handed the two properties createPrismaBase injects.
+  const buildDelivery = (port: TextDeliveryHandoffPort) => {
+    const built = new OutreachTextDeliveryService(
+      contacts,
+      service.app.get(VoterFileFilterService),
+      service.app.get(ContactInteractionTextService),
+      s3 as unknown as S3Service,
+      port,
+      service.app.get(OutreachTextSendFundingService),
+      service.app.get(FeaturesService),
+      service.app.get(OrganizationsService),
+    )
+    Reflect.set(built, '_prisma', service.prisma)
+    Reflect.set(built, 'logger', {
+      setContext: vi.fn(),
+      info: vi.fn(),
+      warn,
+      error: vi.fn(),
+    } as unknown as PinoLogger)
+    built.onModuleInit()
+    return built
+  }
+
   const seedSend = async (
-    opts: { status?: OutreachStatus; slug?: string } = {},
+    opts: { status?: OutreachStatus; slug?: string; ownerId?: number } = {},
   ) => {
     const slug = opts.slug ?? ORG_SLUG
     await service.prisma.organization.create({
-      data: { slug, ownerId: service.user.id },
+      data: { slug, ownerId: opts.ownerId ?? service.user.id },
     })
     const filter = await service.prisma.voterFileFilter.create({
       data: { organizationSlug: slug, name: 'constituents' },
@@ -151,26 +194,7 @@ describe('OutreachTextDeliveryService', () => {
       }),
     }
     warn = vi.fn()
-    const logger = {
-      setContext: vi.fn(),
-      info: vi.fn(),
-      warn,
-      error: vi.fn(),
-    } as unknown as PinoLogger
-
-    // The service is not in a module yet (B1 wires it), so build it by hand
-    // and hand it the two properties createPrismaBase injects.
-    delivery = new OutreachTextDeliveryService(
-      contacts,
-      service.app.get(VoterFileFilterService),
-      service.app.get(ContactInteractionTextService),
-      s3 as unknown as S3Service,
-      handoffPort,
-      service.app.get(OutreachTextSendFundingService),
-    )
-    Reflect.set(delivery, '_prisma', service.prisma)
-    Reflect.set(delivery, 'logger', logger)
-    delivery.onModuleInit()
+    delivery = buildDelivery(handoffPort)
   })
 
   it('resolves a saved filter, writes the CSV, captures recipients and advances the spine', async () => {
@@ -936,6 +960,353 @@ describe('OutreachTextDeliveryService', () => {
       ).rejects.toThrow()
 
       expect(await handoffRows(outreach.id)).toHaveLength(0)
+    })
+  })
+
+  describe('the api plan behind serve-text-send-api', () => {
+    const OWNER_EMAIL = 'official@example.com'
+    const DISTRICT = {
+      id: 'district',
+      l2Type: 'City',
+      l2Name: 'Anywhere',
+    }
+    let variant: string | null
+    let getFeatureVariant: MockInstance<FeaturesService['getFeatureVariant']>
+    let getDistrictForOrgSlug: MockInstance<
+      OrganizationsService['getDistrictForOrgSlug']
+    >
+    let ownerId: number
+
+    const handoffRows = (outreachId: number) =>
+      service.prisma.outreachTextHandoff.findMany({
+        where: { outreachId },
+        orderBy: { sendSeq: 'asc' },
+      })
+
+    const seedOwnedSend = async (email = OWNER_EMAIL) => {
+      const owner = await service.prisma.user.create({
+        data: { email, clerkId: `clerk-${email}` },
+      })
+      ownerId = owner.id
+      const seeded = await seedSend({ ownerId })
+      vi.spyOn(contacts, 'findContactsForFilter').mockResolvedValue(
+        peoplePage([person('p-1', '5551230001'), person('p-2', '5551230002')]),
+      )
+      return {
+        ...seeded,
+        args: (overrides = {}) =>
+          input(seeded.outreach.id, {
+            audience: {
+              kind: 'savedFilter',
+              voterFileFilterId: seeded.filter.id,
+            },
+            ...overrides,
+          }),
+      }
+    }
+
+    const NOW = new Date('2026-10-01T12:00:00.000Z')
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(NOW)
+      variant = 'on'
+      getFeatureVariant = vi
+        .spyOn(service.app.get(FeaturesService), 'getFeatureVariant')
+        .mockImplementation(async () => variant)
+      getDistrictForOrgSlug = vi
+        .spyOn(service.app.get(OrganizationsService), 'getDistrictForOrgSlug')
+        .mockResolvedValue({ ...DISTRICT, state: 'NC' })
+    })
+
+    afterEach(() => {
+      vi.useRealTimers()
+      getFeatureVariant.mockRestore()
+      getDistrictForOrgSlug.mockRestore()
+    })
+
+    it('writes an api shadow row at 11am local on the send date when the owner is on', async () => {
+      const { outreach, args } = await seedOwnedSend()
+
+      const result = await delivery.requestSend(args())
+
+      const rows = await handoffRows(outreach.id)
+      expect(rows).toHaveLength(1)
+      expect(rows[0]).toMatchObject({
+        sendSeq: 1,
+        handler: 'api',
+        mode: 'shadow',
+        status: 'queued',
+        apiStep: 'pending',
+        timeZone: 'US/Eastern',
+        sendAt: new Date('2026-10-05T15:00:00.000Z'),
+        recipientCsvKey: result.sendKey,
+        recipientCount: 2,
+      })
+      expect(getFeatureVariant).toHaveBeenCalledWith({
+        user: expect.objectContaining({ id: ownerId }),
+        feature: SERVE_TEXT_SEND_API_FLAG,
+      })
+      expect(handoffs[0]?.agentHandoff).toEqual({
+        handler: 'api',
+        mode: 'shadow',
+        timeZone: 'US/Eastern',
+        sendAt: new Date('2026-10-05T15:00:00.000Z'),
+      })
+    })
+
+    it('puts 11am in the district’s own zone', async () => {
+      const { outreach, args } = await seedOwnedSend()
+      getDistrictForOrgSlug.mockResolvedValue({ ...DISTRICT, state: 'CA' })
+
+      await delivery.requestSend(args())
+
+      expect((await handoffRows(outreach.id))[0]).toMatchObject({
+        timeZone: 'US/Pacific',
+        sendAt: new Date('2026-10-05T18:00:00.000Z'),
+      })
+    })
+
+    it('keeps a weekend send date', async () => {
+      const { outreach, args } = await seedOwnedSend()
+
+      await delivery.requestSend(args({ scheduledLocalDate: '2026-10-03' }))
+
+      expect((await handoffRows(outreach.id))[0]?.sendAt).toEqual(
+        new Date('2026-10-03T15:00:00.000Z'),
+      )
+    })
+
+    it('never dates a row before now when the send date is already past', async () => {
+      const { outreach, args } = await seedOwnedSend()
+      vi.setSystemTime(new Date('2026-10-20T13:30:00.000Z'))
+
+      await delivery.requestSend(args({ scheduledLocalDate: '2026-10-05' }))
+
+      expect((await handoffRows(outreach.id))[0]?.sendAt).toEqual(
+        new Date('2026-10-20T13:30:00.000Z'),
+      )
+    })
+
+    it.each([
+      ['off', 'off'],
+      ['unassigned', null],
+      ['another variant', 'api_shadow'],
+    ])('writes no row when the flag reads %s', async (_label, value) => {
+      variant = value
+      const { outreach, args } = await seedOwnedSend()
+
+      await delivery.requestSend(args())
+
+      expect(await handoffRows(outreach.id)).toHaveLength(0)
+      expect(handoffs).toHaveLength(1)
+      expect(handoffs[0]?.agentHandoff).toBeUndefined()
+    })
+
+    it('writes no row when Amplitude is not configured, which is the unmocked default', async () => {
+      getFeatureVariant.mockRestore()
+      const { outreach, args } = await seedOwnedSend()
+
+      await delivery.requestSend(args())
+
+      expect(await handoffRows(outreach.id)).toHaveLength(0)
+      expect(handoffs[0]?.agentHandoff).toBeUndefined()
+    })
+
+    it('leaves a staff owner manual even with the flag on', async () => {
+      const { outreach, args } = await seedOwnedSend('staff@goodparty.org')
+
+      await delivery.requestSend(args())
+
+      expect(await handoffRows(outreach.id)).toHaveLength(0)
+      expect(handoffs[0]?.agentHandoff).toBeUndefined()
+      expect(getFeatureVariant).not.toHaveBeenCalled()
+    })
+
+    it('keeps the plan a job carries and never reads the flag for it', async () => {
+      variant = 'off'
+      const { outreach, args } = await seedOwnedSend()
+      const plan = {
+        handler: 'agent' as const,
+        mode: 'auto' as const,
+        sendAt: new Date('2026-10-05T16:00:00.000Z'),
+        timeZone: 'US/Central',
+      }
+
+      await delivery.requestSend(args({ agentHandoff: plan }))
+
+      expect(await handoffRows(outreach.id)).toEqual([
+        expect.objectContaining({
+          handler: 'agent',
+          mode: 'auto',
+          timeZone: 'US/Central',
+          sendAt: plan.sendAt,
+          apiStep: null,
+        }),
+      ])
+      expect(getFeatureVariant).not.toHaveBeenCalled()
+      expect(handoffs[0]?.agentHandoff).toEqual(plan)
+    })
+
+    it('gives a poll expansion its own row, dated now rather than the old send date', async () => {
+      const { outreach, args } = await seedOwnedSend()
+      await delivery.requestSend(args())
+      await service.prisma.outreachPoll.create({
+        data: {
+          outreachId: outreach.id,
+          topic: 'roads',
+          audienceKind: PollAudienceKind.sample,
+          biasOverridden: false,
+        },
+      })
+      await service.prisma.outreachPollExpansion.create({
+        data: {
+          outreachId: outreach.id,
+          sendSeq: 2,
+          textCount: 2,
+          status: OutreachStatus.pending,
+          approvedAt: new Date(),
+          stripeCheckoutSessionId: 'cs_test_expansion_plan',
+        },
+      })
+      const approvedAt = new Date('2026-10-20T13:30:00.000Z')
+      vi.setSystemTime(approvedAt)
+      vi.spyOn(service.app.get(SlackService), 'message').mockResolvedValue(
+        undefined,
+      )
+
+      // The job passes the outreach's own date, set days before the expansion.
+      await delivery.requestSend(args({ sendSeq: 2 }))
+
+      const [first, expansion] = await handoffRows(outreach.id)
+      expect(first).toMatchObject({
+        sendSeq: 1,
+        handler: 'api',
+        sendAt: new Date('2026-10-05T15:00:00.000Z'),
+      })
+      expect(expansion).toMatchObject({
+        sendSeq: 2,
+        handler: 'api',
+        apiStep: 'pending',
+        sendAt: approvedAt,
+        recipientCsvKey: `Some/${outreach.id}-2.csv`,
+      })
+      await service.app.get(OutreachTextHandoffService).markOverdue(approvedAt)
+      const [firstAfter, expansionAfter] = await handoffRows(outreach.id)
+      expect(firstAfter?.needsHumanAt).not.toBeNull()
+      expect(expansionAfter?.needsHumanAt).toBeNull()
+    })
+
+    it('keeps one row when the same job is delivered twice', async () => {
+      const { outreach, args } = await seedOwnedSend()
+
+      await delivery.requestSend(args())
+      await resetToPending(outreach.id)
+      await delivery.requestSend(args())
+
+      expect(await handoffRows(outreach.id)).toHaveLength(1)
+      expect(handoffs).toHaveLength(2)
+    })
+
+    it('posts the api note on the retry when the flag flips off after the row committed', async () => {
+      const filesUploadV2 = vi
+        .fn()
+        .mockRejectedValueOnce(new Error('slack down'))
+        .mockResolvedValue(undefined)
+      delivery = buildDelivery({
+        send: (handoff) =>
+          sendTextDeliverySlackMessage(
+            { filesUploadV2 } as unknown as WebClient,
+            handoff,
+          ),
+      })
+      const { outreach, args } = await seedOwnedSend()
+
+      await expect(delivery.requestSend(args())).rejects.toThrow('slack down')
+      expect(await handoffRows(outreach.id)).toHaveLength(1)
+      variant = 'off'
+      getDistrictForOrgSlug.mockResolvedValue({ ...DISTRICT, state: 'CA' })
+      await delivery.requestSend(args())
+
+      const rows = await handoffRows(outreach.id)
+      expect(rows).toHaveLength(1)
+      expect(rows[0]).toMatchObject({
+        handler: 'api',
+        apiStep: 'pending',
+        timeZone: 'US/Eastern',
+        sendAt: new Date('2026-10-05T15:00:00.000Z'),
+      })
+      expect(filesUploadV2).toHaveBeenCalledTimes(2)
+      const retried = JSON.stringify(filesUploadV2.mock.calls[1]?.[0].blocks)
+      expect(retried).toContain(API_HANDLING_NOTE)
+      expect(retried).toContain('timeZone: US/Eastern')
+      expect(retried).toContain('sendAt: 2026-10-05T15:00:00.000Z')
+    })
+
+    it('falls back to Eastern when the org’s district no longer exists', async () => {
+      const { outreach, args } = await seedOwnedSend()
+      getDistrictForOrgSlug.mockRejectedValue(
+        new NotFoundException('District not found'),
+      )
+
+      await delivery.requestSend(args())
+
+      expect((await handoffRows(outreach.id))[0]).toMatchObject({
+        handler: 'api',
+        timeZone: 'US/Eastern',
+        sendAt: new Date('2026-10-05T15:00:00.000Z'),
+      })
+      expect(await statusOf(outreach.id)).toBe(OutreachStatus.in_progress)
+    })
+
+    it('hands the claim back and writes no row when the district lookup throws', async () => {
+      const { outreach, args } = await seedOwnedSend()
+      getDistrictForOrgSlug.mockRejectedValue(new Error('election api down'))
+
+      await expect(delivery.requestSend(args())).rejects.toThrow(
+        'election api down',
+      )
+
+      expect(await handoffRows(outreach.id)).toHaveLength(0)
+      expect(await statusOf(outreach.id)).toBe(OutreachStatus.pending)
+      expect(handoffs).toHaveLength(0)
+    })
+
+    it('posts the api note to Slack through the real hand-off', async () => {
+      const filesUploadV2 = vi.fn().mockResolvedValue(undefined)
+      const slackClient = { filesUploadV2 } as unknown as WebClient
+      delivery = buildDelivery({
+        send: (handoff) => sendTextDeliverySlackMessage(slackClient, handoff),
+      })
+      const { outreach, args } = await seedOwnedSend()
+
+      await delivery.requestSend(args())
+
+      expect(filesUploadV2).toHaveBeenCalledTimes(1)
+      const posted = JSON.stringify(filesUploadV2.mock.calls[0]?.[0].blocks)
+      expect(posted).toContain(API_HANDLING_NOTE)
+      expect(posted).toContain('handler: api')
+      expect(posted).toContain('timeZone: US/Eastern')
+      expect(await handoffRows(outreach.id)).toHaveLength(1)
+    })
+
+    it('posts no api note for a flag-off send', async () => {
+      variant = 'off'
+      const filesUploadV2 = vi.fn().mockResolvedValue(undefined)
+      delivery = buildDelivery({
+        send: (handoff) =>
+          sendTextDeliverySlackMessage(
+            { filesUploadV2 } as unknown as WebClient,
+            handoff,
+          ),
+      })
+      const { args } = await seedOwnedSend()
+
+      await delivery.requestSend(args())
+
+      const posted = JSON.stringify(filesUploadV2.mock.calls[0]?.[0].blocks)
+      expect(posted).not.toContain(API_HANDLING_NOTE)
+      expect(posted).not.toContain('handler:')
     })
   })
 
