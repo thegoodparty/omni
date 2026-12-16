@@ -31,10 +31,10 @@ class ClusteringAdapter:
             Path(__file__).parent.parent.parent / "hierarchical_discovery/config.yaml"
         )
 
-        # Which hosted Braintrust prompt ClusterAnalyzer loads to name each
-        # cluster's theme; set by the v1_pipeline orchestrator from the run's
-        # source type. None lets ClusterAnalyzer fall back to its own default
-        # (the poll slug).
+        # Which in-repo prompt ClusterAnalyzer uses to name each cluster's
+        # theme; set by the v1_pipeline orchestrator from the run's source
+        # type. None lets ClusterAnalyzer fall back to its own default (the
+        # poll slug).
         self.theme_prompt_name = theme_prompt_name
 
         # Load the config to understand the system

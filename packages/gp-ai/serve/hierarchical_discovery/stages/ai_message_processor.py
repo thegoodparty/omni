@@ -433,7 +433,6 @@ INSTRUCTIONS:
                     lambda: self.llm_client.generate_structured_content(
                         prompt=_choices_prompt(question),
                         response_schema=QuestionChoices,
-                        trace_name="question_choices",
                     )
                 )
             except Exception as e:

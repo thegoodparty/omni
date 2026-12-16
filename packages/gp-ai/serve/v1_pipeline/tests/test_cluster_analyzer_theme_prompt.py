@@ -4,7 +4,6 @@ from typing import Any
 import pytest
 
 from serve.hierarchical_discovery.models import ANSWER_CLUSTERING, NO_CLEAR_ANSWER_CLUSTERING, PipelineConfig
-from serve.hierarchical_discovery.stages import cluster_analyzer
 from serve.hierarchical_discovery.stages.cluster_analyzer import (
     CLUSTER_ANALYSIS_PROMPT_NAME,
     FEEDBACK_CLUSTER_ANALYSIS_PROMPT_NAME,
@@ -13,7 +12,6 @@ from serve.hierarchical_discovery.stages.cluster_analyzer import (
     ClusterAnalyzer,
     _theme_rules,
 )
-from shared.braintrust import BraintrustClient
 
 QUESTION = "Should the library keep its current hours or extend them? Reply KEEP or EXTEND."
 
@@ -170,16 +168,10 @@ BOTH_SOURCES = [CLUSTER_ANALYSIS_PROMPT_NAME, FEEDBACK_CLUSTER_ANALYSIS_PROMPT_N
 
 class TestPromptsLiveInTheRepo:
     @pytest.mark.parametrize("theme_prompt_name", BOTH_SOURCES)
-    def test_no_hosted_prompt_is_fetched(self, monkeypatch: pytest.MonkeyPatch, theme_prompt_name: str) -> None:
-        def refuse(*args: object, **kwargs: object) -> str:
-            raise AssertionError("theme prompts must not be fetched from Braintrust")
-
-        monkeypatch.setattr(BraintrustClient, "load_prompt", refuse)
-
+    def test_prompt_renders_from_repo_text(self, monkeypatch: pytest.MonkeyPatch, theme_prompt_name: str) -> None:
         prompt = _render(monkeypatch, theme_prompt_name)
 
         assert "Wants the library to keep its current hours" in prompt
-        assert not hasattr(cluster_analyzer, "load_prompt_from_braintrust")
 
     @pytest.mark.parametrize("theme_prompt_name", BOTH_SOURCES)
     def test_every_placeholder_is_filled(self, monkeypatch: pytest.MonkeyPatch, theme_prompt_name: str) -> None:
