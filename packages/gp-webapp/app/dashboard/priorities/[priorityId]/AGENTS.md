@@ -310,7 +310,12 @@ them is still running) and someone has answered, the Chief of Staff home shows
 one report back card for the priority ("Show people their voice counted on"
 the priority), to everyone who answered on any channel, each counted once. A
 new card shows each time the priority's read status changes, and its summary
-says where the read stands and what to do. It links here with
+says where the read stands and what to do. While the priority's own
+results card ("Your results are in:" the priority, "N people answered your
+question", See what we heard) is open, the report back waits behind it
+(gp-api `holdReportBacks`): the official sees what people said before being
+asked to tell them. That card leads the home, has Mark done and Ask about
+this but no Skip, and is never made for a send nobody answered. It links here with
 `?reportBack=<outreachId>`. `page.tsx` reads the param and the workspace sends `reportBackMessage(id)` (contracts,
 `REPORT_BACK_MARKER`) as one hidden turn: the opener on a fresh thread instead
 of the kickoff, otherwise queued behind any turn in flight, never twice for a
