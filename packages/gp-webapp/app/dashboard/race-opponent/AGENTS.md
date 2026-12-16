@@ -202,9 +202,11 @@ is `gap-4` from its content, and list rows are `gap-3` apart.
   (`RaceOpponentStandoutAction` in `gpApi/api-endpoints.ts`, mirroring
   `RaceOpponentStandoutActionSchema` in contracts; the contract defaults the
   array to `[]`, the mirror keeps it optional for older payloads). A client
-  component (`'use client'` — the CTA uses `useRouter`). Each card: SendIcon +
-  "Voter outreach" as 14px muted text, title, body (rendered verbatim — no truncation),
-  and a full-width primary "Send SMS to voters" `Button` that pushes
+  component (`'use client'` — the CTA uses `useRouter`). Each card is a
+  styleguide `ContentCard`: SendIcon + "Voter outreach" in its `helper` slot,
+  title, body as its description (rendered verbatim — no truncation), and
+  "Send SMS to voters" as its `secondaryAction`, never the filled primary,
+  since the cards repeat it (§5, G-114). The action pushes
   `/dashboard/outreach?compose=text&message=<encodeURIComponent(smsMessage)>`
   — the outreach text composer opens with the message preset behind the same
   Pro/compliance gates as the manual path (the Lovable sample's sidebar

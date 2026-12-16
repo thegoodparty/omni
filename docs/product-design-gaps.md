@@ -2122,14 +2122,11 @@ the same ID.
 
 - **Rule:** §5 one primary action per screen, §9 blue means the one primary
 - **What the user sees:** a page full of filled blue buttons with no single
-  next step: 18 "Send outreach" buttons on Voter data, three full-width
-  "Send SMS to voters" on Know your opponent, five "View responses" on poll
+  next step: 18 "Send outreach" buttons on Voter data, five "View responses" on poll
   results, two identical "Import contacts" a few pixels apart, and a large
   red "Delete Account" louder than anything else on Account.
 - **Where:** Voter data (Win, desktop and mobile)
-  `dashboard/contacts/crm/lists/ListCard.tsx:184`; Know your opponent (Win,
-  desktop and mobile)
-  `dashboard/race-opponent/components/StandoutActionsSection.tsx:92`; Account
+  `dashboard/contacts/crm/lists/ListCard.tsx:184`; Account
   (Win, desktop and mobile)
   `dashboard/account/components/DeleteAccountPage.tsx:75`; election result
   (Win, desktop and mobile)
@@ -2842,6 +2839,7 @@ next free C-ID and status `proposed`.
 - **Job:** A flush `Card` with rows divided by a border, for "records as rows in one card".
 - **Replaces today:** Div panels with `rounded-xl border bg-card`.
 - **Exists in DS?** No.
+- **Exception until C-27 is decided (PM, 2026-12-10):** Know Your Opponent keeps one card per opponent row, not rows in one card: `dashboard/race-opponent/components/RaceOpponentList.tsx` (the restyled `AccordionItem`, `AccordionTrigger` and `AccordionContent`) and the free preview's rows in `OpponentFreePreview.tsx`. They move to this variant when it ships.
 - **Priority:** medium · **Status:** proposed · ClickUp: —
 - **Owner:** design, later (on touch)
 

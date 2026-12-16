@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Button, LoaderCircleIcon, TriangleAlertIcon } from '@styleguide'
+import { Button, Card, LoaderCircleIcon, TriangleAlertIcon } from '@styleguide'
 import { clientRequest } from 'gpApi/typed-request'
 import { useSnackbar } from 'helpers/useSnackbar'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
@@ -238,7 +238,7 @@ const OpponentResearch = ({
       </header>
 
       {showConfirm && (
-        <div className="flex flex-col gap-4 rounded-lg border border-border bg-card p-6">
+        <Card className="gap-4 p-6">
           <div className="flex flex-col gap-1">
             <h2 className="text-base font-semibold text-foreground">
               Confirm your opponent
@@ -280,7 +280,7 @@ const OpponentResearch = ({
           >
             Confirm and research
           </Button>
-        </div>
+        </Card>
       )}
 
       {!showConfirm && isGenerating && (

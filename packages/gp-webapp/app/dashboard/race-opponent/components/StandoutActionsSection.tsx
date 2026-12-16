@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from 'react'
 import { useRouter } from 'next/navigation'
-import { Button } from '@styleguide'
+import { ContentCard } from '@styleguide'
 import { SendIcon } from '@styleguide/components/ui/icons'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import { useCampaign } from '@shared/hooks/useCampaign'
@@ -77,29 +77,30 @@ const StandoutActionsSection = ({
       </div>
       <div className="flex flex-col gap-3">
         {standoutActions.map((action, index) => (
-          <div
+          <ContentCard
             key={`${action.title}-${index}`}
-            className="flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-card p-4 lg:p-6"
-          >
-            <span className="flex items-center gap-1.5 text-sm text-muted-foreground">
-              <SendIcon className="h-4 w-4" aria-hidden />
-              Voter outreach
-            </span>
-            <h3 className="min-w-0 break-words text-lg font-semibold text-foreground">
-              {action.title}
-            </h3>
-            <p className="min-w-0 whitespace-pre-wrap break-words text-sm text-foreground">
-              {action.body}
-            </p>
-            {!smsClosed && (
-              <Button
-                className="w-full"
-                onClick={() => handleSendSms(action, index)}
-              >
-                Send SMS to voters
-              </Button>
-            )}
-          </div>
+            className="min-w-0"
+            helper={
+              <span className="flex items-center gap-1.5 text-sm">
+                <SendIcon aria-hidden />
+                Voter outreach
+              </span>
+            }
+            title={<h3 className="min-w-0 break-words">{action.title}</h3>}
+            description={
+              <p className="min-w-0 whitespace-pre-wrap break-words">
+                {action.body}
+              </p>
+            }
+            secondaryAction={
+              smsClosed
+                ? undefined
+                : {
+                    label: 'Send SMS to voters',
+                    onClick: () => handleSendSms(action, index),
+                  }
+            }
+          />
         ))}
       </div>
     </section>

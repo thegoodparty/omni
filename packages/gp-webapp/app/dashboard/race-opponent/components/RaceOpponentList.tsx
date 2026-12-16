@@ -8,6 +8,7 @@ import {
   AccordionTrigger,
   Button,
   IconButton,
+  Separator,
   cn,
 } from '@styleguide'
 import {
@@ -219,11 +220,9 @@ const RawSourceGroup = ({
     <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
       {SOURCE_TYPE_LABELS[sourceType]}
     </h4>
-    {items.map((item) => (
-      <div
-        key={item.id}
-        className="flex w-full min-w-0 flex-col gap-2 rounded-md border border-border bg-card p-3"
-      >
+    {items.map((item, index) => (
+      <div key={item.id} className="flex w-full min-w-0 flex-col gap-2">
+        {index > 0 && <Separator />}
         {item.sourceUrl ? (
           <a
             href={item.sourceUrl}

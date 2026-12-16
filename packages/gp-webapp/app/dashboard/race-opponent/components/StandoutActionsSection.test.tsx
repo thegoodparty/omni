@@ -58,6 +58,14 @@ describe('<StandoutActionsSection>', () => {
     expect(screen.getAllByText('Voter outreach')).toHaveLength(5)
   })
 
+  it('builds each card as a ContentCard whose Send SMS is not a filled primary', () => {
+    render(<StandoutActionsSection standoutActions={fiveActions.slice(0, 1)} />)
+
+    const button = screen.getByRole('button', { name: 'Send SMS to voters' })
+    expect(button.closest('[data-slot="content-card"]')).not.toBeNull()
+    expect(button).not.toHaveClass('bg-primary')
+  })
+
   it('renders the dynamic heading for fewer than five cards', () => {
     render(<StandoutActionsSection standoutActions={fiveActions.slice(0, 3)} />)
 
