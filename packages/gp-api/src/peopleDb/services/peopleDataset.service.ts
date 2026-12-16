@@ -58,7 +58,7 @@ export class PeopleDatasetService {
     const { organization, product, district, districtId } = target
     const [base, includeOverlay, residents] = await Promise.all([
       this.resolveBase(organization),
-      product === 'serve' && this.shouldJoinOverlay(organization),
+      this.shouldJoinOverlay(organization),
       product === 'serve' && this.hasResidentLayer(organization.slug),
     ])
     const scope = {

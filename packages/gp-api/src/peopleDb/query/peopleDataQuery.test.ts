@@ -334,6 +334,27 @@ describe('people data read policy', () => {
     expect(logger.error).not.toHaveBeenCalled()
   })
 
+  it('joins a Win overlay the same way, so an import reaches the agent', () => {
+    const scope = {
+      ...win,
+      overlay: {
+        organizationSlug: 'campaign-1',
+        districtId: 'district-1',
+        uploads: true as const,
+      },
+    }
+    const statement = buildPeopleDataStatement(validSql, scope)
+    expect(statement.sql).toContain('FULL OUTER JOIN')
+    expect(statement.sql).toContain('contact_upload_match')
+    expect(statement.sql).not.toContain('civic_panel_membership')
+    expect(statement.params).toContainEqual(
+      expect.objectContaining({ value: 'campaign-1' }),
+    )
+    expect(
+      buildPeopleDataStatement(validSql, { ...scope, overlay: undefined }).sql,
+    ).not.toContain('FULL OUTER JOIN')
+  })
+
   it('keeps the Serve upload join scoped and only exposes counts', async () => {
     const scope = uploadScope
     const statement = buildPeopleDataStatement(validSql, scope)

@@ -642,9 +642,9 @@ Chat and background use `query/peopleDataQuery.ts` through `PeopleDataService`.
 the override or position district. No district means no read; a statewide
 office is eligible only with an explicit matching State district mapping.
 
-Serve joins the live organization contact overlay when the owner flag is on
-and the organization has matched uploads. `people_data` exposes only its fixed
-product-visible projection, with bound district and state
+Serve and Win alike join the live organization contact overlay when the owner
+flag is on and the organization has matched uploads. `people_data` exposes only
+its fixed product-visible projection, with bound district and state
 predicates inside the server relation. The model’s SELECT cannot add tables or
 functions; predicates use the same visible fields and bound literals. A row
 read does not require `COUNT(*)`. A read fetches up to 500 rows plus one to

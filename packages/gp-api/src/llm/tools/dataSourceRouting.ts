@@ -23,6 +23,7 @@ export const dataSourceRoutingRules = (
                 ]
               : [
                   '  - Contact counts and saved lists include new contacts added unless filtered. count_contacts gives newContactsCount separately; subtract it from count for the voter count. The source dimension can select only one group.',
+                  '  - query_people_data rows and counts over these records also include new contacts added, and it has no column that separates them. Never report a query_people_data count as a count of voters.',
                 ]
             : []),
           ...(peopleDataset.residentLayer === true
