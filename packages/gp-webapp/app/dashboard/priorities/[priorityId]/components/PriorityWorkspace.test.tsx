@@ -1770,6 +1770,17 @@ describe('PriorityWorkspace', () => {
         expect(router.replace).not.toHaveBeenCalled()
       })
 
+      it('sends nothing for a results card with no read status', async () => {
+        renderWorkspace(emptyPriorityStatus(), null, {
+          initialReadStatus: null,
+          resultsOutreachId: 52,
+        })
+        await screen.findByText('Here is where this stands.')
+
+        expect(window.location.search).toBe('')
+        expect(mocks.streamMessage).not.toHaveBeenCalled()
+      })
+
       it('leaves it to Get answers when that opened the priority', async () => {
         renderWorkspace(emptyPriorityStatus(), null, {
           initialReadStatus: answered,

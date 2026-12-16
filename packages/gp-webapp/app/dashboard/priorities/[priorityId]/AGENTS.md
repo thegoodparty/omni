@@ -351,7 +351,9 @@ last said it was waiting on them, and nothing else starts a turn.
   means a results in turn named it, or a report back on it. The home's
   results card ("Your results are in:" the priority) links here with
   `?results=<outreachId>`, which counts even before the read lists it, and is
-  dropped from the address like `?reportBack=`.
+  dropped from the address like `?reportBack=`. With no read status (the
+  flag off, or the read failed) nothing is sent: the agent would have no
+  instructions or tool for it.
 - **The turn.** One hidden `resultsInMessage(ids)` (contracts,
   `RESULTS_IN_MARKER`), ending on the ids so a reload sends it once. On a
   fresh thread it opens in place of the kickoff, unless a report back or Get

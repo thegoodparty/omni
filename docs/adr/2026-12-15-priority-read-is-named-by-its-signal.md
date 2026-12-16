@@ -1,6 +1,6 @@
 ---
 title: A priority's read is named by its Strong, Some or Low signal, from the results overview's rule
-status: active
+status: superseded
 decided_by: [bryclevgp]
 date: 2026-12-15
 code: ['#4564']
@@ -20,7 +20,7 @@ scope:
   - packages/contracts/src/priorities/PriorityResults.schema.ts
 supersedes:
   - 2026-12-15-priority-results-page-leads-with-the-outcome.md
-superseded_by:
+superseded_by: 2026-12-16-priority-thread-picks-back-up-when-results-come-in.md
 ---
 
 # A priority's read is named by its Strong, Some or Low signal

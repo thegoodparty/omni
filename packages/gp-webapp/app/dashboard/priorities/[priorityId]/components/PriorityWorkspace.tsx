@@ -593,11 +593,13 @@ const PriorityWorkspaceBody = ({
         const getAnswersTurn = getAnswers ? GET_ANSWERS_MESSAGE : null
         // Answers that landed while nobody was here: the thread last said it
         // was waiting on them, so it picks back up on what was heard. A
-        // report back or Get answers turn already leads with it.
+        // report back or Get answers turn already leads with it. No read
+        // means serve-citizen-panels is off, and the agent has no way to
+        // read the answers, so a results card's link sends nothing.
         const resultsTurn =
-          read === null && resultsId === null
+          read === null
             ? null
-            : resultsInTurn(history, read?.answeredOutreachIds ?? [], resultsId)
+            : resultsInTurn(history, read.answeredOutreachIds ?? [], resultsId)
         const trackGetAnswers = () => {
           trackEvent(EVENTS.Priorities.GetAnswersClicked, {
             priorityId,
