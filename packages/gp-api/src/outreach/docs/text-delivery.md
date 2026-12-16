@@ -208,6 +208,18 @@ by `OutreachPanelRepliesService` (contacts `docs/flows-managed-civic-panel.md`,
 under `agent-replies/`, and object ownership is bucket-owner enforced so gp-api
 reads what it did not write.
 
+**Ingested replies close the hand-off.** `OutreachTextIngestService` sets every
+`queued` `OutreachTextHandoff` row of the outreach to `replies_submitted`
+(with `repliesSubmittedAt`) in the same step that completes the spine, after
+the reply transaction commits and only when the ingest recorded a reply, so
+a wrong file closes nothing and a re-upload moves no timestamp. A poll
+expansion's second row closes with the first: their replies are one upload.
+A send nobody replied to cannot be closed by upload (the results upload
+refuses an empty file), so the overdue notice stands and the needs-human
+alarm drops the row 7 days after `sendAt`; a panel wave's row counts until its
+wave closes. `OutreachPanelRepliesService` and `OutreachResultsAdminService`
+still stamp the same status for a wave and now match nothing.
+
 **The send is from `organization.owner`**, not `ElectedOffice.userId`. Every
 org has exactly one owner, so the lookup is identical for a Serve org and a
 Win campaign org and the layer does not have to know which product it is
