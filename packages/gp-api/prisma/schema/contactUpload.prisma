@@ -107,8 +107,8 @@ model ContactUpload {
 
 /// One CSV row and what it matched. personId is an L2 person id from
 /// mart_gp_api or a uuid gp-api minted for someone the voter file does not
-/// hold; Databricks reads these rows live (gp_api_contact_overlay) and folds
-/// them into every people read for the org.
+/// hold; Databricks reads these rows live through Lakehouse Federation and
+/// folds them into every people read for the org.
 model ContactUploadMatch {
   id                 String                    @id @default(uuid(7))
   createdAt          DateTime                  @default(now()) @map("created_at")
