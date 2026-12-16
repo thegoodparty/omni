@@ -629,22 +629,22 @@ test('a warehouse read of the office’s people returns the resident with Contac
       'the resident is visible to the office’s residentSignup source filter',
     ).toBeGreaterThanOrEqual(1)
 
-    // ...and returns them with the residentSignup source in the list read.
-    const listResponse = await official.client.get<{
-      people: Array<{ firstName?: string | null; source?: string }>
-    }>('/v1/contacts', {
-      params: { search: voter.lastName, resultsPerPage: 100 },
+    // ...and reads them back by the id the match just recorded. Not by a
+    // surname search: the voter is whichever district voter the seed found,
+    // a common surname's rows can land past the first page, and a flake here
+    // gates the release train. The id is the one thing that cannot miss.
+    const residentRead = await official.client.get<{
+      source?: string
+      firstName?: string | null
+    }>(`/v1/contacts/${rejectedBody.residentPersonId}`, {
       validateStatus: () => true,
     })
-    expect(listResponse.status).toBe(200)
+    expect(residentRead.status).toBe(200)
     expect(
-      listResponse.data.people.some(
-        (person) =>
-          person.source === 'residentSignup' &&
-          person.firstName === voter.firstName,
-      ),
+      residentRead.data.source,
       'the resident appears in the people read with ContactSource residentSignup',
-    ).toBe(true)
+    ).toBe('residentSignup')
+    expect(residentRead.data.firstName).toBe(voter.firstName)
   } finally {
     await residentContext.close()
   }

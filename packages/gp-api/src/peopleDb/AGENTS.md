@@ -168,7 +168,7 @@ office can have residents and `serve-import-contacts` off — so
 - Without `overlayUploads` the upload branch is not referenced at all, so an
   upload row cannot join and no upload column is reachable — only residents.
 - Without `residentLayer` the resident branch is not referenced at all, so a
-  read never names the resident tables before the migration has run.
+  read never names the resident tables unless the layer is on.
 - Upload-first projections then read L2 only (`b.\`…\``, no `coalesce`with`o.`— a fallback would still hand the office an upload's number for a person
 L2 left blank),`Email`projects NULL,`ContactIsNew`projects false, and`ContactSource`never says`imported`.
 - The upload marker (`OnUploadedList`) is `o.id IS NOT NULL AND NOT
@@ -608,7 +608,7 @@ re-sorts and skips everything before each page. `ListPeopleDTO.afterId`
 Each page is still one statement over the district (with the overlay join
 where there is one), but a top-n after a cursor rather than a deep sort and
 skip. Email outreach's prepare reads its audience this way, with `skipCount`.
-It relies on one row per `id`: the contact overlay view folds a person's
+It relies on one row per `id`: the overlay join folds a person's
 upload rows into one, which is also why it ANDs `is_new` across them. That
 holds across the two layers too: an office that imported a person AND holds
 them as a resident gets **one** row for that `id`, not one per layer (see
