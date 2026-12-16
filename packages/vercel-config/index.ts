@@ -120,7 +120,8 @@ new vercel.ProjectDeploymentRetention(
 // almost all from data-center scrapers posing as browsers. Verified bots such
 // as Googlebot are never flagged. A flagged browser sees Vercel's Security
 // Checkpoint page while it solves a JavaScript check, then passes for an hour.
-// The bypass rules keep the two clients that cannot run a challenge.
+// The bypass rules keep the clients that cannot run a challenge: our E2E
+// suite, gp-api's live-site check and Forward Email.
 new vercel.FirewallConfig(
   'candidate-sites',
   {
@@ -140,6 +141,26 @@ new vercel.FirewallConfig(
           conditionGroups: [
             {
               conditions: [{ type: 'user_agent', op: 'sub', value: 'gp-e2e' }],
+            },
+          ],
+        },
+        {
+          name: 'Allow gp-api live check',
+          description:
+            "gp-api's verifyLive fetches a candidate's homepage server-side to confirm the site is live (GoodParty-LiveCheck user agent in websites.service.ts).",
+          active: true,
+          action: { action: 'bypass' },
+          conditionGroups: [
+            {
+              conditions: [
+                {
+                  type: 'user_agent',
+                  op: 'eq',
+                  value: 'GoodParty-LiveCheck/1.0',
+                },
+                { type: 'path', op: 'eq', value: '/' },
+                { type: 'method', op: 'eq', value: 'GET' },
+              ],
             },
           ],
         },

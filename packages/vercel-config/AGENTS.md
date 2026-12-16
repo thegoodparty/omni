@@ -11,13 +11,13 @@ backend as gp-api's stacks (`packages/gp-api/deploy/AGENTS.md`).
 
 ## What it manages
 
-| Project           | Vercel Authentication                  | Protection exception           | Retention          | Firewall                                                                    | Observability Plus |
-| ----------------- | -------------------------------------- | ------------------------------ | ------------------ | --------------------------------------------------------------------------- | ------------------ |
-| `gp-ui`           | On, previews only (imported)           | `dev.goodparty.org` (imported) | 1 month (imported) | Bot protection in log mode, no OWASP (imported)                             | Included           |
-| `candidate-sites` | On, previews only (created)            | `candidates-dev.goodparty.org` | 1 month (imported) | Bot protection in challenge mode, bypass for gp-e2e and Forward Email       | Included           |
-| `gp-marketing`    | Off, see below                         | None                           | 1 month (imported) | Bot protection in challenge mode and three custom rules, as live (imported) | Excluded           |
-| `gp-admin-web`    | On, previews only (created), see below | None                           | 1 month (imported) | None, not created                                                           | Included           |
-| `artifacts`       | On, all deployments (imported)         | None                           | 1 month (imported) | None, not created                                                           | Included           |
+| Project           | Vercel Authentication                  | Protection exception           | Retention          | Firewall                                                                                   | Observability Plus |
+| ----------------- | -------------------------------------- | ------------------------------ | ------------------ | ------------------------------------------------------------------------------------------ | ------------------ |
+| `gp-ui`           | On, previews only (imported)           | `dev.goodparty.org` (imported) | 1 month (imported) | Bot protection in log mode, no OWASP (imported)                                            | Included           |
+| `candidate-sites` | On, previews only (created)            | `candidates-dev.goodparty.org` | 1 month (imported) | Bot protection in challenge mode, bypass for gp-e2e, gp-api's live check and Forward Email | Included           |
+| `gp-marketing`    | Off, see below                         | None                           | 1 month (imported) | Bot protection in challenge mode and three custom rules, as live (imported)                | Excluded           |
+| `gp-admin-web`    | On, previews only (created), see below | None                           | 1 month (imported) | None, not created                                                                          | Included           |
+| `artifacts`       | On, all deployments (imported)         | None                           | 1 month (imported) | None, not created                                                                          | Included           |
 
 Team-level settings:
 
