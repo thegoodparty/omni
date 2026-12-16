@@ -54,7 +54,9 @@ const BASELINES = {
   // InputWithButton.
   // -12: hidden file inputs left after the first pass use
   // HiddenFileUploadInput.
-  rawElements: 104,
+  // -2: remove buttons in a row (door knocking turf, onboarding priority)
+  // use IconButton ghost small.
+  rawElements: 102,
   hexClasses: 24,
   lucideImporters: 0,
   // 2026-11-11: initial baseline, measured on main.
@@ -89,7 +91,9 @@ const BASELINES = {
   // -7: form fields restyled by hand (pill inputs, fixed heights, red
   // borders instead of aria-invalid, tinted backgrounds) use Input, Textarea
   // and Button as they ship.
-  restyledComponents: 395,
+  // -3: the CRM filter's two remove buttons use IconButton ghost small
+  // instead of a Button shrunk to 28px; one more was already gone on main.
+  restyledComponents: 392,
 }
 
 const PACKAGE_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')

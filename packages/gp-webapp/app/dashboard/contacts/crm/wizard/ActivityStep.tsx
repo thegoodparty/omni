@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   Button,
+  IconButton,
   PlusIcon,
   ToggleGroup,
   ToggleGroupItem,
@@ -285,16 +286,16 @@ export default function ActivityStep({
                     </ToggleGroupItem>
                   ))}
                 </ToggleGroup>
-                <Button
+                <IconButton
                   variant="ghost"
                   size="small"
                   aria-label={`Remove condition ${index + 1}`}
                   disabled={conditions.length === 1}
                   onClick={() => handleRemove(condition.key)}
-                  className="size-7 shrink-0 p-0"
+                  className="shrink-0"
                 >
                   <Trash2Icon className="size-4" />
-                </Button>
+                </IconButton>
               </div>
             </div>
 
@@ -364,15 +365,15 @@ export default function ActivityStep({
                         </ToggleGroupItem>
                       ))}
                     </ToggleGroup>
-                    <Button
+                    <IconButton
                       variant="ghost"
                       size="small"
                       aria-label="Remove activity filter"
                       onClick={() => handleClearOutcomes(condition.key)}
-                      className="size-7 shrink-0 p-0"
+                      className="shrink-0"
                     >
                       <Trash2Icon className="size-4" />
-                    </Button>
+                    </IconButton>
                   </div>
                 </div>
               ) : (
