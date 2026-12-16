@@ -286,9 +286,10 @@ Rule 78 came from the priority results "Who answered" redesign on
     a card that can also show a `size="small"` menu, both keep the card one
     height. Decided by Eugene 2026-12-16. (earned)
 80. A row or card menu is `IconButton variant="ghost"` with the vertical
-    three dots (`EllipsisVerticalIcon`, 16px): `size="small"` (32px) on cards,
-    rows and headers, `size="xSmall"` (24px) where it sits on a title's line
-    (`MoreMenu`). Never the horizontal dots, never a `Button` shrunk with
+    three dots (`EllipsisVerticalIcon`, 16px): `size="small"` (32px) on cards
+    and rows, `size="xSmall"` (24px) where it sits on a title's line
+    (`MoreMenu`), and a header's own button size where it sits among the
+    header's other buttons (the outreach drawer, 40px). Never the horizontal dots, never a `Button` shrunk with
     `size-* p-0`. Decided by Eugene 2026-12-16. (earned)
 
 ---
