@@ -64,6 +64,11 @@ a pg-boss retry. Any other status stops the row for a person with reason
   only when the media is used, so the caller enforces it. Pass the token as
   `copy`'s `mediaUploadToken`; one token can back several copies. An unknown
   token is a 400 `No upload with the given token`.
+  The sweep's `buildCampaign` does this for every send with an
+  `Outreach.imageUrl`: it streams the object from S3 (content type and length
+  from the object), validates both before presigning, and uploads fresh on
+  every attempt, never caching a token. `loadContacts` then stops
+  `media_missing` if the copy's `scriptVariants[0].mediaUrl` is empty.
 - **Contact load and start are background jobs.** `csvUpload` and `start`
   return at once. Poll `getLoadJob` and `getStartJob` until `DONE` or
   `FAILED`, and read the skip counts from the load result.

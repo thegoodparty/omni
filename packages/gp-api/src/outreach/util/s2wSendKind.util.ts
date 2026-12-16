@@ -1,3 +1,4 @@
+import { MimeTypes } from 'http-constants-ts'
 import { OutreachType, Prisma } from '@/generated/prisma'
 
 export type S2wSendKind =
@@ -63,3 +64,15 @@ export const s2wCsvFileName = (
   kind === 'panel_wave'
     ? `outreach-${outreachId}.csv`
     : `outreach-${outreachId}-${sendSeq}.csv`
+
+const MEDIA_EXTENSIONS: Record<string, string> = {
+  [MimeTypes.IMAGE_PNG]: 'png',
+  [MimeTypes.IMAGE_GIF]: 'gif',
+}
+
+export const s2wMediaFileName = (
+  outreachId: number,
+  sendSeq: number,
+  contentType: string,
+): string =>
+  `outreach-${outreachId}-${sendSeq}.${MEDIA_EXTENSIONS[contentType] ?? 'jpg'}`
