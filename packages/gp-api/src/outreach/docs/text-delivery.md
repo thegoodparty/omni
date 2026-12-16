@@ -253,6 +253,8 @@ after `roundTwoDrawCutoff`, so staff keep their lead); once its draw is due
 it is left alone, since the daily schedule may already have queued it. No
 other job is keyed on the day. A send handed to Scale to Win through its
 API (`OutreachTextHandoff.handler = api`) whose `sentAt` the sweep has set
+(for a first send that is not a panel wave, the sweep also writes `sentOn`
+and moves the follow-up itself, in one transaction with `sentAt`)
 is shown with that day, in the hand-off's zone, as `senderRecorded`, and
 neither staff nor an upload can change it; nothing here calls Scale to Win.
 Win texts and other civic panel waves (they record their own send) are

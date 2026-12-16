@@ -45,6 +45,34 @@ export const prodTemplateCampaignIdByZone: Readonly<
   'US/Hawaii': '01a252a5-c6d7-776a-9df2-1bdf5c1566c6',
 }
 
+// The sandbox's `{Serve} TEMPLATE <zone>` drafts, for every send that is not a
+// panel wave or its confirmation. Same shape as the panel tables. An empty id
+// stops the row with `no_template_for_zone` rather than copying.
+export const sandboxServeTemplateCampaignIdByZone: Readonly<
+  Record<SendWindowZone, string>
+> = {
+  'US/Eastern': '',
+  'US/Central': '',
+  'US/Mountain': '',
+  'US/Arizona': '',
+  'US/Pacific': '',
+  'US/Alaska': '',
+  'US/Hawaii': '',
+}
+
+// The main account's `{Serve} TEMPLATE <zone>` drafts. Prod only.
+export const prodServeTemplateCampaignIdByZone: Readonly<
+  Record<SendWindowZone, string>
+> = {
+  'US/Eastern': '',
+  'US/Central': '',
+  'US/Mountain': '',
+  'US/Arizona': '',
+  'US/Pacific': '',
+  'US/Alaska': '',
+  'US/Hawaii': '',
+}
+
 // Scale to Win reports a campaign's textingHoursTimezone as an IANA name.
 // Kept as an explicit table: string-matching `US/Central` against
 // `America/Chicago` would never match, and a near miss must stop the row.
@@ -73,6 +101,19 @@ export const resolveTemplateCampaignId = (
   const ids = isProdDeploy
     ? prodTemplateCampaignIdByZone
     : sandboxTemplateCampaignIdByZone
+  return ids[zone] || null
+}
+
+// The panel resolver's twin for every other send: null when the zone isn't
+// one of ours or its `{Serve}` template id isn't set yet.
+export const resolveServeTemplateCampaignId = (
+  zone: string,
+  isProdDeploy: boolean = IS_PROD_DEPLOY,
+): string | null => {
+  if (!isSendWindowZone(zone)) return null
+  const ids = isProdDeploy
+    ? prodServeTemplateCampaignIdByZone
+    : sandboxServeTemplateCampaignIdByZone
   return ids[zone] || null
 }
 

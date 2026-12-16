@@ -120,7 +120,11 @@ export class OutreachPanelRepliesService extends createPrismaBase(
     await this.openAgentReplyWindow(outreachId, parsed.firstOutboundAt)
 
     await this.client.outreachTextHandoff.updateMany({
-      where: { outreachId, status: OutreachHandoffStatus.queued },
+      where: {
+        outreachId,
+        sendSeq: FIRST_SEND_SEQ,
+        status: OutreachHandoffStatus.queued,
+      },
       data: {
         status: OutreachHandoffStatus.replies_submitted,
         repliesSubmittedAt: new Date(),
