@@ -24,6 +24,8 @@ import {
 } from 'app/dashboard/outreach/v2/sms/smsCompose.util'
 import { render, testQueryClient } from 'helpers/test-utils/render'
 import { api } from 'helpers/test-utils/api-mocking'
+import { router } from 'helpers/test-utils/router-mocking'
+import { isElectionResultDismissed } from 'app/dashboard/election-result/dismissal'
 import { longDay, monthDayTogether } from './firstMeeting'
 import {
   anotherDayStart,
@@ -2291,15 +2293,47 @@ describe('the warm welcome', () => {
     expect(await heading('Well done, Anna. You won!')).toBeInTheDocument()
   })
 
-  it('tells an impersonating admin to leave without finishing', async () => {
+  it('lets an impersonating admin skip out from the top bar', async () => {
     reduceMotion()
+    const user = userEvent.setup()
     impersonation.active = true
+    const calls = mockLoad()
+    router.push?.mockClear()
+    renderFlow()
+
+    expect(await heading('Well done, Anna. You won!')).toBeInTheDocument()
+    expect(screen.queryByText(/Impersonation mode/)).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Dismiss' }),
+    ).not.toBeInTheDocument()
+
+    const skip = screen.getByRole('button', { name: 'Admin: skip' })
+    expect(skip.closest('.topbar')).not.toBeNull()
+    const steps = screen.getByRole('navigation', { name: 'Steps' })
+    expect(steps.compareDocumentPosition(skip)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    )
+
+    await user.click(skip)
+
+    expect(isElectionResultDismissed()).toBe(true)
+    expect(router.push).toHaveBeenCalledWith('/dashboard')
+    expect(calls.saves).toEqual([])
+    expect(calls.stated).toEqual([])
+    expect(calls.focus).toEqual([])
+    expect(calls.plan).toEqual([])
+    expect(calls.panel).toEqual([])
+  })
+
+  it('shows no skip to the winner themself', async () => {
+    reduceMotion()
     mockLoad()
     renderFlow()
 
     expect(await heading('Well done, Anna. You won!')).toBeInTheDocument()
-    expect(screen.getByText(/Impersonation mode/)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Dismiss' })).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Admin: skip' }),
+    ).not.toBeInTheDocument()
   })
 })
 

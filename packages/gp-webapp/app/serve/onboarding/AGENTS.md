@@ -408,7 +408,9 @@ seat; a stray unfinished lead office does not pull a finished official away
 from the chief of staff. The `/dashboard` exemption from the election-result
 redirect holds only where the campaign manager chat mounts (a Win org, dock
 not hidden). An impersonating
-admin can Dismiss the handoff (the election-result dismissal flag).
+admin can leave the warm welcome from the top bar's `Admin: skip` link, which
+sets the election-result dismissal flag and returns to `/dashboard` without
+changing the account.
 
 Every step change (and the end of loading) scrolls the window to the top, so
 each step, the pledge included, opens with its headline in view. The window is
