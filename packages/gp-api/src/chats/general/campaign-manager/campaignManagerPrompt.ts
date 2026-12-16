@@ -761,7 +761,10 @@ const dataBlock = (
     ? PEOPLE_DATA_PROMPT_RULES +
       (ctx.peopleScope.overlay?.uploads === true
         ? ' These records are voters and the campaign’s imported contacts,' +
-          ' not constituents. Use '
+          ' not constituents. Imported contacts are never voters: a row or' +
+          ' count from these records includes them and there is no column' +
+          ' that separates them, so never report one as a voter count. ' +
+          'Use '
         : ' These records are voters, not imported contacts or' +
           ' constituents. Use ') +
       partyWord(ctx.districtState) +

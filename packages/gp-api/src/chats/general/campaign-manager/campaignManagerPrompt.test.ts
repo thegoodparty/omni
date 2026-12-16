@@ -775,6 +775,10 @@ describe('buildCampaignManagerSystemPrompt', () => {
     expect(without).toContain('not imported contacts')
     expect(withOverlay).not.toContain('not imported contacts')
     expect(withOverlay).toContain('the campaign’s imported contacts')
+    // No marker column separates them, so the block has to say a count that
+    // includes them is not a voter count.
+    expect(withOverlay).toContain('never report one as a voter count')
+    expect(without).not.toContain('never report one as a voter count')
   })
 
   it('advertises the CRM contact tools only when they are registered', () => {

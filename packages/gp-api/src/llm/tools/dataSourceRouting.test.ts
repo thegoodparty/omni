@@ -29,6 +29,12 @@ describe('dataSourceRoutingRules', () => {
     })
     expect(withOverlay).toContain('newContactsCount')
     expect(DATA_SOURCE_ROUTING_RULES).not.toContain('newContactsCount')
+    // The Win people read joins those imports but has no column to tell them
+    // apart, so the rule must forbid reading its count as a voter count.
+    expect(withOverlay).toContain(
+      'Never report a query_people_data count as a count of voters',
+    )
+    expect(DATA_SOURCE_ROUTING_RULES).not.toContain('query_people_data count')
   })
 
   // The resident layer and the import overlay are separate flags, so the
