@@ -48,7 +48,8 @@ const BASELINES = {
   // count. Both are listed in the PR as component proposals.
   // -3: hidden file inputs use HiddenFileUploadInput; -1 removed earlier on
   // main without lowering the baseline.
-  rawElements: 120,
+  // -1: the checkout promo code's Remove is a ghostDestructive Button.
+  rawElements: 119,
   hexClasses: 24,
   lucideImporters: 0,
   // 2026-11-11: initial baseline, measured on main.
@@ -78,10 +79,12 @@ const BASELINES = {
   // status tag drops a rounded-full Badge already has.
   // -1: the Applied filters values in the outreach and door-knocking details
   // are plain outline Badges, not badges resized to look like filters.
+  // -12: quiet buttons recolored by hand use ghostPrimary or
+  // ghostDestructive (a 13th, passed as a prop, was never counted).
   // +1: Know Your Opponent's Watch closely tier sets text-warning-dark on
   // StatusText, since the warning tone fails AA at 12px. Ends when C-22
   // (docs/product-design-gaps.md Part 4) fixes the tone.
-  restyledComponents: 415,
+  restyledComponents: 403,
 }
 
 const PACKAGE_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')

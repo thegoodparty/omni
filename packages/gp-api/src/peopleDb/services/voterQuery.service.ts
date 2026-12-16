@@ -107,12 +107,16 @@ export class VoterQueryService {
     })
   }
 
-  async findPeople(dto: ListPeopleDTO, dataset: PeopleDataset) {
+  async findPeople(
+    dto: ListPeopleDTO,
+    dataset: PeopleDataset,
+    options: { signal?: AbortSignal } = {},
+  ) {
     return this.readLog.measure({
       op: 'list',
       districtId: dto.districtId,
       dataset,
-      read: () => this.databricks.findPeople(dto, dataset),
+      read: () => this.databricks.findPeople(dto, dataset, options),
     })
   }
 
@@ -203,13 +207,24 @@ export class VoterQueryService {
     districtId: string,
     dataset: PeopleDataset,
     rows: ContactUploadMatchInputRow[],
+    options: {
+      signal?: AbortSignal
+      // Exact house number and whole street name instead of the import path's
+      // first-token prefix. See buildContactUploadMatchSql.
+      strictAddress?: boolean
+    } = {},
   ): Promise<ContactUploadMatchCandidateRow[]> {
     return this.readLog.measure({
       op: 'contact-upload-match',
       districtId,
       dataset,
       read: () =>
-        this.databricks.matchContactUploadRows(districtId, dataset, rows),
+        this.databricks.matchContactUploadRows(
+          districtId,
+          dataset,
+          rows,
+          options,
+        ),
     })
   }
 }

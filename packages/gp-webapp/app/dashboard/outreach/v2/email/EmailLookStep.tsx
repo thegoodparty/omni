@@ -146,8 +146,7 @@ export const EmailLookStep = ({
               <Button
                 type="button"
                 size="small"
-                variant="ghost"
-                className="text-muted-foreground"
+                variant="ghostDestructive"
                 onClick={() =>
                   onChange({
                     ...value,

@@ -42,9 +42,8 @@ export const CitizensPanelListCard = () => {
           {members.toLocaleString()}
         </span>
         <Button
-          variant="ghost"
+          variant="ghostPrimary"
           size="small"
-          className="h-8 px-3 text-xs text-primary hover:bg-primary/5"
           onClick={() => selectList(CIVIC_PANEL_SEGMENT)}
         >
           Details

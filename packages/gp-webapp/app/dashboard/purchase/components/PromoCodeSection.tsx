@@ -100,14 +100,15 @@ export default function PromoCodeSection({
               </span>
             )}
           </div>
-          <button
+          <Button
             type="button"
+            variant="ghostDestructive"
+            size="small"
             onClick={handleRemovePromoCode}
             disabled={isApplyingPromo}
-            className="text-sm text-red-600 hover:text-red-800 disabled:opacity-50"
           >
             Remove
-          </button>
+          </Button>
         </div>
       ) : (
         <div className="flex items-center gap-2">

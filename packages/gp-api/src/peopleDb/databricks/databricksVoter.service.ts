@@ -558,7 +558,11 @@ export class DatabricksVoterService {
     }
   }
 
-  async findPeople(dto: ListPeopleDTO, dataset: PeopleDataset) {
+  async findPeople(
+    dto: ListPeopleDTO,
+    dataset: PeopleDataset,
+    options: { signal?: AbortSignal } = {},
+  ) {
     const district = await this.resolveDistrict(dto.districtId, dataset)
     const { columnNames } = buildVoterSelectSql()
     const scope = {
@@ -593,6 +597,7 @@ export class DatabricksVoterService {
                 dto.distinctGeoTargetableCellPhone,
               excludeCellPhoneKeys: dto.excludeCellPhoneKeys,
             }),
+            options,
           ),
       this.run(
         buildPageSql({
@@ -603,6 +608,7 @@ export class DatabricksVoterService {
           groupByHousehold,
           afterId: dto.afterId,
         }),
+        options,
       ),
     ])
     // Grouped mode appends the two household columns after the projection, so
@@ -996,17 +1002,31 @@ export class DatabricksVoterService {
     districtId: string,
     dataset: PeopleDataset,
     rows: ContactUploadMatchInputRow[],
+    options: {
+      signal?: AbortSignal
+      // Exact house number and whole street name instead of the import path's
+      // first-token prefix. See buildContactUploadMatchSql.
+      strictAddress?: boolean
+    } = {},
   ): Promise<ContactUploadMatchCandidateRow[]> {
     const district = await this.resolveDistrict(districtId, dataset)
     const { rows: result } = await this.run(
-      buildContactUploadMatchSql({ district, rows }),
+      buildContactUploadMatchSql({
+        district,
+        rows,
+        strictAddress: options.strictAddress,
+      }),
+      options,
     )
     return mapContactUploadMatchRows(result)
   }
 
-  private async run(statement: DbxStatement) {
+  private async run(
+    statement: DbxStatement,
+    options: { signal?: AbortSignal } = {},
+  ) {
     try {
-      return await this.client.query(statement)
+      return await this.client.query(statement, options)
     } catch (err) {
       if (err instanceof PeopleDbxStatementTooLargeError) {
         this.logger.error({ err }, 'databricks voter query is too large')

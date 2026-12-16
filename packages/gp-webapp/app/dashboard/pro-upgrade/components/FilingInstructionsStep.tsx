@@ -174,9 +174,8 @@ const FilingInstructionsStep = (): React.JSX.Element => {
 
         <div className="flex justify-center border-t border-base-border p-2">
           <Button
-            variant="ghost"
+            variant="ghostPrimary"
             size="small"
-            className="text-blue-400"
             onClick={() => void handleEmail()}
             loading={emailing}
             loadingText="Sending…"

@@ -951,8 +951,8 @@ export const OutreachDetailsDrawer = ({
       <div className="shrink-0 border-t border-border bg-background px-4 py-4 lg:px-6">
         <div className="mx-auto flex w-full max-w-[608px] items-center gap-3">
           <Button
-            variant="ghost"
-            className="shrink-0 text-destructive hover:bg-destructive/10"
+            variant="ghostDestructive"
+            className="shrink-0"
             onClick={() => setDraftDeleteConfirmOpen(true)}
           >
             <Trash2Icon className="size-4" />
@@ -1078,8 +1078,8 @@ export const OutreachDetailsDrawer = ({
             </Button>
           )}
           <Button
-            variant="outline"
-            className="flex-1 border-destructive text-destructive hover:bg-destructive/10"
+            variant="ghostDestructive"
+            className="flex-1"
             disabled={cancelMutation.isPending}
             onClick={() => setCancelConfirmOpen(true)}
           >
@@ -1255,8 +1255,8 @@ export const OutreachDetailsDrawer = ({
                       isPhoneBanking &&
                       phoneBanking && (
                         <Button
-                          variant="ghost"
-                          className="shrink-0 text-destructive hover:bg-destructive/10"
+                          variant="ghostDestructive"
+                          className="shrink-0"
                           onClick={() => setDeleteConfirmOpen(true)}
                         >
                           <Trash2Icon className="size-4" />

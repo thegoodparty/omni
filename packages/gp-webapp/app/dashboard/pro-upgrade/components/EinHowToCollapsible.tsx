@@ -102,12 +102,7 @@ export const EinHowToCollapsible = (): React.JSX.Element => {
             >
               <MailIcon /> Email me these steps
             </Button>
-            <Button
-              asChild
-              variant="ghost"
-              size="small"
-              className="text-primary"
-            >
+            <Button asChild variant="ghostPrimary" size="small">
               <a href={IRS_EIN_URL} target="_blank" rel="noopener noreferrer">
                 <ExternalLinkIcon /> Open IRS.gov
               </a>
