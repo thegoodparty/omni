@@ -2273,6 +2273,21 @@
     min-height: calc(2 * var(--lh-heading) * 1em);
   }
 }
+.ww .pkslot {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.ww .pkslot .pksrc {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 1;
+}
+.ww .pk.sourced .head {
+  padding-right: 24px;
+}
 .ww .pk {
   display: flex;
   flex-direction: column;
@@ -2359,9 +2374,15 @@
     grid-template-rows: auto auto;
     row-gap: 0;
   }
-  .ww .picks .pk {
+  .ww .picks .pkslot {
     display: grid;
     grid-row: span 2;
+    grid-template-rows: subgrid;
+    gap: 0;
+  }
+  .ww .picks .pkslot .pk {
+    display: grid;
+    grid-row: 1 / -1;
     grid-template-rows: subgrid;
     gap: 0;
   }
@@ -2659,6 +2680,17 @@
 .ww .verdict b {
   font-family: var(--outfit);
   font-weight: 600;
+}
+.ww .verdict .facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 8px;
+}
+.ww .verdict .facts .row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
 }
 .ww .recap {
   display: flex;

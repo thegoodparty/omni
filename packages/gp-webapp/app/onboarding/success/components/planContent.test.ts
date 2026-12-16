@@ -39,6 +39,31 @@ const makeInput = (overrides: Partial<PlanInput> = {}): PlanInput => ({
   ...overrides,
 })
 
+describe('buildPlanData press outlets', () => {
+  it('carries each outlet\u2019s citations through to the plan and the PDF alike', () => {
+    const plan = buildPlanData(
+      makeInput({
+        pressOutletsFromApi: [
+          {
+            name: 'The Springfield Ledger',
+            type: 'print',
+            description: 'Covers city hall.',
+            citations: [
+              { url: 'https://example.com/ledger', label: 'Ledger masthead' },
+            ],
+          },
+          { name: 'WZPX', type: 'TV', description: 'Local news at six.' },
+        ],
+      }),
+    )
+
+    expect(plan.pressOutlets.map((outlet) => outlet.citations)).toEqual([
+      [{ url: 'https://example.com/ledger', label: 'Ledger masthead' }],
+      [],
+    ])
+  })
+})
+
 describe('buildPlanData voter-registration deadline — no-deadline states', () => {
   const ND_COPY =
     'There is no registration deadline as North Dakota has no voter registration requirement.'

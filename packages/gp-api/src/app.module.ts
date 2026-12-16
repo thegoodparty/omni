@@ -59,7 +59,6 @@ import { TopIssuesModule } from '@/topIssues/topIssues.module'
 import { SessionsService } from '@/users/services/sessions.service'
 import { UsersModule } from '@/users/users.module'
 import { ContentfulModule } from '@/vendors/contentful/contentful.module'
-import { GeminiModule } from '@/vendors/google/gemini.module'
 import { CampaignStrategyModule } from '@/campaignStrategy/campaignStrategy.module'
 import { RaceOpponentModule } from '@/raceOpponent/raceOpponent.module'
 import { OrdinancesModule } from '@/ordinances/ordinances.module'
@@ -105,7 +104,6 @@ import { CaseScoutModule } from '@/caseScout/caseScout.module'
         return { cronJobs: enabled, intervals: enabled, timeouts: enabled }
       },
     }),
-    GeminiModule,
     CampaignStrategyModule,
     RaceOpponentModule,
     CampaignStoryModule,

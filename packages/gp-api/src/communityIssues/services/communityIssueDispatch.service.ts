@@ -95,7 +95,7 @@ export class CommunityIssueDispatchService extends createPrismaBase(
 
   /**
    * Queues the onboarding start and returns, so the browser that calls it does
-   * not hold a connection open for the 25 to 55 seconds the paid search takes.
+   * not hold a connection open while the paid search runs.
    * Keyed by the org, so a client that retries and the tasks a burst lands on
    * leave one job rather than one generation each.
    */

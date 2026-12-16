@@ -382,6 +382,19 @@ export { EmailSchema } from './shared/Email.schema'
 export { PhoneSchema, StoredPhoneSchema } from './shared/Phone.schema'
 export { ZipSchema } from './shared/Zip.schema'
 export {
+  WebCitationSchema,
+  type WebCitation,
+} from './shared/WebCitation.schema'
+export {
+  localNewsOutletSchema,
+  localNewsPendingResponseSchema,
+  localNewsReadyResponseSchema,
+  localNewsResponseSchema,
+  type LocalNewsOutlet,
+  type LocalNewsReadyResponse,
+  type LocalNewsResponse,
+} from './onboarding/LocalNews.schema'
+export {
   PaginationSchema,
   PaginationOptionsSchema,
   type PaginationOptions,

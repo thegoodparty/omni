@@ -2,6 +2,7 @@ import { Module, forwardRef } from '@nestjs/common'
 import { AgentsModule } from '@/agents/agents.module'
 import { DashboardCardsModule } from '@/dashboardCards/dashboardCards.module'
 import { ElectedOfficeModule } from '@/electedOffice/electedOffice.module'
+import { LlmModule } from '@/llm/llm.module'
 import { OrganizationsModule } from '@/organizations/organizations.module'
 import { PeopleQueryModule } from '@/peopleDb/peopleQuery.module'
 import { AwsModule } from '@/vendors/aws/aws.module'
@@ -20,6 +21,7 @@ import { CommunityIssueUpsertService } from './services/communityIssueUpsert.ser
     AwsModule,
     DashboardCardsModule,
     forwardRef(() => ElectedOfficeModule),
+    LlmModule,
     OrganizationsModule,
     PeopleQueryModule,
   ],

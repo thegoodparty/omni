@@ -3,12 +3,13 @@ import {
   AgentWebService,
   looksLikeHtml,
   markdownFromHtml,
+  type WebFailure,
 } from './agentWeb.service'
 import { defineTool } from './tool'
 
 export const PAGE_CHARS = 10_000
 
-const fetchPageInput = z.object({
+export const fetchPageInput = z.object({
   url: z.string().describe('Absolute http(s) URL'),
   offset: z
     .number()
@@ -74,41 +75,65 @@ export const publishedIn = (html: string): string | undefined => {
   return undefined
 }
 
+export type PageOutcome =
+  | {
+      ok: true
+      url: string
+      finalUrl: string
+      status: number
+      content: string
+      offset: number
+      totalChars: number
+      truncated: boolean
+      published: string | null
+    }
+  | WebFailure
+  | { ok: false; reason: 'http_error'; status: number }
+  | { ok: false; reason: 'unsupported_content_type'; contentType: string }
+
+// The page read behind the agent tool, callable with no agent run around it.
+export const readPage = async (
+  { url, offset = 0 }: z.infer<typeof fetchPageInput>,
+  web: AgentWebService,
+  signal: AbortSignal,
+): Promise<PageOutcome> => {
+  const page = await web.get({ signal }, url)
+  if (!page.ok) return page
+  if (page.status < 200 || page.status >= 300) {
+    return { ok: false, reason: 'http_error', status: page.status }
+  }
+  if (!isText(page.contentType)) {
+    return {
+      ok: false,
+      reason: 'unsupported_content_type',
+      contentType: page.contentType || 'unknown',
+    }
+  }
+  const body = page.body.toString('utf8')
+  // Meta tags are in the head, but JSON-LD sometimes lands well below it;
+  // the first 500 KB covers both without scanning a 10 MB page.
+  const published = publishedIn(body.slice(0, 500_000))
+  // The broker records a rendered page as its visible text under the
+  // page's own content type, so a replayed "HTML" page may be plain text.
+  const text = looksLikeHtml(body) ? markdownFromHtml(body) : body.trim()
+  const content = text.slice(offset, offset + PAGE_CHARS)
+  return {
+    ok: true,
+    url,
+    finalUrl: page.finalUrl,
+    status: page.status,
+    content,
+    offset,
+    totalChars: text.length,
+    truncated: offset + content.length < text.length,
+    published: published ?? null,
+  }
+}
+
 // Plain HTTP, no browser: a page that needs JavaScript comes back thin.
 export const fetchPage = defineTool({
   description: `Read a web page as markdown with links. Returns up to ${PAGE_CHARS} characters and the page's own published date when its markup carries one; pass offset to read on. Does not run JavaScript and does not read PDF or Word files.`,
   input: fetchPageInput,
-  execute: async ({ url, offset = 0 }, ctx) => {
-    const page = await ctx.get(AgentWebService).get(ctx, url)
-    if (!page.ok) return page
-    if (page.status < 200 || page.status >= 300) {
-      return { ok: false, reason: 'http_error', status: page.status }
-    }
-    if (!isText(page.contentType)) {
-      return {
-        ok: false,
-        reason: 'unsupported_content_type',
-        contentType: page.contentType || 'unknown',
-      }
-    }
-    const body = page.body.toString('utf8')
-    // Meta tags are in the head, but JSON-LD sometimes lands well below it;
-    // the first 500 KB covers both without scanning a 10 MB page.
-    const published = publishedIn(body.slice(0, 500_000))
-    // The broker records a rendered page as its visible text under the
-    // page's own content type, so a replayed "HTML" page may be plain text.
-    const text = looksLikeHtml(body) ? markdownFromHtml(body) : body.trim()
-    const content = text.slice(offset, offset + PAGE_CHARS)
-    return {
-      ok: true,
-      url,
-      finalUrl: page.finalUrl,
-      status: page.status,
-      content,
-      offset,
-      totalChars: text.length,
-      truncated: offset + content.length < text.length,
-      published: published ?? null,
-    }
-  },
+  execute: async ({ url, offset }, ctx) =>
+    readPage({ url, offset }, ctx.get(AgentWebService), ctx.signal),
 })

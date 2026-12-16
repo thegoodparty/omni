@@ -57,6 +57,7 @@ const LLM_SUITES = [
   ...BACKGROUND_SUITES,
   ...CASE_SCOUT_SUITES,
   'sms_review',
+  'priority_focus_rating',
 ]
 
 const COS_DIR = 'packages/gp-api/src/chats/general/chief-of-staff/'
@@ -66,7 +67,7 @@ export const CODE_MAP: readonly CodeMapRow[] = [
     path: 'packages/gp-api/src/llm/',
     suites: LLM_SUITES,
     reach: 'every',
-    note: 'Shared inference code for agents, Case Scout and the SMS reviewer.',
+    note: 'Shared inference for agents, Case Scout, SMS review and Focus ratings.',
   },
   {
     path: 'packages/gp-api/src/caseScout/',
@@ -81,10 +82,10 @@ export const CODE_MAP: readonly CodeMapRow[] = [
     note: 'Model-based SMS review.',
   },
   {
-    path: 'packages/gp-api/src/vendors/google/services/gemini.service.ts',
+    path: 'packages/gp-api/src/priorities/services/priorityFocusRating.service.ts',
     suites: ['priority_focus_rating'],
     reach: 'every',
-    note: 'Gemini search and structured rating used by Priority Focus Rating.',
+    note: 'Priority Focus Rating research prompt and structured extraction.',
   },
   {
     path: 'packages/gp-api/src/chats/general/types/chatScopeHandler.ts',

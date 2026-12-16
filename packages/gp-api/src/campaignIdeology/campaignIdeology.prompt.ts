@@ -2,10 +2,10 @@ import { z } from 'zod'
 import { type LlmMessage } from '@/llm/types/llmMessages.types'
 import { IdeologyBucketSchema } from '@goodparty_org/contracts'
 
-// Sonnet, not the Gemini Flash used for the campaign-story rewrite: this call
-// is infrequent (lazy, hash-cached per campaign) and needs careful judgment
-// on thin or ambiguous political text, where a cheaper model is far more
-// likely to force a plausible-looking placement instead of abstaining.
+// Sonnet 4.6: this call is infrequent (lazy, hash-cached per campaign) and
+// needs careful judgment on thin or ambiguous political text, where a weaker
+// model is far more likely to force a plausible-looking placement instead of
+// abstaining.
 export const CAMPAIGN_IDEOLOGY_MODELS = [
   'bedrock.anthropic.claude-sonnet-4-6',
 ] as const

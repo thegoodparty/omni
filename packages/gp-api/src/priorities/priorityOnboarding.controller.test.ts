@@ -87,6 +87,78 @@ describe('serve onboarding priorities', () => {
     ])
   })
 
+  it('cites a starter community issue and leaves a full run detail uncited', async () => {
+    await service.prisma.communityIssue.create({
+      data: {
+        organizationSlug: eoOrgSlug,
+        list: CommunityIssueList.top_community,
+        category: CommunityIssueCategory.housing_and_development,
+        priority: CommunityIssuePriority.high,
+        title: 'Starter issue',
+        summary: 'Starter summary.',
+        rank: 1,
+        detail: {
+          sources: [
+            {
+              id: 's1',
+              name: 'Starter source',
+              url: 'https://news.example.com/starter',
+              retrieved_at: '2026-12-10T00:00:00Z',
+              retrieved_text_or_snapshot: 'Starter summary.',
+              source_type: 'news',
+            },
+          ],
+          overview: { source_ids: ['s1'], summary: 'Starter summary.' },
+        },
+      },
+    })
+    await service.prisma.communityIssue.create({
+      data: {
+        organizationSlug: eoOrgSlug,
+        list: CommunityIssueList.top_community,
+        category: CommunityIssueCategory.housing_and_development,
+        priority: CommunityIssuePriority.high,
+        title: 'Full run issue',
+        summary: 'Full run summary.',
+        rank: 2,
+        lastRefreshedRunId: 'run-1',
+        detail: {
+          sources: [
+            {
+              id: 's1',
+              name: 'Full run source',
+              url: 'https://news.example.com/full-run',
+              retrieved_at: '2026-12-10T00:00:00Z',
+              retrieved_text_or_snapshot: 'Full run summary.',
+              source_type: 'news',
+            },
+          ],
+          overview: { source_ids: ['s1'], summary: 'Full run summary.' },
+        },
+      },
+    })
+
+    const res = await service.client.get<OnboardingPriorityOptions>(
+      PATH,
+      eoHeaders(),
+    )
+
+    expect(
+      res.data.options.map(({ title, citations }) => ({ title, citations })),
+    ).toEqual([
+      {
+        title: 'Starter issue',
+        citations: [
+          {
+            url: 'https://news.example.com/starter',
+            label: 'news.example.com',
+          },
+        ],
+      },
+      { title: 'Full run issue', citations: undefined },
+    ])
+  })
+
   it('does not offer a community issue the official dismissed', async () => {
     const dismissed = await createIssue('Not mine', 1)
     await service.prisma.communityIssue.update({

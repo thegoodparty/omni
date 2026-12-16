@@ -2,7 +2,7 @@ import {
   PEOPLE_DATA_PROMPT_RULES,
   PERSON_LOOKUP_UNAVAILABLE,
 } from '@/llm/tools/peopleData.tools'
-import { PUBLIC_SEARCH_RULES } from '@/chats/services/chatWebSearch.tool'
+import { PUBLIC_SEARCH_RULES } from '@/chats/services/publicSearch.rules'
 import { differenceInCalendarMonths, isAfter, parseISO } from 'date-fns'
 import { sanitizeUntrustedContent } from '@/ai/util/sanitizePromptInput.util'
 import { IS_NON_PROD_DEPLOY } from '@/shared/util/appEnvironment.util'

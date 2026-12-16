@@ -1,0 +1,4 @@
+event: Campaign Plan V2 - Media Generation Completed
+intent: changed
+reason: Local News moves off Gemini onto the shared gp-api AI SDK path. Report gp-api as the generation engine instead of Gemini without changing when the event fires.
+date: '2026-12-10'
