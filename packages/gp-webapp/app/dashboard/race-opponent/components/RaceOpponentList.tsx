@@ -83,15 +83,12 @@ const OverviewSection = ({
         {overview.text}
       </p>
       {websiteHref && (
-        <a
-          href={websiteHref}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-flex w-fit items-center gap-1 text-sm font-semibold text-info hover:underline"
-        >
-          <ExternalLinkIcon className="size-3.5 shrink-0" aria-hidden />
-          Campaign website
-        </a>
+        <Button asChild variant="link" size="inline" className="self-start">
+          <a href={websiteHref} target="_blank" rel="noopener noreferrer">
+            Campaign website
+            <ExternalLinkIcon aria-hidden />
+          </a>
+        </Button>
       )}
       <SourceRow sources={overview.sources} />
     </section>

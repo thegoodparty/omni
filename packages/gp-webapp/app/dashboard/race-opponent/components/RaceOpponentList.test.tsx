@@ -304,6 +304,7 @@ describe('<RaceOpponentList>', () => {
     expect(link).toHaveAttribute('href', 'https://janerival.example.com')
     expect(link).toHaveAttribute('target', '_blank')
     expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+    expect(link).toHaveAttribute('data-slot', 'button')
   })
 
   it('omits the Campaign website link when websiteUrl is absent', () => {
