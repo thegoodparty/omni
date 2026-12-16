@@ -72,6 +72,7 @@ const makePerson = (id: string, email: string | null): Person => ({
   landline: null,
   email,
   isNewContact: false,
+  source: 'l2',
   gender: null,
   registeredVoter: 'Yes',
   estimatedIncomeAmount: null,

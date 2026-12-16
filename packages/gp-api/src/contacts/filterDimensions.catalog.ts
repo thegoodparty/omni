@@ -219,24 +219,43 @@ export const CITIZEN_PANEL_DIMENSION_KEYS: ReadonlySet<string> = new Set([
   'contactHistory',
 ])
 
-// Offered only to a campaign with imported contacts: getFilterDimensions
-// leaves it out otherwise, since without an import everyone is in the voter
-// file.
+// Offered only where one of its values can be true. Win needs imported
+// contacts, since without an import everyone is in the voter file. Serve needs
+// residents, since a resident sign-up is the only value it can hold.
 export const SOURCE_DIMENSION_KEY = 'source'
+
+// The values each mode may pick. Win's split the voter file from the imports
+// that could not be matched into it; Serve's is only the resident sign-up.
+export const WIN_SOURCE_VALUES: readonly string[] = ['voterFile', 'imported']
+export const RESIDENT_SOURCE_VALUES: readonly string[] = ['residentSignup']
+
+export const SOURCE_DIMENSION_VALUES: Record<
+  'voterFile' | 'imported' | 'residentSignup',
+  string
+> = {
+  voterFile: 'Voter file',
+  imported: 'Imported',
+  residentSignup: 'Signed up themselves',
+}
 
 export const FILTER_DIMENSIONS: readonly FilterDimension[] = [
   {
-    // Whether a person is in the voter file or only an import added them (a
-    // new contact, not a voter). Win only: Serve counts imported people with
-    // everyone else.
+    // Where a person came from. Win picks between the voter file and an
+    // import that could not be matched to anyone in it (a new contact, not a
+    // voter). Serve picks a resident who signed themself up for one of its
+    // offices, which is the only value it can hold — an office never imports
+    // and does not split its people by the voter file. getFilterDimensions
+    // narrows the values per mode and drops the dimension where none can be
+    // true.
     key: SOURCE_DIMENSION_KEY,
     label: 'Source',
     kind: 'multi-value',
-    modes: 'win',
+    modes: 'both',
     provenance: 'observed',
     values: [
-      { key: 'voterFile', label: 'Voter file' },
-      { key: 'imported', label: 'Imported' },
+      { key: 'voterFile', label: SOURCE_DIMENSION_VALUES.voterFile },
+      { key: 'imported', label: SOURCE_DIMENSION_VALUES.imported },
+      { key: 'residentSignup', label: SOURCE_DIMENSION_VALUES.residentSignup },
     ],
   },
   {

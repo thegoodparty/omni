@@ -71,6 +71,7 @@ import {
 } from '../schemas/doorKnocking.schema'
 import {
   buildDistrictStatsSql,
+  districtStatsCountFlags,
   mapDistrictStatsRows,
   type ComputedDistrictStats,
 } from './databricksDistrictStatsSql.util'
@@ -351,7 +352,7 @@ export class DatabricksVoterService {
   ): Promise<PeopleListDetailAggregatesResponse> {
     const district = await this.resolveDistrict(dto.districtId, dataset)
     const countNew =
-      options.countNewContacts === true && dataset.overlayOrgSlug !== undefined
+      options.countNewContacts === true && dataset.overlayUploads === true
     const { rows } = await this.run(
       buildListDetailAggregatesSql({
         district,
@@ -583,7 +584,7 @@ export class DatabricksVoterService {
     const countNewContacts =
       dto.countNewContacts === true &&
       !groupByHousehold &&
-      dataset.overlayOrgSlug !== undefined
+      dataset.overlayUploads === true
     const [countRows, pageRows] = await Promise.all([
       dto.skipCount
         ? Promise.resolve(null)
@@ -647,10 +648,14 @@ export class DatabricksVoterService {
   async findStats(
     districtId: string,
     dataset: PeopleDataset,
-    options: { countNewContacts?: boolean } = {},
+    options: {
+      countNewContacts?: boolean
+      countResidentSignups?: boolean
+    } = {},
   ): Promise<ComputedDistrictStats | null> {
     const district = await this.resolveDistrict(districtId, dataset)
     const statsRead = this.run(buildDistrictStatsSql(district, options))
+    const counts = districtStatsCountFlags(district, options)
     // Failure-isolated: this figure is decorative next to the voter scan, so
     // a Databricks blip on it must not fail the primary stats read every
     // contacts card and poll depends on. A rejection here folds into the
@@ -678,7 +683,7 @@ export class DatabricksVoterService {
     // than whole persons per block, so the value is fractional by design.
     const districtPopulation =
       rawPopulation == null ? null : Math.round(Number(rawPopulation))
-    return mapDistrictStatsRows(districtId, rows, districtPopulation)
+    return mapDistrictStatsRows(districtId, rows, districtPopulation, counts)
   }
 
   // What weighting needs: respondents counted by age band, gender, tenure

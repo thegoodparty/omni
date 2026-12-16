@@ -144,7 +144,17 @@ describe('describeFilter', () => {
     ).toBe('Source Imported and Age 65+.')
     expect(
       describeFilter(filter({ source: ['voterFile'] }), { isServe: true }),
-    ).toBe('Everyone in your file — no filters applied.')
+    ).toBe('Source Voter file.')
+  })
+
+  it('names a resident sign-up on a Serve list', () => {
+    // The one source value an office can hold: its residents signed themselves
+    // up, so the list says so rather than reading as an unfiltered file.
+    expect(
+      describeFilter(filter({ source: ['residentSignup'] }), {
+        isServe: true,
+      }),
+    ).toBe('Source Signed up themselves.')
   })
 
   it('omits precincts for a serve org', () => {

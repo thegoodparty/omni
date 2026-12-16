@@ -44,9 +44,11 @@ import { z } from 'zod'
  * - votedInElectionReportedIds: { in: string[] } (1-200000 uuids). Not a filter
  *   on its own: the people the campaign recorded as already voted, OR-ed into
  *   votedInElection's Yes and excluded by its No.
- * - source: ('voterFile' | 'imported')[] — a plain array, no operator. voterFile
- *   is a person the voter file holds, imported a person only an import added
- *   (the overlay's ContactIsNew). Both or neither is no constraint.
+ * - source: ('voterFile' | 'imported' | 'residentSignup')[] — a plain array, no
+ *   operator. voterFile is a person the voter file holds, imported a person
+ *   only an import added (the overlay's ContactIsNew), residentSignup a person
+ *   who signed themselves up for this org's office. Both or neither of
+ *   voterFile/imported is no constraint.
  */
 export type IncomeRange = { min: number; max: number | null }
 
@@ -132,9 +134,14 @@ export const PEOPLE_FILTER_VALUE_ENUMS = {
   votedInElection: ['Yes', 'No'] as const,
 } as const
 
-// Where a person comes from on Win: the voter file, or an import that
-// could not be matched to anyone in it (a "new contact").
-export const PEOPLE_FILTER_SOURCES = ['voterFile', 'imported'] as const
+// Where a person comes from: the voter file, an import that could not be
+// matched to anyone in it (a "new contact"), or a resident who signed
+// themselves up for one of this org's offices.
+export const PEOPLE_FILTER_SOURCES = [
+  'voterFile',
+  'imported',
+  'residentSignup',
+] as const
 export const PeopleFilterSourceSchema = z.enum(PEOPLE_FILTER_SOURCES)
 export type PeopleFilterSource = z.infer<typeof PeopleFilterSourceSchema>
 

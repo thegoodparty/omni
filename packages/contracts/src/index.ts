@@ -145,6 +145,8 @@ export {
   type SupportStatusRollup,
   CivicPanelActivitySchema,
   type CivicPanelActivity,
+  ContactSourceSchema,
+  type ContactSource,
 } from './people/Person.schema'
 
 export {
