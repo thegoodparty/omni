@@ -62,6 +62,7 @@ export class ContactUploadMatchService extends createPrismaBase(
       (await this.client.civicPanelMembership.findFirst({
         where: {
           civicPanel: { organizationSlug: organization.slug },
+          consentAcceptedAt: { not: null },
           user: {
             residentPersonId: personId,
             residentProfile: { isNot: null },

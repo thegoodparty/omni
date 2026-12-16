@@ -184,6 +184,9 @@ describe('PeopleDatasetService.resolve', () => {
         expect.objectContaining({
           where: expect.objectContaining({
             civicPanel: { organizationSlug: 'eo-1' },
+            // Consent is per panel while residentPersonId is global, so only
+            // a seat with this office's own consent opens the resident layer.
+            consentAcceptedAt: { not: null },
           }),
         }),
       )

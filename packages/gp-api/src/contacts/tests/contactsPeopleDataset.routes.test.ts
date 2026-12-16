@@ -285,7 +285,9 @@ describe('POST /v1/contacts/count — people table', () => {
         // ...and reaches only the residents: the panel carries the office,
         // and no upload table is even referenced.
         expect(statement).toContain(` AND p.organization_slug = '${slug}'`)
-        expect(statement).toContain('user_resident_identity u')
+        expect(statement).toContain(
+          'INNER JOIN gp_api_dev_catalog.public.user u',
+        )
         expect(statement).not.toContain('contact_upload_match')
         expect(statement).not.toContain('contact_upload uploads')
         // No upload column can win, and no row can read as imported.
@@ -339,7 +341,9 @@ describe('POST /v1/contacts/count — people table', () => {
         expect(statement).toContain('o.`upload_cell_phone`')
         expect(statement).toContain('o.`resident_email`')
         expect(statement).toContain("THEN 'imported'")
-        expect(statement).toContain('user_resident_identity u')
+        expect(statement).toContain(
+          'INNER JOIN gp_api_dev_catalog.public.user u',
+        )
         expect(statement).not.toContain('contact_overlay')
       }
     })

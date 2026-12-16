@@ -1026,11 +1026,10 @@ jwIDAQAB
         dev: 'gp_api_dev_catalog',
         prod: 'gp_api_prod_catalog',
       }),
-      // Dev joins its residents, on the migration that creates
-      // `public.user_resident_identity` (20261216070000). Preview stays off
-      // because a preview's database (gpdb_pr_<n>) is unreachable by
-      // Databricks, so its reads could never see its own residents; prod stays
-      // off until dev has confirmed the layer.
+      // Dev joins its residents. Preview stays off because a preview's
+      // database (gpdb_pr_<n>) is unreachable by Databricks, so its reads
+      // could never see its own residents; prod stays off until dev has
+      // confirmed the layer.
       PEOPLE_DBX_RESIDENT_LAYER: select({
         preview: 'false',
         dev: 'true',

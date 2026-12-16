@@ -238,10 +238,8 @@ const UPLOAD_FIRST_COLUMNS = [
 // - uploads: contact_upload_match JOIN contact_upload on upload_id and
 //   organization_slug, folded to one row per person.
 // - residents: civic_panel_membership -> managed_civic_panel
-//   (organization_slug) -> user_resident_identity -> resident_profile. A
-//   resident holds no organization membership; the panel carries the office.
-//   `user_resident_identity` is a Postgres view because the federation
-//   connector cannot load a table whose federation grant is column-level only.
+//   (organization_slug) -> user -> resident_profile. A resident holds no
+//   organization membership; the panel carries the office.
 //
 // Precedence per column: a resident's own sign-up first, then an upload, then
 // L2, for email, phone, address line, city and zip. A resident's typed name
@@ -383,14 +381,34 @@ export const contactOverlayTable = (
     ` GROUP BY matches.person_id`
 
   // The resident branch. The org predicate lands on the one table that carries
-  // organization_slug (managed_civic_panel), and the resident's line appends
+  // organization_slug (a managed_civic_panel), and the resident's line appends
   // addressLine2 only when it is non-empty.
+  //
+  // `m.consent_accepted_at IS NOT NULL` is load-bearing: `resident_person_id`
+  // is set once per user (globally) while consent is per panel, so a resident
+  // who agreed for office A and later took a seat on office B would otherwise
+  // be shared with B without ever agreeing to it. Only a consented seat is a
+  // resident row for this office.
+  //
+  // `user.phone` is Clerk's E.164 (e.g. `+16165550142`); every other reader of
+  // the cell column expects the L2 shape `(616) 555-0142`, so the phone is
+  // normalised to it here and null when it is not a resolvable 10-digit US
+  // number.
+  const residentDigits = `regexp_replace(u.phone, '[^0-9]', '')`
+  const residentLocal = `right(${residentDigits}, 10)`
+  const residentCellPhone =
+    `CASE WHEN (length(${residentDigits}) = 10` +
+    ` OR (length(${residentDigits}) = 11 AND left(${residentDigits}, 1) = '1'))` +
+    ` AND ${residentLocal} RLIKE '^[2-9][0-9]{2}[2-9][0-9]{6}$'` +
+    ` THEN concat('(', substring(${residentLocal}, 1, 3), ') ',` +
+    ` substring(${residentLocal}, 4, 3), '-', substring(${residentLocal}, 7, 4))` +
+    ` ELSE NULL END`
   const residentRows =
     `SELECT u.resident_person_id AS id,` +
     ` nullif(trim(u.first_name), '') AS first_name,` +
     ` nullif(trim(u.last_name), '') AS last_name,` +
     ` nullif(trim(u.email), '') AS email,` +
-    ` nullif(trim(u.phone), '') AS cell_phone,` +
+    ` ${residentCellPhone} AS cell_phone,` +
     ` nullif(trim(concat_ws(' ', rp.address_line1, nullif(trim(rp.address_line2), ''))), '') AS address_line,` +
     ` nullif(trim(rp.city), '') AS city,` +
     ` nullif(trim(rp.zip), '') AS zip` +
@@ -398,11 +416,12 @@ export const contactOverlayTable = (
     ` INNER JOIN ${federatedTable('managed_civic_panel')} p` +
     ` ON p.id = m.civic_panel_id` +
     ` AND p.organization_slug = ${org}` +
-    ` INNER JOIN ${federatedTable('user_resident_identity')} u` +
+    ` INNER JOIN ${federatedTable('user')} u` +
     ` ON u.id = m.user_id` +
     ` LEFT JOIN ${federatedTable('resident_profile')} rp` +
     ` ON rp.user_id = m.user_id` +
     ` WHERE u.resident_person_id IS NOT NULL` +
+    ` AND m.consent_accepted_at IS NOT NULL` +
     onePerson('u.resident_person_id')
 
   let merged: string

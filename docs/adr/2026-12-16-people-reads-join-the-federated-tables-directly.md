@@ -8,7 +8,6 @@ scope:
   - packages/gp-api/src/peopleDb/databricks/databricksVoterSql.util.ts
   - packages/gp-api/src/peopleDb/services/peopleDataset.service.ts
   - packages/gp-api/src/peopleDb/databricks/peopleDbx.config.ts
-  - packages/gp-api/prisma/schema/migrations/20261216070000_user_resident_identity_view
 supersedes:
   - 2026-10-29-people-reads-join-the-contact-overlay-at-read-time.md
   - 2026-12-12-residents-join-the-people-read-as-their-own-provenance.md
@@ -25,7 +24,7 @@ the foreign catalog selected by `PEOPLE_DBX_FEDERATION_CATALOG`
 There is no gp-data-platform change: the upload fold that the
 `gp_api_contact_overlay` view ran now lives in gp-api, and the resident branch
 joins `civic_panel_membership` -> `managed_civic_panel.organization_slug` ->
-`user_resident_identity` -> `resident_profile` in the same statement.
+`user` -> `resident_profile` in the same statement.
 
 One repo owns the read, so a new column on the people read is a gp-api-only
 change, and the overlay's shapes need no second owner to keep in step.
@@ -35,11 +34,9 @@ address line, city and ZIP (the resident's typed name wins). A resident has no
 landline, so a landline stays an upload's or L2's. `ContactSource` says
 `residentSignup` for a resident and `ContactIsNew` stays false for them.
 
-`public.user_resident_identity` is a view over the safe `user` columns
-(`id`, `resident_person_id`, `first_name`, `last_name`, `email`, `phone`),
-because the federation connector cannot load a table that has only
-column-level grants. Its migration must run in an environment before
-`PEOPLE_DBX_RESIDENT_LAYER` is turned on there.
+`public.user` reads through the table-level grant #4611 restored once it
+dropped the two secret columns; before that it was a column-granted table and
+the federation connector could not load it at all.
 
 ## Context
 

@@ -143,15 +143,10 @@ table that carries `organization_slug`.
 A Serve office whose residents signed themselves up for its civic panel gets
 its residents in the same overlay join, not a second table. The join walks
 `civic_panel_membership` -> `managed_civic_panel.organization_slug` ->
-`user_resident_identity` -> `resident_profile`, keyed on
+`user` -> `resident_profile`, keyed on
 `user.resident_person_id`: the civics Person the resident's own match wrote. A
 resident holds no organization membership (`src/residentJoin/AGENTS.md`), so
-the office comes from the panel. `user_resident_identity` is a Postgres view
-the migration `20261216070000_user_resident_identity_view` creates: the
-federation connector cannot load a table whose federation grant is column-level
-only (it fails `LOAD_TABLE` before column pruning, verified against dev), so
-the safe `user` columns are exposed through a view with a table-level grant
-and `user` keeps its column-level grant. The resident's address appends
+the office comes from the panel. The resident's address appends
 `address_line2` only when it is non-empty.
 
 It is gated exactly like imports, and for the reason ENG-11574 taught: a live

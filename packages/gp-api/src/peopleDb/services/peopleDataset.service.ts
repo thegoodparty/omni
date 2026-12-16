@@ -236,11 +236,16 @@ export class PeopleDatasetService {
   // Public because `ContactUploadMatchService` asks the same question before
   // it claims a field came from a sign-up: a claim the read cannot honour is
   // worse than no claim.
+  //
+  // `consentAcceptedAt` is required here for the same reason the join requires
+  // it: consent is per panel while `residentPersonId` is global, so a seat on
+  // this office without consent is not a resident row the read can return.
   hasResidentLayer = async (slug: string): Promise<boolean> =>
     process.env.PEOPLE_DBX_RESIDENT_LAYER === 'true' &&
     (await this.prisma.civicPanelMembership.findFirst({
       where: {
         civicPanel: { organizationSlug: slug },
+        consentAcceptedAt: { not: null },
         user: { residentPersonId: { not: null } },
       },
       select: { userId: true },

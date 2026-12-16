@@ -363,9 +363,9 @@ export const ENV_VAR_CONTRACT: Record<string, EnvVarSpec> = {
     default: 'gp_api_dev_catalog',
   },
   // Whether the people read joins the office's residents (the civic panel ->
-  // user_resident_identity -> resident_profile branch and ContactSource).
-  // Off until the migration that creates the view has run in the environment:
-  // naming a table or column that is not there fails every joined read.
+  // user -> resident_profile branch and ContactSource). Off in prod until dev
+  // has confirmed the layer: naming a table or column that is not there fails
+  // every joined read.
   PEOPLE_DBX_RESIDENT_LAYER: { tier: 'optional', default: 'false' },
   // The same overlay for the Serve agents' mart, keyed by voter_key.
   SERVE_AGENT_CONTACT_OVERLAY_VIEW: {

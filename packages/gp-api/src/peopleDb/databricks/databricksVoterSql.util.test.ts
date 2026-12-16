@@ -1505,7 +1505,7 @@ describe('contactOverlayTable', () => {
   const UPLOAD = `${FED}.contact_upload`
   const PANEL = `${FED}.managed_civic_panel`
   const SEAT = `${FED}.civic_panel_membership`
-  const USER = `${FED}.user_resident_identity`
+  const USER = `${FED}.user`
   const PROFILE = `${FED}.resident_profile`
   // The import overlay as the dataset carries it: uploads reachable. The
   // resident layer is a separate flag and the describes below vary it.
@@ -1581,7 +1581,7 @@ describe('contactOverlayTable', () => {
         ` GROUP BY matches.person_id) up`,
     )
     expect(district.table).not.toContain('contact_overlay')
-    expect(district.table).not.toContain('user_resident_identity')
+    expect(district.table).not.toContain(`INNER JOIN ${FED}.user`)
   })
 
   it('keeps upload precedence over L2 and L2 names for a matched person', () => {
@@ -1698,12 +1698,39 @@ describe('contactOverlayTable', () => {
           ` ON u.id = m.user_id` +
           ` LEFT JOIN ${PROFILE} rp` +
           ` ON rp.user_id = m.user_id` +
-          ` WHERE u.resident_person_id IS NOT NULL`,
+          ` WHERE u.resident_person_id IS NOT NULL` +
+          ` AND m.consent_accepted_at IS NOT NULL`,
       )
       // The address appends addressLine2 only when it is non-empty.
       expect(table).toContain(
         ` nullif(trim(concat_ws(' ', rp.address_line1,` +
           ` nullif(trim(rp.address_line2), ''))), '') AS address_line,`,
+      )
+    })
+
+    it('requires this office’s own consent on the seat, not just a global id', () => {
+      const { table } = layered(residentsOnly)
+
+      // resident_person_id is set once per user while consent is per panel, so
+      // a seat on this office without its own consent is not a resident row.
+      expect(table).toContain(' AND m.consent_accepted_at IS NOT NULL')
+    })
+
+    it('formats the resident phone from E.164 into the L2 cell shape', () => {
+      const { table } = layered(residentsOnly)
+
+      expect(table).toContain(
+        " CASE WHEN (length(regexp_replace(u.phone, '[^0-9]', '')) = 10" +
+          " OR (length(regexp_replace(u.phone, '[^0-9]', '')) = 11" +
+          " AND left(regexp_replace(u.phone, '[^0-9]', ''), 1) = '1'))" +
+          " AND right(regexp_replace(u.phone, '[^0-9]', ''), 10)" +
+          " RLIKE '^[2-9][0-9]{2}[2-9][0-9]{6}$'" +
+          " THEN concat('(', substring(right(regexp_replace(u.phone," +
+          " '[^0-9]', ''), 10), 1, 3), ') '," +
+          ' substring(right(regexp_replace(u.phone,' +
+          " '[^0-9]', ''), 10), 4, 3), '-'," +
+          ' substring(right(regexp_replace(u.phone,' +
+          " '[^0-9]', ''), 10), 7, 4)) ELSE NULL END AS cell_phone,",
       )
     })
 
