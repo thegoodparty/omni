@@ -72,6 +72,8 @@ import { OutreachSendDateService } from './outreachSendDate.service'
  * See docs/features/serve-sms.md, "Layer 1: Delivery", Inbound.
  */
 
+const FIRST_SEND_SEQ = 1
+
 // How long after the send fulfilment is expected to have results back. The
 // same three business days polls quotes as its estimated completion
 // (`estimatedCompletionDate` in polls.service.ts), so the two Serve products
@@ -599,6 +601,7 @@ export class OutreachResultsAdminService extends createPrismaBase(
       await this.client.outreachTextHandoff.updateMany({
         where: {
           outreachId,
+          sendSeq: FIRST_SEND_SEQ,
           status: OutreachHandoffStatus.queued,
         },
         data: {

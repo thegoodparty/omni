@@ -18,6 +18,7 @@ import { S3Service } from '@/vendors/aws/services/s3.service'
 import { resolveSendingNumber } from '@/vendors/scaleToWin/config/sendingNumbers.config'
 import {
   expectedTextingHoursZone,
+  resolveServeTemplateCampaignId,
   resolveTemplateCampaignId,
 } from '@/vendors/scaleToWin/config/templates.config'
 import { ScaleToWinCampaignStatus } from '@/vendors/scaleToWin/schemas/scaleToWinCampaign.schema'
@@ -34,6 +35,14 @@ import {
 import { recordManagedPanelHandoffApiSteps } from '../observability/managedPanelHandoff.metrics'
 import { resolveBucket } from '../util/outreachTextCsvLocation.util'
 import { checkS2wLoadCounts } from '../util/s2wCountCheck.util'
+import {
+  S2W_SEND_KIND_SELECT,
+  s2wCampaignName,
+  s2wCsvFileName,
+  s2wSendKind,
+  usesPanelTemplate,
+} from '../util/s2wSendKind.util'
+import { OutreachSendDateService } from './outreachSendDate.service'
 import { OutreachPanelRepliesService } from './outreachPanelReplies.service'
 
 // Dev and prod only, as the overdue sweep: every preview stack runs its own
@@ -46,6 +55,7 @@ const HTTP_TOO_MANY_REQUESTS = 429
 const HTTP_SERVER_ERROR_MIN = 500
 
 const CAMPAIGN_NAME_MAX_LENGTH = 255
+const FIRST_SEND_SEQ = 1
 // Serve's only merge tag (contracts MergeTag.const.ts). Scale to Win scripts
 // are Liquid, so any other `{{` or a `{%` would render as something else.
 const SERVE_FIRST_NAME_TAG = '{{first_name}}'
@@ -114,6 +124,7 @@ export class S2wPanelWaveSweepService extends createPrismaBase(
     private readonly campaigns: ScaleToWinCampaignService,
     private readonly contacts: ScaleToWinContactsService,
     private readonly panelReplies: OutreachPanelRepliesService,
+    private readonly sendDates: OutreachSendDateService,
   ) {
     super()
   }
@@ -284,29 +295,19 @@ export class S2wPanelWaveSweepService extends createPrismaBase(
   // send-full: a started send can't be canceled through the API, so a shadow
   // row ends at checked and a person sends it in Scale to Win.
 
-  // pending to created: copy the zone's template with the wave's script and
-  // sending number. A crash between the copy and the write leaves a draft
-  // that texts no one; the next run copies again, and the `#<outreachId>` in
-  // the name lets a person archive the orphan.
+  // pending to created: copy the zone's template with the send's script and
+  // sending number. A panel wave or its confirmation copies the panel
+  // template, every other send the `{Serve}` one. A crash between the copy
+  // and the write leaves a draft that texts no one; the next run copies
+  // again, and the `#<outreachId>` in the name lets a person archive the
+  // orphan.
   buildCampaign: StepHandler = async (row) => {
-    const templateId = resolveTemplateCampaignId(row.timeZone)
-    if (!templateId) {
-      await this.stop(row, 'no_template_for_zone', {
-        cause: `No template campaign is configured for ${row.timeZone}`,
-      })
-      return
-    }
-    if (!row.recipientCsvKey || !row.recipientCount) {
-      await this.stop(row, 'recipient_csv_missing', {
-        cause: 'The hand-off has no recipient CSV or count',
-      })
-      return
-    }
     const { outreach } = await this.model.findUniqueOrThrow({
       where: { id: row.id },
       select: {
         outreach: {
           select: {
+            ...S2W_SEND_KIND_SELECT,
             message: true,
             organizationSlug: true,
             organization: {
@@ -320,6 +321,24 @@ export class S2wPanelWaveSweepService extends createPrismaBase(
         },
       },
     })
+    const kind = s2wSendKind(outreach)
+    const templateId = (
+      usesPanelTemplate(kind)
+        ? resolveTemplateCampaignId
+        : resolveServeTemplateCampaignId
+    )(row.timeZone)
+    if (!templateId) {
+      await this.stop(row, 'no_template_for_zone', {
+        cause: `No template campaign is configured for ${row.timeZone}`,
+      })
+      return
+    }
+    if (!row.recipientCsvKey || !row.recipientCount) {
+      await this.stop(row, 'recipient_csv_missing', {
+        cause: 'The hand-off has no recipient CSV or count',
+      })
+      return
+    }
     if (!outreach.message) {
       await this.stop(row, 'message_missing', {
         cause: 'The outreach has no message to send',
@@ -339,7 +358,7 @@ export class S2wPanelWaveSweepService extends createPrismaBase(
       })
     const owner = outreach.organization?.owner
     const official = (owner && getUserFullName(owner)) || 'Unknown'
-    const name = `{Serve-Civic Panel} Panel wave #${row.outreachId} - ${official}`
+    const name = s2wCampaignName(kind, row.outreachId, row.sendSeq, official)
 
     const campaign = await this.campaigns.copy(templateId, {
       name: name.slice(0, CAMPAIGN_NAME_MAX_LENGTH),
@@ -537,17 +556,38 @@ export class S2wPanelWaveSweepService extends createPrismaBase(
 
   // Any step to sent, a stopped row included: Scale to Win has sent it, so
   // the only guard is the step the read was made at. The one run that moves
-  // the row dates the reply window and fires Wave Sent. A crash between the
-  // two leaves the window to the wave job, which dates a null window from the
-  // hand-off's sendAt, and to the replies upload, which dates it from the
-  // export.
+  // the row does the rest. A panel wave dates its reply window and fires
+  // Wave Sent; a crash between the two leaves the window to the wave job,
+  // which dates a null window from the hand-off's sendAt, and to the replies
+  // upload, which dates it from the export. A first send of any other kind
+  // records the day it went out on the outreach in the same transaction as
+  // `sentAt`: once a sender has recorded the send, nothing else may fill that
+  // day in, and a recorded row is never visited again.
   private async recordSent(row: ApiHandoffRow): Promise<void> {
-    const sentAt = new Date()
-    const { count } = await this.model.updateMany({
-      where: { id: row.id, apiStep: row.apiStep },
-      data: { apiStep: OutreachHandoffApiStep.sent, sentAt },
+    const { outreach } = await this.model.findUniqueOrThrow({
+      where: { id: row.id },
+      select: { outreach: { select: S2W_SEND_KIND_SELECT } },
     })
-    if (count === 0) return
+    const kind = s2wSendKind(outreach)
+    const recordsDay = kind !== 'panel_wave' && row.sendSeq === FIRST_SEND_SEQ
+    const sentAt = new Date()
+    const moved = await this.client.$transaction(async (tx) => {
+      const { count } = await tx.outreachTextHandoff.updateMany({
+        where: { id: row.id, apiStep: row.apiStep },
+        data: { apiStep: OutreachHandoffApiStep.sent, sentAt },
+      })
+      if (count === 0) return false
+      if (recordsDay) {
+        await this.sendDates.recordFromSender(
+          tx,
+          row.outreachId,
+          sentAt,
+          row.timeZone,
+        )
+      }
+      return true
+    })
+    if (!moved) return
     this.logger.info(
       {
         handoffId: row.id,
@@ -557,7 +597,9 @@ export class S2wPanelWaveSweepService extends createPrismaBase(
       },
       'Scale to Win panel wave sent',
     )
-    await this.panelReplies.openAgentReplyWindow(row.outreachId, sentAt)
+    if (kind === 'panel_wave') {
+      await this.panelReplies.openAgentReplyWindow(row.outreachId, sentAt)
+    }
   }
 
   // Scale to Win asks for a retry on an interrupted load. One re-upload; a
@@ -597,11 +639,19 @@ export class S2wPanelWaveSweepService extends createPrismaBase(
       row.recipientCsvKey,
     )
     if (!object) return false
+    const { outreach } = await this.model.findUniqueOrThrow({
+      where: { id: row.id },
+      select: { outreach: { select: S2W_SEND_KIND_SELECT } },
+    })
     try {
       const { signedPutUrl, token } = await this.contacts.presignedPut({
         type: S2W_CONTACT_CSV_UPLOAD_TYPE,
         contentType: MimeTypes.IMAGE_CSV,
-        fileName: `outreach-${row.outreachId}.csv`,
+        fileName: s2wCsvFileName(
+          s2wSendKind(outreach),
+          row.outreachId,
+          row.sendSeq,
+        ),
       })
       await this.contacts.putCsv({
         signedPutUrl,

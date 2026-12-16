@@ -1,8 +1,12 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
+  prodServeTemplateCampaignIdByZone,
   prodTemplateCampaignIdByZone,
+  resolveServeTemplateCampaignId,
   resolveTemplateCampaignId,
+  sandboxServeTemplateCampaignIdByZone,
   sandboxTemplateCampaignIdByZone,
+  SEND_WINDOW_ZONES,
 } from './templates.config'
 
 describe('resolveTemplateCampaignId', () => {
@@ -27,5 +31,60 @@ describe('resolveTemplateCampaignId', () => {
 
   it('returns null for a zone that is not a send window', () => {
     expect(resolveTemplateCampaignId('America/Chicago', true)).toBeNull()
+  })
+})
+
+describe('resolveServeTemplateCampaignId', () => {
+  const sandboxBefore = { ...sandboxServeTemplateCampaignIdByZone }
+  const prodBefore = { ...prodServeTemplateCampaignIdByZone }
+
+  beforeEach(() => {
+    Object.assign(sandboxServeTemplateCampaignIdByZone, {
+      'US/Central': 'sandbox-serve-central',
+      'US/Pacific': '',
+    })
+    Object.assign(prodServeTemplateCampaignIdByZone, {
+      'US/Central': 'prod-serve-central',
+    })
+  })
+
+  afterEach(() => {
+    Object.assign(sandboxServeTemplateCampaignIdByZone, sandboxBefore)
+    Object.assign(prodServeTemplateCampaignIdByZone, prodBefore)
+  })
+
+  it("copies the main account's {Serve} template on prod", () => {
+    expect(resolveServeTemplateCampaignId('US/Central', true)).toBe(
+      'prod-serve-central',
+    )
+  })
+
+  it("copies the sandbox's {Serve} template everywhere else", () => {
+    expect(resolveServeTemplateCampaignId('US/Central', false)).toBe(
+      'sandbox-serve-central',
+    )
+  })
+
+  it('does not read the panel tables', () => {
+    expect(resolveServeTemplateCampaignId('US/Central', false)).not.toBe(
+      resolveTemplateCampaignId('US/Central', false),
+    )
+  })
+
+  it('returns null for a zone whose {Serve} id is empty', () => {
+    expect(resolveServeTemplateCampaignId('US/Pacific', false)).toBeNull()
+  })
+
+  it('returns null for a zone that is not a send window', () => {
+    expect(resolveServeTemplateCampaignId('America/Chicago', true)).toBeNull()
+  })
+})
+
+describe('the {Serve} template tables', () => {
+  it('cover every send window zone', () => {
+    for (const zone of SEND_WINDOW_ZONES) {
+      expect(sandboxServeTemplateCampaignIdByZone).toHaveProperty(zone)
+      expect(prodServeTemplateCampaignIdByZone).toHaveProperty(zone)
+    }
   })
 })

@@ -69,6 +69,7 @@ const movableFollowUpWhere = (
 })
 
 const RESULTS_UPLOAD = 'results upload'
+const SCALE_TO_WIN_SWEEP = 'scale to win sweep'
 
 const SENDER_RECORDED =
   'Scale to Win recorded when this text went out, so it cannot be changed here.'
@@ -205,6 +206,42 @@ export class OutreachSendDateService extends createPrismaBase(MODELS.Outreach) {
         followUpOutreachId: movedFollowUp,
       },
       '[Outreach] results upload set the day a text went out',
+    )
+  }
+
+  // The sweep saw a send it built through Scale to Win begin, which is the
+  // real day. `senderSentOn` hides `sentOn` from staff and the upload once an
+  // api row has `sentAt`, so this is the only writer left. The day is read in
+  // the hand-off's zone, the one `senderSentOn` shows staff, so the two never
+  // disagree near midnight. It runs in the transaction that records `sentAt`,
+  // so one cannot land without the other. A day already set, by staff or by
+  // an upload that ran first, stays.
+  async recordFromSender(
+    tx: Tx,
+    outreachId: number,
+    sentAt: Date,
+    timeZone: string,
+  ): Promise<void> {
+    const sentOn = formatInTimeZone(sentAt, timeZone, DAY)
+    const now = new Date()
+    const { count } = await tx.outreach.updateMany({
+      where: { id: outreachId, sentOn: null },
+      data: { sentOn },
+    })
+    if (count === 0) return
+    const followUpOutreachId = await this.moveFollowUp(
+      tx,
+      outreachId,
+      sentOn,
+      now,
+      {
+        sendDateCorrectedAt: now,
+        sendDateCorrectedBy: SCALE_TO_WIN_SWEEP,
+      },
+    )
+    this.logger.info(
+      { outreachId, to: sentOn, followUpOutreachId },
+      '[Outreach] Scale to Win recorded the day a text went out',
     )
   }
 
