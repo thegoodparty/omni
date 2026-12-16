@@ -66,6 +66,7 @@ export default function PinForm({
               <InputOTPSlot
                 key={index}
                 index={index}
+                className="size-12"
                 aria-invalid={Boolean(error) || undefined}
               />
             ))}
