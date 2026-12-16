@@ -172,10 +172,9 @@ office can have residents and `serve-import-contacts` off — so
   upload row cannot join and no upload column is reachable — only residents.
 - Without `residentLayer` the resident branch is not referenced at all, so a
   read never names the resident tables unless the layer is on.
-- Upload-first projections then read L2 only (`b.\`…\``, no `coalesce` with
-  `o.` — a fallback would still hand the office an upload's number for a
-  person L2 left blank), `Email` projects NULL, and `ContactSource` never
-  says `imported`.
+- Upload-first projections then read L2 only (`b.\`…\``, no `coalesce`with`o.`— a fallback would still hand the office an upload's number for a
+person L2 left blank),`Email`projects NULL, and`ContactSource`never
+says`imported`.
 - The source is decided after the join, because it depends on whether a base
   L2 row exists: `b.id IS NOT NULL` is `l2`, else `is_resident` is
   `residentSignup` (when the resident branch is on), else `is_new` is
