@@ -34,6 +34,7 @@ const SERVE_CIVIC_PANEL_ACTIVITY_COPY: {
     phone_banking: 'Joined on a call',
     manual: 'Added by you',
     share_page: 'Joined',
+    resident_signup: 'Joined',
   },
   left: {
     sms: 'Left by text',
@@ -41,6 +42,7 @@ const SERVE_CIVIC_PANEL_ACTIVITY_COPY: {
     phone_banking: 'Left on a call',
     manual: 'Removed by you',
     share_page: 'Left the civic panel',
+    resident_signup: 'Left the civic panel',
   },
   lastAsked: 'Last asked',
 }

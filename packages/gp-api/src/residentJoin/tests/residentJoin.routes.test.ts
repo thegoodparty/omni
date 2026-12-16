@@ -1020,10 +1020,43 @@ describe('POST /v1/resident-join/panel', () => {
     const second = await joinPanel(slug)
 
     expect(second.status).toBe(200)
+    expect(second.data).toEqual({ civicPanel: 'member' })
     expect(
       await service.prisma.contactStatusEvent.count({
         where: { organizationSlug: slug, personId, field: 'civic_panel' },
       }),
     ).toBe(1)
+  })
+
+  // The client calls this on every visit to the setup step, so a resident who
+  // has since left the panel must not be put back on it — that would text
+  // somebody who opted out. Only an absent row is seeded.
+  it('does not put a resident back on the panel after they left', async () => {
+    const { slug } = await asResident()
+    await consentTo(slug)
+    const personId = '0198a0b0-0000-7000-8000-000000000003'
+    await service.prisma.user.update({
+      where: { id: service.user.id },
+      data: { residentPersonId: personId },
+    })
+    await service.prisma.contactCurrentStatus.create({
+      data: {
+        organizationSlug: slug,
+        personId,
+        field: 'civic_panel',
+        value: 'left',
+      },
+    })
+
+    const res = await joinPanel(slug)
+
+    expect(res.status).toBe(200)
+    expect(res.data).toEqual({ civicPanel: 'left' })
+    expect((await civicPanelStatus(slug, personId))?.value).toBe('left')
+    expect(
+      await service.prisma.contactStatusEvent.count({
+        where: { organizationSlug: slug, personId, field: 'civic_panel' },
+      }),
+    ).toBe(0)
   })
 })

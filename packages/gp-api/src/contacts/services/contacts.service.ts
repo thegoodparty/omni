@@ -172,6 +172,9 @@ const JOINED_BY_SOURCE = [
   ['civicPanelJoinedByDoor', ContactStatusSource.door_knock],
   ['civicPanelJoinedByPhone', ContactStatusSource.phone_banking],
   ['civicPanelJoinedByHand', ContactStatusSource.manual],
+  // A resident who signed themselves up is hand-entered in the summary's
+  // buckets; the list behind that bubble has to match.
+  ['civicPanelJoinedByHand', ContactStatusSource.resident_signup],
 ] as const satisfies readonly (readonly [
   keyof VoterFileFilter,
   ContactStatusSource,

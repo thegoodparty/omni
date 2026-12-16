@@ -341,7 +341,21 @@ export class ResidentJoinService extends createPrismaBase(
       where: { id: user.id },
       select: { residentPersonId: true },
     })
-    if (residentPersonId) {
+    if (!residentPersonId) return { civicPanel: CivicPanelStatus.left }
+    // Seed the member status once, and never overwrite it afterwards. The
+    // client calls this on every visit to the setup step, so a resident who
+    // has since left the panel (a STOP/LEAVE reply, a canvass answer, or the
+    // official removing them) is a `left` row by then — re-writing `member`
+    // would put someone who opted out back on the panel and into its sends.
+    // `changeStatus` alone cannot express that: it is a no-op only when the
+    // value already matches, and the value seen here may be a stale `left`
+    // seed. So only a resident with no row at all is seeded.
+    const current = await this.contactStatus.currentStatusForPeople(
+      resolved.organization.slug,
+      ContactStatusField.civic_panel,
+      [residentPersonId],
+    )
+    if (!current.has(residentPersonId)) {
       await this.contactStatus.changeStatus({
         organizationSlug: resolved.organization.slug,
         personId: residentPersonId,
@@ -352,8 +366,17 @@ export class ResidentJoinService extends createPrismaBase(
         actorUserId: null,
         fallbackFromValue: CivicPanelStatus.left,
       })
+      return { civicPanel: CivicPanelStatus.member }
     }
-    return { civicPanel: CivicPanelStatus.member }
+    // Already answered: report what the record says, not what this route
+    // would have written. A resident who has since left stays left.
+    const existing = current.get(residentPersonId)
+    return {
+      civicPanel:
+        existing === CivicPanelStatus.member
+          ? CivicPanelStatus.member
+          : CivicPanelStatus.left,
+    }
   }
 
   private async resolveOfficeName(

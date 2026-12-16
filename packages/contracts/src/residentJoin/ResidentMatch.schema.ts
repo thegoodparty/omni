@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { CivicPanelStatusSchema } from '../people/ContactStatus.schema'
 
 // The three ways a resident's first onboarding match can end, plus the two
 // states that are not an answer: the voter file could not be read, or the
@@ -126,9 +127,10 @@ export type ResidentPanelJoinRequest = z.infer<
 >
 
 export const ResidentPanelJoinResponseSchema = z.object({
-  // The status written for the contact record: `member` on the first call,
-  // and still `member` on a repeat (the write is idempotent).
-  civicPanel: z.enum(['member']),
+  // The resident's status after the call: `member` when this seeded it, and
+  // whatever the contact status already says otherwise (a resident who has
+  // since left the panel is not put back on it).
+  civicPanel: CivicPanelStatusSchema,
 })
 export type ResidentPanelJoinResponse = z.infer<
   typeof ResidentPanelJoinResponseSchema
