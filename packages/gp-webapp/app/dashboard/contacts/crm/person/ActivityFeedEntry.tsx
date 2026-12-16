@@ -107,6 +107,7 @@ const SOURCE_SUBJECTS: Partial<Record<ContactStatusSource, string>> = {
   sms: 'A text reply',
   door_knock: 'A door knock',
   phone_banking: 'A call',
+  resident_signup: 'A sign-up',
 }
 
 // No per-outreach detail route exists in this app (app/dashboard/outreach has
@@ -319,7 +320,12 @@ export const StatusChangeActivityRow: React.FC<{
       ? activity.data.toLabel === CIVIC_PANEL_STATUS_LABELS.member
         ? 'Joined by replying JOIN to a text'
         : 'Left by replying LEAVE or STOP to a text'
-      : `${actor} ${verb} ${fieldLabel} ${valueClause}`
+      : activity.data.field === 'civic_panel' &&
+          activity.data.source === 'resident_signup'
+        ? activity.data.toLabel === CIVIC_PANEL_STATUS_LABELS.member
+          ? 'Joined by signing up on the office’s page'
+          : 'Left the civic panel'
+        : `${actor} ${verb} ${fieldLabel} ${valueClause}`
 
   return (
     <div className="flex flex-col gap-1 mb-3">

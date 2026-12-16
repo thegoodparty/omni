@@ -29,12 +29,12 @@ until a verified second channel exists.
 
 Three outcomes are visible to the resident: `verified` (name plus one hard
 identifier, unique candidate), `needs_confirmation` (a single candidate worth
-showing: a name alone, a nickname, or a prefix), and `new` (nobody to show, and
-nothing written). **Rejecting answers `new` and mints the resident's own id**:
-the card showed them somebody and they said "that's not me", which is an answer
-to a question we asked, so the column is recorded write-once and the step is
-settled. (Nobody to show now mints too — see
-`2026-12-17-a-nobody-match-mints-the-residents-own-id`.)
+showing: a name alone, a nickname, or a prefix), and `new`. **Rejecting answers
+`new` and mints the resident's own id**: the card showed them somebody and they
+said "that's not me", which is an answer to a question we asked, so the column
+is recorded write-once and the step is settled. Nobody to show — an empty or
+unshowable candidate set — mints the same way: see
+`2026-12-17-a-nobody-match-mints-the-residents-own-id`.
 `outcome: 'unavailable'` is the fourth answer: nothing was written, and the
 resident continues to the shell with the step retryable.
 

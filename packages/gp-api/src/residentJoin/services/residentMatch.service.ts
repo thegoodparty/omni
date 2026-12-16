@@ -105,8 +105,11 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
   // A reject is the resident telling us the offered candidate is not them:
   // they were shown somebody and said no, which is an affirmative answer about
   // themselves even though it names nobody, so it mints them their own id and
-  // the step is settled. "Nobody to show" is NOT an answer — the resident was
-  // never asked — so it writes nothing and a later visit retries.
+  // the step is settled. "Nobody to show" — an empty or unshowable candidate
+  // set — mints the same way (ADR 2026-12-17): the resident gave their name and
+  // address and has nobody in the file worth offering, and leaving the column
+  // null would leave them with no person at all. Both also seed them onto the
+  // office's civic panel in the contact status the CRM reads.
   async match(
     officeSlug: string,
     user: User,
@@ -226,7 +229,8 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
     // flip between two people, and several people sharing the name with
     // nothing agreeing is no single person to recognise. Both answer `new`
     // rather than ask. A surviving candidate with no read-back person is the
-    // same answer, and none of them writes anything.
+    // same answer. `new` here is the caller's cue to mint — the same ending as
+    // nobody at all (the caller records the mint).
     if (!top || !shown) return { candidate: null, response: null }
 
     // A tie is not a match. The import engine requires the top candidate to

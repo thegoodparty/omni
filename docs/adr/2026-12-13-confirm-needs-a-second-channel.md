@@ -17,17 +17,14 @@ superseded_by:
 
 `POST /v1/resident-join/match` refuses `decision: 'confirm'` with a 400, and
 `ResidentMatchResponse.confirmable` is always `false`. The route stays, the
-contract shape stays, and `reject` still works, and it is the ONE ending that
-writes `User.residentPersonId`: the resident was shown a candidate and said
-"That's not me", which is an answer, so the route mints them their own uuid v7
-under the write-once guard and the step is settled. Confirming is off, so the
-column is never set from a claim. (This record's rule that a match finding
-nobody writes nothing is superseded: see 2026-12-17, a nobody match mints the
-resident's own id. Confirming still stays off.)
+contract shape stays, and `reject` still works: the resident was shown a
+candidate and said "That's not me", which is an answer, so the route mints them
+their own uuid v7 under the write-once guard and the step is settled. Nobody to
+show mints too now (see 2026-12-17). Confirming is off, so the column is never
+set from a claim.
 
-The mint-on-reject change (only an explicit reject writes the column, not a
-first-run nobody) was approved by swain; the nobody rule was later reversed by
-swain.
+The mint-on-reject change was approved by swain; the rule that a first-run
+nobody writes nothing was reversed by swain on 2026-12-17.
 
 The read is narrowed, not closed, and this record says what remains. The
 candidate this route returns is a name the resident typed (or the voter's first
