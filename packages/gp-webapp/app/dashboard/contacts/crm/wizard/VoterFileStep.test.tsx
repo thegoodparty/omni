@@ -3,6 +3,10 @@ import { fireEvent, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { render } from 'helpers/test-utils/render'
 import VoterFileStep from './VoterFileStep'
+import {
+  RESIDENT_SOURCE_OPTIONS,
+  SOURCE_OPTIONS,
+} from '../shared/activityConditionOptions'
 import type { SupportStatusRollup } from '../shared/contacts-types'
 
 // ENG-10837: the Support status section shows all five SupportStatusRollup
@@ -1042,8 +1046,12 @@ describe('VoterFileStep — Source', () => {
       />,
     )
 
-  it('renders first, with Voter file and Imported, when Create a list passes it', () => {
-    renderStep({ source: [], onSourceChange: vi.fn() })
+  it('renders first, with its own options, when Create a list passes it', () => {
+    renderStep({
+      source: [],
+      onSourceChange: vi.fn(),
+      sourceOptions: SOURCE_OPTIONS,
+    })
 
     const headings = screen
       .getAllByRole('heading', { level: 4 })
@@ -1054,16 +1062,30 @@ describe('VoterFileStep — Source', () => {
     expect(within(pills).getByText('Imported')).toBeInTheDocument()
   })
 
+  it('renders Serve its one value', () => {
+    renderStep({
+      source: [],
+      onSourceChange: vi.fn(),
+      sourceOptions: RESIDENT_SOURCE_OPTIONS,
+      isElectedOfficial: true,
+    })
+
+    const pills = screen.getByLabelText('Source')
+    expect(within(pills).getByText('Signed up themselves')).toBeInTheDocument()
+    expect(within(pills).queryByText('Imported')).toBeNull()
+  })
+
   it('stays off the surfaces that do not pass it', () => {
     renderStep()
 
     expect(screen.queryByText('Source')).toBeNull()
   })
 
-  it('stays off Serve', () => {
+  it('stays off where no value can be true', () => {
     renderStep({
       source: [],
       onSourceChange: vi.fn(),
+      sourceOptions: [],
       isElectedOfficial: true,
     })
 
@@ -1073,7 +1095,7 @@ describe('VoterFileStep — Source', () => {
   it('reports a single pick', async () => {
     const user = userEvent.setup()
     const onSourceChange = vi.fn()
-    renderStep({ source: [], onSourceChange })
+    renderStep({ source: [], onSourceChange, sourceOptions: SOURCE_OPTIONS })
 
     await user.click(
       within(screen.getByLabelText('Source')).getByText('Imported'),
@@ -1085,7 +1107,11 @@ describe('VoterFileStep — Source', () => {
   it('counts as a selection for Clear filters, which clears it', async () => {
     const user = userEvent.setup()
     const onSourceChange = vi.fn()
-    renderStep({ source: ['imported'], onSourceChange })
+    renderStep({
+      source: ['imported'],
+      onSourceChange,
+      sourceOptions: SOURCE_OPTIONS,
+    })
 
     await user.click(screen.getByRole('button', { name: 'Clear filters' }))
 
@@ -1148,6 +1174,7 @@ describe('VoterFileStep — Imported in', () => {
       isElectedOfficial: false,
       source: [],
       onSourceChange: vi.fn(),
+      sourceOptions: SOURCE_OPTIONS,
       contactUploadIds: [],
       onContactUploadIdsChange: vi.fn(),
       importedIn,

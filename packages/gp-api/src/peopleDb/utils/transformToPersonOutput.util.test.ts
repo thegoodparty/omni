@@ -3,6 +3,7 @@ import {
   mapLanguage,
   mapPoliticalParty,
   mapVoterStatus,
+  mapContactSource,
 } from './transformToPersonOutput.util'
 import {
   classifyPoliticalParty,
@@ -136,5 +137,29 @@ describe('mapVoterStatus', () => {
     expect(mapVoterStatus('Occasional')).toBeNull()
     expect(mapVoterStatus('super')).toBeNull() // case-sensitive enum
     expect(mapVoterStatus('garbage')).toBeNull()
+  })
+})
+
+describe('mapContactSource', () => {
+  it('reads the three sources the overlay projects', () => {
+    expect(mapContactSource('l2')).toBe('l2')
+    expect(mapContactSource('imported')).toBe('imported')
+    expect(mapContactSource('residentSignup')).toBe('residentSignup')
+  })
+
+  it('reads anything else as the voter file, so an older read is unchanged', () => {
+    // No column, a view that has not shipped it, an expression that changed
+    // spelling: none of those is a claim about the person.
+    expect(mapContactSource(null)).toBe('l2')
+    expect(mapContactSource(undefined)).toBe('l2')
+    expect(mapContactSource('')).toBe('l2')
+    expect(mapContactSource('resident_signup')).toBe('l2')
+    expect(mapContactSource('garbage')).toBe('l2')
+  })
+
+  it('never reads a resident as an imported new contact', () => {
+    // The distinction ContactIsNew cannot make: a resident who is also an L2
+    // voter is `l2` for that flag and `residentSignup` here.
+    expect(mapContactSource('residentSignup')).not.toBe('imported')
   })
 })

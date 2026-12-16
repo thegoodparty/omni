@@ -351,7 +351,7 @@ export class DatabricksVoterService {
   ): Promise<PeopleListDetailAggregatesResponse> {
     const district = await this.resolveDistrict(dto.districtId, dataset)
     const countNew =
-      options.countNewContacts === true && dataset.overlayOrgSlug !== undefined
+      options.countNewContacts === true && dataset.overlayUploads === true
     const { rows } = await this.run(
       buildListDetailAggregatesSql({
         district,
@@ -583,7 +583,7 @@ export class DatabricksVoterService {
     const countNewContacts =
       dto.countNewContacts === true &&
       !groupByHousehold &&
-      dataset.overlayOrgSlug !== undefined
+      dataset.overlayUploads === true
     const [countRows, pageRows] = await Promise.all([
       dto.skipCount
         ? Promise.resolve(null)
@@ -647,7 +647,10 @@ export class DatabricksVoterService {
   async findStats(
     districtId: string,
     dataset: PeopleDataset,
-    options: { countNewContacts?: boolean } = {},
+    options: {
+      countNewContacts?: boolean
+      countResidentSignups?: boolean
+    } = {},
   ): Promise<ComputedDistrictStats | null> {
     const district = await this.resolveDistrict(districtId, dataset)
     const statsRead = this.run(buildDistrictStatsSql(district, options))
