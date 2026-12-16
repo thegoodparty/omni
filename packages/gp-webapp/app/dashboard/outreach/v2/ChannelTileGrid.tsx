@@ -285,7 +285,7 @@ export const ChannelTileGrid = ({
 
   return (
     <section className="space-y-3">
-      <div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
+      <div className="flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between sm:gap-4">
         <div>
           <h2 className="text-lg font-semibold text-foreground">
             Send outreach
@@ -294,38 +294,36 @@ export const ChannelTileGrid = ({
             Pick a channel to draft and send.
           </p>
         </div>
-        {!groupByPlan && <OutreachCreditBalance />}
+        <OutreachCreditBalance />
       </div>
       {groupByPlan ? (
-        <div
-          className={cn(
-            'flex flex-col gap-4 lg:grid lg:grid-cols-5 lg:gap-3',
-            onCreateEmail && 'lg:grid-cols-6',
-          )}
-        >
-          <div className="flex flex-col gap-2">
-            <p className="flex h-6 items-center text-sm font-medium text-muted-foreground">
-              Free
-            </p>
+        <div className="flex flex-col gap-8 lg:flex-row">
+          {/* Sized so the social tile matches a Pro tile across the wider gap:
+              (width - gap between groups - gaps inside the Pro row) / tiles. */}
+          <div
+            className={cn(
+              'flex flex-col gap-2 lg:w-[calc((100%-68px)/5)] lg:flex-none',
+              onCreateEmail && 'lg:w-[calc((100%-80px)/6)]',
+            )}
+          >
+            <div className="flex h-6 items-center gap-3">
+              <p className="text-sm font-medium text-muted-foreground">Free</p>
+              <div
+                aria-hidden
+                className="hidden h-px flex-1 bg-base-border lg:block"
+              />
+            </div>
             <div className="grid flex-1">
               {renderTile(OUTREACH_TYPES.socialMedia)}
             </div>
           </div>
-          <div
-            className={cn(
-              'relative flex flex-col gap-2 lg:col-span-4',
-              onCreateEmail && 'lg:col-span-5',
-            )}
-          >
-            {/* Sits in the grid gap, so the tiles keep their widths. Below lg
-                the groups stack and their labels already divide them. */}
-            <div
-              aria-hidden
-              className="absolute top-8 bottom-0 -left-[6.5px] hidden w-px bg-base-border lg:block"
-            />
-            <div className="flex h-6 items-center justify-between gap-4">
+          <div className="flex min-w-0 flex-1 flex-col gap-2">
+            <div className="flex h-6 items-center gap-3">
               <ProLockedLockup />
-              <OutreachCreditBalance />
+              <div
+                aria-hidden
+                className="hidden h-px flex-1 bg-base-border lg:block"
+              />
             </div>
             <div
               className={cn(
