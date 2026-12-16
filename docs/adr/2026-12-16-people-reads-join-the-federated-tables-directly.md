@@ -3,7 +3,7 @@ title: People reads join gp-api's federated tables directly instead of a dbt ove
 status: active
 decided_by: [swain]
 date: 2026-12-16
-code: []
+code: ['#4605']
 scope:
   - packages/gp-api/src/peopleDb/databricks/databricksVoterSql.util.ts
   - packages/gp-api/src/peopleDb/services/peopleDataset.service.ts
