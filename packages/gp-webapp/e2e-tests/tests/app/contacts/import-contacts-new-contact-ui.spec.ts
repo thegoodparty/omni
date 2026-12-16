@@ -9,6 +9,7 @@ import type {
   PresignContactUploadFileResponse,
 } from '@goodparty_org/contracts'
 import {
+  closePersonPanel,
   gotoCrmContacts,
   openPersonViaTypeahead,
 } from 'src/helpers/crm-contacts-e2e'
@@ -16,11 +17,18 @@ import { blockSlowScripts } from 'src/helpers/navigation.helper'
 import { setupProCampaignUser } from 'src/helpers/organizations'
 import { uniqueToken } from 'src/helpers/testIdentifiers.helper'
 
-// The Win agent's people read joins the org's imported contacts through the
-// same federated join over dev's Postgres that the CRM read uses. A PR preview
-// writes its imports to its own database, which Databricks cannot reach. So
-// this runs only against dev, where this test's rows are the rows the join
-// reads — the same reason import-contacts-people-reads.spec.ts carries the tag.
+// A Win campaign's imported contacts reach its CRM people read, its counts and
+// its person record in the browser — the read-side half of what a Win import
+// does. The federated join reads dev's Postgres, which a PR preview's own
+// database cannot reach, so this runs only against dev: the same reason
+// import-contacts-people-reads.spec.ts carries the tag.
+//
+// It does NOT cover the Win agent's people_data scope: there is no
+// deterministic HTTP surface for an agent's query_people_data (the Win chat
+// scope is a live LLM turn, and the background Win agents either use fixed
+// signals or refuse test-owned orgs). resolveAgentScope and the SQL join are
+// pinned by unit tests instead — peopleDataset.service.test.ts and
+// peopleDataQuery.test.ts.
 
 const COLUMN_MAPPING: ContactUploadColumnMapping = {
   firstName: 'First',
@@ -41,7 +49,7 @@ const phoneOf = (person: Person) =>
     /^\(\d{3}\) \d{3}-\d{4}$/.test(phone ?? ''),
   ) ?? null
 
-test('a Win campaign reads its imported contacts in the CRM and its people scope @dev-only', async ({
+test('a Win campaign’s imported contacts reach its CRM reads and the person record @dev-only', async ({
   page,
 }) => {
   test.setTimeout(8 * 60 * 1000)
@@ -91,9 +99,9 @@ test('a Win campaign reads its imported contacts in the CRM and its people scope
     .toLowerCase()
     .replace(/[^a-z0-9]/g, '')
   const lastName = `Zzyq${token.replace(/\d/g, (digit) => 'abcdefghij'[Number(digit)] ?? 'a')}`
-  const jordanEmail = `agent-reads-jordan-${token}@example.com`
-  const caseyEmail = `agent-reads-casey-${token}@example.com`
-  const voterEmail = `agent-reads-voter-${token}@example.com`
+  const jordanEmail = `new-contact-ui-jordan-${token}@example.com`
+  const caseyEmail = `new-contact-ui-casey-${token}@example.com`
+  const voterEmail = `new-contact-ui-voter-${token}@example.com`
   const csv = [
     'First,Last,Email,Phone',
     `Jordan,${lastName},${jordanEmail},`,
@@ -105,7 +113,7 @@ test('a Win campaign reads its imported contacts in the CRM and its people scope
     '/v1/contact-uploads/presign',
     {
       byteSize: Buffer.byteLength(csv),
-      fileName: 'agent-reads.csv',
+      fileName: 'new-contact-ui.csv',
       name: `Agent Reads E2E ${token.slice(-6)}`,
       consentAffirmed: true,
       columnMapping: COLUMN_MAPPING,
@@ -144,6 +152,11 @@ test('a Win campaign reads its imported contacts in the CRM and its people scope
       .filter((row) => row.isNewPerson)
       .map((row) => row.personId)
     expect(newIds).toHaveLength(2)
+    // The matched row points at the district voter it already knew, so the
+    // import gave an existing person a new field instead of a new person.
+    const matchedRow = processed.rows.find((row) => row.email === voterEmail)
+    expect(matchedRow?.personId).toBe(voter!.id)
+    expect(matchedRow?.isNewPerson).toBe(false)
 
     // The Win CRM people read sees the import: both new contacts come back
     // under the unique surname, flagged as new contacts.
@@ -164,7 +177,7 @@ test('a Win campaign reads its imported contacts in the CRM and its people scope
 
     // The same overlay the Win people scope joins (`contactOverlayTable`):
     // counts split voters from new contacts, and the district stats carry the
-    // new-contact subset the Win agent is told to subtract.
+    // new-contact subset the Win agent is told to subtract from a voter count.
     expect(await count({ source: ['imported'] })).toMatchObject({
       count: 2,
       newContactsCount: 2,
@@ -173,14 +186,49 @@ test('a Win campaign reads its imported contacts in the CRM and its people scope
       await client.get<ContactsStats>('/v1/contacts/stats')
     expect(stats.newContactsCount).toBe(2)
 
-    // The browser reads it the same way: the typeahead finds the imported
-    // person and the record says they are not in the voter file.
+    // The browser reads it the same way. The Voter Data page itself shows the
+    // import: the stat card gains its "New contacts added" row, and the
+    // all-contacts card says "All voters and contacts".
     await gotoCrmContacts(page)
+    await expect(page.getByRole('heading', { name: 'Voter Data' })).toBeVisible(
+      { timeout: 20_000 },
+    )
+    await expect(
+      page.getByText('New contacts added', { exact: true }).first(),
+    ).toBeVisible({ timeout: 30_000 })
+    await expect(
+      page.getByRole('heading', { name: 'All voters and contacts' }).first(),
+    ).toBeVisible({ timeout: 30_000 })
+
+    // The typeahead finds the imported person, and the record says they are
+    // not in the voter file.
     const jordan = added.find((person) => person.email === jordanEmail)!
     const panel = await openPersonViaTypeahead(page, jordan)
     await expect(panel.getByText('Not in your voter file').first()).toBeVisible(
       { timeout: 15_000 },
     )
+    await closePersonPanel(panel)
+
+    // And the matched voter: the record is the voter file's own person, with
+    // the email the import supplied in place of the file's blank.
+    const matchedPanel = await openPersonViaTypeahead(page, {
+      id: voter!.id,
+      firstName: voter!.firstName,
+      lastName: voter!.lastName,
+      nameSuffix: voter!.nameSuffix ?? null,
+      age: voter!.age,
+      gender: voter!.gender,
+      homeowner: voter!.homeowner,
+      cellPhone: voter!.cellPhone,
+    })
+    await expect(
+      matchedPanel.getByText(voterEmail, { exact: true }).first(),
+    ).toBeVisible({ timeout: 15_000 })
+    // A matched person is in the voter file, so the new-contact badge is not
+    // on their record.
+    await expect(
+      matchedPanel.getByText('Not in your voter file', { exact: true }),
+    ).toHaveCount(0)
   } finally {
     await client.delete(`/v1/contact-uploads/${presign.uploadId}`, {
       validateStatus: () => true,
