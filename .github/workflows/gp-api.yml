@@ -83,9 +83,12 @@ jobs:
           --health-timeout=5s
           --health-retries=5
     steps:
+      # Depth 2 so HEAD^1 is the commit this PR is based on: the drop-column
+      # check diffs against it, and on a push to main it is the previous head.
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
+          fetch-depth: 2
 
       # The release train's dev and prod gp-api deploy verification. A wrong
       # verdict either blocks a good deploy or passes a stale one, and neither
@@ -122,6 +125,15 @@ jobs:
 
       - name: Check no new SQS job types or @Cron jobs
         run: npm run check:legacy-background-work -w ${{ env.WORKSPACE }}
+
+      # A new task migrates at boot while the previous release is still serving
+      # with a Prisma client that names every mapped column. HEAD^1 is the PR's
+      # base tip on the merge commit and the previous main commit on a push;
+      # the depth-2 checkout above provides it.
+      - name: Check dropped columns left the Prisma schema before this change
+        env:
+          BASE_REF: HEAD^1
+        run: npm run check:drop-column-order -w ${{ env.WORKSPACE }}
 
       - name: Check Prisma migrations
         working-directory: ${{ env.WORKSPACE }}
