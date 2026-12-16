@@ -1018,22 +1018,13 @@ jwIDAQAB
         dev: '',
         prod: '73',
       }),
-      // The overlay join reads gp-api's Postgres directly through Lakehouse
-      // Federation; dev and previews read the dev foreign catalog, prod the
-      // prod one.
-      PEOPLE_DBX_FEDERATION_CATALOG: select({
-        preview: 'gp_api_pg_dev',
-        dev: 'gp_api_pg_dev',
-        prod: 'gp_api_pg',
-      }),
-      // Dev joins its residents. Preview stays off because a preview's
-      // database (gpdb_pr_<n>) is unreachable by Databricks, so its reads
-      // could never see its own residents; prod stays off until dev has
-      // confirmed the layer.
+      // Dev and prod join their residents. Preview stays off because a
+      // preview's database (gpdb_pr_<n>) is unreachable by Databricks, so its
+      // reads could never see its own residents.
       PEOPLE_DBX_RESIDENT_LAYER: select({
         preview: 'false',
         dev: 'true',
-        prod: 'false',
+        prod: 'true',
       }),
       SERVE_AGENT_CONTACT_OVERLAY_VIEW: select({
         preview: 'serve_agent_contact_overlay_dev',

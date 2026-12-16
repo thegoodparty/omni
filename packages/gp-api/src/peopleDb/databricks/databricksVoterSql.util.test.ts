@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import {
   HOUSEHOLD_KEY_RESIDENCE_COLUMNS,
   PeopleFiltersSchema,
@@ -1539,14 +1539,6 @@ describe('contactOverlayTable', () => {
   const both = { overlayUploads: true, residentLayer: true } as const
   const residentsOnly = { residentLayer: true } as const
 
-  beforeEach(() => {
-    vi.stubEnv('PEOPLE_DBX_FEDERATION_CATALOG', 'gp_api_pg_dev')
-  })
-
-  afterEach(() => {
-    vi.unstubAllEnvs()
-  })
-
   it('reads the plain table when the dataset has no overlay', () => {
     expect(contactOverlayTable(CONGRESSIONAL)).toBe(VOTERS_TABLE)
   })
@@ -1668,12 +1660,6 @@ describe('contactOverlayTable', () => {
 
     expect(district.table).toContain('AS `ContactSource`')
     expect(district.table).not.toContain(USER)
-  })
-
-  it('refuses a federation catalog that is not a bare identifier', () => {
-    vi.stubEnv('PEOPLE_DBX_FEDERATION_CATALOG', 'bad name; DROP TABLE x')
-
-    expect(() => overlaid(CONGRESSIONAL, CONGRESSIONAL.districtId)).toThrow()
   })
 
   it('leaves the plain read projecting l2 with no column named', () => {

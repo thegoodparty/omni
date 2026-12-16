@@ -58,8 +58,8 @@ voter-only columns, and `Registered_Voter` reads NULL for them
 (`registeredVoterSql`). `resolveDistrict` then sets `district.table` to
 `contactOverlayTable(...)`: the district-filtered people table FULL OUTER JOIN
 the org's imported contacts and its residents, read **directly** from gp-api's
-Postgres through Lakehouse Federation (`<PEOPLE_DBX_FEDERATION_CATALOG>.public`),
-not from a dbt view — one repo owns the read
+Postgres through Lakehouse Federation (`gp_api_pg_dev.public` in dev and
+previews, `gp_api_pg.public` in prod), not from a dbt view — one repo owns the read
 (`docs/adr/2026-10-29-people-reads-join-the-contact-overlay-at-read-time.md`).
 The upload branch is the fold the old dbt view ran: `contact_upload_match`
 JOIN `contact_upload` on `upload_id` and `organization_slug`, one row per
@@ -159,8 +159,8 @@ not exist. The check is a `CivicPanelMembership` on the office's
 `ManagedCivicPanel` whose user has a `residentPersonId` — a seat without one
 cannot appear, and opening the join for a panel of them would buy the
 ENG-11574 regression for nobody. A second, env-level switch
-(`PEOPLE_DBX_RESIDENT_LAYER`) holds the whole layer back. It is on in dev only; preview stays off because a preview's database is
-unreachable by Databricks, and prod stays off until dev confirms the layer.
+(`PEOPLE_DBX_RESIDENT_LAYER`) holds the whole layer back: on in dev and prod,
+off in preview, whose database is unreachable by Databricks.
 
 **The join has two flags, not one, and that is load-bearing.** The resident
 layer and the import overlay are gated by _different_ feature flags — a Serve
