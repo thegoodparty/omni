@@ -86,11 +86,13 @@ nothing more.
 The same reasoning covers the answers that do not claim anybody else. A reject
 is not a claim about the voter file — the resident is saying the person offered
 is somebody else, and the identity recorded is a fresh id of their own that
-names nobody — so it is the one answer this route records. "Nobody in the file"
-is different: the resident was never shown a candidate and never answered, so a
-mint there would be our guess, not their answer, and would close matching for
-every office on the strength of a typo, a maiden name or a recent move. That is
-why the first run leaves the column null and only an explicit reject writes it.
+names nobody — so the route records it: it mints the resident their own id
+under the write-once guard. "Nobody in the file" is different: the resident was
+never shown a candidate and never answered, so a mint there was once weighed
+against the risk of closing matching for every office on the strength of a typo
+or a recent move. That rule was reversed — nobody to show mints too, because
+leaving the column null left those residents with no person at all; see
+`2026-12-17-a-nobody-match-mints-the-residents-own-id`.
 
 A wrong claim that is permanent and unrecoverable is worse than a button that is
 not there. The step's whole value is that a resident tells us who they are; a
