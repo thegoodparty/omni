@@ -1,35 +1,25 @@
 import { Test, TestingModule } from '@nestjs/testing'
-import { DiscoveryModule, HttpAdapterHost, Reflector } from '@nestjs/core'
+import { Reflector } from '@nestjs/core'
 import {
   BadRequestException,
   ConflictException,
   HttpStatus,
-  ModuleMetadata,
   NotFoundException,
   RequestMethod,
 } from '@nestjs/common'
 import { DomainSource, DomainStatus } from '../../generated/prisma'
-import { IncomingRequest } from '@/authentication/authentication.types'
 import { M2MOnly } from '@/authentication/guards/M2MOnly.guard'
-import { PinoLogger } from 'nestjs-pino'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { DomainsController } from './domains.controller'
 import { DomainsService } from '../services/domains.service'
 import { WebsitesService } from '../services/websites.service'
 import { UseCampaignGuard } from 'src/campaigns/guards/UseCampaign.guard'
 import { REQUIRE_CAMPAIGN_META_KEY } from 'src/campaigns/decorators/UseCampaign.decorator'
-import { MCP_TOOL_KEY } from '@/mcp/decorators/McpTool.decorator'
-import { McpServerService } from '@/mcp/services/mcpServer.service'
-import { AgentMcpMarker } from '@/authentication/agentMcpMarker'
-import {
-  PurchaseDomainBodySchema,
-  PurchaseDomainResponseSchema,
-} from '../schemas/PurchaseDomain.schema'
+import { PurchaseDomainBodySchema } from '../schemas/PurchaseDomain.schema'
 import {
   createMockCampaign,
   createMockUser,
 } from '@/shared/test-utils/mockData.util'
-import { createMockLogger } from '@/shared/test-utils/mockLogger.util'
 
 describe('DomainsController.searchDomains', () => {
   let controller: DomainsController
@@ -138,14 +128,10 @@ describe('DomainsController.purchaseDomain', () => {
       user: createMockUser({ firstName: 'Jane', lastName: 'Doe' }),
     }
 
-    const result = await controller.purchaseDomain(
-      campaign,
-      {
-        domain: 'voteforjane.run',
-        maxPrice: 50,
-      },
-      {} as IncomingRequest,
-    )
+    const result = await controller.purchaseDomain(campaign, {
+      domain: 'voteforjane.run',
+      maxPrice: 50,
+    })
 
     expect(mockDomains.purchaseDomainForCampaign).toHaveBeenCalledWith(
       campaign,
@@ -177,44 +163,14 @@ describe('DomainsController.purchaseDomain', () => {
     }
 
     await expect(
-      controller.purchaseDomain(
-        campaign,
-        {
-          domain: 'voteforjane.run',
-          maxPrice: 50,
-        },
-        {} as IncomingRequest,
-      ),
+      controller.purchaseDomain(campaign, {
+        domain: 'voteforjane.run',
+        maxPrice: 50,
+      }),
     ).rejects.toBeInstanceOf(ConflictException)
   })
 
-  it.each([
-    { agentToken: true, expected: DomainSource.agentic },
-    { agentToken: false, expected: DomainSource.manual },
-  ])(
-    'derives source from req.agentToken=$agentToken and passes it to the service',
-    async ({ agentToken, expected }) => {
-      const campaign = {
-        ...createMockCampaign({ details: { electionDate: '2026-11-03' } }),
-        user: createMockUser({ firstName: 'Jane', lastName: 'Doe' }),
-      }
-
-      await controller.purchaseDomain(
-        campaign,
-        { domain: 'voteforjane.run', maxPrice: 50 },
-        { agentToken } as IncomingRequest,
-      )
-
-      expect(mockDomains.purchaseDomainForCampaign).toHaveBeenCalledWith(
-        campaign,
-        'voteforjane.run',
-        50,
-        expected,
-      )
-    },
-  )
-
-  it('handler is registered for POST /purchase with @UseCampaign() including user, @HttpCode(202), and @McpTool description', () => {
+  it('handler is registered for POST /purchase with @UseCampaign() including user and @HttpCode(202)', () => {
     const reflector = new Reflector()
 
     const path = Reflect.getMetadata('path', controller.purchaseDomain)
@@ -234,9 +190,6 @@ describe('DomainsController.purchaseDomain', () => {
     )
     expect(useCampaignMeta).toBeDefined()
     expect(useCampaignMeta.include).toEqual({ user: true })
-
-    const mcpMeta = reflector.get(MCP_TOOL_KEY, controller.purchaseDomain)
-    expect(mcpMeta).toBeDefined()
   })
 
   it('PurchaseDomainBodySchema enforces server-side maxPrice ceiling', () => {
@@ -267,54 +220,6 @@ describe('DomainsController.purchaseDomain', () => {
       })
       expect(result.success).toBe(false)
     }
-  })
-})
-
-describe('DomainsController.purchaseDomain MCP discoverability', () => {
-  const buildModule = (): ModuleMetadata => ({
-    imports: [DiscoveryModule],
-    controllers: [DomainsController],
-    providers: [
-      McpServerService,
-      AgentMcpMarker,
-      { provide: DomainsService, useValue: {} },
-      { provide: WebsitesService, useValue: {} },
-      {
-        provide: HttpAdapterHost,
-        useValue: {
-          httpAdapter: {
-            getInstance: () => ({
-              inject: async () => ({
-                statusCode: 200,
-                body: '{}',
-                headers: {},
-              }),
-            }),
-          },
-        },
-      },
-      { provide: PinoLogger, useValue: createMockLogger() },
-    ],
-  })
-
-  it('appears in gatherTools() output with name POST_domains_purchase and full input/output schemas', async () => {
-    const moduleRef = await Test.createTestingModule(buildModule())
-      .overrideGuard(UseCampaignGuard)
-      .useValue({ canActivate: () => true })
-      .compile()
-    await moduleRef.init()
-
-    const tools = moduleRef.get(McpServerService).getTools()
-    const purchase = tools.find((t) => t.toolName === 'POST_domains_purchase')
-
-    expect(purchase).toBeDefined()
-    expect(purchase!.outputSchema).toBe(PurchaseDomainResponseSchema)
-    expect(purchase!.inputDeclarations.body.declared).toBe(true)
-    expect(purchase!.inputDeclarations.body.schema).toBe(
-      PurchaseDomainBodySchema.schema,
-    )
-    expect(purchase!.inputDeclarations.query.declared).toBe(false)
-    expect(purchase!.inputDeclarations.params.declared).toBe(false)
   })
 })
 
@@ -392,14 +297,6 @@ describe('DomainsController.domainAuthCode', () => {
     expect(
       Reflect.getMetadata('__guards__', controller.domainAuthCode),
     ).toContain(M2MOnly)
-  })
-
-  it('is not exposed as an MCP tool', () => {
-    // Agents run the compliance_setup purchase flow against this controller.
-    // Issuing transfer codes must stay a human, admin-audited action.
-    expect(
-      new Reflector().get(MCP_TOOL_KEY, controller.domainAuthCode),
-    ).toBeUndefined()
   })
 })
 

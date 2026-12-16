@@ -9,7 +9,6 @@ import {
   NotFoundException,
   Post,
   Query,
-  Req,
   UseGuards,
   UsePipes,
 } from '@nestjs/common'
@@ -34,7 +33,6 @@ import {
   DomainStatus,
   User,
 } from '../../generated/prisma'
-import { IncomingRequest } from '@/authentication/authentication.types'
 import { M2MOnly } from '@/authentication/guards/M2MOnly.guard'
 import { WebsitesService } from '../services/websites.service'
 import {
@@ -43,10 +41,8 @@ import {
   DomainOperationType,
   DomainStatusResponse,
   PatternedDomainSearchResult,
-  SUPPORTED_TLDS,
 } from '../domains.types'
 import { ResponseSchema } from '@/shared/decorators/ResponseSchema.decorator'
-import { McpTool } from '@/mcp/decorators/McpTool.decorator'
 
 const NO_WEBSITE_FOUND_MESSAGE = 'No website found for this campaign'
 
@@ -107,28 +103,6 @@ export class DomainsController {
   @UseCampaign({ include: { user: true } })
   @HttpCode(HttpStatus.OK)
   @ResponseSchema(SearchDomainsResponseSchema)
-  @McpTool({
-    description:
-      'Find available campaign domains for the calling campaign ' +
-      'matching one or more name patterns, under a per-domain price ' +
-      'cap. Only GoodParty-approved campaign TLDs are searched: ' +
-      `${SUPPORTED_TLDS.map((tld) => `.${tld}`).join(' / ')} — ` +
-      '.com/.org/.net are never offered. Use during the ' +
-      "compliance_setup flow after the candidate's profile is saved, " +
-      'to pick a domain before purchase. Patterns may be bare SLDs ' +
-      '(e.g. ["janeforsenate", "voteforjane"]), which the server fans ' +
-      'out across all approved TLDs, or include an explicit approved ' +
-      'TLD (e.g. "janeforsenate.run"). Returns { candidates: ' +
-      '[{ domain, price }] } for ranking. Returns only available ' +
-      'domains, as a shortlist: the search stops early once enough ' +
-      'candidates qualify, so it is not exhaustive. An empty ' +
-      'candidates list is authoritative — every candidate was checked ' +
-      'and none matched under the cap. If any candidate could not be ' +
-      'checked (registrar rate limiting, time budget, or a pattern set ' +
-      'larger than the per-search cap) and nothing else qualified, the ' +
-      'call fails with a 502 rather than returning an empty list. ' +
-      'Read-only; safe to retry.',
-  })
   async searchDomains(
     @ReqCampaign() campaign: Campaign & { user: User },
     @Body() { patterns, maxPrice }: SearchDomainsBodySchema,
@@ -140,40 +114,15 @@ export class DomainsController {
   @UseCampaign({ include: { user: true } })
   @HttpCode(HttpStatus.ACCEPTED)
   @ResponseSchema(PurchaseDomainResponseSchema)
-  @McpTool({
-    description:
-      'Purchase a specific available domain for the calling campaign. ' +
-      'Call AFTER searchDomains has returned a candidate and the agent ' +
-      'has chosen one. Pass the same maxPrice that searchDomains was ' +
-      'called with; the server re-checks the live price against this ' +
-      'cap and rejects with 409 if Vercel returned a higher price ' +
-      'between search and purchase. Idempotent per campaign via a ' +
-      'Postgres advisory transaction lock — safe to retry on transient ' +
-      'errors; a repeated call for the same domain returns ' +
-      'alreadyExisted: true. Conflicts (a different in-progress domain ' +
-      'for the campaign, or the domain is no longer available) return ' +
-      '4xx. One 409 is terminal and must NOT be retried: ' +
-      'errorCode DOMAIN_REGISTRAR_ORDER_REJECTED means the registrar ' +
-      'refused the order itself (usually a declined charge on our own ' +
-      'account), carries retryable: false, the registrarCode and the ' +
-      'orderId, and the same answer comes back for a repeat call. ' +
-      'Report it to a person instead of trying another domain on the ' +
-      'same cause. On success the domain reaches ' +
-      'DomainStatus.submitted. ' +
-      'Poll GET /v1/domains/status to observe progression to ' +
-      'registered / active.',
-  })
   async purchaseDomain(
     @ReqCampaign() campaign: Campaign & { user: User },
     @Body() { domain, maxPrice }: PurchaseDomainBodySchema,
-    @Req() req: IncomingRequest,
   ) {
-    const source = req.agentToken ? DomainSource.agentic : DomainSource.manual
     const result = await this.domains.purchaseDomainForCampaign(
       campaign,
       domain,
       maxPrice,
-      source,
+      DomainSource.manual,
     )
     return {
       domain: result.domain,

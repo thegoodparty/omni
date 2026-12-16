@@ -28,8 +28,8 @@ import { DevEnvService } from './services/devEnv.service'
 
 // Hands a contributor who has no gp-api account yet the per-package `.env`
 // values for a local checkout, on the strength of their GitHub org
-// membership alone. Deliberately not an @McpTool: this is a human bootstrap
-// surface, not something an agent should be able to call.
+// membership alone. This is a human bootstrap surface, not something an
+// agent should be able to call.
 //
 // The response carries live dev credentials by contract — never log it.
 @Controller('dev-env')

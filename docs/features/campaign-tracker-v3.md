@@ -398,7 +398,7 @@ The table below is the cross-package file index:
 | Tracker service (bootstrap, dispatch params, append-persist, completion) | `gp-api/src/campaigns/campaignTracker/services/campaignTrackerTasks.service.ts`             |
 | Weekly cron                                                              | `gp-api/src/campaigns/campaignTracker/services/campaignTrackerDispatch.service.ts`          |
 | Static row materialization                                               | `gp-api/src/campaigns/campaignTracker/services/staticTrackerTasks.util.ts`                  |
-| Controller + MCP tool                                                    | `gp-api/src/campaigns/campaignTracker/campaignTracker.controller.ts`                        |
+| Controller                                                               | `gp-api/src/campaigns/campaignTracker/campaignTracker.controller.ts`                        |
 | Bootstrap trigger                                                        | `gp-api/src/campaignStrategy/services/campaignStrategy.service.ts`                          |
 | Digest                                                                   | `gp-api/src/campaigns/tasks/services/weeklyTasksDigestHandler.service.ts`                   |
 | Shared week-start helper                                                 | `gp-api/src/shared/util/date.util.ts` (`nextMondayUtcMidnight`)                             |

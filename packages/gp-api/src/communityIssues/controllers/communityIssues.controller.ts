@@ -20,7 +20,6 @@ import { ReqElectedOffice } from 'src/electedOffice/decorators/ReqElectedOffice.
 import { UseElectedOffice } from 'src/electedOffice/decorators/UseElectedOffice.decorator'
 import { ResponseSchema } from '@/shared/decorators/ResponseSchema.decorator'
 import { ZodResponseInterceptor } from '@/shared/interceptors/ZodResponse.interceptor'
-import { McpTool } from '@/mcp/decorators/McpTool.decorator'
 import { priorityToApi } from '@/priorities/util/priority.util'
 import { ElectedOffice, User } from '../../generated/prisma'
 import {
@@ -127,11 +126,6 @@ export class CommunityIssuesController {
 
   @Get()
   @UseElectedOffice()
-  @McpTool({
-    description:
-      'List community issues for the elected office.' +
-      ' Use the list param to select top_community or trending issues.',
-  })
   @ResponseSchema(CommunityIssueListResponseSchema)
   async list(
     @ReqElectedOffice() electedOffice: ElectedOffice,

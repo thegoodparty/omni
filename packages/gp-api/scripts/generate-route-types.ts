@@ -7,8 +7,8 @@ export type Route = { method: string; path: string; endpoint: string }
 // onto the adapter's `all()` (REQUEST_METHOD_MAP in
 // @nestjs/core/helpers/router-method-factory.js), and fastify 5.8.5 fans `all()`
 // out over its eight supported methods — `printRoutes()` on a bare instance
-// carrying one `app.all('/mcp', ...)` reports
-// `/mcp (GET, HEAD, TRACE, DELETE, OPTIONS, PATCH, PUT, POST)`.
+// carrying one `app.all('/probe', ...)` reports
+// `/probe (GET, HEAD, TRACE, DELETE, OPTIONS, PATCH, PUT, POST)`.
 //
 // Written out rather than read from fastify because nothing exports it:
 // `supportedMethods` is module-private and `require('fastify').supportedMethods`
@@ -28,12 +28,10 @@ export const ALL_METHODS = [
 
 // Keyed by decorator and valued by the methods it registers, because the two
 // are not one-to-one — and a flat list of decorator names is precisely what hid
-// `@All()`. src/mcp/mcp.controller.ts declares `@Controller('mcp')` with a
-// single `@All()` handler, so the old list matched nothing in it, `mcp` was
-// written into CONTROLLER_NAMES with an empty ROUTE_MAP, and `controllerAlerts`
-// iterated nothing and returned no rule. In the 30 days to 2026-09-17 that
-// endpoint served 69,016 GET and 24,736 POST requests in prod, 20 of which
-// gp-api never answered, with no alert rule in existence to notice.
+// `@All()`. A controller whose only handler is `@All()` matched nothing in the
+// old list, was written into CONTROLLER_NAMES with an empty ROUTE_MAP, and
+// `controllerAlerts` iterated nothing and returned no rule — no alert rule in
+// existence to notice unanswered requests.
 //
 // The seven WebDAV decorators Nest also exports (@Propfind, @Mkcol, @Copy, ...)
 // are deliberately absent: nothing in this estate speaks those methods, and the
@@ -88,7 +86,7 @@ export const parseControllerFile = (
     }
   }
 
-  // The gap that let `mcp` go unwatched, made unshippable. A controller with no
+  // The gap that let an `@All()` controller go unwatched, made unshippable. A controller with no
   // ROUTE_MAP entries still lands in CONTROLLER_NAMES, so it satisfies the
   // coverage tests in deploy/components/alerting/route-alerts.test.ts by
   // being listed somewhere — while `controllerAlerts` generates no rule for it
@@ -101,7 +99,7 @@ export const parseControllerFile = (
       [
         `${relativePath}: @Controller('${controller}') declares no route handler this generator recognises, so it would be written into CONTROLLER_NAMES with an empty ROUTE_MAP.`,
         `controllerAlerts() iterates ROUTE_MAP, so a controller in that state generates NO Grafana rule: and nothing says so.`,
-        `That is how POST /v1/mcp took 24,736 requests in the 30 days to 2026-09-17, 19 of them answered by nothing at all, with no alert rule in existence.`,
+        `A controller in that state took real requests answered by nothing at all, with no alert rule in existence.`,
         `Recognised decorators: ${Object.keys(ROUTE_DECORATORS).join(', ')}. If this controller routes through one that is missing, add it to ROUTE_DECORATORS in this file.`,
       ].join(' '),
     )

@@ -20,7 +20,6 @@ import { Campaign } from '../../generated/prisma'
 import { CampaignTrackerTasksService } from './services/campaignTrackerTasks.service'
 import { ReqCampaign } from '../decorators/ReqCampaign.decorator'
 import { UseCampaign } from '../decorators/UseCampaign.decorator'
-import { McpTool } from '@/mcp/decorators/McpTool.decorator'
 import { ResponseSchema } from '@/shared/decorators/ResponseSchema.decorator'
 import { ZodResponseInterceptor } from '@/shared/interceptors/ZodResponse.interceptor'
 import { IS_NON_PROD_DEPLOY } from '@/shared/util/appEnvironment.util'
@@ -52,14 +51,6 @@ export class CampaignTrackerController {
   }
 
   @Get()
-  @McpTool({
-    description:
-      "List the calling candidate's current campaign tracker tasks, each " +
-      'with its title, phase, channel, due date, and whether it is completed. ' +
-      'Use this in weekly mode to see what was generated before and which ' +
-      'tasks the candidate already finished, so you can carry forward ' +
-      'incomplete-but-important work and avoid repeating completed tasks.',
-  })
   @ResponseSchema(z.array(CampaignTrackerTaskResponseSchema))
   @UseInterceptors(ZodResponseInterceptor)
   async listCampaignTrackerTasks(@ReqCampaign() campaign: Campaign) {

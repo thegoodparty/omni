@@ -540,7 +540,7 @@ outreach proposal can carry the same details as `event` (contracts
   model call capped at 8s, no frequency rule), writes nothing, and answers
   `{ verdict, findings }`. A DB error inside `review` surfaces as a 500, so
   the webapp must treat any failure as "no advice", never as a block. There is
-  no throttle on it or on `sms/draft`; not an `@McpTool`.
+  no throttle on it or on `sms/draft`.
 - **SMS Improve rewrites the whole message and never sees its locked
   parts.** With `currentDraft`, `POST /outreach/sms/draft` and
   `POST /outreach/serve/sms/draft` receive the full message as sent

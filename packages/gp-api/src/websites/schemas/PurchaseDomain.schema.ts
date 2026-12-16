@@ -15,7 +15,7 @@ export class PurchaseDomainBodySchema extends createZodDto(
       // The search fan-out already restricts results to the allowlist, but
       // purchase takes a caller-supplied domain directly — enforce the same
       // allowlist here so the irreversible, paid path can't buy an excluded
-      // TLD (matches the searchDomains @McpTool "never offered" contract).
+      // TLD (matches the searchDomains "never offered" contract).
       .refine((v) => hasSupportedTld(v), {
         message: `Domain TLD must be one of: ${SUPPORTED_TLDS.map(
           (tld) => `.${tld}`,
