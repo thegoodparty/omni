@@ -1300,8 +1300,18 @@ describe('CampaignsService.updateJsonFields expectedRaceId', () => {
         () => 'written',
         (error: unknown) => error,
       )
-    // The backfill is now blocked on FOR UPDATE behind the user's save.
-    await new Promise((resolve) => setTimeout(resolve, 200))
+    // Wait until the backfill is actually blocked on the user's row lock, so
+    // the test cannot pass on a run where the user's save simply came first.
+    // Scoped to this suite's database: other suites run alongside it.
+    await vi.waitFor(async () => {
+      const waiting = await service.prisma.$queryRaw<{ n: bigint }[]>`
+        SELECT count(*) AS n FROM pg_stat_activity
+        WHERE datname = current_database()
+          AND wait_event_type = 'Lock'
+          AND query ILIKE '%FOR UPDATE%'
+          AND query NOT ILIKE '%pg_stat_activity%'`
+      expect(Number(waiting[0]?.n ?? 0)).toBeGreaterThan(0)
+    })
     release()
     await userSave
 
