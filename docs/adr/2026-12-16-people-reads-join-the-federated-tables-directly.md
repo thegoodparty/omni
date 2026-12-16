@@ -36,7 +36,8 @@ landline, so a landline stays an upload's or L2's. `ContactSource` says
 
 `public.user` reads through the table-level grant #4611 restored once it
 dropped the two secret columns; before that it was a column-granted table and
-the federation connector could not load it at all.
+the federation connector could not load it at all, which is why the branch
+temporarily needed a view over the safe columns.
 
 ## Context
 

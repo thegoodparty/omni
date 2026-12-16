@@ -156,9 +156,7 @@ not exist. The check is a `CivicPanelMembership` on the office's
 `ManagedCivicPanel` whose user has a `residentPersonId` — a seat without one
 cannot appear, and opening the join for a panel of them would buy the
 ENG-11574 regression for nobody. A second, env-level switch
-(`PEOPLE_DBX_RESIDENT_LAYER`) holds the whole layer back until that migration
-has run in the environment: naming the view before it exists fails every joined
-read. It is on in dev only; preview stays off because a preview's database is
+(`PEOPLE_DBX_RESIDENT_LAYER`) holds the whole layer back. It is on in dev only; preview stays off because a preview's database is
 unreachable by Databricks, and prod stays off until dev confirms the layer.
 
 **The join has two flags, not one, and that is load-bearing.** The resident
