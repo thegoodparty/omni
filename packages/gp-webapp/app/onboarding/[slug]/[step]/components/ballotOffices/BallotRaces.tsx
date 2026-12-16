@@ -109,16 +109,30 @@ const getHighlightedText = (text: string, searchTerm: string): ReactNode => {
 // elections to even years), and the office search stops listing the old one.
 // Only judged against the campaign's own ZIP with no level filter, since a
 // different search can leave the saved race out for ordinary reasons.
+//
+// The list only holds races from today to SEARCH_HORIZON_YEARS out (gp-api's
+// `future` timeframe), so a saved race outside that window is never listed:
+// one whose election has passed simply took place. Those are not judged.
+const SEARCH_HORIZON_YEARS = 3
+
 export const findMissingSavedOffice = (
   races: Race[],
   selectedOffice: SelectedOffice | false,
+  now: Date = new Date(),
 ): { replacement: Race | null } | null => {
   if (!selectedOffice || races.length === 0) return null
-  if (races.some((race) => matchesSelected(race, selectedOffice))) return null
   const saved = selectedOffice as Race
-  const savedPosition = saved.brPositionId ?? saved.position?.id
   const savedDay = saved.election?.electionDay
-  if (!savedPosition || !savedDay) return { replacement: null }
+  if (!savedDay) return null
+  const today = now.toISOString().slice(0, 10)
+  const horizon = new Date(now)
+  horizon.setUTCFullYear(horizon.getUTCFullYear() + SEARCH_HORIZON_YEARS)
+  if (savedDay < today || savedDay > horizon.toISOString().slice(0, 10)) {
+    return null
+  }
+  if (races.some((race) => matchesSelected(race, selectedOffice))) return null
+  const savedPosition = saved.brPositionId ?? saved.position?.id
+  if (!savedPosition) return { replacement: null }
   const distance = (race: Race) =>
     Math.abs(
       new Date(race.election?.electionDay ?? '').getTime() -
@@ -351,7 +365,7 @@ export default function BallotRaces({
 
   const missingSavedOffice =
     !level && zip === campaign?.details?.zip
-      ? findMissingSavedOffice(races, selectedOffice)
+      ? findMissingSavedOffice(races, selectedOffice ?? false)
       : null
   const replacement = missingSavedOffice?.replacement ?? null
 

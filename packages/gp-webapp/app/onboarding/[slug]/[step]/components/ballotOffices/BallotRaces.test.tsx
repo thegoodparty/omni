@@ -1,7 +1,7 @@
 import { FetchError } from 'ofetch'
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
-import BallotRaces from './BallotRaces'
+import BallotRaces, { findMissingSavedOffice } from './BallotRaces'
 import type { Campaign } from 'helpers/types'
 import { clientRequest } from 'gpApi/typed-request'
 import { useSnackbar } from 'helpers/useSnackbar'
@@ -383,6 +383,29 @@ describe('BallotRaces', () => {
   })
 
   describe('a saved office the list no longer offers', () => {
+    // Pinned, since the saved race's date is judged against today.
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(new Date('2026-12-16T12:00:00Z'))
+    })
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('only judges saved races inside the list window', () => {
+      const now = new Date('2026-12-16T12:00:00Z')
+      const at = (electionDay: string) =>
+        findMissingSavedOffice(
+          [mayor],
+          { ...saved2027, election: { id: 'e', electionDay } },
+          now,
+        )
+      expect(at('2026-12-15')).toBeNull()
+      expect(at('2026-12-16')).toEqual({ replacement: null })
+      expect(at('2029-12-16')).toEqual({ replacement: null })
+      expect(at('2029-12-17')).toBeNull()
+    })
+
     const council2028: Race = {
       id: 'zip-to-pos-uuid-2028',
       brPositionId: 'br-pos-council-4',
@@ -475,6 +498,26 @@ describe('BallotRaces', () => {
           onSelect={vi.fn()}
           zip="78701"
           selectedOffice={{ ...saved2027, election: council2028.election }}
+        />,
+      )
+
+      expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    })
+
+    it('stays quiet for a saved race whose election has already passed', () => {
+      // The list only offers future races, so a past one is never in it: the
+      // election took place, it was not moved or cancelled.
+      listRaces([mayor, council2028])
+
+      render(
+        <BallotRaces
+          campaign={campaign}
+          onSelect={vi.fn()}
+          zip="78701"
+          selectedOffice={{
+            ...saved2027,
+            election: { id: 'elec-2024', electionDay: '2024-11-05' },
+          }}
         />,
       )
 
