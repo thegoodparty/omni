@@ -31,6 +31,9 @@ export interface CampaignRaceMoveResult extends CampaignRaceMove {
   outcome: CampaignRaceMoveOutcome
   fromElectionDate?: string
   toElectionDate?: string
+  // Race fields the new race has no value for, which the move removes from
+  // the campaign. Reported on a dry run so the list can be checked first.
+  missingFields?: string[]
 }
 
 /**
@@ -139,13 +142,18 @@ export class CampaignRaceBackfillService {
     // a general on one day): not the reviewed replacement, so skip it.
     if (race.id !== move.toRaceId) return result('ballotready_mismatch', dates)
 
-    if (dryRun) return result('would_move', dates)
+    const details = officeDetails(race)
+    const missing = {
+      ...dates,
+      missingFields: RACE_DETAIL_KEYS.filter((key) => !(key in details)),
+    }
+    if (dryRun) return result('would_move', missing)
 
     let updated
     try {
       updated = await this.campaigns.updateJsonFields(
         campaign.id,
-        { details: officeDetails(race) },
+        { details },
         true,
         undefined,
         undefined,
@@ -164,11 +172,11 @@ export class CampaignRaceBackfillService {
       )
     } catch (error) {
       if (error instanceof CampaignRaceChangedError) {
-        return result('race_changed', dates)
+        return result('race_changed', missing)
       }
       throw error
     }
-    if (!updated) return result('campaign_not_found', dates)
+    if (!updated) return result('campaign_not_found', missing)
 
     await this.winOffices.reconcile(campaign.id, ElectedOfficeWinSource.staff)
     await this.trackerTasks
@@ -180,7 +188,7 @@ export class CampaignRaceBackfillService {
           'campaign race backfill: tracker date alignment failed',
         ),
       )
-    return result('moved', dates)
+    return result('moved', missing)
   }
 }
 

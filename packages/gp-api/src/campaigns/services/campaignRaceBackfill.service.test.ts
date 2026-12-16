@@ -136,6 +136,8 @@ describe('CampaignRaceBackfillService', () => {
       outcome: 'would_move',
       fromElectionDate: '2027-11-02',
       toElectionDate: '2028-11-07',
+      // The live race has no primary, so the move would remove those keys.
+      missingFields: ['primaryElectionDate', 'primaryElectionId'],
     })
     expect(campaigns.updateJsonFields).not.toHaveBeenCalled()
     expect(winOffices.reconcile).not.toHaveBeenCalled()
