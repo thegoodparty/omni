@@ -87,4 +87,22 @@ describe('the {Serve} template tables', () => {
       expect(prodServeTemplateCampaignIdByZone).toHaveProperty(zone)
     }
   })
+
+  it('resolve a non-empty id for every zone in both environments', () => {
+    for (const zone of SEND_WINDOW_ZONES) {
+      expect(resolveServeTemplateCampaignId(zone, true)).toBeTruthy()
+      expect(resolveServeTemplateCampaignId(zone, false)).toBeTruthy()
+    }
+  })
+
+  it('never repeat an id across the four template tables', () => {
+    const ids = [
+      sandboxTemplateCampaignIdByZone,
+      prodTemplateCampaignIdByZone,
+      sandboxServeTemplateCampaignIdByZone,
+      prodServeTemplateCampaignIdByZone,
+    ].flatMap((table) => Object.values(table))
+    expect(ids).toHaveLength(SEND_WINDOW_ZONES.length * 4)
+    expect(new Set(ids).size).toBe(ids.length)
+  })
 })
