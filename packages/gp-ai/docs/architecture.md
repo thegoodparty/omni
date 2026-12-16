@@ -19,13 +19,13 @@ A **`uv` workspace** for GoodParty's Python AI / data services. Members are most
 - **`pre-commit`** hooks: ruff + ruff-format + mypy (scoped to `serve/v1_pipeline/` and `shared/`) + standard hygiene hooks.
 - **AI/LLM clients:** anthropic, openai, google-genai, claude-agent-sdk; HTTP via httpx / aiohttp.
 - **Cloud:** AWS — SQS, Lambda, S3, Secrets Manager. Deployment is Terraform under `infrastructure/`. CI builds Docker images to ECR.
-- **Other vendors used by members:** Databricks (`databricks-sql-connector`), Slack (`slack-sdk`), HubSpot, ClickUp, Tavily, Google APIs.
+- **Other vendors used by members:** Slack (`slack-sdk`), HubSpot, ClickUp, Google APIs.
 
 ## Workspace members
 
 | Member                | Type                  | What it does                                                                                                                                                     |
 | --------------------- | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `shared/`             | Library               | Cross-cutting clients: `aws_clients`, `clickup_client`, `databricks_client`, `llm_gemini_3` / `llm_gemini`, plus utilities |
+| `shared/`             | Library               | Cross-cutting clients: `aws_clients`, `clickup_client`, `slack_client`, `llm_gemini_3` / `llm_gemini`, plus utilities |
 | `serve/v1_pipeline/`  | FastAPI / SQS service | Main pipeline service — strict mypy                                                                                                                              |
 | `autopilot/`          | Lambda + agent        | Conductor Lambda and the stage-runner agent (plus its Playwright image variant)                                                                                   |
 
@@ -81,7 +81,7 @@ Lambda handler (e.g. autopilot/lambda/handler.py)
    │
    ├─ inject_secrets() ← AWS Secrets Manager (AI_SECRETS_<ENV>)
    │
-   ├─ shared.* (clients to AWS, Databricks, LLM providers)
+   ├─ shared.* (clients to AWS, Slack, ClickUp, LLM providers)
    │
    ├─ member-specific logic (autopilot/, serve/, ...)
    │
@@ -100,8 +100,7 @@ Failures generally **do not** retry automatically — outputs (success or failur
 | --------- | ---------------------------------- | -------------------------- | -------------------------------------------------------- |
 | outbound  | AWS S3 / SQS / Secrets Manager     | `boto3`                    | Per-member IAM via Terraform                             |
 | outbound  | Anthropic / OpenAI / Google GenAI  | HTTP                       | LLM calls |
-| outbound  | Databricks SQL warehouse           | `databricks-sql-connector` | Mostly read-side                                         |
-| outbound  | HubSpot, ClickUp, Slack, Tavily    | HTTP                       | Member-specific clients in `shared/` or member dirs      |
+| outbound  | HubSpot, ClickUp, Slack            | HTTP                       | Member-specific clients in `shared/` or member dirs      |
 | inbound   | SQS / HTTP API Gateway / S3 events | AWS Lambda triggers        | Per-member; defined in Terraform                         |
 
 There is no inbound HTTP API exposed to GoodParty's web frontends from this repo (those go to `gp-api`). The lambdas are internal back-end workers.

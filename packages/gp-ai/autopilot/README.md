@@ -290,7 +290,7 @@ Beyond the routing/dispatch set (`AUTOPILOT_LIST_IDS`,
 | Var | Purpose |
 | --- | --- |
 | `AUTOPILOT_CLICKUP_API_KEY` *(secret)* | The ClickUp reads/writes `supervisor.py` and `sweep.py` make. |
-| `SLACK_BOT_TOKEN` *(secret)* | Bot token for the supervisor's `chat.postMessage` calls (stall alerts, close-out summaries) and the Slack ingress's `conversations.replies` thread-root read. Read from the `AUTOPILOT_SLACK_BOT_TOKEN` bundle key (the dedicated "GP Autopilot" app), falling back to the shared `SLACK_BOT_TOKEN` key until that exists — see `ai_secrets.SOURCE_KEYS`. |
+| `SLACK_BOT_TOKEN` *(secret)* | Bot token for the supervisor's `chat.postMessage` calls (stall alerts, close-out summaries) and the Slack ingress's `conversations.replies` thread-root read. Read from the `AUTOPILOT_SLACK_BOT_TOKEN` bundle key (the dedicated "GP Autopilot" app) — see `ai_secrets.SOURCE_KEYS`. |
 | `AUTOPILOT_SLACK_CHANNEL` | Channel id those messages post to, and the channel the Slack ingress requires a reply to be in. |
 | `AUTOPILOT_SLACK_SIGNING_SECRET` *(secret)* | Verifies `POST /autopilot/slack` requests really came from Slack (v0 HMAC over the raw body). Missing/empty fails closed (every request 401s). |
 | `SWEEP_LOOKBACK_MINUTES` | How far back the sweep scans for missed transitions (default 45). |

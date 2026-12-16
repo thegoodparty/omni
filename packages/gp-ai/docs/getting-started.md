@@ -28,7 +28,7 @@ Real env values are gitignored. Copy `.env.example` to `.env` and fill in the re
 cp .env.example .env
 ```
 
-`.env.example` ships the shared baseline: `TAVILY_API_KEY`, `GEMINI_API_KEY`, `DATABRICKS_API_KEY`, `DATABRICKS_SERVER_HOSTNAME`, `DATABRICKS_HTTP_PATH`, `GOODPARTY_API_TOKEN`, `ENVIRONMENT`. Most workspace members need only a subset of these — check the relevant member's `README.md` for what _that_ member actually reads.
+`.env.example` ships the shared baseline: `GEMINI_API_KEY`, `GOODPARTY_API_TOKEN`, `ENVIRONMENT`. Most workspace members need only a subset of these — check the relevant member's `README.md` for what _that_ member actually reads.
 
 Other keys may be required by specific members (e.g., AWS profile / creds for boto3 if you're touching infra, or vendor keys like `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, ClickUp tokens for the bot). Add them to your local `.env` as needed; if the key becomes broadly relevant, also add a placeholder to `.env.example` so the next person knows it exists.
 
