@@ -141,7 +141,11 @@ export const findMissingSavedOffice = (
   if (electionDay < today || electionDay > horizon.toISOString().slice(0, 10)) {
     return null
   }
-  if (races.some((race) => race.brHashId === raceId)) return null
+  // A campaign saved before the office-picker fix holds the list row's `id`
+  // instead of the BallotReady hash.
+  if (races.some((race) => race.brHashId === raceId || race.id === raceId)) {
+    return null
+  }
   if (!positionId) return { replacement: null }
   const distance = (race: Race) =>
     Math.abs(

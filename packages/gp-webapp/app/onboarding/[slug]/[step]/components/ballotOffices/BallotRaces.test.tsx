@@ -484,6 +484,19 @@ describe('BallotRaces', () => {
       expect(screen.queryByRole('status')).not.toBeInTheDocument()
     })
 
+    it('stays quiet for a legacy raceId that is the listed row id', () => {
+      listRaces([mayor, council2028])
+
+      renderPicker(
+        savedCampaign({
+          raceId: council2028.id,
+          electionDate: '2028-11-07',
+        }),
+      )
+
+      expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    })
+
     it('says so and offers the same office on its new date', async () => {
       listRaces([mayor, council2028])
       vi.mocked(clientRequest).mockResolvedValueOnce({
