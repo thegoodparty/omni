@@ -31,7 +31,6 @@ import { ReqElectedOffice } from 'src/electedOffice/decorators/ReqElectedOffice.
 import { UseElectedOffice } from 'src/electedOffice/decorators/UseElectedOffice.decorator'
 import { ResponseSchema } from '@/shared/decorators/ResponseSchema.decorator'
 import { ZodResponseInterceptor } from '@/shared/interceptors/ZodResponse.interceptor'
-import { McpTool } from '@/mcp/decorators/McpTool.decorator'
 import { FeaturesService } from '@/features/services/features.service'
 import { SERVE_CITIZEN_PANELS_FLAG } from '@/shared/util/serveCitizenPanelsFlag.util'
 import { z } from 'zod'
@@ -81,7 +80,6 @@ export class PrioritiesController {
   ) {}
 
   @Get()
-  @McpTool({ description: 'List priorities for the elected office.' })
   @ResponseSchema(z.array(PrioritySchema))
   async list(
     @ReqElectedOffice() electedOffice: ElectedOffice,

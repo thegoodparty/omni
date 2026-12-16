@@ -56,8 +56,10 @@ const BASELINES = {
   // HiddenFileUploadInput.
   // -2: remove buttons in a row (door knocking turf, onboarding priority)
   // use IconButton ghost small.
+  // -3: the mobile menu's open and close buttons (dashboard and marketing
+  // site) use IconButton.
   // -1: MoreMenu's raw trigger is an IconButton.
-  rawElements: 101,
+  rawElements: 98,
   hexClasses: 24,
   lucideImporters: 0,
   // 2026-11-11: initial baseline, measured on main.

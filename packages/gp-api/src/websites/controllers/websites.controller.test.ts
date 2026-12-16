@@ -1,11 +1,8 @@
 import { Test, TestingModule } from '@nestjs/testing'
-import { DiscoveryModule, HttpAdapterHost, Reflector } from '@nestjs/core'
 import {
   ForbiddenException,
   HttpStatus,
-  ModuleMetadata,
   NotFoundException,
-  RequestMethod,
 } from '@nestjs/common'
 import { DomainStatus, WebsiteStatus } from '../../generated/prisma'
 import { Decimal } from '@prisma/client/runtime/library'
@@ -30,16 +27,10 @@ import {
 } from '@/shared/test-utils/mockData.util'
 import { PinoLogger } from 'nestjs-pino'
 import { UpdateWebsiteSchema } from '../schemas/UpdateWebsite.schema'
-import { UseCampaignGuard } from 'src/campaigns/guards/UseCampaign.guard'
-import { REQUIRE_CAMPAIGN_META_KEY } from 'src/campaigns/decorators/UseCampaign.decorator'
-import { MCP_TOOL_KEY } from '@/mcp/decorators/McpTool.decorator'
-import { McpServerService } from '@/mcp/services/mcpServer.service'
-import { AgentMcpMarker } from '@/authentication/agentMcpMarker'
 import {
   MyWebsiteResponseSchema,
   PublicWebsiteResponseSchema,
 } from '../schemas/WebsiteResponse.schema'
-import { VerifyLiveResponseSchema } from '../schemas/VerifyLive.schema'
 
 const mockUser = createMockUser()
 const mockCampaign = createMockCampaign({ userId: mockUser.id })
@@ -1296,117 +1287,5 @@ describe('WebsitesController', () => {
       expect(verifyLive).toHaveBeenCalledWith(42)
       expect(result.verified).toBe(true)
     })
-  })
-
-  describe('@McpTool registrations', () => {
-    it('GET /mine carries @McpTool + @UseCampaign', () => {
-      const reflector = new Reflector()
-      const path = Reflect.getMetadata('path', controller.getMyWebsite)
-      const method = Reflect.getMetadata('method', controller.getMyWebsite)
-      expect(path).toBe('mine')
-      expect(method).toBe(RequestMethod.GET)
-
-      const useCampaignMeta = reflector.get(
-        REQUIRE_CAMPAIGN_META_KEY,
-        controller.getMyWebsite,
-      )
-      expect(useCampaignMeta).toBeDefined()
-
-      const mcpMeta = reflector.get(MCP_TOOL_KEY, controller.getMyWebsite)
-      expect(mcpMeta).toBeDefined()
-    })
-
-    it('PUT /mine carries @McpTool', () => {
-      const reflector = new Reflector()
-      const path = Reflect.getMetadata('path', controller.updateWebsite)
-      const method = Reflect.getMetadata('method', controller.updateWebsite)
-      expect(path).toBe('mine')
-      expect(method).toBe(RequestMethod.PUT)
-
-      const mcpMeta = reflector.get(MCP_TOOL_KEY, controller.updateWebsite)
-      expect(mcpMeta).toBeDefined()
-    })
-
-    it('POST /mine/verify-live carries @McpTool, @HttpCode(200), and @UseCampaign', () => {
-      const reflector = new Reflector()
-      const path = Reflect.getMetadata('path', controller.verifyLive)
-      const method = Reflect.getMetadata('method', controller.verifyLive)
-      expect(path).toBe('mine/verify-live')
-      expect(method).toBe(RequestMethod.POST)
-
-      const statusCode = Reflect.getMetadata(
-        '__httpCode__',
-        controller.verifyLive,
-      )
-      expect(statusCode).toBe(HttpStatus.OK)
-
-      const useCampaignMeta = reflector.get(
-        REQUIRE_CAMPAIGN_META_KEY,
-        controller.verifyLive,
-      )
-      expect(useCampaignMeta).toBeDefined()
-
-      const mcpMeta = reflector.get(MCP_TOOL_KEY, controller.verifyLive)
-      expect(mcpMeta).toBeDefined()
-    })
-  })
-})
-
-describe('WebsitesController MCP discoverability', () => {
-  const buildModule = (): ModuleMetadata => ({
-    imports: [DiscoveryModule],
-    controllers: [WebsitesController],
-    providers: [
-      McpServerService,
-      AgentMcpMarker,
-      { provide: PrismaService, useValue: {} },
-      { provide: WebsitesService, useValue: {} },
-      { provide: WebsiteContactsService, useValue: {} },
-      { provide: S3Service, useValue: {} },
-      { provide: WebsiteViewsService, useValue: {} },
-      { provide: CampaignsService, useValue: {} },
-      { provide: AnalyticsService, useValue: { track: vi.fn() } },
-      { provide: JobsService, useValue: { send: vi.fn() } },
-      { provide: PinoLogger, useValue: createMockLogger() },
-      {
-        provide: HttpAdapterHost,
-        useValue: {
-          httpAdapter: {
-            getInstance: () => ({
-              inject: async () => ({
-                statusCode: 200,
-                body: '{}',
-                headers: {},
-              }),
-            }),
-          },
-        },
-      },
-    ],
-  })
-
-  it('exposes GET_websites_mine, PUT_websites_mine, and POST_websites_mine_verify_live via gatherTools()', async () => {
-    const moduleRef = await Test.createTestingModule(buildModule())
-      .overrideGuard(UseCampaignGuard)
-      .useValue({ canActivate: () => true })
-      .compile()
-    await moduleRef.init()
-
-    const tools = moduleRef.get(McpServerService).getTools()
-
-    const getMine = tools.find((t) => t.toolName === 'GET_websites_mine')
-    expect(getMine).toBeDefined()
-    expect(getMine!.outputSchema!.safeParse(null).success).toBe(true)
-
-    const putMine = tools.find((t) => t.toolName === 'PUT_websites_mine')
-    expect(putMine).toBeDefined()
-    expect(putMine!.outputSchema).toBe(MyWebsiteResponseSchema)
-    expect(putMine!.outputSchema!.safeParse(null).success).toBe(false)
-
-    const verify = tools.find(
-      (t) => t.toolName === 'POST_websites_mine_verify_live',
-    )
-    expect(verify).toBeDefined()
-    expect(verify!.outputSchema).toBe(VerifyLiveResponseSchema)
   })
 })

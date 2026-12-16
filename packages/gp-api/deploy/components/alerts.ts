@@ -30,15 +30,6 @@ import { doorKnockingCredits } from './alerting/door-knocking-spend'
  *
  * `version` echoes the build version — a development poke, not a product
  * route. Nothing downstream depends on it answering.
- *
- * Every entry is now a claim of that kind, which was not true until 2026-09-17.
- * `mcp` sat here because it had no ROUTE_MAP entries at all — its only handler
- * is `@All()`, which generate-route-types.ts did not recognise — so
- * no group could claim it and there was no rule to enable.
- * Being listed here made it look reviewed while POST /v1/mcp served 24,736 real
- * requests in 30 days and answered 19 of them with nothing. The generator now
- * expands `@All()` and refuses outright to emit a controller with no routes, so
- * a controller can only reach this list by someone deciding it belongs.
  */
 export const CONTROLLERS_WITHOUT_ROUTE_ALERTS: ControllerName[] = [
   'health',

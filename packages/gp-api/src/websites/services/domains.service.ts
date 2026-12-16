@@ -711,8 +711,7 @@ export class DomainsService
       throw error
     }
 
-    // Per the @McpTool description on POST /domains/search, callers may pass
-    // bare SLD patterns (no TLD) and the server fans them out across the
+    // Callers may pass bare SLD patterns (no TLD) and the server fans them out across the
     // supported TLDs. Patterns that already include a TLD are passed through
     // unchanged so existing alternation syntax (e.g. `vote-x.(run|bio)`)
     // keeps working — but only when that TLD is on the allowlist, so an

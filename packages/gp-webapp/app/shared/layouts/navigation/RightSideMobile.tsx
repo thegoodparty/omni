@@ -15,7 +15,7 @@ import {
 } from '@shared/layouts/navigation/NavigationProvider'
 import { useUser } from '@shared/hooks/useUser'
 import { useCampaignStatus } from '@shared/hooks/useCampaignStatus'
-import { Button } from '@styleguide'
+import { Button, IconButton } from '@styleguide'
 import { User } from 'helpers/types'
 
 interface NavLink {
@@ -68,15 +68,19 @@ const RightSideMobile = (): React.JSX.Element => {
             isOpen ? 'text-white' : ''
           }`}
         >
-          <button
+          <IconButton
             type="button"
+            variant="ghost"
+            size="large"
             onClick={() => setOpen(!isOpen)}
             aria-label={isOpen ? 'Close menu' : 'Open menu'}
             aria-expanded={isOpen}
-            className="flex h-12 w-12 items-center justify-center"
+            // The open menu is dark: the styleguide's dark theme keeps the X
+            // light there, as the white X it replaces was.
+            className={isOpen ? 'dark' : undefined}
           >
             {isOpen ? <XMarkIcon size={28} /> : <MenuIcon size={28} />}
-          </button>
+          </IconButton>
         </div>
         <Sheet open={isOpen} onOpenChange={setOpen}>
           <SheetContent

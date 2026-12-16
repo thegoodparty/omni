@@ -1,6 +1,4 @@
-import { AgentMcpMarkerModule } from '@/authentication/agentMcpMarker'
 import { BriefingChatsModule } from '@/chats/briefing-chats/briefing-chats.module'
-import { McpModule } from '@/mcp/mcp.module'
 import { AdminModule } from '@/admin/admin.module'
 import { AnalyticsModule } from '@/analytics/analytics.module'
 import { AuthenticationModule } from '@/authentication/authentication.module'
@@ -90,7 +88,6 @@ import { CaseScoutModule } from '@/caseScout/caseScout.module'
 @Module({
   imports: [
     loggerModule,
-    AgentMcpMarkerModule,
     JobsModule,
     // The route-test harness (test-service.ts) turns every schedule off unless
     // a suite opts in, so a real @Cron can't fire mid-suite and write rows a
@@ -121,7 +118,6 @@ import { CaseScoutModule } from '@/caseScout/caseScout.module'
     ElectionsModule,
     TopIssuesModule,
     AdminModule,
-    McpModule,
     SharedModule,
     PaymentsModule,
     VotersModule,

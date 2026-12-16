@@ -35,7 +35,7 @@ export interface PatternedDomainSearchResult {
 // which rejects any out-of-allowlist TLD as `unapproved_tld_returned`.
 // .com/.org/.net/.vote are intentionally excluded.
 // Both the search fan-out and the purchase boundary enforce this list, so the
-// `@McpTool` "never offered" promise holds for every code path.
+// "never offered" promise holds for every code path.
 export const SUPPORTED_TLDS = [
   'run',
   'bio',

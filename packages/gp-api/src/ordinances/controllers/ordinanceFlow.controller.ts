@@ -24,7 +24,6 @@ import { ReqElectedOffice } from 'src/electedOffice/decorators/ReqElectedOffice.
 import { UseElectedOffice } from 'src/electedOffice/decorators/UseElectedOffice.decorator'
 import { ResponseSchema } from '@/shared/decorators/ResponseSchema.decorator'
 import { ZodResponseInterceptor } from '@/shared/interceptors/ZodResponse.interceptor'
-import { McpTool } from '@/mcp/decorators/McpTool.decorator'
 import { ElectedOffice } from '../../generated/prisma'
 import { OrdinancesService } from '../services/ordinances.service'
 import {
@@ -54,10 +53,6 @@ export class OrdinanceFlowController {
 
   @Get()
   @UseElectedOffice()
-  @McpTool({
-    description:
-      "List the elected office's ordinances (grouped counts by status).",
-  })
   @ResponseSchema(OrdinanceListResponseSchema)
   async list(@ReqElectedOffice() electedOffice: ElectedOffice) {
     return this.ordinances.list(electedOffice)
@@ -65,9 +60,6 @@ export class OrdinanceFlowController {
 
   @Get(':slug')
   @UseElectedOffice()
-  @McpTool({
-    description: 'Read a single ordinance by slug for the elected office.',
-  })
   @ResponseSchema(OrdinanceSchema)
   async detail(
     @ReqElectedOffice() electedOffice: ElectedOffice,

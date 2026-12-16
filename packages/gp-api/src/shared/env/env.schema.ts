@@ -42,7 +42,6 @@ export const ENV_VAR_CONTRACT: Record<string, EnvVarSpec> = {
   CLERK_PUBLISHABLE_KEY: { tier: 'required' },
   CLERK_SECRET_KEY: { tier: 'required' },
   GP_API_MACHINE_SECRET: { tier: 'required' },
-  AGENT_MCP_TOKEN_SECRET: { tier: 'required' },
 
   // --- Degradable: vendor clusters, feature dark without them ----------
   VERCEL_TOKEN: { tier: 'degradable', feature: 'candidate-domains' },

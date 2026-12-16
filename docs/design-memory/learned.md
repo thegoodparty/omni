@@ -291,6 +291,12 @@ Rule 78 came from the priority results "Who answered" redesign on
     (`MoreMenu`), and a header's own button size where it sits among the
     header's other buttons (the outreach drawer, 40px). Never the horizontal dots, never a `Button` shrunk with
     `size-* p-0`. Decided by Eugene 2026-12-16. (earned)
+81. A mobile menu's open and close buttons are `IconButton`: `ghost` (40px
+    in the dashboard, `size="large"` on the marketing site), never a raw
+    `<button>`. A close X that sits on top of another icon takes the
+    `neutral` fill so the icon under it does not show through; one on a dark
+    surface takes the styleguide's `dark` class to stay light, never a
+    `text-white` override. Decided by Eugene 2026-12-16. (earned)
 
 ---
 
