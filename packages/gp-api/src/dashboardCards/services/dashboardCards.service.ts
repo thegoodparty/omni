@@ -1084,17 +1084,30 @@ export class DashboardCardsService extends createPrismaBase(
       },
       orderBy: { dueDate: Prisma.SortOrder.asc },
     })
-    return bucket === 'active' ? this.holdReportBacks(rows) : rows
+    return bucket === 'done' || bucket === 'skipped'
+      ? rows
+      : this.holdReportBacks(electedOfficeId, rows)
   }
 
   // A priority's report back waits behind its open results card, so the
   // official is never asked to share results they have not seen.
   private async holdReportBacks(
+    electedOfficeId: string,
     rows: DashboardCard[],
   ): Promise<DashboardCard[]> {
-    const sendIds = rows
-      .filter((card) => card.type === DashboardCardType.results_ready)
-      .map((card) => Number(card.sourceExternalId))
+    if (!rows.some((card) => card.type === DashboardCardType.report_back)) {
+      return rows
+    }
+    const open = await this.findMany({
+      where: {
+        electedOfficeId,
+        type: DashboardCardType.results_ready,
+        dismissedAt: null,
+        completedAt: null,
+      },
+      select: { sourceExternalId: true },
+    })
+    const sendIds = open.map((card) => Number(card.sourceExternalId))
     if (sendIds.length === 0) return rows
     const sends = await this.client.outreach.findMany({
       where: { id: { in: sendIds }, priorityId: { not: null } },

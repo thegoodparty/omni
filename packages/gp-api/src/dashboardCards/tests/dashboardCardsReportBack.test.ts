@@ -126,9 +126,9 @@ describe("the Chief of Staff's report back card", () => {
         sentAt: new Date(),
       },
     })
-    const listAll = async () => {
+    const listAll = async (bucket = 'active') => {
       const res = await service.client.get<DashboardCardsResponse>(
-        '/v1/dashboard/cards?bucket=active',
+        `/v1/dashboard/cards?bucket=${bucket}`,
         { headers: { 'x-organization-slug': slug } },
       )
       return res.data.cards
@@ -138,6 +138,8 @@ describe("the Chief of Staff's report back card", () => {
     const results = before.find((card) => card.type === 'results_ready')
     expect(results).toBeDefined()
     expect(before.some((card) => card.type === 'report_back')).toBe(false)
+    const week = await listAll('this_week')
+    expect(week.some((card) => card.type === 'report_back')).toBe(false)
 
     const done = await service.client.put(
       `/v1/dashboard/cards/${results!.id}/complete`,
