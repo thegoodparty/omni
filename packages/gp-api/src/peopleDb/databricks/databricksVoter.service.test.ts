@@ -696,6 +696,36 @@ describe('DatabricksVoterService', () => {
       expect(stats?.districtPopulation).toBeNull()
     })
 
+    // Serve sets countResidentSignups alone, so the statement has no
+    // `new_count` column and the resident count is the fifth one. The mapper
+    // has to read it there rather than as a new-contacts count.
+    it('reads a resident count with no new-contacts column in front of it', async () => {
+      query
+        .mockResolvedValueOnce({
+          columns: [],
+          rows: [
+            ['TOTAL', 'all', '100', '40', '7'],
+            ['age', '18-25', '100', null, '3'],
+          ],
+        })
+        .mockResolvedValueOnce({ columns: [], rows: [['750000']] })
+
+      const stats = await service.findStats(
+        DISTRICT_ID,
+        {
+          base: 'constituents',
+          overlayOrgSlug: 'eo-1',
+          overlayDistrictId: DISTRICT_ID,
+          residentLayer: true,
+        },
+        { countResidentSignups: true },
+      )
+
+      expect(stats?.residentSignupCount).toBe(7)
+      expect(stats?.newContactsCount).toBeUndefined()
+      expect(query.mock.calls[0]?.[0].sql).not.toContain('new_count')
+    })
+
     // The census read is decorative next to the voter scan: a Databricks
     // failure on it (permission blip, timeout, transient error) must not
     // fail the whole findStats call the contacts card and polls sampling

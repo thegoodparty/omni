@@ -71,6 +71,7 @@ import {
 } from '../schemas/doorKnocking.schema'
 import {
   buildDistrictStatsSql,
+  districtStatsCountFlags,
   mapDistrictStatsRows,
   type ComputedDistrictStats,
 } from './databricksDistrictStatsSql.util'
@@ -654,6 +655,7 @@ export class DatabricksVoterService {
   ): Promise<ComputedDistrictStats | null> {
     const district = await this.resolveDistrict(districtId, dataset)
     const statsRead = this.run(buildDistrictStatsSql(district, options))
+    const counts = districtStatsCountFlags(district, options)
     // Failure-isolated: this figure is decorative next to the voter scan, so
     // a Databricks blip on it must not fail the primary stats read every
     // contacts card and poll depends on. A rejection here folds into the
@@ -681,7 +683,7 @@ export class DatabricksVoterService {
     // than whole persons per block, so the value is fractional by design.
     const districtPopulation =
       rawPopulation == null ? null : Math.round(Number(rawPopulation))
-    return mapDistrictStatsRows(districtId, rows, districtPopulation)
+    return mapDistrictStatsRows(districtId, rows, districtPopulation, counts)
   }
 
   // What weighting needs: respondents counted by age band, gender, tenure

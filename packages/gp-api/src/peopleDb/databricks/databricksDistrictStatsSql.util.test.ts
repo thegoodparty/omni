@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildDistrictStatsSql,
+  districtStatsCountFlags,
   mapDistrictStatsRows,
 } from './databricksDistrictStatsSql.util'
 import { VALUE_MAPPERS } from '../utils/valueMappers.util'
@@ -153,6 +154,54 @@ describe('buildDistrictStatsSql', () => {
       expect(plain).not.toContain('is_new')
     })
   })
+
+  describe('counting resident sign-ups', () => {
+    const RESIDENTS: DbxDistrict = {
+      ...DISTRICT,
+      dataset: {
+        base: 'constituents',
+        overlayOrgSlug: 'eo-1',
+        overlayDistrictId: DISTRICT.districtId,
+        residentLayer: true,
+      },
+    }
+
+    it('counts everyone, and of them the residents who signed up', () => {
+      const { sql } = buildDistrictStatsSql(RESIDENTS, {
+        countResidentSignups: true,
+      })
+
+      expect(sql).toContain(', v.`ContactSource` AS contact_source FROM ')
+      expect(sql).toContain(
+        " COUNT_IF(contact_source = 'residentSignup') AS resident_count",
+      )
+    })
+
+    // Serve sets only this one, so the statement must carry no `new_count` in
+    // front of `resident_count`; the mapper is told which columns exist.
+    it('emits no new_count column when only residents are counted', () => {
+      const { sql } = buildDistrictStatsSql(RESIDENTS, {
+        countResidentSignups: true,
+      })
+
+      expect(sql).not.toContain('new_count')
+      expect(
+        districtStatsCountFlags(RESIDENTS, {
+          countResidentSignups: true,
+        }),
+      ).toEqual({ countNew: false, countResidents: true })
+    })
+
+    it('reads as before when not asked, or without the layer', () => {
+      const plain = sqlFor()
+
+      expect(buildDistrictStatsSql(RESIDENTS).sql).toBe(plain)
+      expect(
+        buildDistrictStatsSql(DISTRICT, { countResidentSignups: true }).sql,
+      ).toBe(plain)
+      expect(plain).not.toContain('contact_source')
+    })
+  })
 })
 
 describe('mapDistrictStatsRows', () => {
@@ -210,11 +259,16 @@ describe('mapDistrictStatsRows', () => {
   })
 
   it('reads the new contacts count from the grand-total row', () => {
-    const stats = mapDistrictStatsRows('d-1', [
-      ['TOTAL', 'all', '200', '80', '14'],
-      ['age', '51+', '150', null, '0'],
-      ['age', 'Unknown', '50', null, '14'],
-    ])
+    const stats = mapDistrictStatsRows(
+      'd-1',
+      [
+        ['TOTAL', 'all', '200', '80', '14'],
+        ['age', '51+', '150', null, '0'],
+        ['age', 'Unknown', '50', null, '14'],
+      ],
+      null,
+      { countNew: true },
+    )
 
     expect(stats?.totalConstituents).toBe(200)
     expect(stats?.totalConstituentsWithCellPhone).toBe(80)
@@ -222,9 +276,45 @@ describe('mapDistrictStatsRows', () => {
     expect(stats?.buckets.age.map((b) => b.label)).toEqual(['51+', 'Unknown'])
   })
 
+  it('reads a resident count with no new-contacts column in front of it', () => {
+    // Serve counts residents and never new contacts, so the statement carries
+    // no `new_count` and the resident count is the fifth column. Reading it
+    // off a fixed position would call it a new-contacts count.
+    const stats = mapDistrictStatsRows(
+      'd-1',
+      [
+        ['TOTAL', 'all', '200', '80', '5'],
+        ['age', '51+', '150', null, '0'],
+      ],
+      null,
+      { countResidents: true },
+    )
+
+    expect(stats?.residentSignupCount).toBe(5)
+    expect(stats?.newContactsCount).toBeUndefined()
+  })
+
+  it('reads both counts when both columns are present', () => {
+    const stats = mapDistrictStatsRows(
+      'd-1',
+      [
+        ['TOTAL', 'all', '200', '80', '14', '5'],
+        ['age', '51+', '150', null, '0', '0'],
+      ],
+      null,
+      { countNew: true, countResidents: true },
+    )
+
+    expect(stats?.newContactsCount).toBe(14)
+    expect(stats?.residentSignupCount).toBe(5)
+  })
+
   it('carries no new contacts count when not asked for', () => {
     expect(mapDistrictStatsRows('d-1', rows)).not.toHaveProperty(
       'newContactsCount',
+    )
+    expect(mapDistrictStatsRows('d-1', rows)).not.toHaveProperty(
+      'residentSignupCount',
     )
   })
 

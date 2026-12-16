@@ -161,6 +161,27 @@ const STATS_DIMENSIONS: ReadonlyArray<[StatsDimensionKey, string]> = [
 
 export const TOTAL_DIMENSION = 'TOTAL'
 
+type DistrictStatsCountOptions = {
+  countNewContacts?: boolean
+  countResidentSignups?: boolean
+}
+
+// Which trailing count columns the statement carries. Decided once so the SQL
+// and the mapper that reads its rows by position cannot disagree: a read that
+// counts residents without counting new contacts has no `new_count` column,
+// so the resident count sits directly after `with_cell`.
+export const districtStatsCountFlags = (
+  district: DbxDistrict,
+  options: DistrictStatsCountOptions = {},
+): { countNew: boolean; countResidents: boolean } => ({
+  countNew:
+    options.countNewContacts === true &&
+    district.dataset.overlayUploads === true,
+  countResidents:
+    options.countResidentSignups === true &&
+    district.dataset.residentLayer === true,
+})
+
 // One statement, one scan. GROUPING SETS emits a row per bucket per dimension
 // plus a grand-total row from the empty set, which is where the two totals come
 // from -- so five distributions and both totals cost a single pass rather than
@@ -174,15 +195,13 @@ export const TOTAL_DIMENSION = 'TOTAL'
 // the layer each one reads.
 export const buildDistrictStatsSql = (
   district: DbxDistrict,
-  options: { countNewContacts?: boolean; countResidentSignups?: boolean } = {},
+  options: DistrictStatsCountOptions = {},
 ): DbxStatement => {
   const bag = createBag()
-  const countNew =
-    options.countNewContacts === true &&
-    district.dataset.overlayUploads === true
-  const countResidents =
-    options.countResidentSignups === true &&
-    district.dataset.residentLayer === true
+  const { countNew, countResidents } = districtStatsCountFlags(
+    district,
+    options,
+  )
   const scope = buildScopeSql(bag, {
     district,
     filters: { filters: [], filterValues: {}, filterOperators: {} },
@@ -223,6 +242,11 @@ const percentOf = (count: number, total: number): number =>
 // Absence still means "no stats", so a district whose scan returns no voters
 // maps to null exactly as a missing mirrored row does. Buckets are ordered by
 // descending count so a rendered list is stable across calls.
+//
+// The optional trailing columns are read by position, so the caller passes the
+// same effective flags the statement was built with (`districtStatsCountFlags`);
+// a resident count alone arrives in the fifth column, where it would otherwise
+// be read as a new-contacts count.
 export const mapDistrictStatsRows = (
   districtId: string,
   rows: Array<Array<string | null>>,
@@ -230,6 +254,7 @@ export const mapDistrictStatsRows = (
   // so it defaults to null rather than becoming a required fourth caller
   // burden for every existing call site.
   districtPopulation: number | null = null,
+  counts: { countNew?: boolean; countResidents?: boolean } = {},
 ): ComputedDistrictStats | null => {
   let total = 0
   let withCell = 0
@@ -243,10 +268,13 @@ export const mapDistrictStatsRows = (
     estimatedIncomeRange: [],
   }
   const pending: Array<[StatsDimensionKey, string, number]> = []
-  for (const [dimension, label, count, cell, newCount, residentCount] of rows) {
+  for (const [dimension, label, count, cell, first, second] of rows) {
     if (dimension === TOTAL_DIMENSION) {
       total = Number(count ?? 0)
       withCell = Number(cell ?? 0)
+      const [newCount, residentCount] = !counts.countNew
+        ? [undefined, counts.countResidents ? first : undefined]
+        : [first, counts.countResidents ? second : undefined]
       if (newCount !== undefined) newContactsCount = Number(newCount ?? 0)
       if (residentCount !== undefined) {
         residentSignupCount = Number(residentCount ?? 0)
