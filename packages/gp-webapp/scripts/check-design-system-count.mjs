@@ -58,9 +58,10 @@ const BASELINES = {
   // use IconButton ghost small.
   // -3: the mobile menu's open and close buttons (dashboard and marketing
   // site) use IconButton.
+  // -2: the Your story mic and stop buttons are one IconButton.
   // -4: the remove X on a photo (briefing attachment, profile photo, poll
   // and text images) is IconButton neutral.
-  rawElements: 95,
+  rawElements: 93,
   hexClasses: 24,
   lucideImporters: 0,
   // 2026-11-11: initial baseline, measured on main.

@@ -291,6 +291,11 @@ Rule 78 came from the priority results "Who answered" redesign on
     `neutral` fill so the icon under it does not show through; one on a dark
     surface takes the styleguide's `dark` class to stay light, never a
     `text-white` override. Decided by Eugene 2026-12-16. (earned)
+82. A voice input's mic is `IconButton variant="ghost"`; while it records it
+    turns `variant="destructive"` (a red circle with a white square), the
+    same in every field. Use `DictationMicButton`; a field that must show
+    Stop before recording starts keeps its own `IconButton` with the same
+    look. Decided by Eugene 2026-12-16. (earned)
 83. The remove X on top of a photo or attachment is `IconButton
     variant="neutral" size="small"` (32px, light circle) in the image's
     top right corner, never a hand-built circle in white, red or dark. A
