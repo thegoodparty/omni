@@ -74,6 +74,14 @@ type SetIsProData = Omit<
   'isPro' | 'hasFreeTextsOffer'
 >
 
+/** The campaign's race changed under `updateJsonFields`' `expectedRaceId`. */
+export class CampaignRaceChangedError extends Error {
+  constructor(readonly campaignId: number) {
+    super(`Campaign ${campaignId} no longer holds the expected race`)
+    this.name = 'CampaignRaceChangedError'
+  }
+}
+
 @Injectable()
 export class CampaignsService extends createPrismaBase(MODELS.Campaign) {
   constructor(
@@ -620,6 +628,13 @@ export class CampaignsService extends createPrismaBase(MODELS.Campaign) {
     opts: {
       resetStaleElectionResults?: boolean
       resultChangeSkipsReset?: boolean
+      // Write only if the locked row still holds this `details.raceId`; throws
+      // CampaignRaceChangedError otherwise, writing nothing. For a writer that
+      // decided what to write from an earlier, unlocked read.
+      expectedRaceId?: string
+      // Details keys to remove when this update does not supply them, for a
+      // race change whose new race lacks a value the old one had.
+      removeDetailsKeys?: string[]
     } = {},
   ): Promise<Campaign | null> {
     const {
@@ -650,6 +665,12 @@ export class CampaignsService extends createPrismaBase(MODELS.Campaign) {
       // A missing row selects nothing above and reads as null here, which is
       // the same condition the pre-lock shape reported.
       if (!campaign) return false
+      if (
+        opts.expectedRaceId !== undefined &&
+        campaign.details?.raceId !== opts.expectedRaceId
+      ) {
+        throw new CampaignRaceChangedError(id)
+      }
 
       // A re-running candidate reuses their campaign, so a didWin /
       // primaryResult / details.wonGeneral recorded for the PREVIOUS race
@@ -763,6 +784,9 @@ export class CampaignsService extends createPrismaBase(MODELS.Campaign) {
           ) {
             delete mergedDetails.primaryElectionDate
           }
+        }
+        for (const key of opts.removeDetailsKeys ?? []) {
+          if (!(key in details)) Reflect.deleteProperty(mergedDetails, key)
         }
         Reflect.deleteProperty(mergedDetails, 'ballotStatus')
         campaignUpdateData.details = mergedDetails

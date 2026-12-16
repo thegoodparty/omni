@@ -4,7 +4,9 @@ import { ElectedOfficeWinSource } from '../../generated/prisma'
 import {
   CampaignRaceBackfillService,
   officeDetails,
+  RACE_DETAIL_KEYS,
 } from './campaignRaceBackfill.service'
+import { CampaignRaceChangedError } from './campaigns.service'
 
 // Miami City Council District 4: BallotReady moved the 2027 race to 2028.
 const FROM = 'br-race-hash-2027'
@@ -111,7 +113,12 @@ describe('CampaignRaceBackfillService', () => {
       true,
       undefined,
       undefined,
-      { resetStaleElectionResults: true, resultChangeSkipsReset: true },
+      {
+        resetStaleElectionResults: true,
+        resultChangeSkipsReset: true,
+        expectedRaceId: FROM,
+        removeDetailsKeys: [...RACE_DETAIL_KEYS],
+      },
     )
     expect(winOffices.reconcile).toHaveBeenCalledWith(
       7,
@@ -178,6 +185,16 @@ describe('CampaignRaceBackfillService', () => {
 
     expect((await service.moveOne(move, false)).outcome).toBe(outcome)
     expect(campaigns.updateJsonFields).not.toHaveBeenCalled()
+  })
+
+  it('skips a campaign whose race changed while BallotReady was read', async () => {
+    const { service, campaigns, winOffices } = build()
+    campaigns.updateJsonFields.mockRejectedValue(
+      new CampaignRaceChangedError(7),
+    )
+
+    expect((await service.moveOne(move, false)).outcome).toBe('race_changed')
+    expect(winOffices.reconcile).not.toHaveBeenCalled()
   })
 
   it('skips when BallotReady answers with another race on that date', async () => {

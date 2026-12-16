@@ -7,7 +7,7 @@ import { RacesService } from '@/elections/services/races.service'
 import { WinOfficeService } from '@/electedOffice/services/winOffice.service'
 import { ElectedOfficeWinSource } from '../../generated/prisma'
 import { CampaignTrackerTasksService } from '../campaignTracker/services/campaignTrackerTasks.service'
-import { CampaignsService } from './campaigns.service'
+import { CampaignRaceChangedError, CampaignsService } from './campaigns.service'
 
 export interface CampaignRaceMove {
   campaignId: number
@@ -141,29 +141,65 @@ export class CampaignRaceBackfillService {
 
     if (dryRun) return result('would_move', dates)
 
-    const updated = await this.campaigns.updateJsonFields(
-      campaign.id,
-      { details: officeDetails(race) },
-      true,
-      undefined,
-      undefined,
-      // As the user's own race change: a result recorded for the old race is
-      // cleared, and a stale primary date with it, once the date moves.
-      { resetStaleElectionResults: true, resultChangeSkipsReset: true },
-    )
+    let updated
+    try {
+      updated = await this.campaigns.updateJsonFields(
+        campaign.id,
+        { details: officeDetails(race) },
+        true,
+        undefined,
+        undefined,
+        {
+          // As the user's own race change: a result recorded for the old race
+          // is cleared, and a stale primary date with it, once the date moves.
+          resetStaleElectionResults: true,
+          resultChangeSkipsReset: true,
+          // Re-checked under the row lock: the user may have picked another
+          // office while BallotReady was being read.
+          expectedRaceId: move.fromRaceId,
+          // A race field the new race has no value for is removed, not left
+          // holding the old race's value (a 2027 filing window on a 2028 race).
+          removeDetailsKeys: [...RACE_DETAIL_KEYS],
+        },
+      )
+    } catch (error) {
+      if (error instanceof CampaignRaceChangedError) {
+        return result('race_changed', dates)
+      }
+      throw error
+    }
     if (!updated) return result('campaign_not_found', dates)
 
     await this.winOffices.reconcile(campaign.id, ElectedOfficeWinSource.staff)
-    await this.trackerTasks.alignTrackerTaskDates(updated).catch((err) =>
-      // The tracker read aligns them too, so a miss here repairs itself.
-      this.logger.error(
-        { err, campaignId: campaign.id },
-        'campaign race backfill: tracker date alignment failed',
-      ),
-    )
+    await this.trackerTasks
+      .alignTrackerTaskDates(updated)
+      .catch((err: unknown) =>
+        // The tracker read aligns them too, so a miss here repairs itself.
+        this.logger.error(
+          { err, campaignId: campaign.id },
+          'campaign race backfill: tracker date alignment failed',
+        ),
+      )
     return result('moved', dates)
   }
 }
+
+/** Every details key the office picker derives from the chosen race. */
+export const RACE_DETAIL_KEYS = [
+  'raceId',
+  'electionId',
+  'electionDate',
+  'state',
+  'city',
+  'officeTermLength',
+  'ballotLevel',
+  'primaryElectionDate',
+  'primaryElectionId',
+  'partisanType',
+  'hasPrimary',
+  'filingPeriodsStart',
+  'filingPeriodsEnd',
+] as const
 
 /**
  * The campaign details the office picker saves for a chosen race
@@ -173,7 +209,7 @@ export class CampaignRaceBackfillService {
 export const officeDetails = (race: RaceFull): Record<string, unknown> => {
   const { position, election, filingPeriods } = race
   const frequency = position.electionFrequencies?.[0]?.frequency
-  const details: Record<string, unknown> = {
+  const details: Record<(typeof RACE_DETAIL_KEYS)[number], unknown> = {
     raceId: race.id,
     electionId: election.id,
     electionDate: election.electionDay,

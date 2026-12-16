@@ -23,7 +23,7 @@ import {
   vi,
   type MockedFunction,
 } from 'vitest'
-import { CampaignsService } from './campaigns.service'
+import { CampaignRaceChangedError, CampaignsService } from './campaigns.service'
 import { CrmCampaignsService } from './crmCampaigns.service'
 import { CampaignTasksService } from '../tasks/services/campaignTasks.service'
 import { CampaignTrackerTasksService } from '../campaignTracker/services/campaignTrackerTasks.service'
@@ -366,6 +366,74 @@ describe('CampaignsService - Organization positionId sync', () => {
         where: { slug: 'campaign-10' },
         data: { overrideDistrictId: null },
       })
+    })
+
+    // The race backfill decides what to write from an unlocked read, then
+    // calls BallotReady; a user's office change in between must win.
+    it('writes nothing when the locked row no longer holds expectedRaceId', async () => {
+      const { service, mockCampaignFindFirst, mockCampaignUpdate } =
+        await buildOrgSyncModule()
+      mockCampaignFindFirst.mockResolvedValue({
+        ...baseCampaign,
+        details: { raceId: 'race-the-user-just-picked' },
+      })
+
+      await expect(
+        service.updateJsonFields(
+          10,
+          { details: { raceId: 'replacement' } },
+          false,
+          undefined,
+          undefined,
+          { expectedRaceId: 'stale-race' },
+        ),
+      ).rejects.toBeInstanceOf(CampaignRaceChangedError)
+      expect(mockCampaignUpdate).not.toHaveBeenCalled()
+    })
+
+    it('removes listed details keys the update does not supply', async () => {
+      const { service, mockCampaignFindFirst, mockCampaignUpdate } =
+        await buildOrgSyncModule()
+      mockCampaignFindFirst.mockResolvedValue({
+        ...baseCampaign,
+        details: {
+          raceId: 'race-2027',
+          filingPeriodsStart: '2027-06-01',
+          filingPeriodsEnd: '2027-06-15',
+          primaryElectionId: 'primary-2027',
+          party: 'Independent',
+        },
+      })
+      mockCampaignUpdate.mockResolvedValue({ ...baseCampaign })
+
+      await service.updateJsonFields(
+        10,
+        { details: { raceId: 'race-2028', filingPeriodsStart: '2028-06-01' } },
+        false,
+        undefined,
+        undefined,
+        {
+          expectedRaceId: 'race-2027',
+          removeDetailsKeys: [
+            'raceId',
+            'filingPeriodsStart',
+            'filingPeriodsEnd',
+            'primaryElectionId',
+          ],
+        },
+      )
+
+      expect(mockCampaignUpdate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            details: {
+              raceId: 'race-2028',
+              filingPeriodsStart: '2028-06-01',
+              party: 'Independent',
+            },
+          }),
+        }),
+      )
     })
 
     it('should not update organization when overrideDistrictId is not in body', async () => {
