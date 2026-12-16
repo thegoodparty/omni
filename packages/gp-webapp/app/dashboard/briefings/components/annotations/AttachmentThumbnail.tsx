@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import { IconButton } from '@styleguide'
 import {
   FileTextIcon,
   Loader2Icon,
@@ -186,8 +187,10 @@ export default function AttachmentThumbnail({
             <Loader2Icon className="size-4 animate-spin" />
           </span>
         ) : (
-          <button
+          <IconButton
             type="button"
+            variant="neutral"
+            size="small"
             onClick={(e) => {
               // Stops both bubble and default so the click doesn't also
               // fire the preview's `<a>` and open a tab.
@@ -197,10 +200,10 @@ export default function AttachmentThumbnail({
             }}
             disabled={disabled}
             aria-label={`Remove ${item.label}`}
-            className="absolute right-2 top-2 inline-flex size-7 items-center justify-center rounded-full bg-card/90 text-muted-foreground shadow-sm transition-colors hover:bg-card hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60"
+            className="absolute right-2 top-2"
           >
             <XMarkIcon className="size-4" aria-hidden />
-          </button>
+          </IconButton>
         )
       ) : null}
     </div>
