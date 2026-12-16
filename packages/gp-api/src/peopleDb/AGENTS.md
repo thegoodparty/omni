@@ -211,12 +211,6 @@ Two properties are load-bearing:
   office and a field-level one would leak one office's affiliation onto a
   person another office can read.
 
-The agent mart views `serve_agent_contact_overlay` / `win_agent_contact_overlay`
-in gp-data-platform still read the dbt `gp_api_contact_overlay` view and are
-not part of this read; until gp-data-platform updates them the agents do not
-see residents, and if that dbt view is later dropped they must move or it
-stays.
-
 A priority's read models its coded answers against the district
 (`districtCensusSql.util.ts`, read through `StatsService`):
 `buildDistrictCellsSql` (op `district-cells`) counts the district's people
