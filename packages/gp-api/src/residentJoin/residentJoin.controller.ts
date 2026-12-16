@@ -18,8 +18,6 @@ import {
   ResidentJoinResponseSchema,
   ResidentMatchRequestSchema,
   ResidentMatchResponseSchema,
-  ResidentPanelJoinRequestSchema,
-  ResidentPanelJoinResponseSchema,
   ResidentPanelsResponseSchema,
   ResidentProfileLookupResponseSchema,
   ResidentProfileUpsertResponseSchema,
@@ -29,8 +27,6 @@ import {
   type ResidentJoinResponse,
   type ResidentMatchRequest,
   type ResidentMatchResponse,
-  type ResidentPanelJoinRequest,
-  type ResidentPanelJoinResponse,
   type ResidentPanelsResponse,
   type ResidentProfileLookupResponse,
   type ResidentProfileUpsertResponse,
@@ -119,21 +115,6 @@ export class ResidentJoinController {
     @ReqUser() user: User,
   ): Promise<ResidentProfileUpsertResponse> {
     return this.residentJoin.saveProfile(body, user)
-  }
-
-  // Mark the resident on the office's civic panel in the contact status its
-  // CRM and panel readers show. Called by the resident's own client after the
-  // match recorded `residentPersonId`; the person id comes from the session,
-  // never the body.
-  @Post('panel')
-  @HttpCode(HttpStatus.OK)
-  @ResponseSchema(ResidentPanelJoinResponseSchema)
-  async joinPanel(
-    @Body(new ZodValidationPipe(ResidentPanelJoinRequestSchema))
-    body: ResidentPanelJoinRequest,
-    @ReqUser() user: User,
-  ): Promise<ResidentPanelJoinResponse> {
-    return this.residentJoin.joinPanel(body.officeSlug, user)
   }
 
   // The match step behind the address. One route for both halves, because both

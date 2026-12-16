@@ -1,5 +1,4 @@
 import { z } from 'zod'
-import { CivicPanelStatusSchema } from '../people/ContactStatus.schema'
 
 // The three ways a resident's first onboarding match can end, plus the two
 // states that are not an answer: the voter file could not be read, or the
@@ -110,28 +109,3 @@ export const ResidentMatchResponseSchema = z.object({
   confirmable: z.boolean(),
 })
 export type ResidentMatchResponse = z.infer<typeof ResidentMatchResponseSchema>
-
-// Marking the resident as a member of the office's civic panel. Called by the
-// resident's own client once the match has recorded `residentPersonId`: the
-// person id only exists from that answer on, and the contact record's
-// civic_panel status (what the official's CRM and the panel readers show)
-// reads the layered contact status, which the sign-up path does not write.
-//
-// The request carries no person id — the server reads it from the session's
-// own `residentPersonId`.
-export const ResidentPanelJoinRequestSchema = z.object({
-  officeSlug: z.string().min(1).max(100),
-})
-export type ResidentPanelJoinRequest = z.infer<
-  typeof ResidentPanelJoinRequestSchema
->
-
-export const ResidentPanelJoinResponseSchema = z.object({
-  // The resident's status after the call: `member` when this seeded it, and
-  // whatever the contact status already says otherwise (a resident who has
-  // since left the panel is not put back on it).
-  civicPanel: CivicPanelStatusSchema,
-})
-export type ResidentPanelJoinResponse = z.infer<
-  typeof ResidentPanelJoinResponseSchema
->

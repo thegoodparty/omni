@@ -11,7 +11,6 @@ answers their onboarding steps. Two resources, one module:
 | `GET /v1/resident-join/profile` | session | nothing                                                               |
 | `PUT /v1/resident-join/profile` | session | the caller's one `ResidentProfile` row, and this panel's seat consent |
 | `POST /v1/resident-join/match`  | session | `User.residentPersonId`, on an explicit reject or nobody to show      |
-| `POST /v1/resident-join/panel`  | session | the layered `civic_panel` status for the resident's person id         |
 
 - **A resident belongs to the panel, not the organization.** Their seat is a
   `CivicPanelMembership` (`@@id([civicPanelId, userId])`) on
@@ -40,15 +39,20 @@ answers their onboarding steps. Two resources, one module:
   agreed to office A holds a seat on office B too, and the column the answer
   belongs in is the one global `residentPersonId`. The profile read does NOT gate
   on consent — it is what tells the page whether consent is still owed.
-- **A resident's panel membership in the layered status is written by the
-  client, after the match.** `POST /v1/resident-join/panel` (office slug, session
-  user, `assertConsented`) reads `User.residentPersonId` from the session and
-  writes `contactStatusService.changeStatus({ field: 'civic_panel', toValue:
-  'member', source: 'resident_signup' })`. The record's "On your civic panel"
-  switch, the `civicPanelMember` filter and the panel readers all read that
-  layered status, and nothing else on the sign-up path wrote it — a freshly
-  signed-up resident read as `left`. It is a separate call because the status is
-  keyed by person id, and that id exists only from the match answer on.
+- **The match seeds the resident onto the panel's contact status.**
+  `ResidentJoinService.seedPanelMember` writes
+  `contactStatusService.changeStatus({ field: 'civic_panel', toValue: 'member',
+  source: 'resident_signup' })` for the minted person id, called from
+  `ResidentMatchService` in the same request that records the id — and from its
+  `settled` early return too, which backfills a resident whose id predates this
+  seed. The record's "On your civic panel" switch, the `civicPanelMember` filter
+  and the panel readers all read that layered status, and nothing else on the
+  sign-up path wrote it, so a resident read as `left`. It is called here rather
+  than by a follow-up request because the status is keyed by person id — the
+  first moment it exists is the mint — and a call the client can drop would
+  leave them off the panel for good. It seeds ONCE only: a resident who has
+  since left (a STOP, a canvass answer, the official removing them) has a
+  `left` row by then and is never put back on the panel.
 - **The lookup is cached per slug for 60s** (`resolveJoinableOfficeCached`), so a
   repeat view of a shared link costs no metered Amplitude call. `POST` and
   `PUT` deliberately read uncached: they authorise a real row and must see a

@@ -261,6 +261,58 @@ describe('POST /v1/resident-join/match', () => {
     expect(res.data.candidate).toBeNull()
     expect(res.data.residentPersonId).toEqual(expect.any(String))
     expect(await residentPersonId()).toBe(res.data.residentPersonId)
+
+    // And the minted resident is on the office's civic panel in the layered
+    // contact status the official's CRM reads — seeded on the server in the
+    // same request, not left to a follow-up call that can be dropped.
+    expect(
+      await service.prisma.contactCurrentStatus.findUnique({
+        where: {
+          organizationSlug_personId_field: {
+            organizationSlug: slug,
+            personId: res.data.residentPersonId!,
+            field: 'civic_panel',
+          },
+        },
+      }),
+    ).toMatchObject({ value: 'member' })
+  })
+
+  // The seed is once-only: a resident who has since left the panel is not put
+  // back on it by a later visit (which settles, and re-runs the seed).
+  it('does not put a resident back on the panel after they left', async () => {
+    const slug = await asResident()
+    await nameCaller('Jane', 'Doe')
+    await writeAddress(slug)
+    mockCandidates([])
+    const first = await match(slug)
+    const minted = first.data.residentPersonId!
+
+    await service.prisma.contactCurrentStatus.update({
+      where: {
+        organizationSlug_personId_field: {
+          organizationSlug: slug,
+          personId: minted,
+          field: 'civic_panel',
+        },
+      },
+      data: { value: 'left' },
+    })
+
+    const second = await match(slug)
+
+    expect(second.data.outcome).toBe('settled')
+    expect(
+      await service.prisma.contactCurrentStatus.findUnique({
+        where: {
+          organizationSlug_personId_field: {
+            organizationSlug: slug,
+            personId: minted,
+            field: 'civic_panel',
+          },
+        },
+      }),
+    ).toMatchObject({ value: 'left' })
   })
 
   // The minted row is settled: a second visit does not re-run the match, it

@@ -119,8 +119,14 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
 
     // Already answered, on this visit or an earlier one. The step renders the
     // answer it already has rather than re-running a match the resident has no
-    // way to undo.
+    // way to undo. The seed is called here too: it only writes when the person
+    // has no civic_panel row at all, so it backfills a resident whose id was
+    // minted before this seed existed, and is a no-op for everyone else.
     if (user.residentPersonId) {
+      await this.residentJoin.seedPanelMember(
+        organization.slug,
+        user.residentPersonId,
+      )
       return {
         outcome: 'settled',
         residentPersonId: user.residentPersonId,
@@ -153,7 +159,8 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
     // The resident knows who they are and the candidate is not them: our own
     // record for them, minted now because they answered. Idempotent through
     // the write-once guard below, so a double-clicked reject mints one id.
-    if (decision === 'reject') return this.record(user, uuidv7(), 'new')
+    if (decision === 'reject')
+      return this.record(organization, user, uuidv7(), 'new')
 
     return this.runMatch(organization, user)
   }
@@ -172,7 +179,7 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
     // no person at all, so the office cannot reach them and nothing in the
     // product can record who they are.
     if (!offered.candidate || !offered.response)
-      return this.record(user, uuidv7(), 'new')
+      return this.record(organization, user, uuidv7(), 'new')
     return offered.response
   }
 
@@ -416,10 +423,12 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
   // of that race reads back the winner's answer, which is what the resident
   // ends up seeing either way.
   private async record(
+    organization: Organization,
     user: User,
     personId: string,
     outcome: 'settled' | 'new',
   ): Promise<ResidentMatchResponse> {
+    let recorded = personId
     try {
       const { count } = await this.client.user.updateMany({
         where: { id: user.id, residentPersonId: null },
@@ -430,6 +439,8 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
           where: { id: user.id },
           select: { residentPersonId: true },
         })
+        recorded = current?.residentPersonId ?? recorded
+        await this.residentJoin.seedPanelMember(organization.slug, recorded)
         return {
           outcome: 'settled',
           residentPersonId: current?.residentPersonId ?? null,
@@ -446,6 +457,7 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
       )
       return UNAVAILABLE
     }
+    await this.residentJoin.seedPanelMember(organization.slug, recorded)
     return {
       outcome,
       residentPersonId: personId,

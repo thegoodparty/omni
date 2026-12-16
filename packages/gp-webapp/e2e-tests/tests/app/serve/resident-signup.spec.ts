@@ -735,9 +735,9 @@ test('a warehouse read of the office’s people returns the resident as a new co
       panel.getByText('Signed up themselves', { exact: true }),
     ).toBeVisible()
     // `CivicPanelRow` renders only for a Serve org with the flag on, and it is
-    // ON: the match minted the resident's person id and the client marked them
-    // on the panel (POST /v1/resident-join/panel). Without that the record
-    // reads `left` from `contact_current_status` and the switch is unchecked.
+    // ON: the match minted the resident's person id and seeded the panel
+    // status on the server. Without that the record reads `left` from
+    // `contact_current_status` and the switch is unchecked.
     const panelSwitch = panel.getByRole('switch', {
       name: 'On your civic panel',
     })
@@ -856,16 +856,9 @@ test('a resident the voter file cannot match still gets a person, and is on the 
     expect(matchBody.outcome).toBe('new')
     expect(matchBody.residentPersonId).toBeTruthy()
 
-    // The resident's client marks them on the panel once the id exists — the
-    // contact status the official's CRM actually shows.
-    const panel = await residentApi.post('/api/v1/resident-join/panel', {
-      data: { officeSlug: official.officeSlug },
-    })
-    expect(panel.ok()).toBe(true)
-    expect(((await panel.json()) as { civicPanel: string }).civicPanel).toBe(
-      'member',
-    )
-
+    // The match itself seeded the resident onto the panel's contact status —
+    // the one the official's CRM reads — so no second call is needed and a
+    // dropped follow-up cannot leave them off it.
     const residentPersonId = matchBody.residentPersonId!
     const residentName = `${firstName} ${lastName}`
     await eventually(

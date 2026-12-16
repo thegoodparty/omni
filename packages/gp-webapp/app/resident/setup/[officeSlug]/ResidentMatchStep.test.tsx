@@ -26,18 +26,8 @@ const VERIFIED = {
   match: null,
 } as const
 
-// The client marks the resident on the office's civic panel once the match has
-// recorded a person id; the route is mocked so a test that exercises that path
-// does not log an unhandled request.
-const mockPanelJoin = () =>
-  api.mock('POST /v1/resident-join/panel', {
-    status: 200,
-    data: { civicPanel: 'member' },
-  })
-
 beforeEach(() => {
   replace.mockReset()
-  mockPanelJoin()
 })
 
 const renderStep = () =>
@@ -136,34 +126,6 @@ describe('ResidentMatchStep', () => {
       )
     },
   )
-
-  // The match wrote a person id, so the client marks them on the panel before
-  // sending them on — the contact status the official's CRM shows.
-  it('marks the resident on the panel once the match recorded a person id', async () => {
-    const joined: unknown[] = []
-    api.mock('POST /v1/resident-join/match', {
-      status: 200,
-      data: {
-        outcome: 'new',
-        residentPersonId: '0a0a0a0a-0000-4000-8000-00000000000b',
-        candidate: null,
-        match: null,
-        confirmable: false,
-      },
-    })
-    api.mock('POST /v1/resident-join/panel', ({ body }) => {
-      joined.push(body)
-      return { status: 200, data: { civicPanel: 'member' } }
-    })
-    renderStep()
-
-    await waitFor(() =>
-      expect(joined).toEqual([{ officeSlug: 'eo-city-council' }]),
-    )
-    await waitFor(() =>
-      expect(replace).toHaveBeenCalledWith('/resident/eo-city-council'),
-    )
-  })
 
   it('sends the resident on when the match request itself fails', async () => {
     api.mock('POST /v1/resident-join/match', {
