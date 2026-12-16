@@ -9,7 +9,7 @@
     "build": "npm run build:contracts && tsc --noEmit -p tsconfig.build.json && nest build",
     "build:contracts": "tsx ../contracts/scripts/ensure-built.cli.ts",
     "case-scout:bench": "tsx src/chats/evals/caseScoutBench/cli.ts",
-    "check:drop-column-order": "tsx scripts/check-drop-column-order.ts",
+    "check:drop-column-same-change": "tsx scripts/check-drop-column-same-change.ts",
     "check:env-contract": "tsx scripts/check-env-contract.ts",
     "check:legacy-background-work": "tsx scripts/check-legacy-background-work.ts",
     "check:databricks-lakeflow": "psql \"$DATABASE_URL\" -v ON_ERROR_STOP=1 -q -f scripts/check-databricks-lakeflow.sql",

@@ -1,20 +1,33 @@
 /**
- * CI guard: a migration that drops a column cannot ship in the same release
- * that removes the field from the Prisma model (ENG-11916).
+ * CI guard: a change cannot drop a column that the Prisma schema at its base
+ * commit still maps (ENG-11916).
  *
  * Prisma names every mapped model field in an old task's SELECT/RETURNING,
  * and an old task keeps serving for the drain after a new one boots and runs
- * `prisma migrate deploy`. So the migration added by this change must not drop
+ * `prisma migrate deploy`. So a migration added by this change must not drop
  * a column that is still in the Prisma schema at the base commit.
  *
- * Usage: npx tsx scripts/check-drop-column-order.ts [--base <git-ref>]
+ * This enforces only the same-change ordering. It does not catch a model
+ * removal and a drop migration merged as two PRs that reach a coalesced
+ * release-train run together: the second PR's base commit already has the
+ * field removed. Watch the prod deploy when splitting those PRs.
+ *
+ * Usage: npx tsx scripts/check-drop-column-same-change.ts [--base <git-ref>]
  */
 import { execFileSync } from 'child_process'
 import { readFileSync } from 'fs'
 import { join } from 'path'
 
-const MIGRATIONS_DIR = 'packages/gp-api/prisma/schema/migrations'
-const SCHEMA_DIR = 'packages/gp-api/prisma/schema'
+const SCHEMAS = [
+  {
+    migrationsDir: 'packages/gp-api/prisma/schema/migrations',
+    schemaDir: 'packages/gp-api/prisma/schema',
+  },
+  {
+    migrationsDir: 'packages/gp-api/prisma-election/schema/migrations',
+    schemaDir: 'packages/gp-api/prisma-election/schema',
+  },
+]
 const MIGRATION_FILE = 'migration.sql'
 
 const SCALAR_TYPES = new Set([
@@ -44,6 +57,7 @@ const NON_COLUMN_DROPS = new Set([
 
 export type DroppedColumn = { table: string; column: string }
 export type Migration = { path: string; sql: string }
+export type SchemaTarget = { migrationsDir: string; schemaDir: string }
 
 export const stripSqlComments = (sql: string): string =>
   sql
@@ -222,8 +236,9 @@ export const findProblems = (
       return [
         `${path} drops "${table}"."${column}", but the base commit's Prisma ` +
           'schema still maps that column. Remove the field from the Prisma ' +
-          'model first and ship the drop migration in a later release ' +
-          '(packages/gp-api/prisma/AGENTS.md).',
+          'model in a separate change, then ship the drop only after that ' +
+          'change is live in prod (packages/gp-api/prisma/AGENTS.md). This check ' +
+          'compares the change only with its base commit.',
       ]
     }),
   )
@@ -263,9 +278,11 @@ const baseArgument = (argv: string[]): string | null => {
   return value
 }
 
-const main = () => {
-  const root = git(['rev-parse', '--show-toplevel'], __dirname)
-  const base = resolveBase(baseArgument(process.argv.slice(2)), root)
+const checkTarget = (
+  target: SchemaTarget,
+  base: string,
+  root: string,
+): { checked: number; problems: string[] } => {
   const migrationPaths = git(
     [
       'diff',
@@ -275,7 +292,7 @@ const main = () => {
       base,
       'HEAD',
       '--',
-      MIGRATIONS_DIR,
+      target.migrationsDir,
     ],
     root,
   )
@@ -286,7 +303,7 @@ const main = () => {
     sql: readFileSync(join(root, path), 'utf8'),
   }))
   const schemaFiles = git(
-    ['ls-tree', '-r', '--name-only', base, '--', SCHEMA_DIR],
+    ['ls-tree', '-r', '--name-only', base, '--', target.schemaDir],
     root,
   )
     .split('\n')
@@ -296,10 +313,21 @@ const main = () => {
       .map((path) => git(['show', `${base}:${path}`], root))
       .join('\n'),
   )
-  const problems = findProblems(migrations, baseSchema)
+  return {
+    checked: migrations.length,
+    problems: findProblems(migrations, baseSchema),
+  }
+}
+
+const main = () => {
+  const root = git(['rev-parse', '--show-toplevel'], __dirname)
+  const base = resolveBase(baseArgument(process.argv.slice(2)), root)
+  const checks = SCHEMAS.map((target) => checkTarget(target, base, root))
+  const problems = checks.flatMap((check) => check.problems)
   if (problems.length === 0) {
+    const count = checks.reduce((total, check) => total + check.checked, 0)
     console.log(
-      `Drop columns: ${migrations.length} added migration(s) checked against ` +
+      `Drop columns: ${count} added migration(s) checked against ` +
         `${base}, no column still mapped at the base is dropped.`,
     )
     return

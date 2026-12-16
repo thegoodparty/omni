@@ -3,7 +3,7 @@ import {
   findProblems,
   parseDroppedColumns,
   parseSchemaColumns,
-} from './check-drop-column-order'
+} from './check-drop-column-same-change'
 
 const baseSchemaWithPassword = [
   'enum Role {',
@@ -112,7 +112,7 @@ describe('findProblems', () => {
     sql: dropMigration,
   }
 
-  it('fails a same-release drop while the base schema still maps the column', () => {
+  it('fails a same-change drop while the base schema still maps the column', () => {
     const problems = findProblems(
       [migration],
       parseSchemaColumns(baseSchemaWithPassword),
@@ -125,7 +125,15 @@ describe('findProblems', () => {
     expect(problems[0]).toContain(migration.path)
   })
 
-  it('passes a two-PR split where the base schema already removed the columns', () => {
+  it('passes a drop whose base commit already removed the columns', () => {
+    expect(
+      findProblems([migration], parseSchemaColumns(baseSchemaWithoutPassword)),
+    ).toEqual([])
+  })
+
+  it('does not catch a two-PR split whose base commit removed the field but prod has not deployed it yet', () => {
+    // The release train can still ship both PRs in one run. This check only
+    // compares with the base commit, so the drop PR passes here.
     expect(
       findProblems([migration], parseSchemaColumns(baseSchemaWithoutPassword)),
     ).toEqual([])
