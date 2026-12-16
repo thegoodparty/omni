@@ -624,8 +624,22 @@ test('a warehouse read of the office’s people returns the resident as a new co
       outcome: string
       residentPersonId: string | null
     }
-    expect(rejectedBody.outcome).toBe('settled')
+    // A FIRST reject mints the id and answers `new`; `settled` is the repeat
+    // answer, once the column is already set.
+    expect(rejectedBody.outcome).toBe('new')
     expect(rejectedBody.residentPersonId).toBeTruthy()
+
+    // Asking again is the idempotent read: the same id, and the step is done.
+    const again = await residentApi.post('/api/v1/resident-join/match', {
+      data: { officeSlug: official.officeSlug, decision: 'reject' },
+    })
+    expect(again.ok()).toBe(true)
+    const againBody = (await again.json()) as {
+      outcome: string
+      residentPersonId: string | null
+    }
+    expect(againBody.outcome).toBe('settled')
+    expect(againBody.residentPersonId).toBe(rejectedBody.residentPersonId)
 
     // The people read for the office, under the residentSignup source filter,
     // counts the resident...
