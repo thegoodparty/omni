@@ -10,6 +10,7 @@ import {
 import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from '@styleguide'
 import { useIsMobile } from '@styleguide/hooks/use-mobile'
 import AttachmentThumbnail, { type AttachmentItem } from './AttachmentThumbnail'
+import { HiddenFileUploadInput } from '@shared/inputs/HiddenFileUploadInput'
 
 type Source = 'photos' | 'camera' | 'document'
 
@@ -132,47 +133,39 @@ export default function NoteAttachmentPicker({
       {error ? <p className="text-xs text-destructive">{error}</p> : null}
 
       {/* Single hidden input for desktop. */}
-      <input
+      <HiddenFileUploadInput
         ref={desktopRef}
         id={`${id}-desktop`}
-        type="file"
         accept={DOCUMENT_ACCEPT}
-        className="hidden"
-        onChange={(e) => {
-          handlePicked(e.target.files?.[0] ?? null, 'document')
-          e.target.value = ''
+        onChange={(file) => {
+          handlePicked(file, 'document')
+          if (desktopRef.current) desktopRef.current.value = ''
         }}
       />
       {/* Three inputs for the mobile drawer's three sources. */}
-      <input
+      <HiddenFileUploadInput
         ref={photosRef}
-        type="file"
         accept={PHOTOS_ACCEPT}
-        className="hidden"
-        onChange={(e) => {
-          handlePicked(e.target.files?.[0] ?? null, 'photos')
-          e.target.value = ''
+        onChange={(file) => {
+          handlePicked(file, 'photos')
+          if (photosRef.current) photosRef.current.value = ''
         }}
       />
-      <input
+      <HiddenFileUploadInput
         ref={cameraRef}
-        type="file"
         accept={PHOTOS_ACCEPT}
         capture="environment"
-        className="hidden"
-        onChange={(e) => {
-          handlePicked(e.target.files?.[0] ?? null, 'camera')
-          e.target.value = ''
+        onChange={(file) => {
+          handlePicked(file, 'camera')
+          if (cameraRef.current) cameraRef.current.value = ''
         }}
       />
-      <input
+      <HiddenFileUploadInput
         ref={documentRef}
-        type="file"
         accept={DOCUMENT_ACCEPT}
-        className="hidden"
-        onChange={(e) => {
-          handlePicked(e.target.files?.[0] ?? null, 'document')
-          e.target.value = ''
+        onChange={(file) => {
+          handlePicked(file, 'document')
+          if (documentRef.current) documentRef.current.value = ''
         }}
       />
 

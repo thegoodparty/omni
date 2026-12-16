@@ -26,6 +26,7 @@ import {
 import type { Annotation } from '@shared/briefings/types'
 import TypeIntake from './TypeIntake'
 import NotePill, { type NotePillKind } from './NotePill'
+import { HiddenFileUploadInput } from '@shared/inputs/HiddenFileUploadInput'
 
 const CAMERA_ACCEPT = 'image/*'
 const UPLOAD_ACCEPT = '.pdf,.doc,.docx,.txt,image/*'
@@ -415,25 +416,21 @@ export default function AddNotesDialog({
         <p className="text-sm text-destructive">{submitError}</p>
       ) : null}
 
-      <input
+      <HiddenFileUploadInput
         ref={cameraInputRef}
-        type="file"
         accept={CAMERA_ACCEPT}
         capture="environment"
-        className="hidden"
-        onChange={(e) => {
-          handlePickedFile(e.target.files?.[0] ?? null, 'camera')
-          e.target.value = ''
+        onChange={(file) => {
+          handlePickedFile(file, 'camera')
+          if (cameraInputRef.current) cameraInputRef.current.value = ''
         }}
       />
-      <input
+      <HiddenFileUploadInput
         ref={uploadInputRef}
-        type="file"
         accept={UPLOAD_ACCEPT}
-        className="hidden"
-        onChange={(e) => {
-          handlePickedFile(e.target.files?.[0] ?? null, 'upload')
-          e.target.value = ''
+        onChange={(file) => {
+          handlePickedFile(file, 'upload')
+          if (uploadInputRef.current) uploadInputRef.current.value = ''
         }}
       />
     </div>
