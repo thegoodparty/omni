@@ -158,13 +158,9 @@ describe('feedback text export route', () => {
       .split('\r\n')
       .filter((row) => row !== '')
 
-  it('writes one row per person texted, with replies joined and opt-outs set', async () => {
+  it('writes each reply with words and nothing that identifies who sent it', async () => {
     const send = await seedWinSend()
-    const [replier, optedOut, silent] = [
-      randomUUID(),
-      randomUUID(),
-      randomUUID(),
-    ]
+    const [replier, optedOut] = [randomUUID(), randomUUID()]
     const base = new Date('2026-11-01T10:00:00Z')
     await service.prisma.contactInteractionText.createMany({
       data: [
@@ -183,18 +179,12 @@ describe('feedback text export route', () => {
           respondedAt: base,
           optedOutAt: base,
         },
-        {
-          organizationSlug: slug,
-          outreachId: send.id,
-          personId: silent,
-          occurredAt: base,
-        },
       ],
     })
     await seedReply(service, {
       outreachId: send.id,
       personId: replier,
-      content: 'Fix Elm first',
+      content: 'Fix Elm first, then "Oak"',
       sentAt: new Date('2026-11-01T11:00:00Z'),
     })
     await seedReply(service, {
@@ -210,74 +200,21 @@ describe('feedback text export route', () => {
       isOptOut: true,
     })
 
-    findPeople.mockResolvedValue({
-      people: [
-        {
-          id: replier,
-          firstName: 'Ana',
-          lastName: 'Lee',
-          cellPhone: '+15551234567',
-        },
-      ],
-    })
-
     const res = await exportCsv(send.id)
 
     expect(res.status).toBe(HttpStatus.OK)
     expect(res.headers['content-disposition']).toContain('-responses.csv')
     const rows = toRows(res.data)
-    expect(rows[0]).toBe(
-      '"Name","Phone","Texted at","Replied","Reply text","Opted out"',
-    )
+    expect(rows).toEqual([
+      '"Replied at","Reply"',
+      '"2026-11-01T11:00:00.000Z","Fix Elm first, then ""Oak"""',
+      `"2026-11-01T12:00:00.000Z","'=SUM(1)"`,
+    ])
     const body = Buffer.from(res.data as ArrayBuffer).toString('utf-8')
-    expect(rows).toHaveLength(4)
-    expect(body).toContain('"Fix Elm first\n=SUM(1)"')
-    expect(body).toContain('"STOP","Yes"')
-    expect(body).toContain('"Ana Lee","+15551234567"')
-    expect(body).toContain('"+13035550100"')
-    expect(body).not.toContain(`"'+1`)
-    expect(body).toContain('"2026-11-01T10:00:00.000Z","No","","No"')
-  })
-
-  it('escapes a formula that leads the first reply', async () => {
-    const send = await seedWinSend()
-    const person = randomUUID()
-    await service.prisma.contactInteractionText.create({
-      data: {
-        organizationSlug: slug,
-        outreachId: send.id,
-        personId: person,
-        occurredAt: new Date(),
-      },
-    })
-    await seedReply(service, {
-      outreachId: send.id,
-      personId: person,
-      content: '=SUM(1)',
-    })
-
-    const res = await exportCsv(send.id)
-
-    expect(Buffer.from(res.data as ArrayBuffer).toString('utf-8')).toContain(
-      `"'=SUM(1)"`,
-    )
-  })
-
-  it('fails instead of returning blank names when people-api throws', async () => {
-    const send = await seedWinSend()
-    await service.prisma.contactInteractionText.create({
-      data: {
-        organizationSlug: slug,
-        outreachId: send.id,
-        personId: randomUUID(),
-        occurredAt: new Date(),
-      },
-    })
-    findPeople.mockRejectedValue(new Error('people-api returned 503'))
-
-    const res = await exportCsv(send.id)
-
-    expect(res.status).toBeGreaterThanOrEqual(HttpStatus.INTERNAL_SERVER_ERROR)
+    expect(body).not.toContain('STOP')
+    expect(body).not.toContain('+1')
+    expect(body).not.toContain(replier)
+    expect(findPeople).not.toHaveBeenCalled()
   })
 
   it("404s another org's send", async () => {

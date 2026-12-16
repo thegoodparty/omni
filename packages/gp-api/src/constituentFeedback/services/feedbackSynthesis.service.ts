@@ -336,6 +336,7 @@ export class FeedbackSynthesisService extends createPrismaBase(
         id,
         text: content,
         occurredAt: sentAt,
+        question: effort.message,
       }))
     }
     const rows = await this.client.constituentFeedback.findMany({
@@ -346,10 +347,28 @@ export class FeedbackSynthesisService extends createPrismaBase(
         transcript: { not: null },
       },
       orderBy: { occurredAt: Prisma.SortOrder.asc },
-      select: { id: true, transcript: true, occurredAt: true },
+      select: {
+        id: true,
+        transcript: true,
+        occurredAt: true,
+        effortQuestion: true,
+      },
     })
-    return rows.flatMap(({ id, transcript, occurredAt }) =>
-      transcript === null ? [] : [{ id, text: transcript, occurredAt }],
+    const effortQuestion =
+      effort.doorKnockingTurf?.communityInputQuestion ??
+      effort.phoneBankingList?.communityInputQuestion ??
+      null
+    return rows.flatMap(({ id, transcript, occurredAt, ...memo }) =>
+      transcript === null
+        ? []
+        : [
+            {
+              id,
+              text: transcript,
+              occurredAt,
+              question: memo.effortQuestion ?? effortQuestion,
+            },
+          ],
     )
   }
 
@@ -367,6 +386,45 @@ export class FeedbackSynthesisService extends createPrismaBase(
     this.runPriorityIfRolledOut(input).catch(
       this.quietly('Priority synthesis on effort completion failed', input),
     )
+  }
+
+  // The stale-run sweep's way in for an effort it found owed a run: one
+  // that failed, or that reached the floor after its completion trigger
+  // had already passed. Awaited, so a real failure retries the job.
+  async runOwedEffort(input: {
+    organizationSlug: string
+    outreachId: number
+  }): Promise<void> {
+    await this.refusalsAreFine(this.runIfRolledOut(input))
+    await this.refusalsAreFine(this.runPriorityIfRolledOut(input))
+  }
+
+  // A priority's pooled run the stale-run sweep found owed: its last one
+  // failed.
+  async runOwedPriority(input: {
+    organizationSlug: string
+    priorityId: string
+  }): Promise<void> {
+    if (!(await this.rolledOutFor(input.organizationSlug))) return
+    await this.refusalsAreFine(
+      this.requestPriorityRun({ ...input, requestedByUserId: null }),
+    )
+  }
+
+  // Under the floor, in the cooldown or a run in flight: nothing is owed.
+  private async refusalsAreFine<T>(run: Promise<T>): Promise<void> {
+    try {
+      await run
+    } catch (err) {
+      if (
+        !(
+          err instanceof HttpException &&
+          EXPECTED_TRIGGER_REFUSALS.has(err.getStatus())
+        )
+      ) {
+        throw err
+      }
+    }
   }
 
   private quietly =
@@ -404,7 +462,7 @@ export class FeedbackSynthesisService extends createPrismaBase(
     })
   }
 
-  private async rolledOutFor(organizationSlug: string): Promise<boolean> {
+  async rolledOutFor(organizationSlug: string): Promise<boolean> {
     const { ownerId } = await this.client.organization.findUniqueOrThrow({
       where: { slug: organizationSlug },
       select: { ownerId: true },

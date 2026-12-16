@@ -671,8 +671,7 @@ record.
   its label changes to "Saving…", or a hand-placed spinner appears, or it just
   goes grey with no sign anything is happening.
 - **Where:** `loading` prop in
-  `dashboard/public-profile/components/PublicProfileEditor.tsx` and
-  `dashboard/race-opponent/components/ContrastCard.tsx`; label swap in
+  `dashboard/public-profile/components/PublicProfileEditor.tsx`; label swap in
   `dashboard/door-knocking/native/DoorNotesCard.tsx` and
   `dashboard/door-knocking/native/RecordKnockStepForm.tsx`; manual spinner in
   `dashboard/shared/ConfirmDeleteDialog.tsx`; grey only in
@@ -1573,15 +1572,13 @@ record.
   - The "AI-generated, double-check" label appears on the campaign plan and
     briefings only.
   - Thumbs feedback appears on briefings and chat only.
-  - Regenerate is called "Regenerate", "Improve with AI" or "Refresh
-    contrasts".
+  - Regenerate is called "Regenerate" or "Improve with AI".
   - Content is editable in outreach compose, read-only elsewhere.
 - **Where:** outreach compose steps (`dashboard/outreach/v2/sms/SmsComposeStep.tsx`,
   `dashboard/outreach/v2/robocall/RobocallComposeStep.tsx`), campaign plan, briefings
   (`dashboard/briefings/components/detail/FeedbackRow.tsx`), chat
-  (`dashboard/shared/agent-chat/MessageActionBar.tsx`), race opponent
-  (`dashboard/race-opponent/components/RegenerateContrasts.tsx`), community
-  issues.
+  (`dashboard/shared/agent-chat/MessageActionBar.tsx`), race opponent,
+  community issues.
 - **Also (audit 2026-11-12):** `dashboard/race-opponent/components/SourceChip.tsx:116`, and 2 more, see `product-design-gaps-locations.md`.
 - **Seen on screen (visual pass 2026-11-12):** Community issues (Serve, desktop and mobile); Know your opponent (Win, desktop and mobile).
 - **Proposal:** one pattern for generated content: label, regenerate (one
@@ -2603,7 +2600,7 @@ next free C-ID and status `proposed`.
 - **Solves:** G-30
 - **Job:** the footer for any AI-generated block: an "AI-generated" label,
   regenerate (one name), thumbs up/down with a text field.
-- **Replaces today:** `RegenerateContrasts`, briefing `FeedbackRow`, chat
+- **Replaces today:** briefing `FeedbackRow`, chat
   `MessageActionBar` actions, per-surface disclaimers.
 - **Exists in DS?** Partly: `AiIcon` exists.
 - **Priority:** medium · **Status:** proposed · ClickUp: —
@@ -3260,6 +3257,18 @@ next free C-ID and status `proposed`.
   `profile/texting-compliance/verification-submitted` Verification tag.
 - **Exists in DS?** Added when the hand-painted tags moved onto Badge.
 - **Priority:** medium · **Status:** approved by Eugene 2026-12-11 · ClickUp: —
+- **Owner:** design
+
+### C-57 BarList count
+
+- **Solves:** an answer bar showed only its share, so an official could not
+  tell 71% of 12 people from 71% of 122.
+- **Job:** `BarListItem` `count`, an optional number shown muted after the
+  value, "71% (87)". Without it the row reads as before.
+- **Replaces today:** nothing; first used by the priority results page's
+  answer bars (`PriorityResultsView`).
+- **Exists in DS?** Added with the results page summary.
+- **Priority:** low · **Status:** approved by Bryan 2026-12-16 · ClickUp: —
 - **Owner:** design
 
 ## Existing DS components to adopt

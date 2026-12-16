@@ -24,6 +24,10 @@ export type StatsResponse = {
   // A Win campaign with imported contacts: the people only an import added,
   // counted next to the voters above rather than inside them.
   newContactsCount?: number
+  // An office whose read joins its residents: how many of the people above
+  // signed themselves up. Zero is a real answer — it is what tells the list
+  // builder the Source filter's resident value would match nobody.
+  residentSignupCount?: number
   buckets: {
     age: DistrictStatCategory
     homeowner: DistrictStatCategory

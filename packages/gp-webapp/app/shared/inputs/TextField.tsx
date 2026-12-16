@@ -157,7 +157,6 @@ const TextField = ({
       rows={rows}
       ref={inputRef as Ref<HTMLTextAreaElement>}
       className={cn(
-        error && 'border-destructive',
         startAdornment ? 'pl-9' : null,
         endAdornment ? 'pr-9' : null,
       )}
@@ -169,7 +168,6 @@ const TextField = ({
       type={type}
       ref={inputRef ?? InputProps?.ref}
       className={cn(
-        error && 'border-destructive',
         startAdornment ? 'pl-9' : null,
         endAdornment ? 'pr-9' : null,
       )}

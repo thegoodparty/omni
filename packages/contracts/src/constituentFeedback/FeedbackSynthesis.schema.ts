@@ -31,17 +31,6 @@ export const FeedbackSynthesisCompleteEventSchema = z.object({
     sourceId: z.string(),
     totalResponses: z.number(),
     responsesLocation: z.string().nullable(),
-    // Whether the cluster-analysis theme prompt came from the hosted
-    // Braintrust build or the in-repo fallback. Optional because the
-    // pipeline image deploys separately from gp-api and an older pipeline
-    // build sends no such field at all.
-    promptSource: z.enum(['hosted', 'fallback']).optional(),
-    // Why the run fell back, when it did: `mismatch` (the hosted prompt and
-    // the variables the pipeline sends disagree) or `unavailable` (the prompt
-    // could not be fetched at all — credential, network, or missing slug).
-    // Optional for the same reason `promptSource` is: an older pipeline build
-    // sends neither.
-    promptFallbackReason: z.enum(['mismatch', 'unavailable']).optional(),
     issues: z.array(
       z.object({
         rank: z.number().int().min(1),
@@ -53,6 +42,10 @@ export const FeedbackSynthesisCompleteEventSchema = z.object({
           z.object({ quote: z.string(), respondent_id: z.string() }),
         ),
         memberIds: z.array(z.string()).optional(),
+        // The listed answer this issue groups, when the question offered
+        // choices and the pipeline grouped its replies by answer. Absent
+        // or null for an issue clustered by meaning.
+        answer: z.string().nullish(),
       }),
     ),
   }),
@@ -153,6 +146,9 @@ export const FeedbackReportResponseSchema = z.object({
   // A turf's envelope is door_knock, a phone list's is phone_bank, a text
   // send's is text, whether or not anything has been recorded on it yet.
   channel: FeedbackReportChannelSchema,
+  // The priority the send was made for, so its report opens the priority's
+  // pooled results. Null for an effort made for no priority.
+  priorityId: z.string().nullable(),
   // The fewest confirmed memos a run accepts. Sent rather than known by the
   // client so the line under the floor cannot drift from the 422.
   floor: z.number().int(),

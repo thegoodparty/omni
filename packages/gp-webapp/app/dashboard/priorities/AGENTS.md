@@ -54,6 +54,13 @@ it is, what to do next, and where it has got to.
   A priority the agent has never worked has no status yet, and gp-api reads
   it as on the first step (`currentStepOf`), so a new one never says Plan
   ready.
+- **Results in.** With `serve-citizen-panels` on, the list carries each
+  priority's `answers` (people who answered its outreach, the read status's
+  count). Once that is above 0 and the step is still before The path, the
+  badge reads **Results in** in place of the step: the agent moves its step
+  only on its next turn, and the answers are the news until then. The
+  priority page's rail says the same on its active step, from the same
+  count (`[priorityId]/AGENTS.md`).
 - **The list re-reads itself on mount.** Back renders this page from Next's
   router cache, as it was first loaded, so a priority added since would be
   missing and the row in its place would open an older one. A change made on
@@ -95,10 +102,10 @@ everyone, `channel` text, door or call; never a report back or a social
 post). What the official types or picks in a
 clarify card is `AI Chat - Message Sent` (`shared/agent-chat/chatAnalytics.ts`);
 the hidden kickoff, sent markers and Get answers turn never fire it.
-`Results Viewed` fires on the results page with `heldBack` and
-`readStatus` (the read's status, snake case, `readStatusProperty.ts`),
-`answersFloor` and `groupsHeard` of `groupsTotal`, plus `themes` (how many)
-when it is not held back. A
+`Results Viewed` fires on the results page with `heldBack` (always false:
+nothing is held back) and `readStatus` (the read's status, snake case,
+`readStatusProperty.ts`), `answersFloor`, `groupsHeard` of `groupsTotal`,
+and `themes` (how many). A
 priority card's outreach carries `launchSource` on the `Outreach -` events:
 `expand_panel` when the card answers a Get answers turn (read from the user
 turn before it, so it survives a reload), `priorities` otherwise. Creates,

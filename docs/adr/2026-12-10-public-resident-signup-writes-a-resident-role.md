@@ -1,6 +1,6 @@
 ---
 title: A public resident sign-up page writes an account and a resident role, never a panel membership
-status: active
+status: superseded
 decided_by: [agent]
 date: 2026-12-10
 code: ['#4464']
@@ -11,7 +11,7 @@ scope:
   - packages/gp-webapp/app/join/**
   - packages/gp-webapp/app/resident/**
 supersedes: ['2026-10-23-civic-panel-joins-only-from-resolved-numbers.md']
-superseded_by:
+superseded_by: 2026-12-15-resident-membership-lives-on-the-civic-panel.md
 ---
 
 # A public resident sign-up page writes an account and a resident role, never a panel membership

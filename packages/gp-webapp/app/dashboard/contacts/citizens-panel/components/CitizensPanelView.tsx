@@ -11,9 +11,11 @@ import { Alert, AlertDescription, AlertTitle, Button } from '@styleguide'
 import { ArrowLeftIcon, InfoIcon } from '@styleguide/components/ui/icons'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import { PANEL_STATUS_PROPERTY } from 'app/dashboard/priorities/[priorityId]/readStatusProperty'
+import { resultsHref } from 'app/dashboard/priorities/[priorityId]/readStatusCopy'
 import {
   CITIZENS_PANEL_LIST_PATH,
   CIVIC_PANEL_ENTRY_PARAM,
+  CIVIC_PANEL_PRIORITY_PARAM,
   SERVE_CITIZENS_PANEL_COPY as COPY,
   type CivicPanelStage,
 } from '../citizensPanelCopy'
@@ -27,11 +29,15 @@ import { CivicPanelChatDock, useCivicPanelChat } from './CivicPanelChatDock'
 import { CivicPanelHero } from './CivicPanelHero'
 import {
   CivicPanelFirstJoin,
+  CivicPanelFocus,
+  civicPanelFocusRows,
   CivicPanelMakeup,
   CivicPanelNext,
 } from './CivicPanelNext'
 import { ManagedPanelControls } from './ManagedPanelControls'
 import { buildBloom, buildSeats } from './panelCharts'
+import { groupBloomItems } from './CivicPanelBloom'
+import { usePriorityFocus } from './usePriorityFocus'
 
 const stageOf = (
   members: number,
@@ -67,7 +73,22 @@ export const CitizensPanelView = ({
       ? managedPanelNextInvitesAt(active)
       : null
 
-  const source = useSearchParams()?.get(CIVIC_PANEL_ENTRY_PARAM) ?? 'direct'
+  const params = useSearchParams()
+  const source = params?.get(CIVIC_PANEL_ENTRY_PARAM) ?? 'direct'
+  const { pending: focusPending, focus: priorityFocus } = usePriorityFocus(
+    params?.get(CIVIC_PANEL_PRIORITY_PARAM) || null,
+  )
+  const focusRows = priorityFocus
+    ? civicPanelFocusRows({
+        gaps: priorityFocus.gaps,
+        composition,
+        members: summary.members,
+        goal: progress.goal,
+      })
+    : []
+  // A priority whose every gap is already full on the civic panel has no one
+  // left to reach, so the page opens as it does without one.
+  const focus = focusRows.length > 0 ? priorityFocus : null
   // Once per visit, on what the page was given.
   useEffect(() => {
     trackEvent(EVENTS.Contacts.CivicPanelViewed, {
@@ -82,7 +103,8 @@ export const CitizensPanelView = ({
       source,
       ...(managed?.status === 'building' && composition
         ? {
-            groupsAtShare: buildBloom(composition.groups).atShare,
+            groupsAtShare: buildBloom(groupBloomItems(composition.groups))
+              .atShare,
             tractsBehind: buildSeats({
               places: composition.places,
               members: summary.members,
@@ -103,8 +125,8 @@ export const CitizensPanelView = ({
       <div className="mx-auto flex w-full max-w-[1180px] flex-col gap-4 px-4 pb-[calc(var(--chat-dock-height,5rem)+8rem)] pt-4 sm:gap-6 lg:px-12 lg:pt-8">
         <div className="flex items-center gap-2.5 sm:gap-3">
           <Link
-            href="/dashboard/contacts"
-            aria-label={COPY.backToContacts}
+            href={focus ? resultsHref(focus.priorityId) : '/dashboard/contacts'}
+            aria-label={focus ? COPY.backToResults : COPY.backToContacts}
             className="flex px-1 py-2.5 text-foreground sm:p-0"
           >
             <ArrowLeftIcon className="size-[22px]" aria-hidden />
@@ -135,7 +157,14 @@ export const CitizensPanelView = ({
                 </AlertDescription>
               </Alert>
             ) : null}
-            {summary.members === 0 ? (
+            {focus ? (
+              <CivicPanelFocus
+                priority={focus.title}
+                rows={focusRows}
+                composition={composition}
+                place={place}
+              />
+            ) : focusPending ? null : summary.members === 0 ? (
               <CivicPanelFirstJoin
                 firstInvites={firstInvites ? longDay(firstInvites) : null}
                 place={place}

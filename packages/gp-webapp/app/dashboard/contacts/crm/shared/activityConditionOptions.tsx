@@ -7,6 +7,7 @@ import type {
   VotedStatus,
 } from '@goodparty_org/contracts'
 import { DoorOpenIcon, MessageSquareMoreIcon, PhoneIcon } from '@styleguide'
+import { getImportContactsCopy } from '../import/importContactsCopy'
 
 // Channels the list-wizard activity branch exposes (ENG-10708 locked design,
 // 2026-07-16 revision). Mirrors the ContactInteraction* channel models —
@@ -164,12 +165,24 @@ export const VOTED_STATUS_OPTIONS: {
 
 export type PeopleFilterSource = NonNullable<PeopleFilters['source']>[number]
 
-// "Source" (Win only): the voter file, or the new contacts an import added
-// that we couldn't match to a voter. Same single-source rule as above.
+// "Source": the voter file, or the new contacts an import added that we
+// couldn't match to a voter. Same single-source rule as above.
 export const SOURCE_OPTIONS: {
   value: PeopleFilterSource
   label: string
 }[] = [
   { value: 'voterFile', label: 'Voter file' },
   { value: 'imported', label: 'Imported' },
+]
+
+// Serve's own Source value: a person who signed themselves up for the office's
+// civic panel. Offered only where it can be true (the office has residents),
+// so it is a separate list rather than one more pill in a group that renders
+// on both products. The label is the same string the record's badge reads, so
+// one phrase covers the picker, a list's summary and the record.
+export const RESIDENT_SOURCE_OPTIONS: typeof SOURCE_OPTIONS = [
+  {
+    value: 'residentSignup',
+    label: getImportContactsCopy(false).person.signedUpThemselves,
+  },
 ]

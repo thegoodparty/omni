@@ -17,6 +17,7 @@ import ChatPill from '../ai-chat/ChatPill'
 import { DictationMicButton } from '../dictation/DictationMicButton'
 import type { UseDictationAppendResult } from '../dictation/useDictationAppend'
 import type { ChatAttachmentState } from './chatAttachments-api'
+import { HiddenFileUploadInput } from '@shared/inputs/HiddenFileUploadInput'
 
 // Module-level so react-markdown gets a stable plugins identity across the
 // per-tick re-renders of a streaming turn (a fresh [remarkGfm] each render
@@ -461,12 +462,11 @@ export function ChatComposer({
     submit()
   }
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>): void => {
-    const file = e.target.files?.[0]
-    if (file && onAttachFile) {
+  const handleFileChange = (file: File): void => {
+    if (onAttachFile) {
       onAttachFile(file)
       // Reset so the same file can be re-selected after removal.
-      e.target.value = ''
+      if (fileInputRef.current) fileInputRef.current.value = ''
     }
   }
 
@@ -552,11 +552,9 @@ export function ChatComposer({
   }
 
   const fileInput = attachmentsEnabled ? (
-    <input
+    <HiddenFileUploadInput
       ref={fileInputRef}
-      type="file"
       accept=".pdf,.docx,.txt,image/jpeg,image/png"
-      className="hidden"
       onChange={handleFileChange}
       aria-hidden
       tabIndex={-1}

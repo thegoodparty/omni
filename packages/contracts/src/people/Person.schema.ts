@@ -105,6 +105,15 @@ export const DOOR_KNOCKING_LEGACY_UNIT_KEY_COLUMNS = [
 export const isLegacyDoorKnockingUnitKey = (addressKey: string): boolean =>
   addressKey.split('|').length === DOOR_KNOCKING_LEGACY_UNIT_KEY_COLUMNS.length
 
+// How this person came to be in the org's people read. `l2` is the voter or
+// constituent file itself; `imported` a person an import added (the overlay's
+// ContactIsNew); `residentSignup` a person who signed themselves up for one of
+// the org's offices and was matched to a civics person. Not a subclass of
+// isNewContact: a resident who is also an L2 voter is l2 in the file and
+// residentSignup here, and the two say different things.
+export const ContactSourceSchema = z.enum(['l2', 'imported', 'residentSignup'])
+export type ContactSource = z.infer<typeof ContactSourceSchema>
+
 // Shared person/voter shape sourced from people-api, surfaced through gp-api's
 // /v1/contacts and consumed by gp-webapp. Field names and nullability mirror
 // people-api's PersonOutput exactly — keep them in lockstep to avoid drift.
@@ -134,6 +143,12 @@ export const PersonSchema = z.object({
   email: z.string().nullable(),
   // A person an import added who is not in the voter or constituent file.
   isNewContact: z.boolean(),
+  // Where this row came from. Deliberately its own field rather than a third
+  // state of isNewContact: a resident who signed up is often an L2 voter, and
+  // isNewContact drives "not in your voter file" labels and new-contact
+  // counts that would then be wrong about them. Defaults to 'l2' so every
+  // read without a resident layer is unchanged.
+  source: ContactSourceSchema.default('l2'),
   gender: z.enum(['Male', 'Female']).nullable(),
   // Absent (not null) for `eo-` (Serve) organizations: gp-api strips this key
   // before serializing list, detail, and typeahead responses to an elected-

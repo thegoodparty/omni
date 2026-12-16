@@ -15,6 +15,7 @@ import { useServeCitizenPanelsFlag } from '@shared/experiments/serveCitizenPanel
 import { useContactsTable } from '../../crm/ContactsTableProvider'
 import {
   civicPanelHref,
+  MEMBER_SHARE_COPY,
   SERVE_CITIZENS_PANEL_COPY as COPY,
 } from '../citizensPanelCopy'
 import {
@@ -23,7 +24,7 @@ import {
 } from '../civicPanelSummary.query'
 import { useServePlace } from '../managedPanelCopy'
 import { CitizensPanelEmpty } from './CitizensPanelStats'
-import { CivicPanelSeats } from './CivicPanelSeats'
+import { BubbleShareMap, placeMapItems } from './BubbleShareMap'
 
 export const CitizensPanelSection = () => {
   const { isWinContext, isWinContextReady } = useContactsTable()
@@ -43,10 +44,18 @@ export const CitizensPanelSection = () => {
 
   if (!show) return null
 
-  // The same seats the panel page draws, from the same summary read.
+  // Who is on the panel by place, from the same summary read as the panel
+  // page.
   const composition = query.data?.composition ?? null
-  // Like the panel page, no seats before anyone joins.
+  // Like the panel page, no chart before anyone joins.
   const hasMembers = (query.data?.members ?? 0) > 0
+  const placeItems = composition
+    ? placeMapItems(composition, place ?? COPY.yourDistrict)
+    : []
+  const bubbles = query.data?.bubbles ?? []
+  // The bubbles are counted apart from the composition, so they show even
+  // when no tract or precinct holds a major share.
+  const placeKind = composition?.placeKind ?? 'tract'
 
   const body =
     query.status === 'pending' ? (
@@ -79,7 +88,7 @@ export const CitizensPanelSection = () => {
         <p className="text-sm text-muted-foreground">{COPY.caption}</p>
       </div>
       {/* The civic panel page's headline count, so the two never disagree.
-          The tract chart below counts each tract only up to its share. */}
+          The petals below compare shares, never counts. */}
       {hasMembers && query.data ? (
         <p
           className="text-base font-semibold text-foreground"
@@ -98,13 +107,24 @@ export const CitizensPanelSection = () => {
           <AlertDescription>{COPY.shortOfGoal.line(place)}</AlertDescription>
         </Alert>
       ) : null}
-      {hasMembers && composition && composition.places.length > 0 ? (
-        <CivicPanelSeats
-          placeKind={composition.placeKind}
-          places={composition.places}
-          members={query.data?.progress.members ?? 0}
-          goal={query.data?.progress.goal ?? 0}
-        />
+      {hasMembers && (placeItems.length > 0 || bubbles.length > 0) ? (
+        <section
+          className="flex flex-col gap-3 rounded-xl border border-border bg-background p-5"
+          data-testid="civic-panel-places"
+        >
+          <h3 className="text-base font-semibold text-foreground">
+            {COPY.placesTitle}
+          </h3>
+          <BubbleShareMap
+            items={placeItems}
+            bubbles={bubbles}
+            caption={MEMBER_SHARE_COPY.areasCaption[placeKind]}
+            copy={MEMBER_SHARE_COPY}
+            label={COPY.placesMapLabel}
+            peopleText={COPY.bubbleMembers}
+            testId="civic-panel-places-map"
+          />
+        </section>
       ) : null}
       {body}
     </section>

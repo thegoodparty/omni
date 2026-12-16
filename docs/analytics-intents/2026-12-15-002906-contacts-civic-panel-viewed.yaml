@@ -1,0 +1,4 @@
+event: Contacts - Civic Panel Viewed
+intent: not_a_change
+reason: The petal chart now draws census tracts as well as groups, so groupsAtShare is computed through the shared item builder. Its value is unchanged.
+date: '2026-12-15'

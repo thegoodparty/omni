@@ -105,13 +105,13 @@ const ProposalChip = ({
       sent.textCount ?? sent.billableTextCount ?? proposal.count,
       mode,
     )
-    const when = scheduledFor ?? sent.date ?? sent.createdAt
+    const when = sent.sentOn ?? scheduledFor ?? sent.date ?? sent.createdAt
     const notOutYet =
       mode === 'serve' &&
       proposal.channel === 'text' &&
       scheduledFor !== null &&
       !outreachHasGoneOut(
-        { status: sent.status, scheduledFor },
+        { status: sent.status, scheduledFor, sentOn: sent.sentOn },
         format(new Date(), 'yyyy-MM-dd'),
       )
     return (

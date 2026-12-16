@@ -2,6 +2,7 @@ import { HttpService } from '@nestjs/axios'
 import { AxiosError, AxiosHeaders, AxiosResponse } from 'axios'
 import { of, throwError } from 'rxjs'
 import { Readable } from 'stream'
+import { z } from 'zod'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMockLogger } from '@/shared/test-utils/mockLogger.util'
 import { ScaleToWinContactsService } from './scaleToWinContacts.service'
@@ -61,7 +62,11 @@ describe('ScaleToWinContactsService', () => {
       ),
     )
 
-    const upload = await service.presignedPut('123-1.csv')
+    const upload = await service.presignedPut({
+      type: 'CONTACT_CSV',
+      contentType: 'text/csv',
+      fileName: '123-1.csv',
+    })
 
     const [path, body] = http.post.mock.calls[0] ?? []
     expect(path).toBe('/uploads/presigned-put')
@@ -77,6 +82,101 @@ describe('ScaleToWinContactsService', () => {
     })
   })
 
+  it('asks for an MMS_MEDIA presigned PUT with an image content type', async () => {
+    http.post.mockReturnValue(
+      of(
+        ok({
+          signedPutUrl: 'https://uploads.example/img',
+          token: 'media-token',
+        }),
+      ),
+    )
+
+    const upload = await service.presignedPut({
+      type: 'MMS_MEDIA',
+      contentType: 'image/jpeg',
+      fileName: 'flyer.jpg',
+    })
+
+    const [path, body] = http.post.mock.calls[0] ?? []
+    expect(path).toBe('/uploads/presigned-put')
+    expect(body).toEqual({
+      subaccountId: 'mock-subaccount',
+      type: 'MMS_MEDIA',
+      contentType: 'image/jpeg',
+      fileName: 'flyer.jpg',
+    })
+    expect(upload.token).toBe('media-token')
+  })
+
+  it.each(['video/mp4', 'text/vcard', 'image/webp', 'text/csv'])(
+    'rejects %s for MMS_MEDIA before calling',
+    async (contentType) => {
+      await expect(
+        service.presignedPut({
+          type: 'MMS_MEDIA',
+          contentType,
+          fileName: 'x',
+        }),
+      ).rejects.toBeInstanceOf(z.ZodError)
+      expect(http.post).not.toHaveBeenCalled()
+    },
+  )
+
+  it('rejects an image content type for CONTACT_CSV before calling', async () => {
+    await expect(
+      service.presignedPut({
+        type: 'CONTACT_CSV',
+        contentType: 'image/png',
+        fileName: 'x.csv',
+      }),
+    ).rejects.toBeInstanceOf(z.ZodError)
+    expect(http.post).not.toHaveBeenCalled()
+  })
+
+  it('surfaces the 400 Scale to Win returns for a content type it refuses', async () => {
+    http.post.mockReturnValue(
+      throwError(() =>
+        axiosError(400, {
+          message: 'Invalid content type for MMS_MEDIA upload',
+          code: 'BAD_REQUEST',
+        }),
+      ),
+    )
+
+    await expect(
+      service.presignedPut({
+        type: 'MMS_MEDIA',
+        contentType: 'image/png',
+        fileName: 'x.png',
+      }),
+    ).rejects.toMatchObject({
+      constructor: ScaleToWinApiError,
+      vendorStatus: 400,
+      code: 'BAD_REQUEST',
+    })
+  })
+
+  it('streams media to the presigned URL with its declared content type', async () => {
+    http.put.mockReturnValue(of(ok('')))
+    const stream = Readable.from(['bytes'])
+
+    await service.putMedia({
+      signedPutUrl: 'https://uploads.example/img',
+      body: stream,
+      contentLength: 5,
+      contentType: 'image/png',
+    })
+
+    const [url, body, config] = http.put.mock.calls[0] ?? []
+    expect(url).toBe('https://uploads.example/img')
+    expect(body).toBe(stream)
+    expect(config.headers).toEqual({
+      'Content-Type': 'image/png',
+      'Content-Length': '5',
+    })
+  })
+
   it('streams the CSV to the presigned URL', async () => {
     http.put.mockReturnValue(of(ok('')))
     const stream = Readable.from(['firstName,lastName,cellPhone\n'])
@@ -87,9 +187,10 @@ describe('ScaleToWinContactsService', () => {
       contentLength: 29,
     })
 
-    const [url, body] = http.put.mock.calls[0] ?? []
+    const [url, body, config] = http.put.mock.calls[0] ?? []
     expect(url).toBe('https://uploads.example/abc')
     expect(body).toBe(stream)
+    expect(config.headers['Content-Type']).toBe('text/csv')
   })
 
   it('starts the CSV load with the phone column and field mapping', async () => {

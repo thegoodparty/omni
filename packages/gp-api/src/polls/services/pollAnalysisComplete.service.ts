@@ -76,21 +76,8 @@ export class PollAnalysisCompleteService {
   async handlePollAnalysisComplete(
     data: PollAnalysisCompleteEvent['data'],
   ): Promise<void> {
-    const {
-      pollId,
-      totalResponses,
-      responsesLocation,
-      issues,
-      promptSource,
-      promptFallbackReason,
-    } = data
+    const { pollId, totalResponses, responsesLocation, issues } = data
     this.logger.info(`Handling poll analysis complete event for poll ${pollId}`)
-    if (promptSource === 'fallback') {
-      this.logger.warn(
-        { pollId, promptFallbackReason },
-        'Synthesis run used the in-repo theme prompt',
-      )
-    }
     const found = await this.getPollAndOrganization(pollId)
     if (!found) {
       this.logger.info('Poll not found, ignoring event')

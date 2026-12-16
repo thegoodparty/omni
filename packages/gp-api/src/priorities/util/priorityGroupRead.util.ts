@@ -13,6 +13,7 @@ import {
   MIN_VOICES_PER_GROUP,
   type TargetedDimension,
 } from '@/contacts/utils/civicPanelAllocation.util'
+import { outcomeOf, signalOf } from './priorityOutcome.util'
 import { underrepresentedGroupOf } from './priorityReadStatus.util'
 
 const MAX_UNDERREPRESENTED = 2
@@ -199,6 +200,7 @@ export const groupReadStatus = (input: {
       status: good ? 'enoughAnswers' : 'tooEarly',
       underrepresented: [],
       unheard: [],
+      signal: null,
     }
   }
   const status = ((): ReadRepresentativeness => {
@@ -231,6 +233,7 @@ export const groupReadStatus = (input: {
     if (!named) underrepresented.push(group)
     if (silent.has(key) && !unheard.includes(group)) unheard.push(group)
   }
+  const groupsHeard = majors.filter((group) => !isShort(group)).length
   return {
     answers,
     needed: Math.max(
@@ -238,7 +241,7 @@ export const groupReadStatus = (input: {
       read?.answersNeeded ?? 0,
       answers + answersMissing(majors, dimensions),
     ),
-    groupsHeard: majors.filter((group) => !isShort(group)).length,
+    groupsHeard,
     groupsTotal: majors.length,
     // Every tract stands for one named group, so naming it puts each tract
     // still short in the count.
@@ -262,6 +265,17 @@ export const groupReadStatus = (input: {
     status,
     underrepresented,
     unheard,
+    // The results overview's rule, on no themes: only the floor can hold
+    // the signal back, so the two always agree.
+    signal: signalOf(
+      outcomeOf({
+        answered: answers,
+        floor: answerFloor(read),
+        split: [],
+        themes: [],
+      }),
+      { groupsHeard, groupsTotal: majors.length },
+    ),
   }
 }
 
@@ -305,6 +319,25 @@ export const answerGroups = (
   })
 }
 
+// Each major tract (or area, in a district read by areas) against its share
+// of the coded answers, for the results page's place petals. Unlabeled: the
+// caller names them. Answers with no known tract sit out.
+export const answerPlaces = (
+  read: PriorityGroupRead | null,
+): Array<{ key: string; districtShare: number; answerShare: number }> => {
+  const tracts = (read?.result.groups ?? []).filter(
+    (group) => group.dimension === 'tract',
+  )
+  const total = tracts.reduce((sum, group) => sum + group.answers, 0)
+  return tracts
+    .filter((group) => isTargeted(group, ['tract']))
+    .map((group) => ({
+      key: group.value,
+      districtShare: group.share,
+      answerShare: total > 0 ? group.answers / total : 0,
+    }))
+}
+
 // How many heard groups have THEME_VOICES_PER_GROUP of a theme's people:
 // strong is all of them, fair at least half, thin fewer. `cells` are the
 // theme's people in the read's cells. Undefined with no groups to count,
@@ -326,4 +359,46 @@ export const themeVoices = (
   ).length
   if (enough === groups.length) return 'strong'
   return enough * 2 >= groups.length ? 'fair' : 'thin'
+}
+
+// The fewest answers in all the read calls enough: the district's floor, or
+// with no major group to read it by, answersNeeded of the smallest major
+// group a district can have, as groupReadStatus decides it.
+export const answerFloor = (read: PriorityGroupRead | null): number => {
+  const dimensions = dimensionsOf(read?.raceNameable ?? false)
+  const majors = (read?.result.groups ?? []).filter((group) =>
+    isTargeted(group, dimensions),
+  )
+  return majors.length === 0 || read === null
+    ? answersNeeded()
+    : read.answersNeeded
+}
+
+// Every major group and tract short of three answers, largest share first:
+// who the read still needs to hear from. Unlike `underrepresented`, none is
+// left out. Tracts (areas, in a district read by areas) come back as keys
+// for the caller to name.
+export const shortMajorGroups = (
+  read: PriorityGroupRead | null,
+): { groups: UnderrepresentedGroup[]; tracts: string[] } => {
+  const dimensions = dimensionsOf(read?.raceNameable ?? false)
+  const short = (read?.result.groups ?? [])
+    .filter((group) => isTargeted(group, dimensions) && isShort(group))
+    .sort((a, b) => b.share - a.share)
+  const groups: UnderrepresentedGroup[] = []
+  for (const group of short) {
+    if (group.dimension === 'tract') continue
+    const named = underrepresentedGroupOf(
+      group.dimension,
+      group.value,
+      read?.raceNameable ?? false,
+    )
+    if (named !== null && !groups.includes(named)) groups.push(named)
+  }
+  return {
+    groups,
+    tracts: short
+      .filter((group) => group.dimension === 'tract')
+      .map((group) => group.value),
+  }
 }

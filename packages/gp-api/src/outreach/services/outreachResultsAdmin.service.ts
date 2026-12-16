@@ -20,7 +20,15 @@ import {
   OutreachType,
   PollIndividualMessageSender,
 } from '@/generated/prisma'
+import { AnalyticsService } from '@/analytics/analytics.service'
+import type { JobRun } from '@/jobs/jobs.registry'
+import { JobsService } from '@/jobs/jobs.service'
+import {
+  hasWords,
+  textRepliesWhere,
+} from '@/constituentFeedback/services/feedbackReport.service'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
+import { EVENTS } from '@/vendors/segment/segment.types'
 import {
   checkResultsCsv,
   NO_USABLE_ROWS_MESSAGE,
@@ -31,6 +39,7 @@ import { FeedbackSynthesisService } from '@/constituentFeedback/services/feedbac
 import { PriorityAnswerCodingService } from '@/priorities/services/priorityAnswerCoding.service'
 import { OutreachTextIngestService } from './outreachTextIngest.service'
 import { OutreachPanelRepliesService } from './outreachPanelReplies.service'
+import { OutreachSendDateService } from './outreachSendDate.service'
 
 /**
  * The staff side of the inbound half: a results inbox and a per-send upload,
@@ -62,6 +71,8 @@ import { OutreachPanelRepliesService } from './outreachPanelReplies.service'
  *
  * See docs/features/serve-sms.md, "Layer 1: Delivery", Inbound.
  */
+
+const FIRST_SEND_SEQ = 1
 
 // How long after the send fulfilment is expected to have results back. The
 // same three business days polls quotes as its estimated completion
@@ -113,6 +124,7 @@ const SEND_SELECT = {
   outreachType: true,
   organizationSlug: true,
   scheduledLocalDate: true,
+  sentOn: true,
   date: true,
   message: true,
   imageUrl: true,
@@ -127,6 +139,7 @@ interface SendRow {
   outreachType: OutreachType
   organizationSlug: string | null
   scheduledLocalDate: string | null
+  sentOn: string | null
   date: Date | null
   message: string | null
   imageUrl: string | null
@@ -143,6 +156,9 @@ export class OutreachResultsAdminService extends createPrismaBase(
     private readonly panelReplies: OutreachPanelRepliesService,
     private readonly s3Service: S3Service,
     private readonly moduleRef: ModuleRef,
+    private readonly analytics: AnalyticsService,
+    private readonly jobs: JobsService,
+    private readonly sendDate: OutreachSendDateService,
   ) {
     super()
   }
@@ -299,6 +315,7 @@ export class OutreachResultsAdminService extends createPrismaBase(
       message: send.message,
       imageUrl: send.imageUrl,
       resultsReceivedAt: await this.resultsReceivedAt(outreachId),
+      sendDate: await this.sendDate.readFor(outreachId),
     }
   }
 
@@ -584,6 +601,7 @@ export class OutreachResultsAdminService extends createPrismaBase(
       await this.client.outreachTextHandoff.updateMany({
         where: {
           outreachId,
+          sendSeq: FIRST_SEND_SEQ,
           status: OutreachHandoffStatus.queued,
         },
         data: {
@@ -591,6 +609,25 @@ export class OutreachResultsAdminService extends createPrismaBase(
           repliesSubmittedAt: new Date(),
         },
       })
+    }
+
+    if (
+      result.committed &&
+      input.final === true &&
+      send.organizationSlug &&
+      send.campaign === null
+    ) {
+      await this.markResultsFinal(outreachId)
+    }
+
+    if (
+      result.committed &&
+      parsed.firstOutboundAt !== null &&
+      send.managedPanelWave === null &&
+      send.organizationSlug &&
+      send.campaign === null
+    ) {
+      await this.sendDate.fillFromResults(outreachId, parsed.firstOutboundAt)
     }
 
     // A row the parse threw out (a blank phone cell, an unreadable
@@ -613,6 +650,59 @@ export class OutreachResultsAdminService extends createPrismaBase(
       optOuts: result.optOuts,
       committed: result.committed,
     }
+  }
+
+  // Claimed on the column, so a second final file tells nobody twice. The
+  // event is what HubSpot sends the official's email and text from, and it
+  // goes out from a job queued with the claim: Segment delivers in the
+  // background, so the job waits for delivery and retries until it lands.
+  private async markResultsFinal(outreachId: number): Promise<void> {
+    await this.client.$transaction(async (tx) => {
+      const { count } = await tx.outreach.updateMany({
+        where: { id: outreachId, resultsFinalAt: null },
+        data: { resultsFinalAt: new Date() },
+      })
+      if (count === 0) return
+      await this.jobs.send('serveOutreachResultsReady', { outreachId }, { tx })
+    })
+  }
+
+  // The serveOutreachResultsReady job's worker. The fixed messageId makes a
+  // retry after a lost acknowledgement one event downstream.
+  async sendResultsReady(job: JobRun<{ outreachId: number }>): Promise<void> {
+    const { outreachId } = job.data
+    const send = await this.model.findUniqueOrThrow({
+      where: { id: outreachId },
+      select: {
+        priorityId: true,
+        organization: { select: { ownerId: true } },
+      },
+    })
+    if (!send.organization) {
+      throw new Error(`Outreach ${outreachId} has no organization`)
+    }
+    const replies = await this.client.pollIndividualMessage.findMany({
+      where: textRepliesWhere(outreachId),
+      select: { personId: true, content: true },
+    })
+    const people = new Set(
+      replies.filter(hasWords).map((reply) => reply.personId),
+    )
+    await this.analytics.track(
+      send.organization.ownerId,
+      EVENTS.ServeOutreach.ResultsReady,
+      {
+        outreachId,
+        priorityId: send.priorityId,
+        path: send.priorityId
+          ? `/dashboard/priorities/${send.priorityId}/results`
+          : `/dashboard/issue-capture/${outreachId}`,
+        peopleCount: people.size,
+      },
+      undefined,
+      `serve-outreach-results-ready:${outreachId}`,
+      { awaitDelivery: true },
+    )
   }
 
   /**
@@ -734,12 +824,11 @@ export class OutreachResultsAdminService extends createPrismaBase(
   }
 
   private expectedBy(send: SendRow, sentAt: Date | null): Date | null {
-    // The day the send was scheduled for is what fulfilment works from. A
-    // Serve row carries only `scheduledLocalDate`; a Win row carries only
-    // `date`; the handoff timestamp is the last resort.
-    const scheduled = send.scheduledLocalDate
-      ? parseISO(send.scheduledLocalDate)
-      : (send.date ?? sentAt)
+    // The day the send went out (else was scheduled for) is what fulfilment
+    // works from. A Serve row carries `sentOn` or `scheduledLocalDate`; a
+    // Win row carries only `date`; the handoff timestamp is the last resort.
+    const day = send.sentOn ?? send.scheduledLocalDate
+    const scheduled = day ? parseISO(day) : (send.date ?? sentAt)
     if (!scheduled || Number.isNaN(scheduled.getTime())) return null
     return addBusinessDays(scheduled, RESULTS_EXPECTED_BUSINESS_DAYS)
   }

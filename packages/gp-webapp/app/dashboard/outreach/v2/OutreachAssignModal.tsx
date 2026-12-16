@@ -123,7 +123,6 @@ export const OutreachAssignModal = ({
           value={search}
           onChange={(event) => setSearch(event.target.value)}
           placeholder="Search by name, email, or phone"
-          className="rounded-full"
         />
 
         <ToggleGroup
@@ -148,8 +147,8 @@ export const OutreachAssignModal = ({
                 Couldn&apos;t load your team.
               </p>
               <Button
-                variant="link"
-                className="h-auto p-0"
+                variant="ghostPrimary"
+                size="small"
                 onClick={onRetryTeamQuery}
               >
                 Try again

@@ -57,6 +57,7 @@ import {
   inMemoryCopy,
   OPT_OUT_FOOTER,
 } from './smsCompose.util'
+import { HiddenFileUploadInput } from '@shared/inputs/HiddenFileUploadInput'
 
 const FIRST_NAME_TAG = MERGE_TAGS[0]
 
@@ -585,14 +586,12 @@ export const SmsComposeStep = ({
               )}
             </div>
           )}
-          <input
+          <HiddenFileUploadInput
             ref={fileInputRef}
-            type="file"
             accept={IMAGE_ACCEPT}
-            className="hidden"
-            onChange={(e) => {
-              void handleFile(e.target.files?.[0] ?? null)
-              e.target.value = ''
+            onChange={(file) => {
+              void handleFile(file)
+              if (fileInputRef.current) fileInputRef.current.value = ''
             }}
           />
 

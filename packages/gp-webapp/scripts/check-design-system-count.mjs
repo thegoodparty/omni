@@ -48,7 +48,13 @@ const BASELINES = {
   // count. Both are listed in the PR as component proposals.
   // -3: hidden file inputs use HiddenFileUploadInput; -1 removed earlier on
   // main without lowering the baseline.
-  rawElements: 124,
+  // -1: the checkout promo code's Remove is a ghostDestructive Button.
+  // -3: form fields as they ship: the texting PIN is InputOTP, the public
+  // profile priority status is Select, the checkout promo code is
+  // InputWithButton.
+  // -12: hidden file inputs left after the first pass use
+  // HiddenFileUploadInput.
+  rawElements: 104,
   hexClasses: 24,
   lucideImporters: 0,
   // 2026-11-11: initial baseline, measured on main.
@@ -78,7 +84,12 @@ const BASELINES = {
   // status tag drops a rounded-full Badge already has.
   // -1: the Applied filters values in the outreach and door-knocking details
   // are plain outline Badges, not badges resized to look like filters.
-  restyledComponents: 443,
+  // -12: quiet buttons recolored by hand use ghostPrimary or
+  // ghostDestructive (a 13th, passed as a prop, was never counted).
+  // -7: form fields restyled by hand (pill inputs, fixed heights, red
+  // borders instead of aria-invalid, tinted backgrounds) use Input, Textarea
+  // and Button as they ship.
+  restyledComponents: 395,
 }
 
 const PACKAGE_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')

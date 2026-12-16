@@ -321,11 +321,9 @@ const approveCampaignVerify = async (
 
 const enterPin = async (page: Page, pin: string): Promise<void> => {
   await page.goto('/dashboard/profile/texting-compliance/enter-pin')
-  const firstDigit = page.getByRole('textbox', { name: 'Digit 1' })
-  await expect(firstDigit).toBeVisible({ timeout: 30_000 })
-  for (const [index, digit] of [...pin].entries()) {
-    await page.getByRole('textbox', { name: `Digit ${index + 1}` }).fill(digit)
-  }
+  const pinField = page.getByRole('textbox', { name: 'PIN' })
+  await expect(pinField).toBeVisible({ timeout: 30_000 })
+  await pinField.fill(pin)
   await page.getByRole('button', { name: 'Submit' }).click()
 }
 
@@ -493,7 +491,7 @@ test.describe('10DLC registration — M4 vendor mocks', () => {
     await expect(page.getByText('This step isn’t available yet.')).toBeVisible({
       timeout: 30_000,
     })
-    await expect(page.getByRole('textbox', { name: 'Digit 1' })).toHaveCount(0)
+    await expect(page.getByRole('textbox', { name: 'PIN' })).toHaveCount(0)
     await expect(page.getByRole('button', { name: 'Submit' })).toHaveCount(0)
 
     expect((await getComplianceState(client)).stage).toBe('tcr_rejected')

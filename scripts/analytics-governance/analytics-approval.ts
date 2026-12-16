@@ -68,11 +68,30 @@ export const changedProtectedMetrics = (
     .sort()
 }
 
+export type PushActivity = {
+  type: string
+  actor: string | null
+  after: string
+}
+
+/** Pushers from GitHub's branch activity (newest first), back to the newest creation of
+ * the branch. A history that has no creation or does not end at the head is partial, and
+ * returns nothing so that no exemption rests on it. */
+export const pushersFrom = (
+  rows: readonly PushActivity[],
+  head: string,
+): (string | null)[] => {
+  const created = rows.findIndex((row) => row.type === 'branch_creation')
+  if (created < 0 || rows[0]?.after !== head) return []
+  return rows.slice(0, created + 1).map((row) => row.actor)
+}
+
 export const evaluateAnalyticsApproval = ({
   changedEvents,
   changedMetrics = [],
   protectedEvents,
   author,
+  pushers = [],
   head,
   approvers,
   reviews,
@@ -81,6 +100,7 @@ export const evaluateAnalyticsApproval = ({
   changedMetrics?: Iterable<string>
   protectedEvents: ReadonlySet<string>
   author: string
+  pushers?: readonly (string | null)[]
   head: string
   approvers: Iterable<string>
   reviews: readonly AnalyticsReview[]
@@ -97,7 +117,16 @@ export const evaluateAnalyticsApproval = ({
   const eligible = new Set(
     [...approvers].map((name) => name.trim().toLowerCase()).filter(Boolean),
   )
-  eligible.delete(author.toLowerCase())
+  /* GitHub never lets an author approve their own PR, so a designated approver who
+   * authored the change would otherwise wait on another one. Delegate still reviews it.
+   * Every push must be theirs: a branch they opened can carry someone else's change. */
+  const own = author.toLowerCase()
+  if (
+    eligible.has(own) &&
+    pushers.length > 0 &&
+    pushers.every((login) => login?.toLowerCase() === own)
+  )
+    return { required, events, metrics, approved: true, reviewer: author }
   const latest = new Map<string, AnalyticsReview>()
   for (const review of reviews) {
     const reviewer = review.reviewer.toLowerCase()

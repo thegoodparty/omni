@@ -3,14 +3,14 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 // A server action is a POST endpoint, so these tests call it the way a
 // script would — without the page having run any of its own checks first.
 
-const { mockAuth, mockCurrentUser, mockUpload, mockRevalidate } = vi.hoisted(
-  () => ({
+const { mockAuth, mockCurrentUser, mockUpload, mockRevalidate, mockCorrect } =
+  vi.hoisted(() => ({
     mockAuth: vi.fn(),
     mockCurrentUser: vi.fn(),
     mockUpload: vi.fn(),
     mockRevalidate: vi.fn(),
-  })
-)
+    mockCorrect: vi.fn(),
+  }))
 
 vi.mock('@clerk/nextjs/server', () => ({
   auth: mockAuth,
@@ -22,11 +22,16 @@ vi.mock('./gateway', () => ({
     listAwaiting: vi.fn(),
     getTarget: vi.fn(),
     upload: mockUpload,
+    correctSendDate: mockCorrect,
   }),
   isEndpointsUnavailable: () => false,
 }))
 
-import { commitResultsUpload, dryRunResultsUpload } from './actions'
+import {
+  commitResultsUpload,
+  correctSendDate,
+  dryRunResultsUpload,
+} from './actions'
 
 const WHOLE =
   'phone_number,message_text,send_direction\n' +
@@ -38,6 +43,7 @@ const TRUNCATED = WHOLE.slice(0, WHOLE.lastIndexOf('"Yes"') + 3)
 beforeEach(() => {
   mockUpload.mockReset()
   mockRevalidate.mockReset()
+  mockCorrect.mockReset()
   mockAuth.mockResolvedValue({ has: () => true })
   mockCurrentUser.mockResolvedValue({
     primaryEmailAddress: { emailAddress: 'staff@goodparty.org' },
@@ -108,6 +114,7 @@ describe('results upload actions', () => {
       fileName: 'results.csv',
       csv: WHOLE,
       dryRun: false,
+      final: false,
       sourceLabel: 'gp-admin upload by staff@goodparty.org',
     })
     expect(mockRevalidate).toHaveBeenCalledWith(
@@ -126,5 +133,40 @@ describe('results upload actions', () => {
       })
     ).rejects.toThrow(/admin/i)
     expect(mockUpload).not.toHaveBeenCalled()
+  })
+})
+
+describe('correctSendDate', () => {
+  it("saves the day under the admin's email", async () => {
+    mockCorrect.mockResolvedValue({})
+
+    expect(await correctSendDate('42', '2026-12-10')).toEqual({ error: null })
+
+    expect(mockCorrect).toHaveBeenCalledWith('42', {
+      sentOn: '2026-12-10',
+      correctedBy: 'staff@goodparty.org',
+    })
+    expect(mockRevalidate).toHaveBeenCalledWith(
+      '/dashboard/outreach-results/sms/42'
+    )
+  })
+
+  it('refuses a non-admin without calling gp-api', async () => {
+    mockAuth.mockResolvedValue({ has: () => false })
+
+    expect(await correctSendDate('42', '2026-12-10')).toEqual({
+      error: 'Only admins can upload outreach results',
+    })
+    expect(mockCorrect).not.toHaveBeenCalled()
+  })
+
+  it("returns gp-api's refusal for the page to show", async () => {
+    mockCorrect.mockRejectedValue(
+      new Error('This text has not gone to fulfilment yet.')
+    )
+
+    expect(await correctSendDate('42', '2026-12-10')).toEqual({
+      error: 'This text has not gone to fulfilment yet.',
+    })
   })
 })

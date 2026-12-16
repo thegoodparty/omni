@@ -261,6 +261,27 @@ describe('GET /v1/organizations/team', () => {
 
     expect(result.status).toBe(404)
   })
+
+  // Transitional: `listTeam` hides a legacy `resident` row from the release
+  // before the civic panel seat existed. Dropped with the enum value.
+  it('leaves a legacy resident row out of the team list', async () => {
+    await createOrg()
+    const resident = await createMemberUser({ email: 'legacy-list@x.com' })
+    await addMembership(resident.id, OrganizationRole.resident)
+    vi.spyOn(
+      stubClerkInvitations(),
+      'listPendingTeamInvitations',
+    ).mockResolvedValue([])
+
+    const result = await service.client.get(TEAM_PATH, {
+      headers: { [ORG_SLUG_HEADER]: ORG_SLUG },
+    })
+
+    expect(result.status).toBe(200)
+    expect(
+      (result.data.members as { userId: number }[]).map((m) => m.userId),
+    ).not.toContain(resident.id)
+  })
 })
 
 describe('POST /v1/organizations/team/invites', () => {
@@ -1595,42 +1616,86 @@ describe('POST /v1/organizations/team/invites/accept', () => {
     )
   })
 
-  // An invite naming an org the invitee already holds a resident row on can
-  // never be accepted: `resolvePendingInvite` resolves it to no invite, so
-  // accept 404s before touching it. Nothing is cleared or revoked — the
-  // invitation stays pending for the admin. (The 409 in acceptInvite's
-  // unique-constraint catch remains the backstop for the one way this can
-  // still race: the row lands between this resolve and the create.)
-  it('refuses an accept over an existing resident row and leaves the invite pending', async () => {
+  // A resident holds no OrganizationMembership row, so an invite against the
+  // office whose civic panel they joined is accepted normally. The panel seat
+  // is its own row and is never touched by the team accept.
+  it('accepts an invite for an office whose civic panel the invitee already sits on', async () => {
     await createOrg()
     const invitee = await service.prisma.user.create({
       data: { email: 'panel-first@x.com', clerkId: 'user_panel_first_1' },
     })
-    const panelOwner = await createMemberUser({ email: 'panel-first-owner@x' })
-    await service.prisma.organization.create({
-      data: { slug: 'panel-first-org', ownerId: panelOwner.id },
-    })
-    await service.prisma.organizationMembership.create({
+    const panel = await service.prisma.managedCivicPanel.create({
       data: {
         organizationSlug: ORG_SLUG,
-        userId: invitee.id,
-        role: OrganizationRole.resident,
+        inviteMessage: 'Reply JOIN to hear from me.',
+        consentVersion: 'v1',
+        approvedAt: new Date(),
+        goalMembers: 100,
       },
     })
-    // The fallback path carries a real invitation object, so it is the only
-    // one that can prove the revoke never fires either.
-    mockInviteState(null, ['panel-first@x.com'])
+    await service.prisma.civicPanelMembership.create({
+      data: { civicPanelId: panel.id, userId: invitee.id },
+    })
+    mockInviteState({
+      organizationSlug: ORG_SLUG,
+      role: 'campaignAdmin',
+      name: 'Panel First',
+      invitedByUserId: service.user.id,
+    })
+    vi.spyOn(stubAnalytics(), 'track').mockResolvedValue(undefined as never)
+    vi.spyOn(stubCrmTeamMembers(), 'syncTeamMember').mockResolvedValue(
+      undefined,
+    )
+    vi.spyOn(
+      stubClerkInvitations(),
+      'clearTeamInviteMetadata',
+    ).mockResolvedValue(undefined)
+
+    const result = await service.client.post(
+      ACCEPT_PATH,
+      {},
+      { headers: authHeaderFor('user_panel_first_1') },
+    )
+
+    expect(result.status).toBe(201)
+    const row = await service.prisma.organizationMembership.findUnique({
+      where: {
+        organizationSlug_userId: {
+          organizationSlug: ORG_SLUG,
+          userId: invitee.id,
+        },
+      },
+    })
+    expect(row?.role).toBe(OrganizationRole.campaignAdmin)
+    expect(
+      await service.prisma.civicPanelMembership.count({
+        where: { civicPanelId: panel.id, userId: invitee.id },
+      }),
+    ).toBe(1)
+  })
+
+  // Transitional: a legacy `resident` row from the release before the civic
+  // panel seat existed still resolves to no pending invite, so an accept 404s
+  // before touching it and the invitation stays pending for the admin.
+  // Dropped with the enum value.
+  it('refuses an accept over a legacy resident row and leaves the invite pending', async () => {
+    await createOrg()
+    const invitee = await service.prisma.user.create({
+      data: { email: 'legacy-accept@x.com', clerkId: 'user_legacy_accept_1' },
+    })
+    await addMembership(invitee.id, OrganizationRole.resident)
+    mockInviteState(null, ['legacy-accept@x.com'])
     vi.spyOn(
       stubClerkInvitations(),
       'findPendingTeamInvitationsByEmail',
     ).mockResolvedValue([
       mockInvitation({
-        id: 'inv_panel_first_1',
-        emailAddress: 'panel-first@x.com',
+        id: 'inv_legacy_accept_1',
+        emailAddress: 'legacy-accept@x.com',
         publicMetadata: {
           organizationSlug: ORG_SLUG,
           role: 'campaignAdmin',
-          name: 'Panel First',
+          name: 'Legacy Accept',
           invitedByUserId: service.user.id,
         },
       }),
@@ -1640,20 +1705,68 @@ describe('POST /v1/organizations/team/invites/accept', () => {
       .mockResolvedValue(undefined)
     const revoke = vi
       .spyOn(stubClerkInvitations(), 'revokeInvitation')
-      .mockResolvedValue(mockInvitation({ id: 'inv_panel_first_1' }))
+      .mockResolvedValue(mockInvitation({ id: 'inv_legacy_accept_1' }))
     vi.spyOn(stubAnalytics(), 'track').mockResolvedValue(undefined as never)
 
     const result = await service.client.post(
       ACCEPT_PATH,
       {},
-      { headers: authHeaderFor('user_panel_first_1') },
+      { headers: authHeaderFor('user_legacy_accept_1') },
     )
 
     expect(result.status).toBe(404)
     expect(result.data.message).toBe('No pending invitation found')
     expect(clear).not.toHaveBeenCalled()
     expect(revoke).not.toHaveBeenCalled()
+    const row = await service.prisma.organizationMembership.findUnique({
+      where: {
+        organizationSlug_userId: {
+          organizationSlug: ORG_SLUG,
+          userId: invitee.id,
+        },
+      },
+    })
+    expect(row?.role).toBe(OrganizationRole.resident)
+  })
 
+  // Transitional: the one way a legacy `resident` row can still reach the
+  // accept is a row landing between `resolvePendingInvite` and the create,
+  // where the unique constraint surfaces it to the catch. That catch must
+  // 409 rather than hand out a team seat over the resident row. Dropped with
+  // the enum value.
+  it('409s an accept that races a legacy resident row and leaves the row unchanged', async () => {
+    await createOrg()
+    const invitee = await service.prisma.user.create({
+      data: { email: 'legacy-race@x.com', clerkId: 'user_legacy_race_1' },
+    })
+    await addMembership(invitee.id, OrganizationRole.resident)
+    const residentRow =
+      await service.prisma.organizationMembership.findUniqueOrThrow({
+        where: {
+          organizationSlug_userId: {
+            organizationSlug: ORG_SLUG,
+            userId: invitee.id,
+          },
+        },
+      })
+    vi.spyOn(service.prisma.organizationMembership, 'findUnique')
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(residentRow)
+    mockInviteState({
+      organizationSlug: ORG_SLUG,
+      role: 'campaignAdmin',
+      name: 'Legacy Race',
+      invitedByUserId: service.user.id,
+    })
+    vi.spyOn(stubAnalytics(), 'track').mockResolvedValue(undefined as never)
+
+    const result = await service.client.post(
+      ACCEPT_PATH,
+      {},
+      { headers: authHeaderFor('user_legacy_race_1') },
+    )
+
+    expect(result.status).toBe(409)
     const row = await service.prisma.organizationMembership.findUnique({
       where: {
         organizationSlug_userId: {
@@ -2307,26 +2420,61 @@ describe('GET /v1/organizations/team/invites/mine', () => {
     expect(result.data).toEqual({ invite: null })
   })
 
-  // An invite for the org a resident already sits on can never be accepted —
-  // accept refuses that row with a 409 — so offering it as pending would send
-  // the invitee to a screen that must fail on every sign-in, with no way out.
-  // The invitation itself is not retired: the admin still sees it pending.
-  it('returns null for an invite naming an org the user is a resident of', async () => {
+  // A civic panel seat is not an org membership, so it neither blocks the
+  // invite nor hides it: the invitee is a normal pending invitee.
+  it('returns an invite naming an org whose civic panel the user sits on', async () => {
     const invitee = await service.prisma.user.create({
       data: { email: 'mine-resident@x.com', clerkId: 'user_mine_5' },
     })
     await createOrg()
-    await addMembership(invitee.id, OrganizationRole.resident)
+    const panel = await service.prisma.managedCivicPanel.create({
+      data: {
+        organizationSlug: ORG_SLUG,
+        inviteMessage: 'Reply JOIN to hear from me.',
+        consentVersion: 'v1',
+        approvedAt: new Date(),
+        goalMembers: 100,
+      },
+    })
+    await service.prisma.civicPanelMembership.create({
+      data: { civicPanelId: panel.id, userId: invitee.id },
+    })
     mockInviteState({
       organizationSlug: ORG_SLUG,
       role: 'campaignAdmin',
       name: 'Mine Resident',
       invitedByUserId: service.user.id,
     })
-    const clear = vi.spyOn(stubClerkInvitations(), 'clearTeamInviteMetadata')
 
     const result = await service.client.get(MINE_PATH, {
       headers: authHeaderFor('user_mine_5'),
+    })
+
+    expect(result.status).toBe(200)
+    expect(result.data).toEqual({
+      invite: { organizationSlug: ORG_SLUG, role: 'campaignAdmin' },
+    })
+  })
+
+  // Transitional: an invite naming the office whose legacy `resident` row the
+  // caller holds resolves to no invite, so the invitee is never sent to an
+  // accept screen that must fail. Dropped with the enum value.
+  it('returns null for an invite naming an org the user holds a legacy resident row on', async () => {
+    const invitee = await service.prisma.user.create({
+      data: { email: 'legacy-mine@x.com', clerkId: 'user_legacy_mine_1' },
+    })
+    await createOrg()
+    await addMembership(invitee.id, OrganizationRole.resident)
+    mockInviteState({
+      organizationSlug: ORG_SLUG,
+      role: 'campaignAdmin',
+      name: 'Legacy Mine',
+      invitedByUserId: service.user.id,
+    })
+    const clear = vi.spyOn(stubClerkInvitations(), 'clearTeamInviteMetadata')
+
+    const result = await service.client.get(MINE_PATH, {
+      headers: authHeaderFor('user_legacy_mine_1'),
     })
 
     expect(result.status).toBe(200)
@@ -2341,41 +2489,6 @@ describe('GET /v1/organizations/team/invites/mine', () => {
       },
     })
     expect(row?.role).toBe(OrganizationRole.resident)
-  })
-
-  // The resident row only nulls the invite it actually blocks. A resident of
-  // one panel is still a normal invitee for any other org.
-  it('still returns an invite naming a different org than the resident row', async () => {
-    const invitee = await service.prisma.user.create({
-      data: { email: 'mine-other-org@x.com', clerkId: 'user_mine_6' },
-    })
-    await createOrg()
-    const panelOwner = await createMemberUser({ email: 'mine-panel-owner@x' })
-    await service.prisma.organization.create({
-      data: { slug: 'mine-resident-panel', ownerId: panelOwner.id },
-    })
-    await service.prisma.organizationMembership.create({
-      data: {
-        organizationSlug: 'mine-resident-panel',
-        userId: invitee.id,
-        role: OrganizationRole.resident,
-      },
-    })
-    mockInviteState({
-      organizationSlug: ORG_SLUG,
-      role: 'campaignAdmin',
-      name: 'Mine Other Org',
-      invitedByUserId: service.user.id,
-    })
-
-    const result = await service.client.get(MINE_PATH, {
-      headers: authHeaderFor('user_mine_6'),
-    })
-
-    expect(result.status).toBe(200)
-    expect(result.data).toEqual({
-      invite: { organizationSlug: ORG_SLUG, role: 'campaignAdmin' },
-    })
   })
 })
 
@@ -2406,12 +2519,44 @@ describe('PATCH /v1/organizations/team/members/:userId', () => {
     )
   })
 
-  // A resident row is not a team seat and `listTeam` hides it, so the team
-  // operations must refuse it too: otherwise the owner could mutate a member
-  // their own team view never showed them.
-  it('refuses a resident row as not a team member', async () => {
+  // A resident holds a civic panel seat, not an org membership, so a role
+  // change against them is just what it looks like: not a team member (404).
+  it('refuses a panel-seat holder as not a team member', async () => {
     await createOrg()
     const resident = await createMemberUser({ email: 'hidden@x.com' })
+    const panel = await service.prisma.managedCivicPanel.create({
+      data: {
+        organizationSlug: ORG_SLUG,
+        inviteMessage: 'Reply JOIN to hear from me.',
+        consentVersion: 'v1',
+        approvedAt: new Date(),
+        goalMembers: 100,
+      },
+    })
+    await service.prisma.civicPanelMembership.create({
+      data: { civicPanelId: panel.id, userId: resident.id },
+    })
+
+    const result = await service.client.patch(
+      `${TEAM_PATH}/members/${resident.id}`,
+      { role: 'campaignAdmin' },
+      { headers: { [ORG_SLUG_HEADER]: ORG_SLUG } },
+    )
+
+    expect(result.status).toBe(404)
+    expect(
+      await service.prisma.organizationMembership.count({
+        where: { organizationSlug: ORG_SLUG, userId: resident.id },
+      }),
+    ).toBe(0)
+  })
+
+  // Transitional: a legacy `resident` row is not a team seat, so a role
+  // change against it is refused and the row is left alone. Dropped with the
+  // enum value.
+  it('refuses a legacy resident row and leaves the role unchanged', async () => {
+    await createOrg()
+    const resident = await createMemberUser({ email: 'legacy-patch@x.com' })
     await addMembership(resident.id, OrganizationRole.resident)
 
     const result = await service.client.patch(
@@ -2606,9 +2751,41 @@ describe('DELETE /v1/organizations/team/members/:userId', () => {
     )
   })
 
-  it('refuses to remove a resident row, which is not a team member', async () => {
+  it('refuses to remove a panel-seat holder, who is not a team member', async () => {
     await createOrg()
     const resident = await createMemberUser({ email: 'hidden-remove@x.com' })
+    const panel = await service.prisma.managedCivicPanel.create({
+      data: {
+        organizationSlug: ORG_SLUG,
+        inviteMessage: 'Reply JOIN to hear from me.',
+        consentVersion: 'v1',
+        approvedAt: new Date(),
+        goalMembers: 100,
+      },
+    })
+    await service.prisma.civicPanelMembership.create({
+      data: { civicPanelId: panel.id, userId: resident.id },
+    })
+
+    const result = await service.client.delete(
+      `${TEAM_PATH}/members/${resident.id}`,
+      { headers: { [ORG_SLUG_HEADER]: ORG_SLUG } },
+    )
+
+    expect(result.status).toBe(404)
+    expect(
+      await service.prisma.civicPanelMembership.count({
+        where: { civicPanelId: panel.id, userId: resident.id },
+      }),
+    ).toBe(1)
+  })
+
+  // Transitional: a legacy `resident` row is hidden from the team list already,
+  // so removing it is refused too and the row is left alone. Dropped with the
+  // enum value.
+  it('refuses to remove a legacy resident row', async () => {
+    await createOrg()
+    const resident = await createMemberUser({ email: 'legacy-remove@x.com' })
     await addMembership(resident.id, OrganizationRole.resident)
 
     const result = await service.client.delete(
@@ -2691,10 +2868,9 @@ describe('DELETE /v1/organizations/team/members/:userId', () => {
     )
   })
 
-  // A resident row is not a team seat, so it cannot keep `team_role` alive on
-  // the contact. Counting it did: a removed volunteer who also joined any
-  // office's civic panel through the resident sign-up kept the property set forever.
-  it('clears team_role when the only remaining row is a resident panel', async () => {
+  // A civic panel seat is not a team seat, so it cannot keep `team_role` alive
+  // on the contact: the count reads OrganizationMembership rows only.
+  it('clears team_role when the only remaining seat is a civic panel membership', async () => {
     await createOrg()
     await createCampaignWithHubspotId('company-remove-3')
     const member = await createMemberUser({ email: 'also-a-resident@x.com' })
@@ -2703,12 +2879,17 @@ describe('DELETE /v1/organizations/team/members/:userId', () => {
     await service.prisma.organization.create({
       data: { slug: 'resident-panel-org', ownerId: panelOwner.id },
     })
-    await service.prisma.organizationMembership.create({
+    const panel = await service.prisma.managedCivicPanel.create({
       data: {
         organizationSlug: 'resident-panel-org',
-        userId: member.id,
-        role: OrganizationRole.resident,
+        inviteMessage: 'Reply JOIN to hear from me.',
+        consentVersion: 'v1',
+        approvedAt: new Date(),
+        goalMembers: 100,
       },
+    })
+    await service.prisma.civicPanelMembership.create({
+      data: { civicPanelId: panel.id, userId: member.id },
     })
     const removeTeamMemberAssociation = vi
       .spyOn(stubCrmTeamMembers(), 'removeTeamMemberAssociation')
@@ -2725,6 +2906,44 @@ describe('DELETE /v1/organizations/team/members/:userId', () => {
         email: 'also-a-resident@x.com',
         role: 'volunteer',
         crmCompanyId: 'company-remove-3',
+        clearTeamRole: true,
+      }),
+    )
+  })
+
+  // Transitional: a legacy `resident` row is not a team seat either, so it
+  // cannot keep `team_role` alive on the contact. Dropped with the enum value.
+  it('clears team_role when the only remaining row is a legacy resident row', async () => {
+    await createOrg()
+    await createCampaignWithHubspotId('company-remove-4')
+    const member = await createMemberUser({ email: 'also-legacy@x.com' })
+    await addMembership(member.id, OrganizationRole.volunteer)
+    const panelOwner = await createMemberUser({ email: 'legacy-panel@x.com' })
+    await service.prisma.organization.create({
+      data: { slug: 'legacy-resident-panel-org', ownerId: panelOwner.id },
+    })
+    await service.prisma.organizationMembership.create({
+      data: {
+        organizationSlug: 'legacy-resident-panel-org',
+        userId: member.id,
+        role: OrganizationRole.resident,
+      },
+    })
+    const removeTeamMemberAssociation = vi
+      .spyOn(stubCrmTeamMembers(), 'removeTeamMemberAssociation')
+      .mockResolvedValue(undefined)
+
+    const result = await service.client.delete(
+      `${TEAM_PATH}/members/${member.id}`,
+      { headers: { [ORG_SLUG_HEADER]: ORG_SLUG } },
+    )
+
+    expect(result.status).toBe(204)
+    await vi.waitFor(() =>
+      expect(removeTeamMemberAssociation).toHaveBeenCalledWith({
+        email: 'also-legacy@x.com',
+        role: 'volunteer',
+        crmCompanyId: 'company-remove-4',
         clearTeamRole: true,
       }),
     )
@@ -3040,5 +3259,34 @@ describe('GET /v1/organizations/team/stats', () => {
     })
 
     expect(result.status).toBe(404)
+  })
+
+  // Transitional: a legacy `resident` row is not a team seat, so its activity
+  // is left out of the stats rows. Dropped with the enum value.
+  it('leaves a legacy resident row out of the stats', async () => {
+    await createOrg()
+    const resident = await createMemberUser({
+      email: 'legacy-stats@x.com',
+      clerkId: 'user_legacy_stats_1',
+    })
+    await addMembership(resident.id, OrganizationRole.resident)
+    await service.prisma.contactInteractionDoorKnock.create({
+      data: {
+        organizationSlug: ORG_SLUG,
+        personId: 'p-legacy',
+        occurredAt: new Date('2026-03-01T15:00:00.000Z'),
+        outcome: 'answered',
+        actorUserId: resident.id,
+      },
+    })
+
+    const result = await service.client.get(STATS_PATH, {
+      headers: { [ORG_SLUG_HEADER]: ORG_SLUG },
+    })
+
+    expect(result.status).toBe(200)
+    expect(
+      (result.data.stats as { userId: number }[]).map((s) => s.userId),
+    ).not.toContain(resident.id)
   })
 })

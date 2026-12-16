@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { screen } from '@testing-library/react'
 import { render } from 'helpers/test-utils/render'
 import { useUser } from '@shared/hooks/useUser'
+import { useWinVoterContext } from '../../../shared/useWinVoterContext'
 import type { ContactImportConstituentActivity } from '@goodparty_org/contracts'
 import {
   ContactImportActivityRow,
@@ -21,7 +22,12 @@ vi.mock('@shared/hooks/useUser', () => ({
   useUser: vi.fn(),
 }))
 
+vi.mock('../../../shared/useWinVoterContext', () => ({
+  useWinVoterContext: vi.fn(() => ({ isWin: true, isReady: true })),
+}))
+
 const mockedUseUser = vi.mocked(useUser)
+const mockedWinContext = vi.mocked(useWinVoterContext)
 
 const makeActivity = (
   overrides: Partial<StatusChangeConstituentActivity['data']> = {},
@@ -297,7 +303,40 @@ describe('a priority answer in the feed', () => {
     expect(
       screen.getByText(/Yes please, the crossing is dangerous\./),
     ).toBeInTheDocument()
-    expectAnswerLine('Yes')
+    expectAnswerLine('For it')
+  })
+
+  it('dates a text by the day it went out, not its hand-off', () => {
+    const sent = text(null)
+    render(
+      <TextActivityRow
+        activity={{ ...sent, data: { ...sent.data, sentOn: '2026-10-15' } }}
+      />,
+    )
+
+    expect(
+      screen.getByText('Sent Thursday, October 15, 2026'),
+    ).toBeInTheDocument()
+  })
+
+  it('dates a text by its first reply when that came before its day', () => {
+    const sent = text(null)
+    render(
+      <TextActivityRow
+        activity={{
+          ...sent,
+          data: {
+            ...sent.data,
+            sentOn: '2026-12-15',
+            firstReplyAt: '2026-12-10T12:00:00.000Z',
+          },
+        }}
+      />,
+    )
+
+    expect(
+      screen.getByText('Sent Thursday, December 10, 2026'),
+    ).toBeInTheDocument()
   })
 
   it('reads a reply that was not an answer as a question asked', () => {
@@ -342,7 +381,7 @@ describe('a priority answer in the feed', () => {
 
     render(<PhoneBankingActivityRow activity={call} />)
 
-    expectAnswerLine('No')
+    expectAnswerLine('Against it')
   })
 
   it('names the priority a knock answered', () => {
@@ -479,5 +518,51 @@ describe('<ContactImportActivityRow>', () => {
     expect(
       screen.getByText('You matched this row from Newsletter.'),
     ).toBeInTheDocument()
+  })
+})
+
+describe('View outreach link', () => {
+  const textRow: TextConstituentActivity = {
+    type: 'TEXT',
+    date: '2026-12-02T12:19:00.000Z',
+    data: {
+      activityId: 'tx_2',
+      respondedAt: '2026-12-04T11:21:00.000Z',
+      optedOutAt: null,
+      note: null,
+      manual: false,
+      outreachId: 42,
+      replies: ['Stay'],
+      priorityAnswer: null,
+    },
+  }
+
+  it('opens the Win outreach hub for a campaign', () => {
+    mockedWinContext.mockReturnValue({ isWin: true, isReady: true })
+    render(<TextActivityRow activity={textRow} />)
+
+    expect(screen.getByRole('link', { name: 'View outreach' })).toHaveAttribute(
+      'href',
+      '/dashboard/outreach?outreachId=42',
+    )
+  })
+
+  it('opens the Serve outreach hub for an elected official', () => {
+    mockedWinContext.mockReturnValue({ isWin: false, isReady: true })
+    render(<TextActivityRow activity={textRow} />)
+
+    expect(screen.getByRole('link', { name: 'View outreach' })).toHaveAttribute(
+      'href',
+      '/dashboard/constituent-outreach?outreachId=42',
+    )
+  })
+
+  it('waits for the office to load before linking anywhere', () => {
+    mockedWinContext.mockReturnValue({ isWin: false, isReady: false })
+    render(<TextActivityRow activity={textRow} />)
+
+    expect(
+      screen.queryByRole('link', { name: 'View outreach' }),
+    ).not.toBeInTheDocument()
   })
 })

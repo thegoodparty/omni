@@ -7,6 +7,7 @@ import {
   type DistrictCells,
   type PersonAnswer,
   type ThemeCell,
+  type PlaceBubbleCell,
   type TractPlace,
   type WeightingInputs,
 } from '../databricks/districtCensusSql.util'
@@ -23,7 +24,10 @@ export class StatsService {
   async findStats(
     dto: StatsDTO,
     dataset: PeopleDataset,
-    options: { countNewContacts?: boolean } = {},
+    options: {
+      countNewContacts?: boolean
+      countResidentSignups?: boolean
+    } = {},
   ): Promise<ComputedDistrictStats | null> {
     return this.readLog.measure({
       op: 'stats',
@@ -100,6 +104,26 @@ export class StatsService {
           districtId,
           dataset,
           tracts,
+          cellDegrees,
+        ),
+    })
+  }
+
+  async findPlaceBubbles(
+    districtId: string,
+    dataset: PeopleDataset,
+    personIds: string[],
+    cellDegrees: number,
+  ): Promise<PlaceBubbleCell[]> {
+    return this.readLog.measure({
+      op: 'place-bubbles',
+      districtId,
+      dataset,
+      read: () =>
+        this.databricks.findPlaceBubbles(
+          districtId,
+          dataset,
+          personIds,
           cellDegrees,
         ),
     })

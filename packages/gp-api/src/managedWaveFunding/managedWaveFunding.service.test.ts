@@ -586,8 +586,8 @@ describe('a claimed wave is sent', () => {
       }),
     ])
     expect(
-      await service.prisma.outreachTextHandoff.findUniqueOrThrow({
-        where: { outreachId },
+      await service.prisma.outreachTextHandoff.findFirstOrThrow({
+        where: { outreach: { managedPanelWaveId: waveId }, sendSeq: 1 },
       }),
     ).toMatchObject({ mode: 'shadow', sendAt, timeZone: 'US/Pacific' })
   })

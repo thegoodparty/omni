@@ -11,6 +11,7 @@ import { cn } from '@styleguide/lib/utils'
 interface BarListItem {
   name: string
   value: number
+  count?: number
 }
 
 interface BarListProps {
@@ -24,7 +25,8 @@ interface BarListProps {
  * value.
  *
  * @summary Use for a list of labeled values, each with a thin bar, like poll
- * answers. For parts of one whole, use DonutChart.
+ * answers, with an optional count after the share. For parts of one whole,
+ * use DonutChart.
  */
 const BarList = ({
   data = [],
@@ -64,6 +66,11 @@ const BarList = ({
               {percentage
                 ? `${formatChartPercent(item.value)}%`
                 : formatChartNumber(item.value)}
+              {item.count !== undefined && (
+                <span className="font-normal text-muted-foreground">
+                  {` (${formatChartNumber(item.count)})`}
+                </span>
+              )}
             </span>
           </Fragment>
         )

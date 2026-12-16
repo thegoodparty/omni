@@ -8,9 +8,9 @@ import {
 // one entry in rdsSecurityGroup's inline ingress (index.ts). Prod gets none
 // until its launcher is reviewed, and the names must match Terraform's.
 describe('the data-platform jobs', () => {
-  it('open the prod election db to nothing until the launcher is in place', () => {
+  it('open each environment election db to its own jobs', () => {
     expect(dataPlatformJobsSettings('dev').electionDbIngress).toBe(true)
-    expect(dataPlatformJobsSettings('prod').electionDbIngress).toBe(false)
+    expect(dataPlatformJobsSettings('prod').electionDbIngress).toBe(true)
   })
 
   it('use the names the Terraform roles and the Airflow config expect', () => {
@@ -21,7 +21,7 @@ describe('the data-platform jobs', () => {
     }
   })
 
-  it('give dev one inline ingress entry from the jobs group, and prod none', () => {
+  it('give dev and prod one inline ingress entry from their jobs group, and preview none', () => {
     expect(dataPlatformJobsElectionDbIngress('dev', 'sg-jobs')).toEqual([
       {
         protocol: 'tcp',
@@ -31,7 +31,15 @@ describe('the data-platform jobs', () => {
         securityGroups: ['sg-jobs'],
       },
     ])
-    expect(dataPlatformJobsElectionDbIngress('prod', 'sg-jobs')).toEqual([])
+    expect(dataPlatformJobsElectionDbIngress('prod', 'sg-jobs')).toEqual([
+      {
+        protocol: 'tcp',
+        fromPort: 5432,
+        toPort: 5432,
+        description: 'gp-data-platform in-VPC Airflow jobs',
+        securityGroups: ['sg-jobs'],
+      },
+    ])
     expect(dataPlatformJobsElectionDbIngress('preview', 'sg-jobs')).toEqual([])
     expect(dataPlatformJobsElectionDbIngress('dev', undefined)).toEqual([])
   })

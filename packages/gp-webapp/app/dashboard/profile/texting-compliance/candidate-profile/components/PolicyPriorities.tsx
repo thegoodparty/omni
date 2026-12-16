@@ -131,8 +131,8 @@ export default function PolicyPriorities({
         ))}
         <Button
           type="button"
-          variant="outline"
-          className="w-full lg:w-auto lg:self-start"
+          variant="ghostPrimary"
+          className="w-full lg:w-auto lg:self-center"
           disabled={disabled}
           onClick={handleClickAdd}
           icon={<PlusIcon aria-hidden />}

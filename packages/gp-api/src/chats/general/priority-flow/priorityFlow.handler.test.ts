@@ -13,6 +13,7 @@ import {
   GET_ANSWERS_MARKER,
   MANAGED_CIVIC_PANEL_BACKED_OUT_MESSAGE,
   MANAGED_CIVIC_PANEL_SET_UP_MESSAGE,
+  PRIORITY_SIGNAL_LINES,
   type PriorityReadStatus,
 } from '@goodparty_org/contracts'
 import type { PriorityResultsService } from '@/priorities/services/priorityResults.service'
@@ -40,7 +41,6 @@ import {
   PriorityFlowContextService,
 } from './services/priorityFlowContext.service'
 import { PriorityFlowOutreachService } from './services/priorityFlowOutreach.service'
-import { HELD_BACK_NOTE } from '../chat-tools/readOutreachFeedback.tool'
 import {
   buildPriorityFlowSystemPrompt,
   PRIORITY_CIVIC_PANEL_LEAD,
@@ -1532,7 +1532,7 @@ describe('PriorityFlowHandler', () => {
       })
 
       it('reads it once when the conversation opens, and again only on the next open or after a failed read', async () => {
-        context.countCivicPanelMembers = vi.fn(() => Promise.resolve(82))
+        context.countCivicPanelMembers = vi.fn(() => Promise.resolve(240))
         const read = vi.fn(() =>
           Promise.resolve({
             panel: {
@@ -1580,9 +1580,12 @@ describe('PriorityFlowHandler', () => {
 
         await open()
         await handler.loadContext('c1', USER_ID)
+        // Two members left since the thread opened: the chat says what the
+        // civic panel page says, not the count it cached.
+        context.countCivicPanelMembers = vi.fn(() => Promise.resolve(238))
         const second = await handler.loadContext('c1', USER_ID)
         expect(second.managedCivicPanel).toEqual(
-          expect.objectContaining({ status: 'ready', members: 240 }),
+          expect.objectContaining({ status: 'ready', members: 238 }),
         )
         expect(read).toHaveBeenCalledTimes(1)
 
@@ -2052,7 +2055,7 @@ describe('PriorityFlowHandler', () => {
     })
   })
 
-  describe('behind serve-citizen-panels, before a good read', () => {
+  describe('behind serve-citizen-panels, before every group is heard', () => {
     const thin: PriorityReadStatus = {
       answers: 54,
       needed: 96,
@@ -2061,6 +2064,7 @@ describe('PriorityFlowHandler', () => {
       good: false,
       status: 'notYetRepresentative',
       underrepresented: ['women', 'age65plus'],
+      signal: 'some',
     }
     let readStatuses: ReturnType<typeof vi.fn>
 
@@ -2102,14 +2106,14 @@ describe('PriorityFlowHandler', () => {
       expect(off.readStatus).toBeUndefined()
       expect(readStatuses).not.toHaveBeenCalled()
       const prompt = withReadStatus().buildSystemPrompt(baseCtx())
-      expect(prompt).not.toContain('BEFORE A GOOD READ')
+      expect(prompt).not.toContain('WHAT WE HEARD')
       expect(prompt).not.toContain('Groups heard from')
     })
 
     it('tells the agent where the read stands in <priority>', () => {
       const prompt = withReadStatus().buildSystemPrompt(at(thin))
       expect(prompt).toContain(
-        'Groups heard from: 9 of 12. Status: A few groups need more answers. Hear more from: women and people 65 and over. Good read: no.',
+        `Groups heard from: 9 of 12. Status: A few groups need more answers. Hear more from: women and people 65 and over. Signal: ${PRIORITY_SIGNAL_LINES.some}. Heard enough: no.`,
       )
       const good = withReadStatus().buildSystemPrompt(
         at({
@@ -2120,11 +2124,20 @@ describe('PriorityFlowHandler', () => {
           good: true,
           status: 'representative',
           underrepresented: [],
+          signal: 'strong',
         }),
       )
       expect(good).toContain(
-        'Groups heard from: 12 of 12. Status: Every group heard. Hear more from: nobody in particular. Good read: yes.',
+        `Groups heard from: 12 of 12. Status: Every group heard. Hear more from: nobody in particular. Signal: ${PRIORITY_SIGNAL_LINES.strong}. Heard enough: yes.`,
       )
+      const early = withReadStatus().buildSystemPrompt(
+        at({ ...thin, answers: 6, signal: null }),
+      )
+      expect(early).toContain('Signal: not yet.')
+      const unknown = withReadStatus().buildSystemPrompt(
+        at({ ...thin, groupsHeard: 0, groupsTotal: 0, signal: null }),
+      )
+      expect(unknown).toContain('Signal: not known.')
     })
 
     it('lets the agent share what a short civic panel said, with the warning', () => {
@@ -2137,13 +2150,67 @@ describe('PriorityFlowHandler', () => {
       expect(plain).not.toContain('Short civic panel: yes.')
     })
 
-    it('holds results back until a good read', () => {
-      expect(withReadStatus().buildSystemPrompt(at(thin))).toContain(
-        'BEFORE A GOOD READ',
+    it('leads with what was heard at any read, then stops', () => {
+      const prompt = withReadStatus().buildSystemPrompt(at(thin))
+      expect(prompt).toContain('WHAT WE HEARD')
+      expect(prompt).toContain('lead with what was heard, whatever the read')
+      expect(prompt).toContain('The top themes, at most three')
+      expect(prompt).toContain('The trade-off')
+      expect(prompt).toContain('- Then stop.')
+      // The signal is the last of the three, after the themes.
+      const block = prompt.slice(prompt.indexOf('WHAT WE HEARD'))
+      expect(block.indexOf('  1. The top themes')).toBeGreaterThan(-1)
+      expect(block.indexOf('  1. The top themes')).toBeLessThan(
+        block.indexOf('  3. The signal'),
+      )
+      for (const line of Object.values(PRIORITY_SIGNAL_LINES)) {
+        expect(block).toContain(line)
+      }
+      expect(prompt.toLowerCase()).not.toContain('good read')
+      expect(prompt).not.toMatch(/say[^.\n]*that they have heard enough/)
+      expect(prompt).not.toContain('do not share results')
+    })
+
+    it('opens with the themes once people answered, and offers no text until asked', () => {
+      const prompt = withReadStatus().buildSystemPrompt(at(thin))
+      expect(prompt).toContain('People who answered: 54.')
+      expect(prompt).toContain(
+        'Once <priority> says People who answered is 1 or more, lead with what was heard, whatever the read and whatever step is active.',
+      )
+      expect(prompt).toContain(
+        'Your first sentence is the top theme, never the signal or who is missing.',
+      )
+      expect(prompt).toContain(
+        'never size a text, never call size_round_one or size_outreach_sample, and never present an outreach card',
+      )
+      // Get answers is the ask, and it still leads with what was heard.
+      expect(prompt).toContain(
+        'If <priority> says People who answered is 1 or more, open with the top themes',
       )
     })
 
-    it('keeps what people said out of read_outreach_feedback until a good read', async () => {
+    it('still builds and offers the check before anyone answered', () => {
+      const prompt = withReadStatus().buildSystemPrompt(
+        at({ ...thin, answers: 0, groupsHeard: 0 }),
+      )
+      expect(prompt).toContain('People who answered: 0.')
+      expect(prompt).toContain(
+        'Once <priority> says People who answered is 1 or more: the signal is said once',
+      )
+      expect(prompt).toContain(
+        'While People who answered is 0, this does not apply: build and offer the check as the other blocks say.',
+      )
+    })
+
+    it('never tells the agent to widen a read once WHAT WE HEARD owns it', () => {
+      const prompt = withReadStatus().buildSystemPrompt(at(thin))
+      expect(prompt).not.toContain('Then offer to widen it')
+      expect(prompt).toContain(
+        'A thin read is never widened to more of the same people',
+      )
+    })
+
+    it('hands read_outreach_feedback what people said whatever the read', async () => {
       const send = {
         outreachId: 7,
         name: 'Crossings check',
@@ -2157,46 +2224,20 @@ describe('PriorityFlowHandler', () => {
           { title: 'Crosswalks', summary: 'Safer crossings', people: 80 },
         ],
       }
-      const pooledThemes = vi.fn(() =>
-        Promise.resolve([
-          { title: 'Crosswalks', summary: 'Safer crossings', people: 80 },
-        ]),
-      )
       outreach.feedbackFor = vi.fn(() =>
         Promise.resolve([send]),
       ) as unknown as PriorityFlowOutreachService['feedbackFor']
-      outreach.pooledThemes =
-        pooledThemes as unknown as PriorityFlowOutreachService['pooledThemes']
+      outreach.pooledThemes = vi.fn(() =>
+        Promise.resolve([
+          { title: 'Crosswalks', summary: 'Safer crossings', people: 80 },
+        ]),
+      ) as unknown as PriorityFlowOutreachService['pooledThemes']
 
       const early = withReadStatus().buildTools(at(thin))
         .read_outreach_feedback as unknown as {
-        description: string
         execute: (input: object) => Promise<object>
       }
-      const held = await early.execute({})
-      expect(held).toEqual({
-        heldBack: HELD_BACK_NOTE,
-        sends: [
-          {
-            outreachId: 7,
-            name: 'Crossings check',
-            audience: 'Residents across the district',
-            channel: 'text',
-            sentOn: '2026-10-01',
-            heardFrom: 240,
-          },
-        ],
-      })
-      expect(JSON.stringify(held)).not.toContain('Crosswalk')
-      expect(pooledThemes).not.toHaveBeenCalled()
-      expect(early.description).toContain('you share none')
-
-      const good = withReadStatus().buildTools(
-        at({ ...thin, good: true, status: 'representative' }),
-      ).read_outreach_feedback as unknown as {
-        execute: (input: object) => Promise<object>
-      }
-      expect(await good.execute({})).toEqual({
+      expect(await early.execute({})).toEqual({
         priorityThemes: [
           { title: 'Crosswalks', summary: 'Safer crossings', people: 80 },
         ],

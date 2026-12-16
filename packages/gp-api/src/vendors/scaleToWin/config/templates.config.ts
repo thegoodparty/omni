@@ -45,6 +45,38 @@ export const prodTemplateCampaignIdByZone: Readonly<
   'US/Hawaii': '01a252a5-c6d7-776a-9df2-1bdf5c1566c6',
 }
 
+// The sandbox's `{Serve} TEMPLATE <zone>` drafts (#19 to #25), for every send
+// that is not a panel wave or its confirmation. Copies of the panel templates
+// with the same 8 AM to 9 PM hours, never started. Hand-maintained like the
+// panel tables: a template recreated in the dashboard needs its id changed
+// here. An empty id stops the row with `no_template_for_zone` rather than
+// copying.
+export const sandboxServeTemplateCampaignIdByZone: Readonly<
+  Record<SendWindowZone, string>
+> = {
+  'US/Eastern': '01a27ee9-5742-7af9-81f7-b6c1e8dc4b64',
+  'US/Central': '01a27ee9-cfc4-7247-a0b2-b48d148e0cbf',
+  'US/Mountain': '01a27eea-0d6b-7510-9eae-bb0700e0ae85',
+  'US/Arizona': '01a27eea-2e7b-70cb-a7aa-23a5afeda608',
+  'US/Pacific': '01a27eea-5035-75bc-a061-817ebea60f71',
+  'US/Alaska': '01a27eea-71dc-7658-bb8e-67ce15037e23',
+  'US/Hawaii': '01a27eea-9376-70f7-a10c-1d95159171b8',
+}
+
+// The main account's `{Serve} TEMPLATE <zone>` drafts (#6387 to #6393), copied
+// from the panel templates with their response scripts removed. Prod only.
+export const prodServeTemplateCampaignIdByZone: Readonly<
+  Record<SendWindowZone, string>
+> = {
+  'US/Eastern': '01a27ef1-e61e-751b-8272-e6a41297e56c',
+  'US/Central': '01a27ef2-bf7f-7ffe-a7de-6d85e3ea9877',
+  'US/Mountain': '01a27ef3-5221-764a-9dee-4c5f6b5f7c43',
+  'US/Arizona': '01a27ef3-98ec-7954-9755-46b16279821d',
+  'US/Pacific': '01a27ef3-df3b-7953-907e-ee67e4c8e8da',
+  'US/Alaska': '01a27ef4-3eeb-7bb0-b2fa-307891c0dda7',
+  'US/Hawaii': '01a27ef4-8547-74cd-817e-16047a04a4ec',
+}
+
 // Scale to Win reports a campaign's textingHoursTimezone as an IANA name.
 // Kept as an explicit table: string-matching `US/Central` against
 // `America/Chicago` would never match, and a near miss must stop the row.
@@ -73,6 +105,19 @@ export const resolveTemplateCampaignId = (
   const ids = isProdDeploy
     ? prodTemplateCampaignIdByZone
     : sandboxTemplateCampaignIdByZone
+  return ids[zone] || null
+}
+
+// The panel resolver's twin for every other send: null when the zone isn't
+// one of ours or its `{Serve}` template id isn't set yet.
+export const resolveServeTemplateCampaignId = (
+  zone: string,
+  isProdDeploy: boolean = IS_PROD_DEPLOY,
+): string | null => {
+  if (!isSendWindowZone(zone)) return null
+  const ids = isProdDeploy
+    ? prodServeTemplateCampaignIdByZone
+    : sandboxServeTemplateCampaignIdByZone
   return ids[zone] || null
 }
 

@@ -1,7 +1,7 @@
 'use client'
 import { useEffect, useMemo, useState } from 'react'
 import { useQuery, queryOptions } from '@tanstack/react-query'
-import { Card, CardContent, Badge } from '@styleguide'
+import { Badge, Button, Card, CardContent } from '@styleguide'
 import { clientRequest } from 'gpApi/typed-request'
 import { reportClientError } from '@shared/observability/reportClientError'
 
@@ -161,13 +161,15 @@ const ToggleGroupExpansionButton = ({
     : `View ${additionalCount} more ${lowercaseLabel} ${sourceWord}`
 
   return (
-    <button
+    <Button
       type="button"
+      variant="ghostPrimary"
+      size="small"
       onClick={onToggle}
-      className="-mb-2 self-center text-sm font-semibold text-primary hover:underline"
+      className="-mb-2 self-center"
     >
       {buttonLabel}
-    </button>
+    </Button>
   )
 }
 

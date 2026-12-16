@@ -12,6 +12,7 @@ import {
   Spinner,
 } from '@styleguide'
 import DashboardLayout from 'app/dashboard/shared/DashboardLayout'
+import { outreachHubPath } from 'app/dashboard/shared/outreachRoutes'
 import { outreachProduct } from 'app/dashboard/outreach/util/outreachAnalytics'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import { ANALYTICS_CHANNEL } from '../../../../analytics'
@@ -23,6 +24,7 @@ import {
 } from '../../../../returnPath'
 import { reportQueryOptions, themeQueryOptions } from '../../../queries'
 import { rankThemes } from '../../../components/ThemeGrid'
+import DownloadNotesLink from '../../../components/DownloadNotesLink'
 import ThemeDetails from './ThemeDetails'
 import ThemeMemos from './ThemeMemos'
 import ThemeSummary from './ThemeSummary'
@@ -69,9 +71,7 @@ const ThemeDetailPage = ({
 
   return (
     <DashboardLayout
-      pathname={
-        isServe ? '/dashboard/constituent-outreach' : '/dashboard/outreach'
-      }
+      pathname={outreachHubPath(!isServe)}
       showAlert={false}
       // The theme's title, empty until it loads rather than a placeholder
       // that would flash and then change.
@@ -79,7 +79,7 @@ const ThemeDetailPage = ({
     >
       {/* The report's own top bar and way back, the same as What we heard's,
           so the theme floats on the gray canvas below. */}
-      <div className="-mx-2 -mt-2 flex shrink-0 items-center border-b border-border bg-background px-4 py-3 md:-mx-4 md:-mt-4 md:px-6">
+      <div className="-mx-2 -mt-2 flex shrink-0 items-center justify-between gap-4 border-b border-border bg-background px-4 py-3 md:-mx-4 md:-mt-4 md:px-6">
         <Button asChild variant="ghost">
           {/* Reads "Back", and names the report it returns to for a screen
               reader. */}
@@ -94,6 +94,14 @@ const ThemeDetailPage = ({
             {copy.backLabel}
           </Link>
         </Button>
+        {report && (
+          <DownloadNotesLink
+            outreachId={outreachId}
+            hasNotes={report.memos.length > 0}
+            channel={report.channel}
+            isServe={isServe}
+          />
+        )}
       </div>
       {/* Voter Data's content column, as on the report, inset 16px from the
           edge on a phone, the same as the bar above. */}

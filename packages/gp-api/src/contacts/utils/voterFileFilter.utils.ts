@@ -516,18 +516,26 @@ export const WIN_ONLY_RECOMMENDED_FILTER_KEYS = [
 ] as const
 
 // A saved filter an elected-office org cannot resolve: the list/detail/count
-// paths 400 on these Win-only dimensions (party, ethnicity, source,
-// recommended affinity/ideology, contacts-made — see
+// paths 400 on these Win-only dimensions (party, ethnicity, source's Win
+// values, recommended affinity/ideology, contacts-made — see
 // ContactsService.resolveBaseFilters), so a Serve surface must not offer
-// such a saved list back to the holder.
+// such a saved list back to the holder. A list whose only source is the
+// resident sign-up is Serve's own and stays.
+const RESIDENT_SOURCE_ONLY = new Set(['residentSignup'])
+
 export const savedFilterBlockedForElectedOffice = (
   filterInput: Partial<VoterFileFilter>,
 ): boolean => {
   const filters = convertVoterFileFilterToFilters(filterInput)
+  const source = filters['source']
+  const sourceIsServeOnly =
+    Array.isArray(source) &&
+    source.length > 0 &&
+    source.every((value) => RESIDENT_SOURCE_ONLY.has(String(value)))
   return (
     'politicalParty' in filters ||
     'ethnicity' in filters ||
-    'source' in filters ||
+    ('source' in filters && !sourceIsServeOnly) ||
     WIN_ONLY_RECOMMENDED_FILTER_KEYS.some((key) => key in filters) ||
     CONTACTS_MADE_BUCKET_FIELDS.some(({ field }) => filterInput[field])
   )

@@ -24,7 +24,7 @@ export const OutreachResultsCard = ({
   testId,
 }: OutreachResultsCardProps) => (
   <div
-    className="overflow-hidden rounded-lg border border-border"
+    className="overflow-hidden rounded-lg border border-border bg-card"
     data-testid={testId}
   >
     <div className="flex items-center gap-2 px-3 py-2 text-xs text-muted-foreground">

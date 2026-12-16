@@ -143,6 +143,9 @@ type AgentPlan = {
   scheduledLocalDate: string
 }
 
+// Panel waves are always first sends.
+const FIRST_SEND_SEQ = 1
+
 // A wave nobody can date yet has no hand-off row, so this is delivery not
 // having made the send's hand-off: its replies arriving would be the close.
 const isAwaitingDelivery = (
@@ -351,22 +354,25 @@ export class ManagedPanelWaveJobService extends createPrismaBase(
         outreach: {
           select: {
             status: true,
-            textHandoff: { select: { status: true, sendAt: true } },
+            textHandoffs: {
+              where: { sendSeq: FIRST_SEND_SEQ },
+              take: 1,
+              select: { status: true, sendAt: true },
+            },
           },
         },
       },
     })
     if (open && open.sentAt === null) return this.send(enrollment, open.id, now)
     if (open) {
+      const handoff = open.outreach?.textHandoffs[0]
       // An agent wave's window is its hand-off's planned send until the swarm
       // reports the real one with its export, so a wave the agent never sent,
       // or gave up on, still reaches the stall alert and the backstop instead
       // of holding the panel open for good.
       const windowEndsAt =
         open.replyWindowEndsAt ??
-        (open.outreach?.textHandoff
-          ? addHours(open.outreach.textHandoff.sendAt, MANAGED_WAVE_REPLY_HOURS)
-          : null)
+        (handoff ? addHours(handoff.sendAt, MANAGED_WAVE_REPLY_HOURS) : null)
       if (windowEndsAt !== null && windowEndsAt > now) return 'waiting'
       // A window nobody can date yet is delivery not having made the hand-off,
       // or an agent wave not claimed: the agent's report is still the only end.
@@ -375,8 +381,7 @@ export class ManagedPanelWaveJobService extends createPrismaBase(
       }
       const awaitingUpload =
         windowEndsAt !== null &&
-        open.outreach?.textHandoff?.status !==
-          OutreachHandoffStatus.replies_submitted &&
+        handoff?.status !== OutreachHandoffStatus.replies_submitted &&
         open.repliesUploadedAt === null
       if (
         awaitingUpload &&

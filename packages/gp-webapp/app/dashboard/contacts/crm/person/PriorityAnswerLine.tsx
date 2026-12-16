@@ -2,9 +2,12 @@ import Link from 'next/link'
 import type { PriorityAnswerCode } from '@goodparty_org/contracts'
 import type { ConstituentPriorityAnswer } from '../shared/contacts-types'
 
+// Coded against the question the send put out, so yes is for what it asked
+// and no is against it. Worded as the activity's stance line words it, so a
+// reply of "Switch" never reads as a bare Yes.
 export const PRIORITY_ANSWER_LABELS: Record<PriorityAnswerCode, string> = {
-  yes: 'Yes',
-  no: 'No',
+  yes: 'For it',
+  no: 'Against it',
   mixed: 'Mixed',
   not_an_answer: 'No clear answer',
 }

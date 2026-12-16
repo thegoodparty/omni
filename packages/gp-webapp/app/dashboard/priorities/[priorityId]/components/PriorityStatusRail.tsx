@@ -84,15 +84,37 @@ export const StepStateIcon = ({
   return <Icon className={cn('size-4 shrink-0', iconClassName, className)} />
 }
 
+// Until a path is picked, answers that came back are the news on the step
+// being worked, as on the list's badge: the agent moves its step only on its
+// next turn. `answers` is the read status's count, so both say the same.
+const BEFORE_THE_PATH: readonly PriorityStepId[] = [
+  'define',
+  'evidence',
+  'listen_problem',
+  'options',
+  'listen_options',
+]
+export const RESULTS_IN = 'Results in'
+
+const resultsIn = (step: PriorityStep, answers: number | undefined): boolean =>
+  (answers ?? 0) > 0 &&
+  step.state === 'active' &&
+  BEFORE_THE_PATH.includes(step.id)
+
 const StepStateChip = ({
   state,
+  label,
 }: {
   state: PriorityStepState
+  label?: string
 }): React.JSX.Element => {
-  const { label, chipClassName } = STEP_STATE_PRESENTATION[state]
+  const presentation = STEP_STATE_PRESENTATION[state]
   return (
-    <Badge variant="outline" className={cn('text-xs', chipClassName)}>
-      {label}
+    <Badge
+      variant="outline"
+      className={cn('text-xs', presentation.chipClassName)}
+    >
+      {label ?? presentation.label}
     </Badge>
   )
 }
@@ -141,6 +163,21 @@ const shownState = (
     : step.state
 }
 
+const RowStateChip = ({
+  step,
+  steps,
+  answers,
+}: {
+  step: PriorityStep
+  steps: PriorityStep[]
+  answers: number | undefined
+}): React.JSX.Element => (
+  <StepStateChip
+    state={shownState(step, steps)}
+    {...(resultsIn(step, answers) && { label: RESULTS_IN })}
+  />
+)
+
 // A listening step shows the check it is waiting on, so "Who to hear from"
 // reads "Waiting to hear back" while the problem's check is out.
 // An open listening step says what it is waiting on: the replies, once the
@@ -153,9 +190,11 @@ const LISTEN_WAITING = {
 const listenLine = (
   step: PriorityStep,
   steps: PriorityStep[],
+  answers: number | undefined,
 ): string | null => {
   const gate = PRIORITY_LISTEN_GATES[step.id]
   if (gate === undefined || step.state === 'settled') return null
+  if (resultsIn(step, answers)) return null
   const check = steps.find((other) => other.id === gate)?.check
   if (isCheckAnswered(check)) return null
   return check && checkLineState(check) === 'out'
@@ -166,9 +205,10 @@ const listenLine = (
 const checkLineFor = (
   step: PriorityStep,
   steps: PriorityStep[],
+  answers: number | undefined,
 ): string | null => {
   if (PRIORITY_LISTEN_GATES[step.id] !== undefined) {
-    return listenLine(step, steps)
+    return listenLine(step, steps, answers)
   }
   return step.check ? STEP_CHECK_LABELS[checkLineState(step.check)] : null
 }
@@ -176,11 +216,13 @@ const checkLineFor = (
 const StepCheckLine = ({
   step,
   steps,
+  answers,
 }: {
   step: PriorityStep
   steps: PriorityStep[]
+  answers: number | undefined
 }): React.JSX.Element | null => {
-  const line = checkLineFor(step, steps)
+  const line = checkLineFor(step, steps, answers)
   return line ? (
     <span className="block text-xs text-muted-foreground">{line}</span>
   ) : null
@@ -199,22 +241,24 @@ const changedOn = (step: PriorityStep): string | null => {
 const StepDetail = ({
   step,
   steps,
+  answers,
   onBack,
 }: {
   step: PriorityStep
   steps: PriorityStep[]
+  answers: number | undefined
   onBack: () => void
 }): React.JSX.Element => {
   const changed = changedOn(step)
   return (
     <div className="flex flex-col gap-3 p-4">
       <Button
-        variant="ghost"
+        variant="ghostPrimary"
         size="small"
+        icon={<ChevronLeftIcon aria-hidden />}
         onClick={onBack}
-        className="-ml-2 h-auto w-fit gap-1 px-2 py-1 text-xs"
+        className="-ml-2 w-fit"
       >
-        <ChevronLeftIcon className="size-3.5" aria-hidden />
         All steps
       </Button>
       <div className="flex flex-col gap-1">
@@ -222,7 +266,7 @@ const StepDetail = ({
           <p className="text-sm font-medium text-foreground">
             {PRIORITY_STEP_LABELS[step.id]}
           </p>
-          <StepStateChip state={shownState(step, steps)} />
+          <RowStateChip step={step} steps={steps} answers={answers} />
         </div>
         <p className="text-xs text-muted-foreground">
           {PRIORITY_STEP_PURPOSE[step.id]}
@@ -231,7 +275,7 @@ const StepDetail = ({
       <p className="text-sm text-muted-foreground">
         {step.summary || 'Nothing here yet.'}
       </p>
-      <StepCheckLine step={step} steps={steps} />
+      <StepCheckLine step={step} steps={steps} answers={answers} />
       {step.caveat ? (
         <div className="rounded-lg border border-warning/40 bg-warning/5 p-3">
           <p className="text-sm text-foreground">{step.caveat}</p>
@@ -246,9 +290,11 @@ const StepDetail = ({
 
 const StepList = ({
   steps,
+  answers,
   onSelect,
 }: {
   steps: PriorityStep[]
+  answers: number | undefined
   onSelect: (id: PriorityStepId) => void
 }): React.JSX.Element => (
   <ul className="divide-y divide-border">
@@ -260,7 +306,7 @@ const StepList = ({
           type="button"
           onClick={() => onSelect(step.id)}
           aria-labelledby={`step-${step.id}-label step-${step.id}-state`}
-          {...(checkLineFor(step, steps) !== null && {
+          {...(checkLineFor(step, steps, answers) !== null && {
             'aria-describedby': `step-${step.id}-check`,
           })}
           className="flex w-full items-center gap-2 px-4 py-2.5 text-left hover:bg-muted/40"
@@ -276,11 +322,11 @@ const StepList = ({
               {PRIORITY_STEP_LABELS[step.id]}
             </span>
             <span id={`step-${step.id}-check`} className="block">
-              <StepCheckLine step={step} steps={steps} />
+              <StepCheckLine step={step} steps={steps} answers={answers} />
             </span>
           </span>
           <span id={`step-${step.id}-state`}>
-            <StepStateChip state={shownState(step, steps)} />
+            <RowStateChip step={step} steps={steps} answers={answers} />
           </span>
         </button>
       </li>
@@ -296,10 +342,12 @@ const StepList = ({
 export const PriorityStatusRail = ({
   status,
   nextAction,
+  answers,
   className,
 }: {
   status: PriorityStatus
   nextAction: string | null
+  answers?: number
   className?: string
 }): React.JSX.Element => {
   const [selectedId, setSelectedId] = useState<PriorityStepId | null>(null)
@@ -322,10 +370,15 @@ export const PriorityStatusRail = ({
           <StepDetail
             step={selected}
             steps={status.steps}
+            answers={answers}
             onBack={() => setSelectedId(null)}
           />
         ) : (
-          <StepList steps={status.steps} onSelect={setSelectedId} />
+          <StepList
+            steps={status.steps}
+            answers={answers}
+            onSelect={setSelectedId}
+          />
         )}
       </CardContent>
       {nextAction ? (

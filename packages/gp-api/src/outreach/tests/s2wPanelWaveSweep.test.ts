@@ -1,5 +1,19 @@
-import { HttpStatus } from '@nestjs/common'
-import { addHours } from 'date-fns'
+import {
+  BadGatewayException,
+  ForbiddenException,
+  HttpStatus,
+  ServiceUnavailableException,
+} from '@nestjs/common'
+import { FOLLOW_UP_BUSINESS_DAYS } from '@goodparty_org/contracts'
+import {
+  addBusinessDays,
+  addDays,
+  addHours,
+  format,
+  max,
+  parseISO,
+} from 'date-fns'
+import { formatInTimeZone } from 'date-fns-tz'
 import { Readable } from 'stream'
 import {
   afterEach,
@@ -24,6 +38,7 @@ import {
   disableVendorCrons,
   useAppEnvOverrides,
 } from '@/shared/test-utils/appEnvOverrides'
+import { ASSET_DOMAIN } from '@/shared/util/appEnvironment.util'
 import { useTestService } from '@/test-service'
 import { VendorMockRecordService } from '@/vendorMocks/vendorMockRecord.service'
 import { S3Service } from '@/vendors/aws/services/s3.service'
@@ -32,10 +47,16 @@ import { ScaleToWinBaseConfig } from '@/vendors/scaleToWin/config/scaleToWinBase
 import type { ScaleToWinCampaignStatus } from '@/vendors/scaleToWin/schemas/scaleToWinCampaign.schema'
 import { ScaleToWinCampaignService } from '@/vendors/scaleToWin/services/scaleToWinCampaign.service'
 import { ScaleToWinContactsService } from '@/vendors/scaleToWin/services/scaleToWinContacts.service'
-import { ScaleToWinApiError } from '@/vendors/scaleToWin/services/scaleToWinHttp.service'
+import {
+  ScaleToWinApiError,
+  ScaleToWinHttpService,
+} from '@/vendors/scaleToWin/services/scaleToWinHttp.service'
 import { EVENTS } from '@/vendors/segment/segment.types'
 import { SlackService } from '@/vendors/slack/services/slack.service'
 import * as handoffMetrics from '../observability/managedPanelHandoff.metrics'
+import { OutreachPanelRepliesService } from '../services/outreachPanelReplies.service'
+import { OutreachSendDateService } from '../services/outreachSendDate.service'
+import { roundTwoDrawCutoff } from '../services/outreachServeSmsCreate.service'
 import { S2wPanelWaveSweepService } from '../services/s2wPanelWaveSweep.service'
 
 useAppEnvOverrides({
@@ -137,6 +158,10 @@ const useMockOrigin = () => {
 }
 
 const managedWave = async (outreachId: number) => {
+  const existing = await service.prisma.managedPanelWave.findFirst({
+    where: { outreach: { id: outreachId } },
+  })
+  if (existing) return existing
   const enrollment = await service.prisma.managedCivicPanel.create({
     data: {
       organizationSlug: slug,
@@ -501,6 +526,8 @@ describe('s2wPanelWaveSweep build, load and check', () => {
 
   let records: VendorMockRecordService
   let campaigns: ScaleToWinCampaignService
+  let image: { contentType: string; contentLength: number }
+  let presignThroughMock: ScaleToWinContactsService['presignedPut']
 
   beforeEach(async () => {
     vi.stubEnv('OUTREACH_TEXT_CSVS_BUCKET', 'outreach-text-csvs-test')
@@ -510,11 +537,12 @@ describe('s2wPanelWaveSweep build, load and check', () => {
     const origin = useMockOrigin()
     const contacts = service.app.get(ScaleToWinContactsService)
     const presignedPut = contacts.presignedPut.bind(contacts)
-    vi.spyOn(contacts, 'presignedPut').mockImplementation(async (fileName) => {
-      const presigned = await presignedPut(fileName)
+    presignThroughMock = async (input) => {
+      const presigned = await presignedPut(input)
       const { pathname } = new URL(presigned.signedPutUrl)
       return { ...presigned, signedPutUrl: `${origin}${pathname}` }
-    })
+    }
+    vi.spyOn(contacts, 'presignedPut').mockImplementation(presignThroughMock)
     await records.seedScaleToWinTemplate(TEMPLATE_ID, {
       timezone: 'America/Chicago',
       start: '09:00:00',
@@ -523,17 +551,27 @@ describe('s2wPanelWaveSweep build, load and check', () => {
     vi.spyOn(templatesConfig, 'resolveTemplateCampaignId').mockImplementation(
       (zone) => (zone === 'US/Central' ? TEMPLATE_ID : null),
     )
+    image = { contentType: 'image/png', contentLength: 2048 }
     vi.spyOn(
       service.app.get(S3Service),
       'getFileStreamWithLength',
-    ).mockImplementation(() =>
-      Promise.resolve({
-        body: Readable.from([CSV]),
-        contentLength: Buffer.byteLength(CSV),
-      }),
+    ).mockImplementation((bucket) =>
+      Promise.resolve(
+        bucket === ASSET_DOMAIN
+          ? {
+              body: Readable.from([Buffer.alloc(image.contentLength)]),
+              ...image,
+            }
+          : {
+              body: Readable.from([CSV]),
+              contentLength: Buffer.byteLength(CSV),
+            },
+      ),
     )
   })
 
+  // A panel wave, the sweep's original and still its main case. The
+  // non-panel sends build their own rows below.
   const wave = async (
     data: Partial<Prisma.OutreachTextHandoffUncheckedCreateInput> = {},
     message = MESSAGE,
@@ -548,6 +586,7 @@ describe('s2wPanelWaveSweep build, load and check', () => {
       where: { id: row.outreachId },
       data: { message },
     })
+    await managedWave(row.outreachId)
     return row
   }
 
@@ -821,6 +860,7 @@ describe('s2wPanelWaveSweep build, load and check', () => {
       recipientCsvKey: 'test/1-1.csv',
       recipientCount: RECIPIENTS,
     })
+    await managedWave(row.outreachId)
 
     await sweep()
 
@@ -1015,16 +1055,686 @@ describe('s2wPanelWaveSweep build, load and check', () => {
       expect(after.apiStep).toBe(OutreachHandoffApiStep.checked)
       expect(after.sentAt).toBeNull()
     })
+  })
 
-    it('records the send of a wave with no managed panel without Wave Sent', async () => {
-      const row = await toChecked()
-      await setStatus(row, 'INITIAL_SEND_RUNNING')
+  describe('non-panel sends', () => {
+    const SERVE_TEMPLATE_ID = '5a1f3c2e-8b7d-4e6a-9c0b-1d2e3f4a5b6c'
+
+    beforeEach(async () => {
+      await records.seedScaleToWinTemplate(SERVE_TEMPLATE_ID, {
+        timezone: 'America/Chicago',
+        start: '09:00:00',
+        end: '20:00:00',
+      })
+      vi.spyOn(
+        templatesConfig,
+        'resolveServeTemplateCampaignId',
+      ).mockImplementation((zone) =>
+        zone === 'US/Central' ? SERVE_TEMPLATE_ID : null,
+      )
+    })
+
+    const serve = async (
+      outreach: Partial<Prisma.OutreachUncheckedUpdateInput> = {},
+      data: Partial<Prisma.OutreachTextHandoffUncheckedCreateInput> = {},
+    ) => {
+      const row = await handoff({
+        timeZone: 'US/Central',
+        recipientCsvKey: 'test/1-1.csv',
+        recipientCount: RECIPIENTS,
+        ...data,
+      })
+      await service.prisma.outreach.update({
+        where: { id: row.outreachId },
+        data: { message: MESSAGE, ...outreach },
+      })
+      return row
+    }
+
+    const secondSend = (outreachId: number) =>
+      service.prisma.outreachTextHandoff.create({
+        data: {
+          outreachId,
+          sendSeq: 2,
+          handler: OutreachHandoffHandler.api,
+          apiStep: OutreachHandoffApiStep.pending,
+          mode: 'shadow',
+          sendAt: SEND_AT,
+          timeZone: 'US/Central',
+          recipientCsvKey: 'test/1-2.csv',
+          recipientCount: RECIPIENTS,
+        },
+      })
+
+    const toChecked = async (row: { id: string }) => {
+      await sweep()
+      await sweep()
+      await sweep()
+      const checked = await reload(row.id)
+      expect(checked.apiStep).toBe(OutreachHandoffApiStep.checked)
+      return checked
+    }
+
+    const begin = (row: { apiCampaignId: string | null }) =>
+      records.setScaleToWinCampaignStatus(
+        campaignIdOf(row),
+        'INITIAL_SEND_RUNNING',
+      )
+
+    const outreachOf = (id: number) =>
+      service.prisma.outreach.findUniqueOrThrow({ where: { id } })
+
+    const undrawnFollowUp = async (roundOneId: number) => {
+      const list = await service.prisma.voterFileFilter.create({
+        data: { organizationSlug: slug, sampleSize: 40 },
+      })
+      return service.prisma.outreach.create({
+        data: {
+          organizationSlug: slug,
+          outreachType: OutreachType.text,
+          status: OutreachStatus.pending,
+          roundOneOutreachId: roundOneId,
+          voterFileFilterId: list.id,
+          scheduledLocalDate: format(addDays(new Date(), 60), 'yyyy-MM-dd'),
+        },
+      })
+    }
+
+    it.each([
+      ['a text', {}, 'Text'],
+      ['a poll', { outreachType: OutreachType.poll }, 'Poll'],
+    ])('copies the Serve template for %s', async (_, outreach, label) => {
+      const copy = vi.spyOn(campaigns, 'copy')
+      const row = await serve(outreach)
 
       await sweep()
 
-      expect((await reload(row.id)).apiStep).toBe(OutreachHandoffApiStep.sent)
-      await new Promise((resolve) => setTimeout(resolve, 100))
+      const created = await reload(row.id)
+      expect(created.apiStep).toBe(OutreachHandoffApiStep.created)
+      expect(copy).toHaveBeenCalledTimes(1)
+      expect(copy.mock.calls[0]?.[0]).toBe(SERVE_TEMPLATE_ID)
+      const copied = await campaigns.get(campaignIdOf(created))
+      expect(copied.name).toContain(`{Serve} ${label} #${row.outreachId}-1 - `)
+      expect(copied.scriptVariants).toEqual([{ script: MESSAGE }])
+    })
+
+    it('copies the Serve template for a round 2', async () => {
+      const copy = vi.spyOn(campaigns, 'copy')
+      const roundOne = await serve()
+      const row = await serve({ roundOneOutreachId: roundOne.outreachId })
+      copy.mockClear()
+
+      await sweep()
+
+      const created = await reload(row.id)
+      expect(copy.mock.calls.map(([id]) => id)).toEqual([
+        SERVE_TEMPLATE_ID,
+        SERVE_TEMPLATE_ID,
+      ])
+      expect((await campaigns.get(campaignIdOf(created))).name).toContain(
+        `{Serve} Round 2 #${row.outreachId}-1 - `,
+      )
+    })
+
+    it('copies the panel template for a confirmation, named as a Serve send', async () => {
+      const copy = vi.spyOn(campaigns, 'copy')
+      const waveRow = await wave()
+      const row = await serve({
+        managedPanelConfirmationForId: (await managedWave(waveRow.outreachId))
+          .enrollmentId,
+      })
+      copy.mockClear()
+
+      await sweep()
+
+      const created = await reload(row.id)
+      expect(copy.mock.calls.map(([id]) => id)).toEqual([
+        TEMPLATE_ID,
+        TEMPLATE_ID,
+      ])
+      expect((await campaigns.get(campaignIdOf(created))).name).toContain(
+        `{Serve} Panel confirmation #${row.outreachId}-1 - `,
+      )
+    })
+
+    it('leaves a panel wave on the panel template, name and CSV key', async () => {
+      const copy = vi.spyOn(campaigns, 'copy')
+      const row = await wave()
+      const presign = vi.mocked(
+        service.app.get(ScaleToWinContactsService).presignedPut,
+      )
+
+      await sweep()
+      await sweep()
+
+      expect(copy.mock.calls.map(([id]) => id)).toEqual([TEMPLATE_ID])
+      const copied = await campaigns.get(campaignIdOf(await reload(row.id)))
+      expect(copied.name).toContain(
+        `{Serve-Civic Panel} Panel wave #${row.outreachId} - `,
+      )
+      expect(presign).toHaveBeenCalledWith(
+        expect.objectContaining({ fileName: `outreach-${row.outreachId}.csv` }),
+      )
+    })
+
+    it('names the campaign and CSV of each send of one outreach apart', async () => {
+      const presign = vi.mocked(
+        service.app.get(ScaleToWinContactsService).presignedPut,
+      )
+      const first = await serve({ outreachType: OutreachType.poll })
+      const second = await secondSend(first.outreachId)
+
+      await sweep()
+      await sweep()
+
+      const names = await Promise.all(
+        [first, second].map(
+          async (row) =>
+            (await campaigns.get(campaignIdOf(await reload(row.id)))).name,
+        ),
+      )
+      expect(names[0]).toContain(`{Serve} Poll #${first.outreachId}-1 - `)
+      expect(names[1]).toContain(`{Serve} Poll #${first.outreachId}-2 - `)
+      expect(presign.mock.calls.map(([input]) => input.fileName)).toEqual([
+        `outreach-${first.outreachId}-1.csv`,
+        `outreach-${first.outreachId}-2.csv`,
+      ])
+    })
+
+    it('stops a send whose zone has no Serve template, not a wave', async () => {
+      vi.spyOn(
+        templatesConfig,
+        'resolveServeTemplateCampaignId',
+      ).mockReturnValue(null)
+      const copy = vi.spyOn(campaigns, 'copy')
+      const text = await serve()
+      const panel = await wave()
+
+      await sweep()
+
+      const stopped = await stoppedWith(text.id, 'no_template_for_zone')
+      expect(stopped.apiStep).toBe(OutreachHandoffApiStep.pending)
+      expect(stopped.apiCampaignId).toBeNull()
+      expect((await reload(panel.id)).apiStep).toBe(
+        OutreachHandoffApiStep.created,
+      )
+      expect(copy).toHaveBeenCalledTimes(1)
+    })
+
+    it('stops a send when Scale to Win rejects the copy', async () => {
+      vi.spyOn(campaigns, 'copy').mockRejectedValue(
+        new ScaleToWinApiError(
+          'Scale to Win copy failed (400 VALIDATION_ERROR)',
+          HttpStatus.BAD_REQUEST,
+          'VALIDATION_ERROR',
+        ),
+      )
+      const row = await serve()
+
+      await sweep()
+
+      const after = await stoppedWith(row.id, 'pending_VALIDATION_ERROR')
+      expect(after.apiStep).toBe(OutreachHandoffApiStep.pending)
+      expect(after.apiCampaignId).toBeNull()
+    })
+
+    describe('the send image', () => {
+      const IMAGE_URL = `https://${ASSET_DOMAIN}/serve-text/office/image.png`
+      const MMS_MEDIA = 'MMS_MEDIA'
+
+      const withImage = (imageUrl: string | null = IMAGE_URL) =>
+        serve({ imageUrl })
+
+      const mediaPresigns = () =>
+        vi
+          .mocked(service.app.get(ScaleToWinContactsService).presignedPut)
+          .mock.calls.map(([input]) => input)
+          .filter(({ type }) => type === MMS_MEDIA)
+
+      const imageReads = () =>
+        vi
+          .mocked(service.app.get(S3Service).getFileStreamWithLength)
+          .mock.calls.filter(([bucket]) => bucket === ASSET_DOMAIN)
+
+      it('uploads the image as MMS media and copies with its token', async () => {
+        const putMedia = vi.spyOn(
+          service.app.get(ScaleToWinContactsService),
+          'putMedia',
+        )
+        const copy = vi.spyOn(campaigns, 'copy')
+        const row = await withImage()
+
+        await sweep()
+
+        const created = await reload(row.id)
+        expect(created.apiStep).toBe(OutreachHandoffApiStep.created)
+        expect(mediaPresigns()).toEqual([
+          {
+            type: MMS_MEDIA,
+            contentType: 'image/png',
+            fileName: `outreach-${row.outreachId}-1.png`,
+          },
+        ])
+        expect(imageReads().map(([, key]) => key)).toEqual([
+          'serve-text/office/image.png',
+        ])
+        expect(putMedia).toHaveBeenCalledWith(
+          expect.objectContaining({
+            contentType: 'image/png',
+            contentLength: 2048,
+          }),
+        )
+        const token = copy.mock.calls[0]?.[1].mediaUploadToken
+        expect(token).toEqual(expect.any(String))
+        const copied = await campaigns.get(campaignIdOf(created))
+        expect(copied.scriptVariants[0]?.mediaUrl).toContain(String(token))
+
+        await sweep()
+        await sweep()
+        expect((await reload(row.id)).apiStep).toBe(
+          OutreachHandoffApiStep.checked,
+        )
+        expect(await campaignRoutes(campaignIdOf(created))).toEqual([
+          'copy',
+          'csv-upload',
+          'preview-messages',
+        ])
+      })
+
+      it('uploads the image of a poll the same way', async () => {
+        const row = await serve({
+          outreachType: OutreachType.poll,
+          imageUrl: IMAGE_URL,
+        })
+
+        await sweep()
+
+        expect((await reload(row.id)).apiStep).toBe(
+          OutreachHandoffApiStep.created,
+        )
+        expect(mediaPresigns()).toHaveLength(1)
+      })
+
+      it('makes no media call for a send without an image', async () => {
+        const copy = vi.spyOn(campaigns, 'copy')
+        const row = await withImage(null)
+
+        await sweep()
+        await sweep()
+
+        const loading = await reload(row.id)
+        expect(loading.apiStep).toBe(OutreachHandoffApiStep.loading)
+        expect(mediaPresigns()).toEqual([])
+        expect(imageReads()).toEqual([])
+        expect(copy.mock.calls[0]?.[1].mediaUploadToken).toBeUndefined()
+        expect(
+          (await campaigns.get(campaignIdOf(loading))).scriptVariants[0]
+            ?.mediaUrl,
+        ).toBeUndefined()
+      })
+
+      it('stops media_failed when the image PUT is refused, copying nothing', async () => {
+        const copy = vi.spyOn(campaigns, 'copy')
+        vi.spyOn(
+          service.app.get(ScaleToWinHttpService),
+          'putPresigned',
+        ).mockRejectedValue(
+          new ScaleToWinApiError(
+            'Scale to Win PUT presigned upload failed (403)',
+            HttpStatus.FORBIDDEN,
+            undefined,
+          ),
+        )
+        const row = await withImage()
+
+        await sweep()
+
+        const after = await stoppedWith(row.id, 'media_failed')
+        expect(after.apiStep).toBe(OutreachHandoffApiStep.pending)
+        expect(after.apiCampaignId).toBeNull()
+        expect(copy).not.toHaveBeenCalled()
+        expect(slackMessage).toHaveBeenCalledTimes(1)
+        const text = lastSlackText()
+        expect(text).toContain('Reason: media_failed')
+        expect(text).toContain('Cause: upload:')
+        expect(text).toContain('Step: pending')
+        const presigned = await vi.mocked(
+          service.app.get(ScaleToWinContactsService).presignedPut,
+        ).mock.results[0]?.value
+        expect(text).not.toContain(presigned.token)
+        expect(text).not.toContain(new URL(presigned.signedPutUrl).pathname)
+      })
+
+      it('stops media_failed on a refused presign, not retrying it', async () => {
+        const copy = vi.spyOn(campaigns, 'copy')
+        vi.mocked(service.app.get(ScaleToWinContactsService).presignedPut)
+          .mockReset()
+          .mockRejectedValue(
+            new ScaleToWinApiError(
+              'Scale to Win /uploads/presigned-put failed (400 BAD_REQUEST)',
+              HttpStatus.BAD_REQUEST,
+              'BAD_REQUEST',
+            ),
+          )
+        const row = await withImage()
+
+        await sweep()
+
+        await stoppedWith(row.id, 'media_failed')
+        expect(lastSlackText()).toContain('Cause: presign:')
+        expect(copy).not.toHaveBeenCalled()
+      })
+
+      it.each([
+        ['a 429', HttpStatus.TOO_MANY_REQUESTS],
+        ['a 503', HttpStatus.SERVICE_UNAVAILABLE],
+        ['a timeout', undefined],
+      ])(
+        'fails the run on %s from the presign, leaving the row pending',
+        async (_, status) => {
+          const copy = vi.spyOn(campaigns, 'copy')
+          const presign = vi.mocked(
+            service.app.get(ScaleToWinContactsService).presignedPut,
+          )
+          presign.mockRejectedValue(
+            new ScaleToWinApiError(
+              'Scale to Win presign failed',
+              status,
+              undefined,
+            ),
+          )
+          const row = await withImage()
+
+          const { deadLetters } = await service.jobs.runSchedule(
+            's2wPanelWaveSweep',
+            { allowDeadLetters: true },
+          )
+
+          expect(deadLetters).toHaveLength(1)
+          const after = await reload(row.id)
+          expect(after.apiStep).toBe(OutreachHandoffApiStep.pending)
+          expect(after.needsHumanAt).toBeNull()
+          expect(copy).not.toHaveBeenCalled()
+          expect(slackMessage).not.toHaveBeenCalled()
+
+          presign.mockImplementation(presignThroughMock)
+          await sweeper().sweep()
+
+          expect((await reload(row.id)).apiStep).toBe(
+            OutreachHandoffApiStep.created,
+          )
+        },
+      )
+
+      it('uploads again on a retry rather than reuse a token', async () => {
+        const copy = vi.spyOn(campaigns, 'copy')
+        copy.mockRejectedValue(
+          new ScaleToWinApiError(
+            'Scale to Win copy failed (503)',
+            HttpStatus.SERVICE_UNAVAILABLE,
+            undefined,
+          ),
+        )
+        const row = await withImage()
+
+        const { deadLetters } = await service.jobs.runSchedule(
+          's2wPanelWaveSweep',
+          { allowDeadLetters: true },
+        )
+        expect(deadLetters).toHaveLength(1)
+        expect((await reload(row.id)).apiStep).toBe(
+          OutreachHandoffApiStep.pending,
+        )
+        const failedTokens = copy.mock.calls.map(
+          ([, input]) => input.mediaUploadToken,
+        )
+        expect(new Set(failedTokens).size).toBe(failedTokens.length)
+
+        copy.mockRestore()
+        const retried = vi.spyOn(campaigns, 'copy')
+        await sweeper().sweep()
+
+        expect((await reload(row.id)).apiStep).toBe(
+          OutreachHandoffApiStep.created,
+        )
+        expect(mediaPresigns()).toHaveLength(failedTokens.length + 1)
+        expect(failedTokens).not.toContain(
+          retried.mock.calls[0]?.[1].mediaUploadToken,
+        )
+      })
+
+      it.each([
+        ['a throttle', new ServiceUnavailableException('AWS is limiting')],
+        ['a server fault', new BadGatewayException('AWS failed')],
+        ['a dropped connection', new Error('socket hang up')],
+      ])('fails the run on %s from our own storage', async (_, failure) => {
+        vi.mocked(
+          service.app.get(S3Service).getFileStreamWithLength,
+        ).mockRejectedValue(failure)
+        const row = await withImage()
+
+        const { deadLetters } = await service.jobs.runSchedule(
+          's2wPanelWaveSweep',
+          { allowDeadLetters: true },
+        )
+
+        expect(deadLetters).toHaveLength(1)
+        const after = await reload(row.id)
+        expect(after.apiStep).toBe(OutreachHandoffApiStep.pending)
+        expect(after.needsHumanAt).toBeNull()
+        expect(mediaPresigns()).toEqual([])
+      })
+
+      it('stops media_failed when our own storage refuses the read', async () => {
+        vi.mocked(
+          service.app.get(S3Service).getFileStreamWithLength,
+        ).mockRejectedValue(new ForbiddenException('Access denied'))
+        const row = await withImage()
+
+        await sweep()
+
+        await stoppedWith(row.id, 'media_failed')
+        expect(lastSlackText()).toContain('Cause: fetch:')
+        expect(mediaPresigns()).toEqual([])
+      })
+
+      it('stops media_failed when the image is gone from storage', async () => {
+        vi.mocked(
+          service.app.get(S3Service).getFileStreamWithLength,
+        ).mockResolvedValue(undefined)
+        const row = await withImage()
+
+        await sweep()
+
+        await stoppedWith(row.id, 'media_failed')
+        expect(lastSlackText()).toContain('Cause: fetch:')
+        expect(mediaPresigns()).toEqual([])
+      })
+
+      it('stops media_failed on an image that is not on the asset domain', async () => {
+        const row = await withImage('https://elsewhere.example/header.png')
+
+        await sweep()
+
+        await stoppedWith(row.id, 'media_failed')
+        expect(imageReads()).toEqual([])
+        expect(mediaPresigns()).toEqual([])
+      })
+
+      it.each([
+        [
+          'over the 5 MB cap',
+          { contentType: 'image/png', contentLength: 5 * 1024 * 1024 + 1 },
+        ],
+        [
+          'of an unsupported type',
+          { contentType: 'image/webp', contentLength: 2048 },
+        ],
+        ['of an unknown type', { contentType: '', contentLength: 2048 }],
+      ])(
+        'stops media_failed on an image %s, never calling Scale to Win',
+        async (_, found) => {
+          image = found
+          const copy = vi.spyOn(campaigns, 'copy')
+          const row = await withImage()
+
+          await sweep()
+
+          const after = await stoppedWith(row.id, 'media_failed')
+          expect(after.apiStep).toBe(OutreachHandoffApiStep.pending)
+          expect(mediaPresigns()).toEqual([])
+          expect(copy).not.toHaveBeenCalled()
+          expect(
+            await service.prisma.vendorMockRecord.count({
+              where: { vendor: VendorMockVendor.scale_to_win },
+            }),
+          ).toBe(2)
+          expect(slackMessage).toHaveBeenCalledTimes(1)
+        },
+      )
+
+      it('takes an image of exactly the cap', async () => {
+        image = { contentType: 'image/jpeg', contentLength: 5 * 1024 * 1024 }
+        const row = await withImage()
+
+        await sweep()
+
+        expect((await reload(row.id)).apiStep).toBe(
+          OutreachHandoffApiStep.created,
+        )
+        expect(mediaPresigns()).toEqual([
+          expect.objectContaining({
+            contentType: 'image/jpeg',
+            fileName: `outreach-${row.outreachId}-1.jpg`,
+          }),
+        ])
+      })
+
+      it('names the media of each send of one outreach apart', async () => {
+        const first = await serve({
+          outreachType: OutreachType.poll,
+          imageUrl: IMAGE_URL,
+        })
+        await secondSend(first.outreachId)
+
+        await sweep()
+        await sweep()
+
+        expect(mediaPresigns().map(({ fileName }) => fileName)).toEqual([
+          `outreach-${first.outreachId}-1.png`,
+          `outreach-${first.outreachId}-2.png`,
+        ])
+      })
+
+      it('stops media_missing before the CSV when the copy kept no image', async () => {
+        const row = await withImage()
+        await sweep()
+        const created = await reload(row.id)
+        await records.patchState(
+          VendorMockVendor.scale_to_win,
+          'campaign',
+          campaignIdOf(created),
+          { scriptVariants: [{ script: MESSAGE }] },
+        )
+
+        await sweep()
+
+        const after = await stoppedWith(row.id, 'media_missing')
+        expect(after.apiStep).toBe(OutreachHandoffApiStep.created)
+        expect(await campaignRoutes(campaignIdOf(created))).toEqual(['copy'])
+        expect(slackMessage).toHaveBeenCalledTimes(1)
+        expect(lastSlackText()).toContain('Reason: media_missing')
+        expect(lastSlackText()).toContain('/admin/')
+      })
+    })
+
+    it('records the day a text went out and moves its follow-up', async () => {
+      const openWindow = vi.spyOn(
+        service.app.get(OutreachPanelRepliesService),
+        'openAgentReplyWindow',
+      )
+      const row = await serve()
+      const followUp = await undrawnFollowUp(row.outreachId)
+      const checked = await toChecked(row)
+      await begin(checked)
+
+      await sweep()
+
+      const sent = await reload(row.id)
+      expect(sent.apiStep).toBe(OutreachHandoffApiStep.sent)
+      if (!sent.sentAt) throw new Error('The row has no sentAt')
+      const sentOn = formatInTimeZone(sent.sentAt, 'US/Central', 'yyyy-MM-dd')
+      expect((await outreachOf(row.outreachId)).sentOn).toBe(sentOn)
+      const expected = format(
+        max([
+          addBusinessDays(parseISO(sentOn), FOLLOW_UP_BUSINESS_DAYS),
+          addBusinessDays(parseISO(roundTwoDrawCutoff(new Date())), 1),
+        ]),
+        'yyyy-MM-dd',
+      )
+      expect(await outreachOf(followUp.id)).toMatchObject({
+        scheduledLocalDate: expected,
+        sendDateCorrectedBy: 'scale to win sweep',
+        sendDateCorrectedFrom: followUp.scheduledLocalDate,
+      })
+      expect(
+        await service.app.get(OutreachSendDateService).readFor(row.outreachId),
+      ).toMatchObject({ sentOn, senderRecorded: true })
+      expect(openWindow).not.toHaveBeenCalled()
       expect(waveSentEvents()).toHaveLength(0)
+    })
+
+    it('keeps a day already recorded and a send recorded twice', async () => {
+      const row = await serve()
+      await service.prisma.outreach.update({
+        where: { id: row.outreachId },
+        data: { sentOn: '2026-11-30' },
+      })
+      const followUp = await undrawnFollowUp(row.outreachId)
+      const checked = await toChecked(row)
+      await begin(checked)
+
+      await sweep()
+      await sweep()
+
+      expect((await reload(row.id)).apiStep).toBe(OutreachHandoffApiStep.sent)
+      expect((await outreachOf(row.outreachId)).sentOn).toBe('2026-11-30')
+      expect((await outreachOf(followUp.id)).scheduledLocalDate).toBe(
+        followUp.scheduledLocalDate,
+      )
+    })
+
+    it('does not date the outreach by a poll expansion going out', async () => {
+      const first = await serve({ outreachType: OutreachType.poll })
+      const second = await secondSend(first.outreachId)
+      await sweep()
+      await sweep()
+      await sweep()
+      await begin(await reload(second.id))
+
+      await sweep()
+
+      expect((await reload(second.id)).apiStep).toBe(
+        OutreachHandoffApiStep.sent,
+      )
+      expect((await outreachOf(first.outreachId)).sentOn).toBeNull()
+    })
+
+    it('leaves the row unsent when recording the day fails', async () => {
+      const row = await serve()
+      const checked = await toChecked(row)
+      await begin(checked)
+      vi.spyOn(
+        service.app.get(OutreachSendDateService),
+        'recordFromSender',
+      ).mockRejectedValue(new Error('database went away'))
+
+      await sweep()
+
+      const after = await stoppedWith(row.id, 'checked_error')
+      expect(after.apiStep).toBe(OutreachHandoffApiStep.checked)
+      expect(after.sentAt).toBeNull()
+      expect((await outreachOf(row.outreachId)).sentOn).toBeNull()
     })
   })
 })

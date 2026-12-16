@@ -37,6 +37,7 @@ import {
 import { LengthCounter } from 'app/dashboard/shared/compose/LengthCounter'
 import { Intro } from '../social/Intro'
 import { type RobocallRecorder } from './useRobocallRecorder'
+import { HiddenFileUploadInput } from '@shared/inputs/HiddenFileUploadInput'
 
 // Why each locked part cannot change, shown when an edit runs into it.
 const LOCK_REASONS: Record<RobocallProtectedPart['rule'], string> = {
@@ -546,12 +547,10 @@ const RecordBar = ({
 
   return (
     <div className="flex flex-col gap-3 sm:flex-row">
-      <input
+      <HiddenFileUploadInput
         ref={fileInputRef}
-        type="file"
         accept="audio/*"
-        className="hidden"
-        onChange={(e) => recorder.uploadFile(e.target.files?.[0])}
+        onChange={(file) => recorder.uploadFile(file)}
       />
       <Card className="flex-1 items-center justify-center gap-2.5 p-5">
         <IconButton

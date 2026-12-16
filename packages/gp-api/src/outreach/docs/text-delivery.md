@@ -25,7 +25,33 @@ product-shaped half of the input is assembled there on purpose:
 it a random sample without the layer learning what a poll is.
 `agentHandoff` is the one field that is not an id: a managed wave's agent
 plan (`mode`, `sendAt`, `timeZone`), decided when the wave was claimed and
-stored nowhere until delivery writes the hand-off row from it.
+stored nowhere until delivery writes the hand-off row from it. A hand-off
+row belongs to one send: it is keyed by `(outreachId, sendSeq)`, so a poll
+expansion, which reuses its outreach under a higher `sendSeq`, gets its own
+row, and a managed wave (always `sendSeq` 1) reads its row with
+`sendSeq: 1`. A send gets a row in two cases. It arrives with an
+`agentHandoff` (a managed wave), and that plan is used as given: delivery
+never reads `serve-text-send-api` for it. Or it arrives with none, and
+`runClaimedSend` builds one when the org owner (`loadSendContext`'s
+`official`, not an approver: paid sends and polls have none) is not
+`isInternalUser` and `getFeatureVariant` reads `serve-text-send-api` as `on`
+(`off` is the default; no variant, an unconfigured Amplitude or any other
+value is no plan). The built plan is `{ handler: 'api', mode: 'shadow' }` with
+the zone `resolveSendWindowTimeZone` gives the org's district state and
+`sendAt` at 11:00 local on the job's `scheduledLocalDate` (`agentSendTimeOn`),
+but never before now (`max`): a poll expansion carries its outreach's original
+date, and a poll can be approved after its date, so an unclamped `sendAt` would
+be past the overdue cut-off and flagged on the next sweep. A weekend date is
+fine. It is written in the recipients transaction and passed to the Slack
+post, which then carries the "gp-api is building this" note. A retry first
+reads the `handler: api` row already stored for `(outreachId, sendSeq)` and
+rebuilds the plan from it, so a retry after a failed Slack post posts the same
+note and schedule even if the flag has since flipped off; the flag and the
+district are read only when no such row exists. Redelivery is a no-op on
+`skipDuplicates`, so it cannot add a second row. A send with no row yet is
+evaluated at send time, not frozen at checkout: a flag turned on after
+purchase applies to a send that has not been handed off yet. Decision:
+`docs/adr/2026-12-16-non-panel-serve-sends-share-the-text-handoff.md`.
 
 **What the job completes and what it retries.** Completed with a log line,
 because no retry can change the outcome: the outreach does not exist; the row
@@ -88,7 +114,8 @@ refuse every retry. The job is grouped per outreach, so a job that finds the
 row claimed runs after the attempt that claimed it died or passed its
 timeout. `requestSend` re-claims the spine row in one conditional
 `updateMany` on the exact `Outreach.sendClaimedAt` stamp when no
-`OutreachTextRecipient` rows and no `OutreachTextHandoff` row exist, and
+`OutreachTextRecipient` rows and no `OutreachTextHandoff` row for the job's
+`sendSeq` exist, and
 writes its own stamp. The stamp is there for an expired attempt that is still
 running: right before the Slack post a send checks it still holds its own
 stamp and throws if not, and its hand-back and its fail are scoped to its own
@@ -181,10 +208,70 @@ by `OutreachPanelRepliesService` (contacts `docs/flows-managed-civic-panel.md`,
 under `agent-replies/`, and object ownership is bucket-owner enforced so gp-api
 reads what it did not write.
 
+**Ingested replies close the hand-off.** `OutreachTextIngestService` sets every
+`queued` `OutreachTextHandoff` row of the outreach to `replies_submitted`
+(with `repliesSubmittedAt`) in the same step that completes the spine, after
+the reply transaction commits and only when the ingest recorded a reply, so
+a wrong file closes nothing and a re-upload moves no timestamp. A poll
+expansion's second row closes with the first: their replies are one upload.
+A send nobody replied to cannot be closed by upload (the results upload
+refuses an empty file), so the overdue notice stands and the needs-human
+alarm drops the row 7 days after `sendAt`; a panel wave's row counts until its
+wave closes. `OutreachPanelRepliesService` and `OutreachResultsAdminService`
+still stamp the same status for a wave and now match nothing.
+
 **The send is from `organization.owner`**, not `ElectedOffice.userId`. Every
 org has exactly one owner, so the lookup is identical for a Serve org and a
 Win campaign org and the layer does not have to know which product it is
 carrying.
+
+**The last file tells the official.** A staff upload can come in several
+files while replies trickle in, so a send is not "done" for the official
+until staff tick "This is the last file for this send" in gp-admin. That
+upload (`final: true`, committed, Serve only) claims `Outreach.resultsFinalAt`
+and, in the same transaction, queues the `serveOutreachResultsReady` job. The
+job sends `Serve Outreach - Results Ready` for the org's owner, with `path`
+(the priority's results page for a priority send, else the send's What we
+heard page) and `peopleCount` (people who replied with words). HubSpot's
+lifecycle workflow sends the email and text from that event. The job waits
+for Segment to accept the event (`awaitDelivery`; a plain track only queues
+it and sends on a timer), so a lost delivery fails the job and pg-boss
+retries it, then dead-letters it and pages. The fixed `messageId` keeps a
+retry one event downstream. The same claim also puts a `results_ready` card
+on the Chief of Staff home: `DashboardCardsService.syncResultsReadyCards`
+makes one per text or poll send (keyed on the outreach id) when the card list is
+read, for sends whose `resultsFinalAt` is within the last 14 days, linking
+to the same path (the card builds it the same way; change both together).
+It is not behind the civic panel flag.
+
+**The day a text went out.** Fulfilment sends by hand and can send before
+the scheduled day, and nothing reports the real day back. `Outreach.sentOn`
+(yyyy-MM-dd, Eastern) holds it, `services/outreachSendDate.service.ts`
+writes it, and `scheduledLocalDate` keeps the day the official picked. The
+results upload fills it from the file's earliest outbound row
+(`fillFromResults`): only on a committed upload, only ever earlier, never
+over a day staff set. Staff set it from gp-admin's results page
+(`PUT /outreach/admin/results/sms/:id/send-date`), stamped with
+`sendDateCorrectedAt`, `sendDateCorrectedBy` and `sendDateCorrectedFrom`.
+Readers that put `sentOn` first: the outreach rows and drawer
+(`outreachRowDate`), the contact feed's `sentOn` (`sendDaysFor`), the
+priority flow's `sentOn` (`sendDays`), the report back's `sentOn`, the
+chat's past outreach and proposal cards, the results inbox's `expectedBy`,
+and `outreachHasGoneOut`, so a send with a past `sentOn` counts as sent
+with no status change. A first reply no longer overrides it. A priority
+text's follow-up moves with it while its draw is not due (it stays
+`FOLLOW_UP_BUSINESS_DAYS` after the first send, and no sooner than the day
+after `roundTwoDrawCutoff`, so staff keep their lead); once its draw is due
+it is left alone, since the daily schedule may already have queued it. No
+other job is keyed on the day. A send handed to Scale to Win through its
+API (`OutreachTextHandoff.handler = api`) whose `sentAt` the sweep has set
+(for a first send that is not a panel wave, the sweep also writes `sentOn`
+and moves the follow-up itself, in one transaction with `sentAt`)
+is shown with that day, in the hand-off's zone, as `senderRecorded`, and
+neither staff nor an upload can change it; nothing here calls Scale to Win.
+Win texts and other civic panel waves (they record their own send) are
+refused. Decision:
+`docs/adr/2026-12-15-a-serve-text-records-the-day-it-went-out.md`.
 
 **The civic panel ask rides the same ingest.** Only the managed civic
 panel's invite asks people to join: its waves write their rows with

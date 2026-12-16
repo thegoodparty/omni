@@ -68,6 +68,7 @@ class ClusteringAdapter:
                     "Send Direction": "INBOUND",
                     "Message Text": msg.message_text,
                     "round": msg.round or "Unknown",
+                    **({"Question": msg.question} if msg.question else {}),
                 },
             )
             raw_messages.append(raw_message)
@@ -164,6 +165,7 @@ class ClusteringAdapter:
                     cluster_detailed_analyses = msg_data.get("cluster_detailed_analyses", {})
                     cluster_verbatim_quotes = msg_data.get("cluster_verbatim_quotes", {})
                     cluster_quotes = msg_data.get("cluster_quotes", {})
+                    cluster_answers = msg_data.get("cluster_answers", {})
 
                     message = msg_data.get("message", "")
                     atomic_message = msg_data.get("atomic_message", "")
@@ -213,6 +215,7 @@ class ClusteringAdapter:
                                 "detailed_analysis": cluster_detailed_analyses.get(cluster_count, ""),
                                 "verbatim_quotes": verbatim_quotes,
                                 "quotes": quotes,
+                                "answer": cluster_answers.get(cluster_count),
                             }
 
                     # Check if this is an opt-out/non-substantive message

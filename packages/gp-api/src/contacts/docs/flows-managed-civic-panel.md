@@ -81,7 +81,8 @@ the civic panel page with members of the goal, then the next send date; or
 "Invites are paused"), `ready` (for `MANAGED_PANEL_READY_CARD_DAYS`, 14, after
 `readyAt`), and `exhausted` ("Every resident we can text has an invite",
 "{members} of {goal} residents have joined. Door knocking and calls can
-reach the rest.", one button `MANAGED_CIVIC_PANEL_EXHAUSTED_CARD_CTA`,
+reach the rest.", or "{members} residents have joined" once members reach
+the goal, as the civic panel page's `joinedOfGoal` says, one button `MANAGED_CIVIC_PANEL_EXHAUSTED_CARD_CTA`,
 Reach the rest another way, which the home turns into the hidden
 `MANAGED_CIVIC_PANEL_EXHAUSTED_MESSAGE`; see "Reaching the rest" below). Stopped, or no enrollment: none. An open
 card of another phase is deleted, so a building card set aside never hides

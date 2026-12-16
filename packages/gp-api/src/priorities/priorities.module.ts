@@ -11,9 +11,11 @@ import { PrioritiesService } from './services/priorities.service'
 import { PriorityAnswerCodingService } from './services/priorityAnswerCoding.service'
 import { PriorityFocusService } from './services/priorityFocus.service'
 import { PriorityFocusRatingService } from './services/priorityFocusRating.service'
+import { PriorityQuestionParaphraseService } from './services/priorityQuestionParaphrase.service'
 import { PriorityOnboardingService } from './services/priorityOnboarding.service'
 import { PriorityReadService } from './services/priorityRead.service'
 import { PriorityResultsService } from './services/priorityResults.service'
+import { PriorityResultsSummaryService } from './services/priorityResultsSummary.service'
 import { PriorityRoundTwoDrawService } from './services/priorityRoundTwoDraw.service'
 import { PriorityStatusService } from './services/priorityStatus.service'
 import { PriorityThemeCommentsService } from './services/priorityThemeComments.service'
@@ -37,7 +39,9 @@ import { PriorityThemeCommentsService } from './services/priorityThemeComments.s
     PriorityFocusRatingService,
     PriorityReadService,
     PriorityResultsService,
+    PriorityResultsSummaryService,
     PriorityAnswerCodingService,
+    PriorityQuestionParaphraseService,
     PriorityRoundTwoDrawService,
     PriorityThemeCommentsService,
   ],

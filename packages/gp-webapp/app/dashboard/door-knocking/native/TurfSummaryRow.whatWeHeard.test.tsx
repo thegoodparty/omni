@@ -46,6 +46,7 @@ const TURF: DoorKnockingTurf = {
 const REPORT: FeedbackReportResponse = {
   question: null,
   channel: 'door_knock',
+  priorityId: null,
   floor: 5,
   denominators: { conversations: 12, memos: 8, confirmed: 6, pending: 2 },
   run: null,

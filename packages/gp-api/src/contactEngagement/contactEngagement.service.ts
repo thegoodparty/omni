@@ -355,11 +355,29 @@ export class ContactEngagementService {
         .map((text) => text.outreachId)
         .filter((id): id is number => id !== null),
     )
+    // Serve only: a Serve text has a day and no time, so its hand-off time
+    // was all the row could show. A Win text keeps its own timestamp.
+    const sendDays = isServe
+      ? await this.contactInteractionText.sendDaysFor(
+          texts
+            .map((text) => text.outreachId)
+            .filter((id): id is number => id !== null),
+        )
+      : new Map<number, { sentOn: string; firstReplyAt: Date | null }>()
     const textActivities: TextConstituentActivity[] = texts.map((activity) => ({
       type: ConstituentActivityType.TEXT,
       date: activity.occurredAt.toISOString(),
       data: {
         activityId: activity.id,
+        sentOn:
+          activity.outreachId === null
+            ? null
+            : (sendDays.get(activity.outreachId)?.sentOn ?? null),
+        firstReplyAt:
+          activity.outreachId === null
+            ? null
+            : (sendDays.get(activity.outreachId)?.firstReplyAt?.toISOString() ??
+              null),
         respondedAt: activity.respondedAt?.toISOString() ?? null,
         optedOutAt: activity.optedOutAt?.toISOString() ?? null,
         note: activity.note,

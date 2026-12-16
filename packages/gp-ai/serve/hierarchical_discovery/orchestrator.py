@@ -10,7 +10,7 @@ from datetime import datetime
 import traceback
 
 from shared.logger import get_logger
-from .models import PipelineState, PipelineResult
+from .models import ANSWER_METADATA_KEY, NO_CLEAR_ANSWER_METADATA_KEY, PipelineState, PipelineResult
 from .stages.data_loader import load_data_stage
 from .stages.content_filter import content_filter_stage
 from .stages.ai_message_processor import ai_message_processor_stage
@@ -175,7 +175,14 @@ class HierarchicalDiscoveryOrchestrator:
                 logger.warning(f"Message {msg.id} missing all embeddings")
                 return None
 
-        results = [extract_best_embedding(msg) for msg in embedded_messages]
+        # Statements that give one of a question's listed answers are grouped by that answer,
+        # and replies to a choice question that lean to none form one group per question, in
+        # the cluster engine, so only the rest decide how many embedding clusters to make.
+        def gives_answer(msg):
+            metadata = getattr(msg, 'metadata', {})
+            return bool(metadata.get(ANSWER_METADATA_KEY) or metadata.get(NO_CLEAR_ANSWER_METADATA_KEY))
+
+        results = [extract_best_embedding(msg) for msg in embedded_messages if not gives_answer(msg)]
         results = [r for r in results if r is not None]
 
         if not results:
@@ -213,14 +220,28 @@ class HierarchicalDiscoveryOrchestrator:
             )
             return consolidated_result
 
+        answered = [
+            m for m in embedded_messages
+            if not getattr(m, 'is_opt_out', False) and has_embeddings(m) and gives_answer(m)
+        ]
+        answer_groups = {
+            (m.metadata.get("Question") or "", m.metadata.get(ANSWER_METADATA_KEY) or NO_CLEAR_ANSWER_METADATA_KEY)
+            for m in answered
+        }
+
         # Determine optimal number of clusters
-        dataset_size = substantive_count
-        try:
-            n_clusters = determine_optimal_k(dataset_size, embeddings_array, self.config, self.output_paths)
-        except Exception as e:
-            logger.error(f"Optimal k selection failed: {e}")
-            n_clusters = compute_fallback_k(dataset_size)
-            logger.warning(f"Using fallback k={n_clusters}")
+        dataset_size = substantive_count - len(answered)
+        if dataset_size == 0:
+            n_clusters = 0
+        else:
+            try:
+                n_clusters = determine_optimal_k(dataset_size, embeddings_array, self.config, self.output_paths)
+            except Exception as e:
+                logger.error(f"Optimal k selection failed: {e}")
+                n_clusters = compute_fallback_k(dataset_size)
+                logger.warning(f"Using fallback k={n_clusters}")
+        if answer_groups:
+            logger.info(f"Answer groups: {len(answer_groups)}, plus {dataset_size} statements clustered by embedding")
 
         logger.info(f"Selected cluster count: {n_clusters}")
         logger.info("=" * 60)
@@ -234,6 +255,7 @@ class HierarchicalDiscoveryOrchestrator:
         clustered_messages = hierarchical_cluster_engine_stage(embedded_messages, temp_config)
         actual_cluster_count = len(set(msg.cluster_assignment.cluster_id for msg in clustered_messages))
 
+        n_clusters += len(answer_groups)
         cluster_results = {
             str(n_clusters): {
                 'clustered_messages': clustered_messages,

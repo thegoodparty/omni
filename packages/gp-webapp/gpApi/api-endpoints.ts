@@ -87,7 +87,10 @@ import type {
   ResidentJoinLookupResponse,
   ResidentJoinRequest,
   ResidentJoinResponse,
+  ResidentPanelsResponse,
   ResidentProfileLookupResponse,
+  ResidentMatchRequest,
+  ResidentMatchResponse,
   ResidentProfileUpsertResponse,
   ResidentProfileWriteRequest,
   SetOnboardingFocusInput,
@@ -1097,29 +1100,47 @@ export type APIEndpoints = {
   }
 
   // Idempotent and additive: a caller who is already an owner, manager or
-  // volunteer gets that role back and no row is touched; only a caller with no
-  // membership gets a new `resident` one.
+  // volunteer gets that role back and no org row is touched; only a caller with
+  // no membership gets a new civic panel seat.
   'POST /v1/resident-join': {
     Request: ResidentJoinRequest
     Response: ResidentJoinResponse
   }
 
-  // The resident's own onboarding answers, on the office they hold a `resident`
-  // row for. `profile` is null until the address step is saved at all; a null
-  // consent inside it means THIS office has no agreement yet, which is what
-  // tells the webapp that step is still owed.
+  // Every civic panel the caller holds a seat on. A resident holds no
+  // organization membership row, so this is what tells a resident-shaped
+  // zero-org account apart from a brand-new signup.
+  'GET /v1/resident-join/panels': {
+    Request: {}
+    Response: ResidentPanelsResponse
+  }
+
+  // The resident's own onboarding answers, on the office whose civic panel they
+  // hold a seat on. `profile` is null until the address step is saved at all; a
+  // null consent inside it means THIS office has no agreement yet, which is
+  // what tells the webapp that step is still owed.
   'GET /v1/resident-join/profile': {
     Request: ResidentJoinRequest
     Response: ResidentProfileLookupResponse
   }
 
   // Upsert of the one profile row: a revisit (a corrected address) replaces it
-  // rather than adding a second. The consent is stamped on this office's
+  // rather than adding a second. The consent is stamped on this office's panel
   // membership, and `consentAcceptedAt` is set by gp-api, so it is not part of
   // the request.
   'PUT /v1/resident-join/profile': {
     Request: ResidentProfileWriteRequest
     Response: ResidentProfileUpsertResponse
+  }
+
+  // The match step behind the address. No `decision` runs the match;
+  // `confirm`/`reject` answer the candidate shown. A reject records the answer
+  // and mints the resident's own identity; nobody to show records nothing and
+  // leaves the step retryable. `unavailable` is the retryable answer when the
+  // voter file could not be read.
+  'POST /v1/resident-join/match': {
+    Request: ResidentMatchRequest
+    Response: ResidentMatchResponse
   }
 
   'GET /v1/organizations/:slug': {
@@ -2753,40 +2774,6 @@ export type APIEndpoints = {
     Response: SelfResearchReportResponse
   }
 
-  // Contrasts: the candidate review/edit/route surface (ENG-10575). generate
-  // drafts contrasts from opponent findings; list returns only candidate-
-  // visible (cleared/approved/used) contrasts; PATCH edits a contrast's text;
-  // route writes a DRAFT into Campaign Story or a texting Outreach (no send).
-  'POST /v1/campaigns/mine/race-opponent/contrasts/generate': {
-    Request: {}
-    Response: GenerateContrastsResponse
-  }
-
-  'GET /v1/campaigns/mine/race-opponent/contrasts': {
-    Request: {}
-    Response: ListContrastsResponse
-  }
-
-  // `id` is the path param (PathParamsOf types it as string and the runtime
-  // substitutes it into the URL), so it is NOT redeclared in Request —
-  // redeclaring it as a number would intersect with the string path param to
-  // `never`.
-  // Only candidate-authored fields are editable. opponentFact/sourceUrl/
-  // issueTag/routing are sourced from the opponent finding and immutable, so
-  // they are not part of the edit request (mirrors EditContrastRequestSchema).
-  'PATCH /v1/campaigns/mine/race-opponent/contrasts/:id': {
-    Request: {
-      candidateFact?: string
-      contrastSentence?: string
-    }
-    Response: ContrastResponse
-  }
-
-  'POST /v1/campaigns/mine/race-opponent/contrasts/:id/route': {
-    Request: { target: ContrastRouteTarget }
-    Response: RouteContrastResponse
-  }
-
   // Opponent identify/research/profile/activity. All hard-gated server-side on a
   // completed self-research pass — they 403 until self-research is done. identify
   // defaults the opponent set from the election-api roster; research requires a
@@ -3105,60 +3092,6 @@ export type RaceOpponentResponse = {
   // that predate the field still parse.
   standoutActions?: RaceOpponentStandoutAction[]
 }
-
-// Where a contrast is routed. Mirrors RaceOpponentContrastRoutingSchema in
-// @goodparty_org/contracts (the read shape, which includes 'mail') vs the
-// narrower route target (story | texting only).
-export type ContrastRouting = 'story' | 'texting' | 'mail'
-export type ContrastRouteTarget = 'story' | 'texting'
-export type ContrastStatus =
-  | 'draft'
-  | 'pending_review'
-  | 'cleared'
-  | 'blocked'
-  | 'approved'
-  | 'used'
-  | 'discarded'
-
-// Wire shape of a contrast. Mirrors RaceOpponentContrastSchema in
-// @goodparty_org/contracts, but date leaves arrive over JSON as ISO strings
-// (the contract coerces them to Date). All six content fields are non-empty;
-// the UI additionally guards that every field is present before rendering.
-export type ContrastRecord = {
-  id: number
-  opponentFact: string
-  sourceUrl: string
-  candidateFact: string
-  contrastSentence: string
-  issueTag: string
-  routing: ContrastRouting
-  status: ContrastStatus
-  editCount: number
-  findingId: number | null
-  routedWebsiteId: number | null
-  routedOutreachId: number | null
-  createdAt: string
-  updatedAt: string
-}
-
-export type ListContrastsResponse = {
-  contrasts: ContrastRecord[]
-}
-
-export type GenerateContrastsResponse = {
-  contrasts: ContrastRecord[]
-  routedToReviewCount: number
-}
-
-export type ContrastResponse = {
-  contrast: ContrastRecord
-}
-
-// The route endpoint returns one of two channel-specific shapes: a story route
-// carries routedWebsiteId, a texting route carries routedOutreachId.
-export type RouteContrastResponse =
-  | { contrast: ContrastRecord; routedWebsiteId: number }
-  | { contrast: ContrastRecord; routedOutreachId: number }
 
 export type CommunityIssueCard = {
   id: string

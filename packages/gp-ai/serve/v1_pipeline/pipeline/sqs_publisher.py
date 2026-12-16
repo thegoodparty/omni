@@ -24,7 +24,6 @@ from serve.v1_pipeline.models.events import (
     PollIssueAnalysisData,
 )
 from serve.v1_pipeline.models.unified_record import UnifiedCampaignRecord
-from shared.braintrust import PromptFallbackReason, PromptSource
 from shared.logger import get_logger
 
 logger = get_logger(__name__)
@@ -106,8 +105,6 @@ class SQSEventPublisher:
         poll_ids: list[str],
         unified_records: list[UnifiedCampaignRecord],
         campaign_name: str = "",
-        prompt_source: PromptSource | None = None,
-        prompt_fallback_reason: PromptFallbackReason | None = None,
     ) -> dict[str, Any]:
         responses_location = self._compute_responses_location(campaign_name)
 
@@ -150,8 +147,6 @@ class SQSEventPublisher:
                 unique_respondents,
                 poll_issues,
                 responses_location,
-                prompt_source,
-                prompt_fallback_reason,
             )
             all_events.append(event.to_json())
 
@@ -168,8 +163,6 @@ class SQSEventPublisher:
         source_type: str,
         source_id: str,
         unified_records: list[UnifiedCampaignRecord],
-        prompt_source: PromptSource | None = None,
-        prompt_fallback_reason: PromptFallbackReason | None = None,
     ) -> dict[str, Any]:
         cluster_stats = self._aggregate_cluster_stats(unified_records)
         issues = [
@@ -181,8 +174,9 @@ class SQSEventPublisher:
                 responseCount=c["responseCount"],
                 quotes=[{"quote": q["quote"], "respondent_id": q.get("phone_number", "")} for q in c["quotes"]],
                 memberIds=c["memberIds"],
+                answer=c["answer"],
             )
-            for rank, c in enumerate(self._rank_clusters(cluster_stats), 1)
+            for rank, c in enumerate(self._rank_feedback_clusters(cluster_stats), 1)
         ]
         unique_respondents = len({r.phone_number for r in unified_records if not r.is_opt_out})
         logger.info(f"Source {source_type}/{source_id}: {unique_respondents} respondents, {len(issues)} issues")
@@ -194,8 +188,6 @@ class SQSEventPublisher:
                 totalResponses=unique_respondents,
                 responsesLocation=None,
                 issues=issues,
-                promptSource=prompt_source,
-                promptFallbackReason=prompt_fallback_reason,
             )
         )
         if self.publish_to_sqs:
@@ -238,6 +230,7 @@ class SQSEventPublisher:
                     "summary": cluster_data.get("issues_summary", ""),
                     "analysis": cluster_data.get("detailed_analysis", ""),
                     "quotes": quotes,  # Already has {quote, phone_number} structure
+                    "answer": cluster_data.get("answer") or None,
                 }
 
         # Add response counts
@@ -264,14 +257,21 @@ class SQSEventPublisher:
 
         return ranked[: self.top_n]
 
+    def _rank_feedback_clusters(self, cluster_stats: dict[int, dict]) -> list[dict]:
+        """Every answer group is published, however small, so gp-api can split a choice question's
+        answers; clusters built by embedding fill what is left of the top N, over the floor."""
+        ranked = sorted(cluster_stats.values(), key=lambda x: x["responseCount"], reverse=True)
+        answers = [c for c in ranked if c["answer"]]
+        others = [c for c in ranked if not c["answer"] and c["responseCount"] >= self.min_respondents]
+        kept = {c["cluster_id"] for c in answers + others[: max(0, self.top_n - len(answers))]}
+        return [c for c in ranked if c["cluster_id"] in kept]
+
     def _build_complete_event(
         self,
         poll_id: str,
         total_responses: int,
         issues: list[PollIssueAnalysisData],
         responses_location: str = "",
-        prompt_source: PromptSource | None = None,
-        prompt_fallback_reason: PromptFallbackReason | None = None,
     ) -> PollAnalysisCompleteEvent:
         return PollAnalysisCompleteEvent(
             type="pollAnalysisComplete",
@@ -280,8 +280,6 @@ class SQSEventPublisher:
                 totalResponses=total_responses,
                 responsesLocation=responses_location,
                 issues=issues,
-                promptSource=prompt_source,
-                promptFallbackReason=prompt_fallback_reason,
             ),
         )
 

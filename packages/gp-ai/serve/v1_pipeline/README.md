@@ -170,9 +170,9 @@ All atomic messages with multi-cluster assignments (k=5 through k=50):
 
 The pipeline also groups issue-capture memos for gp-api. gp-api uploads `feedback-input/<runId>.csv`, and the bucket notification on that prefix starts the run: the trigger Lambda passes `SOURCE_TYPE` `constituent_feedback`, `SOURCE_ID` from the filename (gp-api's run id) and `PUBLISH_TOP_N` 10. A file under `input/` is always a poll run.
 
-A feedback run doesn't know which product (Win or Serve) it came from, so it names clusters with the hosted Braintrust prompt `feedback-cluster-analysis` instead of `cluster-analysis` (the poll prompt) -- product-neutral wording, canvasser notes instead of survey messages. `ClusterAnalyzer` picks the slug from `SOURCE_TYPE` via the orchestrator; see `shared/docs/braintrust.md`.
+A feedback run doesn't know which product (Win or Serve) it came from, so it names clusters with the feedback theme prompt instead of the poll one -- product-neutral wording, canvasser notes instead of survey messages. `ClusterAnalyzer` picks the prompt from `SOURCE_TYPE` via the orchestrator; see § Themes.
 
-A feedback theme is written from every note in its cluster, so a view only a few people raised is not sampled away; a poll theme still reads a random sample of `analysis.max_example_messages`. The feedback prompt asks for what the notes say, not only what most of them share. Its fallback text in `cluster_analyzer.py` and the hosted prompt must change together.
+A feedback theme is written from every note in its cluster, so a view only a few people raised is not sampled away; a poll theme still reads a random sample of `analysis.max_example_messages`.
 
 To re-run one by hand, POST this body to `/serve/messages/process`:
 
@@ -187,7 +187,7 @@ To re-run one by hand, POST this body to `/serve/messages/process`:
 
 The trigger Lambda hands these to the task as `SOURCE_TYPE`, `SOURCE_ID` and `PUBLISH_TOP_N`. When a POST body leaves one out, the pipeline uses `poll`, an empty id, and `sqs_events.publish_top_n` (3).
 
-The CSV has the columns `respondent_id,message_text,sent_at`, every field quoted. `respondent_id` is a memo id. It sits where a poll's phone number sits through consolidation, clustering and merging, read as text and never normalized.
+The CSV has the columns `respondent_id,message_text,sent_at,question`, every field quoted. `respondent_id` is a memo id. `question` is optional: what the person was asked (a text send's message, a walk's or call list's question). The message processor reads each reply against it, so a one-word answer such as `STAY` is kept and written out as a full view rather than filtered as non-civic. A file without the column, or an empty cell, reads as before. It sits where a poll's phone number sits through consolidation, clustering and merging, read as text and never normalized.
 
 A published theme needs at least 2 distinct respondents. The run ends with one event on the same SQS queue, with `MessageGroupId` `feedback-<sourceId>`:
 
@@ -217,6 +217,25 @@ A published theme needs at least 2 distinct respondents. The run ends with one e
 `memberIds` lists every respondent in the theme, not only the quoted ones, so no response rows go to S3 and `responsesLocation` is `null`. gp-api validates the event with `FeedbackSynthesisCompleteEventSchema` in `packages/contracts/src/constituentFeedback/FeedbackSynthesis.schema.ts`; change both together.
 
 Polls are unchanged. With no `SOURCE_TYPE` the pipeline reads phone numbers, publishes `pollAnalysisComplete` and uploads its response rows exactly as before. `tests/test_feedback_source.py` replays a recorded poll run (`tests/fixtures/poll_golden.json`) that must stay byte-identical.
+
+## Themes
+
+Both theme prompts live in `serve/hierarchical_discovery/stages/cluster_analyzer.py` (`POLL_ANALYSIS_PROMPT`, `FEEDBACK_ANALYSIS_PROMPT`); nothing is fetched from Braintrust, so a prompt change is a reviewed PR with tests in `tests/test_cluster_analyzer_theme_prompt.py`. Both share `_theme_rules`:
+
+- A summary says what most of a theme's replies say. A reason appears only when most give it; when only some do, at most "some mention" it. A bare answer gets no reason.
+- Opposite answers to a question are never written up as one view, and a theme for a choice names that choice plainly.
+
+**Answer-first grouping.** When a reply's `question` offers a fixed set of answers (yes/no, KEEP or CHANGE, A/B/C, up to 6), the themes are built by answer, not by embedding:
+
+1. The message processor makes one call per distinct question to list its choices from the question text (open-ended questions get none), each a short label of at most 24 characters, since the results page shows it as a bar label. There is no structured option list anywhere upstream: a text send's question is free text.
+2. The existing per-reply call also says which listed choice each statement gives and which one the whole reply leans to (`reply_answer`). A reply counts under one answer at most: every statement that gives any choice is filed under the reply's lean, so the "cheaper is fine" half of a reply that leans keep never lands under change. With no lean given, statements that all agree decide it. That goes on the statement's metadata as `_pipeline_answer`. A statement in an answered reply that gives no choice (another topic) stays open.
+3. A reply to a choice question that leans to none (a question back, no opinion, "it depends", an even split) marks every statement `_pipeline_no_clear_answer`.
+4. The cluster engine makes one group per (question, answer), one no-clear-answer group per question, and clusters only the rest, which alone decide K. The merger never touches either kind of group. Left to embedding, cost-leaning conditional replies clustered together and were named as a second theme for one answer.
+5. The analyzer tells the prompt which answer the group holds, so the theme name names it, or that no one in a no-clear-answer group picked an answer, so it is never named for one.
+
+A run with no question, or only open-ended ones, clusters exactly as before.
+
+The feedback completion event carries each issue's `answer` (the choice its group holds, `null` for a cluster built by embedding or a no-clear-answer group), and every answer group is published whatever its size or rank: gp-api splits a choice question's respondents by answer from them, so a dropped group would skew the split. Clusters built by embedding fill what is left of the top N, over the respondent floor. Poll events are unchanged.
 
 ## Data Flow
 

@@ -71,6 +71,7 @@ import {
 } from '../schemas/doorKnocking.schema'
 import {
   buildDistrictStatsSql,
+  districtStatsCountFlags,
   mapDistrictStatsRows,
   type ComputedDistrictStats,
 } from './databricksDistrictStatsSql.util'
@@ -82,6 +83,7 @@ import {
   buildDistrictCensusSql,
   buildDistrictCompositionSql,
   buildDistrictTractAdultsSql,
+  buildPlaceBubblesSql,
   buildPoolCellsSql,
   buildReachHomesSql,
   buildReachPeopleSql,
@@ -93,6 +95,7 @@ import {
   mapThemeCells,
   mapDistrictCells,
   mapGridCells,
+  mapPlaceBubbles,
   mapReachHomes,
   mapRespondentCells,
   mapTractAdults,
@@ -101,6 +104,7 @@ import {
   type AnswerCell,
   type DistrictCell,
   type DistrictCells,
+  type PlaceBubbleCell,
   type PersonAnswer,
   type ReachChannelCell,
   type ReachGroupCell,
@@ -348,7 +352,7 @@ export class DatabricksVoterService {
   ): Promise<PeopleListDetailAggregatesResponse> {
     const district = await this.resolveDistrict(dto.districtId, dataset)
     const countNew =
-      options.countNewContacts === true && dataset.overlayOrgSlug !== undefined
+      options.countNewContacts === true && dataset.overlayUploads === true
     const { rows } = await this.run(
       buildListDetailAggregatesSql({
         district,
@@ -555,7 +559,11 @@ export class DatabricksVoterService {
     }
   }
 
-  async findPeople(dto: ListPeopleDTO, dataset: PeopleDataset) {
+  async findPeople(
+    dto: ListPeopleDTO,
+    dataset: PeopleDataset,
+    options: { signal?: AbortSignal } = {},
+  ) {
     const district = await this.resolveDistrict(dto.districtId, dataset)
     const { columnNames } = buildVoterSelectSql()
     const scope = {
@@ -576,7 +584,7 @@ export class DatabricksVoterService {
     const countNewContacts =
       dto.countNewContacts === true &&
       !groupByHousehold &&
-      dataset.overlayOrgSlug !== undefined
+      dataset.overlayUploads === true
     const [countRows, pageRows] = await Promise.all([
       dto.skipCount
         ? Promise.resolve(null)
@@ -590,6 +598,7 @@ export class DatabricksVoterService {
                 dto.distinctGeoTargetableCellPhone,
               excludeCellPhoneKeys: dto.excludeCellPhoneKeys,
             }),
+            options,
           ),
       this.run(
         buildPageSql({
@@ -600,6 +609,7 @@ export class DatabricksVoterService {
           groupByHousehold,
           afterId: dto.afterId,
         }),
+        options,
       ),
     ])
     // Grouped mode appends the two household columns after the projection, so
@@ -638,10 +648,14 @@ export class DatabricksVoterService {
   async findStats(
     districtId: string,
     dataset: PeopleDataset,
-    options: { countNewContacts?: boolean } = {},
+    options: {
+      countNewContacts?: boolean
+      countResidentSignups?: boolean
+    } = {},
   ): Promise<ComputedDistrictStats | null> {
     const district = await this.resolveDistrict(districtId, dataset)
     const statsRead = this.run(buildDistrictStatsSql(district, options))
+    const counts = districtStatsCountFlags(district, options)
     // Failure-isolated: this figure is decorative next to the voter scan, so
     // a Databricks blip on it must not fail the primary stats read every
     // contacts card and poll depends on. A rejection here folds into the
@@ -669,7 +683,7 @@ export class DatabricksVoterService {
     // than whole persons per block, so the value is fractional by design.
     const districtPopulation =
       rawPopulation == null ? null : Math.round(Number(rawPopulation))
-    return mapDistrictStatsRows(districtId, rows, districtPopulation)
+    return mapDistrictStatsRows(districtId, rows, districtPopulation, counts)
   }
 
   // What weighting needs: respondents counted by age band, gender, tenure
@@ -762,6 +776,20 @@ export class DatabricksVoterService {
       buildTractGridCellsSql(district, tracts, cellDegrees),
     )
     return mapGridCells(result.rows)
+  }
+
+  async findPlaceBubbles(
+    districtId: string,
+    dataset: PeopleDataset,
+    personIds: string[],
+    cellDegrees: number,
+  ): Promise<PlaceBubbleCell[]> {
+    if (personIds.length === 0) return []
+    const district = await this.resolveDistrict(districtId, dataset)
+    const { rows } = await this.client.query(
+      buildPlaceBubblesSql(district, personIds, cellDegrees),
+    )
+    return mapPlaceBubbles(rows)
   }
 
   async findTractPlaces(
@@ -979,17 +1007,31 @@ export class DatabricksVoterService {
     districtId: string,
     dataset: PeopleDataset,
     rows: ContactUploadMatchInputRow[],
+    options: {
+      signal?: AbortSignal
+      // Exact house number and whole street name instead of the import path's
+      // first-token prefix. See buildContactUploadMatchSql.
+      strictAddress?: boolean
+    } = {},
   ): Promise<ContactUploadMatchCandidateRow[]> {
     const district = await this.resolveDistrict(districtId, dataset)
     const { rows: result } = await this.run(
-      buildContactUploadMatchSql({ district, rows }),
+      buildContactUploadMatchSql({
+        district,
+        rows,
+        strictAddress: options.strictAddress,
+      }),
+      options,
     )
     return mapContactUploadMatchRows(result)
   }
 
-  private async run(statement: DbxStatement) {
+  private async run(
+    statement: DbxStatement,
+    options: { signal?: AbortSignal } = {},
+  ) {
     try {
-      return await this.client.query(statement)
+      return await this.client.query(statement, options)
     } catch (err) {
       if (err instanceof PeopleDbxStatementTooLargeError) {
         this.logger.error({ err }, 'databricks voter query is too large')

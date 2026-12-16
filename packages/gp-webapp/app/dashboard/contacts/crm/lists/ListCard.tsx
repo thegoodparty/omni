@@ -149,9 +149,8 @@ export default function ListCard({ segment }: ListCardProps) {
         </span>
         <div className="flex items-center gap-2">
           <Button
-            variant="ghost"
+            variant="ghostPrimary"
             size="small"
-            className="h-8 px-3 text-xs text-primary hover:bg-primary/5"
             onClick={handleDetailsClick}
           >
             Details

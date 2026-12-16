@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import { StripeCheckoutValue } from '@stripe/react-stripe-js/checkout'
-import { Button } from '@styleguide'
+import { Button, InputWithButton } from '@styleguide'
 import { useSnackbar } from '@shared/utils/Snackbar'
 
 export function usePromoCode(checkout: StripeCheckoutValue) {
@@ -100,35 +100,32 @@ export default function PromoCodeSection({
               </span>
             )}
           </div>
-          <button
-            type="button"
-            onClick={handleRemovePromoCode}
-            disabled={isApplyingPromo}
-            className="text-sm text-red-600 hover:text-red-800 disabled:opacity-50"
-          >
-            Remove
-          </button>
-        </div>
-      ) : (
-        <div className="flex items-center gap-2">
-          <input
-            type="text"
-            placeholder="Enter promo code"
-            value={promoCode}
-            onChange={(e) => setPromoCode(e.target.value)}
-            className="min-w-0 flex-1 rounded-lg border border-gray-300 px-4 py-3 text-base outline-none focus:border-primary-main focus:ring-1 focus:ring-primary-main"
-          />
           <Button
             type="button"
-            onClick={handleApplyPromoCode}
-            disabled={!promoCode.trim() || isApplyingPromo}
-            loading={isApplyingPromo}
-            size="large"
-            variant="neutral"
+            variant="ghostDestructive"
+            size="small"
+            onClick={handleRemovePromoCode}
+            disabled={isApplyingPromo}
           >
-            Apply
+            Remove
           </Button>
         </div>
+      ) : (
+        <InputWithButton
+          type="text"
+          aria-label="Promo code"
+          placeholder="Enter promo code"
+          value={promoCode}
+          onChange={(e) => setPromoCode(e.target.value)}
+          buttonLabel="Apply"
+          buttonProps={{
+            type: 'button',
+            variant: 'neutral',
+            onClick: handleApplyPromoCode,
+            disabled: !promoCode.trim() || isApplyingPromo,
+            loading: isApplyingPromo,
+          }}
+        />
       )}
       {promoError && <p className="mt-2 text-sm text-red-600">{promoError}</p>}
     </div>

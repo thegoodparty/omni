@@ -412,7 +412,7 @@ describe('PriorityWorkspace', () => {
             result: {
               error:
                 'Nothing was recorded. These did not move: Your options, ' +
-                'What people back, The path, The plan, Who to hear from.',
+                'What residents said, The path, The plan, Who to hear from.',
             },
           },
           { type: 'text', delta: 'The plan waits on what residents say.' },
@@ -1318,6 +1318,7 @@ describe('PriorityWorkspace', () => {
       status: 'notYetRepresentative',
       underrepresented: ['women', 'age65plus'],
       checkOut: true,
+      signal: 'some',
     }
     const good: PriorityReadStatus = {
       answers: 103,
@@ -1327,6 +1328,7 @@ describe('PriorityWorkspace', () => {
       good: true,
       status: 'representative',
       underrepresented: [],
+      signal: 'strong',
     }
     const reply: ChatMessageDto = {
       id: 'a1',
@@ -1414,7 +1416,7 @@ describe('PriorityWorkspace', () => {
       expect(read).toHaveBeenCalledTimes(1)
     })
 
-    it('puts the count and a red bar on the phone, naming no groups', async () => {
+    it('puts what the read is short of on the phone, with See what we heard first', async () => {
       renderWorkspace(emptyPriorityStatus(), null, { initialReadStatus: thin })
       await screen.findByText('Here is where this stands.')
 
@@ -1430,27 +1432,16 @@ describe('PriorityWorkspace', () => {
       expect(
         within(bar).getByRole('button', { name: 'Where this stands' }),
       ).toBeInTheDocument()
-      const status = within(bar).getByRole('link', {
-        name: '20 of the 96 answers we need',
-      })
-      expect(status).toHaveAttribute(
-        'href',
-        '/dashboard/priorities/pri-1/results',
+      expect(within(bar).getByTestId('read-status-line')).toHaveTextContent(
+        /people 65 and over/,
       )
       expect(
-        within(bar).queryByText(/people 65 and over/),
-      ).not.toBeInTheDocument()
+        within(bar).getByRole('link', { name: 'See what we heard' }),
+      ).toHaveAttribute('href', '/dashboard/priorities/pri-1/results')
+      expect(within(bar).queryByRole('progressbar')).not.toBeInTheDocument()
       expect(
-        within(bar).getByRole('progressbar', {
-          name: '20 of the 96 answers we need',
-        }),
-      ).toHaveClass('[&>[data-slot=progress-indicator]]:bg-destructive')
-      const getAnswers = within(bar).getByRole('button', {
-        name: 'Get answers',
-      })
-      expect(getAnswers).toBeEnabled()
-      // Its own row under the line, so the line has the full width.
-      expect(status).not.toContainElement(getAnswers)
+        within(bar).getByRole('button', { name: 'Get answers' }),
+      ).toBeEnabled()
     })
 
     it('keeps Get answers ready while a turn is in flight, and holds it once asked', async () => {
@@ -1563,39 +1554,48 @@ describe('PriorityWorkspace', () => {
       ).not.toBeInTheDocument()
     })
 
-    it('tops the desktop rail with the read, a quiet link, then where this stands', async () => {
+    it('tops the desktop rail with the read, See what we heard, then where this stands', async () => {
       renderWorkspace(emptyPriorityStatus(), null, { initialReadStatus: thin })
       await screen.findByText('Here is where this stands.')
 
       const rail = screen.getByRole('complementary')
       expect(within(rail).getByText('Waiting to hear back')).toBeInTheDocument()
+      expect(within(rail).queryByText(/good read/)).not.toBeInTheDocument()
       expect(
-        within(rail).queryByText('Still need to hear from people 65 and over'),
+        within(rail).getByText('Still need to hear from people 65 and over'),
+      ).toBeInTheDocument()
+      expect(
+        within(rail).queryByText(/answers we need/),
       ).not.toBeInTheDocument()
       expect(
-        within(rail).getByText('20 of the 96 answers we need'),
-      ).toBeInTheDocument()
+        within(rail).getByRole('link', { name: 'See what we heard' }),
+      ).toHaveAttribute('href', '/dashboard/priorities/pri-1/results')
       expect(
         within(rail).getByRole('button', { name: 'Get answers' }),
       ).toBeInTheDocument()
       expect(
-        within(rail).getByRole('link', { name: 'What we heard' }),
-      ).toHaveAttribute('href', '/dashboard/priorities/pri-1/results')
+        within(rail).queryByRole('link', { name: 'What we heard' }),
+      ).not.toBeInTheDocument()
       expect(
         within(rail).getByRole('heading', { name: 'Where this stands' }),
       ).toBeInTheDocument()
     })
 
-    it('shows the good read in the desktop rail', async () => {
+    it('shows the signal in the desktop rail', async () => {
       renderWorkspace(emptyPriorityStatus(), null, { initialReadStatus: good })
       await screen.findByText('Here is where this stands.')
 
       const rail = screen.getByRole('complementary')
-      expect(within(rail).getByText('Every group heard')).toBeInTheDocument()
+      expect(within(rail).getByTestId('read-signal')).toHaveTextContent(
+        'Strong signal',
+      )
+      expect(within(rail).queryByText(/good read/)).not.toBeInTheDocument()
+      expect(
+        within(rail).getByText("You've heard from every group"),
+      ).toBeInTheDocument()
       expect(
         within(rail).getByRole('link', { name: 'See what we heard' }),
       ).toBeInTheDocument()
-      // One way to the results, not a button and a link to the same page.
       expect(
         within(rail).queryByRole('link', { name: 'What we heard' }),
       ).not.toBeInTheDocument()
@@ -1621,28 +1621,23 @@ describe('PriorityWorkspace', () => {
       expect(screen.queryByText(/every group/i)).not.toBeInTheDocument()
     })
 
-    it('leaves who to hear more from to the results page', async () => {
+    it('names who to hear more from on the phone and in the rail', async () => {
       renderWorkspace(emptyPriorityStatus(), null, {
         initialReadStatus: skewed,
       })
       await screen.findByText('Here is where this stands.')
 
+      const line = 'Need a few more answers from women and people 65 and over'
       const bar = screen.getByTestId('priority-phone-bar')
-      expect(
-        within(bar).getByText('70 of the 96 answers we need'),
-      ).toBeInTheDocument()
-      expect(
-        screen.queryByText(
-          'Need a few more answers from women and people 65 and over',
-        ),
-      ).not.toBeInTheDocument()
+      expect(within(bar).getByText(line)).toBeInTheDocument()
       const rail = screen.getByRole('complementary')
-      expect(
-        within(rail).getByText('A few groups need more answers'),
-      ).toBeInTheDocument()
-      expect(
-        within(rail).getByText('70 of the 96 answers we need'),
-      ).toBeInTheDocument()
+      expect(within(rail).getByTestId('read-signal')).toHaveTextContent(
+        'Solid signal',
+      )
+      expect(within(bar).getByTestId('read-signal')).toHaveTextContent(
+        'Solid signal',
+      )
+      expect(within(rail).getByText(line)).toBeInTheDocument()
       expect(within(rail).queryByText(/weight/i)).not.toBeInTheDocument()
       expect(
         within(rail).getByRole('button', { name: 'Get answers' }),

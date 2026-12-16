@@ -85,6 +85,7 @@ const buildPreviewPerson = (index: number): Person => {
     landline: `(202) 555-${String((index + 5000) % 10000).padStart(4, '0')}`,
     email: null,
     isNewContact: false,
+    source: 'l2',
     gender: pick(GENDERS, index),
     politicalParty: pick(PARTIES, index),
     registeredVoter: 'Yes',

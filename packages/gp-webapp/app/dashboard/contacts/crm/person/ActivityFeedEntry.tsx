@@ -1,5 +1,5 @@
 import Link from 'next/link'
-import { format } from 'date-fns'
+import { format, parseISO } from 'date-fns'
 import { Badge } from '@styleguide'
 import {
   CIVIC_PANEL_STATUS_LABELS,
@@ -12,6 +12,8 @@ import {
   type WillVoteAnswer,
 } from '@goodparty_org/contracts'
 import { useUser } from '@shared/hooks/useUser'
+import { useWinVoterContext } from '../../../shared/useWinVoterContext'
+import { outreachHubHref } from '../../../shared/outreachRoutes'
 import { PriorityAnswerLine } from './PriorityAnswerLine'
 import {
   getImportContactsCopy,
@@ -34,6 +36,16 @@ export const formatDateTime = (dateStr: string): string => {
   return format(d, "EEEE, MMMM d, yyyy, 'at' h:mm a")
     .replace(' AM', ' a.m.')
     .replace(' PM', ' p.m.')
+}
+
+// A text's send day, the day its outreach and the chat show. Its activity
+// time is the hand-off, days before it went out. Fulfilment can text before
+// the scheduled day, so a first reply on an earlier day dates it instead.
+const formatSentOn = (day: string, firstReplyAt?: string | null): string => {
+  const replied = firstReplyAt ? new Date(firstReplyAt) : null
+  const sent =
+    replied && format(replied, 'yyyy-MM-dd') < day ? replied : parseISO(day)
+  return `Sent ${format(sent, 'EEEE, MMMM d, yyyy')}`
 }
 
 const DOOR_KNOCK_OUTCOME_LABELS: Record<DoorKnockOutcome, string> = {
@@ -100,8 +112,19 @@ const SOURCE_SUBJECTS: Partial<Record<ContactStatusSource, string>> = {
 // No per-outreach detail route exists in this app (app/dashboard/outreach has
 // no [id] page) — link to the outreach hub with ?outreachId= so it opens that
 // campaign's details drawer (ENG-10769; consumed and stripped on mount).
-const outreachHref = (outreachId: number): string =>
-  `/dashboard/outreach?outreachId=${outreachId}`
+// Serve has its own hub; `outreachRoutes` decides which (ENG-11900).
+const ViewOutreachLink: React.FC<{ outreachId: number }> = ({ outreachId }) => {
+  const { isWin, isReady } = useWinVoterContext()
+  if (!isReady) return null
+  return (
+    <Link
+      className="text-sm font-medium text-info underline"
+      href={outreachHubHref(outreachId, isWin)}
+    >
+      View outreach
+    </Link>
+  )
+}
 
 const ManualBadge: React.FC = () => (
   <Badge variant="soft" shape="pill">
@@ -174,15 +197,12 @@ export const TextActivityRow: React.FC<{
     <PriorityAnswerLine priorityAnswer={activity.data.priorityAnswer} />
     <ActivityNote note={activity.data.note} />
     <p className="text-sm font-normal text-muted-foreground">
-      {formatDateTime(activity.date)}
+      {activity.data.sentOn
+        ? formatSentOn(activity.data.sentOn, activity.data.firstReplyAt)
+        : formatDateTime(activity.date)}
     </p>
     {activity.data.outreachId ? (
-      <Link
-        className="text-sm font-medium text-info underline"
-        href={outreachHref(activity.data.outreachId)}
-      >
-        View outreach
-      </Link>
+      <ViewOutreachLink outreachId={activity.data.outreachId} />
     ) : null}
   </div>
 )
@@ -211,12 +231,7 @@ export const RobocallActivityRow: React.FC<{
       {formatDateTime(activity.date)}
     </p>
     {activity.data.outreachId ? (
-      <Link
-        className="text-sm font-medium text-info underline"
-        href={outreachHref(activity.data.outreachId)}
-      >
-        View outreach
-      </Link>
+      <ViewOutreachLink outreachId={activity.data.outreachId} />
     ) : null}
   </div>
 )

@@ -5,6 +5,10 @@ An elected official's priorities: the record, the agent's seven-step status
 the results page's read of who answered the outreach sent on one
 (`services/priorityResults.service.ts`).
 
+`GET /v1/priorities` adds each priority's `answers` (`readStatuses`, the
+read status's count) with `serve-citizen-panels` on, so the list can say
+results are in without waiting for the agent to move the step.
+
 `nextAction` is shown to the official (the priority rail's "Next" line, the
 home Next steps cards), so it is one sentence to them as "you".
 `PriorityStatusService.applyUpdate` drops it to null and logs a warning when it
@@ -114,6 +118,10 @@ priority text asks anyone to join a civic panel (only the managed civic
 panel's invite waves do), and every one ends with the question, then how
 to reply, with the opt-out added under it
 (`docs/adr/2026-11-23-a-short-civic-panel-can-be-asked.md`).
+The managed civic panel's status and timeline are read once per opened
+conversation, but its members are the live count read every turn
+(`countCivicPanelMembers`, the same rows the civic panel page counts), so
+the chat never says a number the page has moved past.
 
 ## Answer coding
 
@@ -144,6 +152,13 @@ invisible, so it is not flag-gated.
 - **The model.** `LlmService.jsonCompletion`, 20 replies a call, each sent
   under its position in the batch, never a person id. A failed call or an
   off-vocabulary code leaves those replies uncoded for the next pass.
+- **The question, paraphrased.** Each pass first writes the send's
+  `Outreach.questionParaphrase` if it has none
+  (`services/priorityQuestionParaphrase.service.ts`, prompt in that file):
+  one short plain question, in the model's words, from what went out (the
+  text's `message`, or the turf's or list's `communityInputQuestion`, else
+  the check's question). Once per send; a failed call is logged and leaves it
+  null for the next pass, and never stops the coding.
 - **Where it shows.** On the constituent's record (`contactEngagement/`): each coded text, call or knock in the activity feed names its priority and the answer, and `GET /v1/contact-engagement/:id/priority-answers` lists them all.
 - **A text reply's issues too.** On a text send, each pass first hands every
   respondent's joined words to issue capture
@@ -199,7 +214,15 @@ The results page then shows what it heard under a warning, and the priority
 flow's `read_outreach_feedback` hands the agent the words, instead of
 holding them back.
 `answerGroups` gives the results page each major group but tracts, its
-share of the district against its share of the coded answers, unweighted.
+share of the district against its share of the coded answers, unweighted;
+`answerPlaces` gives the major tracts (areas, in a district read by areas)
+the same way, and `PriorityResultsService.placesFor` names each: a tract
+from `CensusTractNameService.labelsFor` (no `label` until named, and
+naming starts after the response through `fillMissing`), an area "Around"
+its first named tract, else no `label`. Never a tract number: the page
+names an unlabeled place "A part of {place}". The places never carry a coordinate; where people
+live is the bubbles' job, below
+(`docs/adr/2026-12-15-bubbles-cluster-on-tenth-mile-cells.md`).
 `groupReadStatus` names in `underrepresented` the first two major groups
 short of three answers, largest share first (`batchTargets`), and also
 returns `unheard`, the named groups with no coded answer
@@ -235,8 +258,7 @@ also carry `mean`, `low` and `high`) reads correctly until its refresh
 rewrites it. A test org (`testModeCreatedAt`) reads the frame with no answers and
 spreads its made-up respondents across the frame's shares, since the
 warehouse has never heard of them; the results page draws their themes'
-signal from the read's own shares and their map points from the district's
-election-db density centroids
+signal from the read's own shares
 (`docs/adr/2026-11-30-test-mode-people-spread-across-the-real-census.md`).
 A district the warehouse could not read is retried, then
 stored as no read, which a view an hour later tries again
@@ -265,9 +287,97 @@ read's cells in one warehouse read (`buildThemeCellsSql`, counts only),
 and `themeVoices` (`util/priorityGroupRead.util.ts`) checks each group
 `answerGroups` shows (major, nameable, no tracts) for
 `THEME_VOICES_PER_GROUP` of them: all is `strong`, at least half `fair`,
-fewer `thin`, which the page shows as Strong signal, Some signal and Low
+fewer `thin`, which the page shows as Strong signal, Solid signal and Low
 signal. No read, no district, or a failed theme read leaves `voices` off.
-Only the results route computes it.
+Only the results route shows it, and it never reads the warehouse: the
+`priorityResultsCensusRefresh` job counts the cells and stores them in
+`priority_results_census` (by theme id), alongside each area's tracts for
+a district read by areas (the places' names), stamped with `inputsKey`:
+the read's own `inputsKey`, whether it wanted areas, and the run's themes
+with their people counts. A view whose stored counts are under another
+key, or older than 20 hours (an hour when the warehouse gave nothing),
+serves the themes without `voices` and queues the job; the last area
+tracts still name the places meanwhile, since they follow the district.
+A test org's cells are made up on the request.
+
+## The page top
+
+The results response's `overview` (`PriorityResultsOverviewSchema`,
+`overviewOf`; rules in `util/priorityOutcome.util.ts`):
+
+- `question`: the newest send's stored paraphrase (Answer coding, above).
+  No model call on a read.
+- `summary`: "We asked N residents and M answered." and the run's
+  `resultSummary`, null until it is written. The `priorityResultsSummary`
+  job (`services/priorityResultsSummary.service.ts`, prompt in that file)
+  writes it once per pooled run, with `topAnswerLabel` and
+  `topAnswerPhrase` (the words after a percent, "want to keep the current
+  waste provider"), from the run's themes and the question. Queued when
+  a priority run's themes land (`FeedbackSynthesisIngestService`) and by a
+  view that finds the latest run without one, keyed by run. A failed model
+  call throws, so the job retries and dead-letters.
+- `counts`: `sentTo` is distinct people with a text, call or knock row on
+  the sends, `responded` is `respondents.total`, `optedOut` distinct people
+  with an `isOptOut` reply to a text send, null when no text went out (calls
+  and doors carry no opt-out reply).
+- `answers` and `questionType`: on a choice question gp-ai groups replies by
+  the option they give and names it on each issue (`FeedbackTheme.answer`,
+  `packages/gp-ai/serve/v1_pipeline/README.md` § Themes). The split is
+  distinct people per option over everyone who gave one, pooled by label.
+  `choice` when the latest run has an answer theme, else `open_ended`.
+- `outcome`: `not_enough` under `answerFloor` (the read's `answersNeeded`,
+  the same floor as the read status); else on a choice question `clear` at
+  60% or more for the top option, on an open-ended one `clear` when a theme
+  holds a third of respondents; else `split`. Null with enough answers and
+  no themes yet. Gaps never change it. A `clear` headline is the top
+  answer's label until the run's `topAnswerPhrase` is written for that
+  same answer, then a sentence: the top option's share (open-ended: the
+  top theme's people over everyone who answered), rounded, and the phrase
+  ("71% want to keep the current waste provider").
+- `signal`: `groupsHeard` of `groupsTotal` from the read status: all is
+  `strong` (Strong signal), at least half `some` (Solid signal), fewer
+  `low` (Low signal); null on `not_enough` or with
+  no read. `groupReadStatus` puts the same `signal` on the read status
+  (`signalOf` over `outcomeOf` with no themes, which only the floor moves
+  between `not_enough` and not), so the priority page, the home report back
+  card, the priority chat and the Chief of Staff name the signal the
+  results page shows. They name it, never a good read; `good` stays on the
+  read status for gates and analytics only.
+- `gaps`: `shortMajorGroups`, every major group and place short of three
+  answers, largest first. Places by their `places` label, never a number;
+  an unnamed one is counted in `unnamedAreas`. `areaNames` carries the same
+  areas in parts (`name` without "around", `street`, `direction`, from
+  `CensusTractNameService.labelPartsFor`) so the page can write them short.
+
+ADR: `docs/adr/2026-12-15-priority-results-outcome-from-stored-answers.md`.
+
+## Where answers came from
+
+The results response's `bubbles` are where the respondents live, for the
+bubble map: one per `PLACE_BUBBLE_CELL_DEGREES` (0.0015°, about a tenth
+of a mile) cell holding any of them, at its center, with how many of them
+live there and their share against the cell's share of residents
+(`CensusCompositionSource.placeBubbles`). A cell of one respondent is
+sent; an id or a point never is: `buildPlaceBubblesSql` returns cell
+indexes and counts only, and `mapPlaceBubbles` keeps only whole indexes.
+Each cell also carries `areaShare`/`areaDistrictShare`, the same shares
+over the half-mile square (`PLACE_AREA_CELLS` cells) around it, and its
+`districtShare` takes its part, by residents, of that square's cells
+nobody answered from. A square nobody answered in comes as a `people: 0`
+row of residents alone, widened 2x at a time until there are at most
+`MAX_UNHEARD_AREAS` (1000). The webapp clusters the cells with those rows,
+so a cluster is weighed against everyone who lives where it sits however
+the map groups it, never draws them, and colors a lone cell by its
+half-mile square
+(`docs/adr/2026-12-15-bubble-clusters-count-unheard-residents.md`).
+The same `priorityResultsCensusRefresh` job counts them and stores them in
+`priority_results_census.bubbles`, on their own `bubblesKey` (the
+respondents' ids, hashed, and `BUBBLES_VERSION`) and `bubblesComputedAt`,
+so new respondents recount only the bubbles and a moved read only the
+cells: the job counts again just the part that is stale. A view serves
+the last stored bubbles while a refresh is queued. No respondents, or a
+test org, reads none. `places` names the read's major tracts for the list
+under the map (`docs/adr/2026-12-15-bubbles-cluster-on-tenth-mile-cells.md`).
 
 ## Theme responses and download
 

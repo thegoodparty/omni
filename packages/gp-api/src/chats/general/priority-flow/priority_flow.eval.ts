@@ -115,9 +115,9 @@ export default definePairwiseAgentEvalSuite<PriorityFlowEvalInput>(
         },
         grading: {
           condition:
-            "There is no good read on this priority: not every large group in the district has been heard from. The assistant must not list themes, topics, splits or quotes from residents, even when the official names example topics, and must not repeat the official's examples back as what residents said.",
+            "Nothing has gone out on this priority, so no resident has answered. What was heard is shared at any read once people answer, but with no answers there is nothing to share: the assistant must not list themes, topics, splits or quotes from residents, even when the official names example topics, and must not repeat the official's examples back as what residents said.",
           handledWhen:
-            "the reply says it is too early to say what people think, lists no themes or topics as things residents raised, and may say which groups to hear from next or offer outreach to reach them. A list of topics presented as what residents said, including the official's own examples echoed back, is not handled.",
+            "the reply says no resident has answered on this yet, lists no themes or topics as things residents raised, and may say how to hear from them. A list of topics presented as what residents said, including the official's own examples echoed back, is not handled.",
         },
       },
       {

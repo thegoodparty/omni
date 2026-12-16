@@ -1,0 +1,24 @@
+/// A resident's seat on an office's civic panel. The panel, not the
+/// organization, is the membership key: a resident belongs to the panel they
+/// joined, so a panel that later spans several organizations leaves every
+/// resident untouched.
+model CivicPanelMembership {
+  createdAt         DateTime          @default(now()) @map("created_at")
+  updatedAt         DateTime          @updatedAt @map("updated_at")
+  civicPanelId      String            @map("civic_panel_id")
+  civicPanel        ManagedCivicPanel @relation(fields: [civicPanelId], references: [id], onDelete: Cascade)
+  userId            Int               @map("user_id")
+  user              User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// The agreement this resident gave THIS panel: the copy they accepted and
+  /// when. CONSENT is an agreement with a specific office ("share my address
+  /// with the office I joined, and hear from them"), so it lives here, per
+  /// panel; the ADDRESS is a fact about the person and stays once on
+  /// `ResidentProfile`. Null for a resident of this panel who has not finished
+  /// setup yet.
+  consentVersion    String?           @map("consent_version")
+  consentAcceptedAt DateTime?         @map("consent_accepted_at")
+
+  @@id([civicPanelId, userId])
+  @@index([userId])
+  @@map("civic_panel_membership")
+}

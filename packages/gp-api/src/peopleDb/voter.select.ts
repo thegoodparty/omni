@@ -27,6 +27,7 @@ const VOTER_SELECT_COLUMNS = [
   'VoterTelephones_CellPhoneFormatted',
   'Email',
   'ContactIsNew',
+  'ContactSource',
   'Registered_Voter',
   'Age',
   'Gender',

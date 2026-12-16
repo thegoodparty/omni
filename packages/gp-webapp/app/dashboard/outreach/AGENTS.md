@@ -20,6 +20,25 @@ list, and the check that enforces it: **`docs/product-vocabulary.md`**.
 
 **Email** lives in `v2/email/` (see its `AGENTS.md`) and is reached at `/dashboard/outreach/email` behind `win-email-outreach`; the hub's Email tile navigates there. An email draft's drawer footer reads Schedule email, and the hub's `handleResumeDraft` sends it to `/dashboard/outreach/email?draft=<id>` rather than through `DRAFT_CHANNELS`, which mounts text and robocall in place. Email rows carry `outreachType: 'email'`, which the hand-rolled `OutreachType` does not list, so they are matched with `isEmailRow`. In the history an email reads Scheduled while paid and waiting, Sending while it goes out, then Done (`historyStatus.util.ts`); the Results column reads "N clicked (X% CTR)" off the send's `deliveryCounts`, clicks over sent (a dash until it starts); the channel filter offers Email once an email row is listed; a non-draft email row's drawer shows `EmailDrawerSections` (its delivery Statistics and the email).
 
+## A row's date
+
+A history row and its drawer's byline ("Sent Dec 15") read one day,
+`outreachRowDate` in `v2/outreachDate.util.ts`: a paid draft's
+`plannedSendAt`, then the day a text goes out (`scheduledLocalDate`), then the
+send instant `date`, then `createdAt`. A Serve text stores its day only in
+`scheduledLocalDate`, with `date` null, so without it the row read as the day
+it was bought, days before it went out and before the day its name, the
+contact card and the chat give.
+
+A Serve text is handed to a person in Slack at purchase, who can text
+before `scheduledLocalDate`. `sentOn` is the day it really went out, filled
+from the results file's earliest outbound row or set by staff in gp-admin,
+and `outreachRowDate` shows it ahead of everything else. Without it, a row
+is never dated after its first reply: the list rows carry `firstReplyAt`
+(the send's earliest inbound reply, from `GET /outreach` and
+`GET /outreach/serve`), and a reply on an earlier day dates the row instead,
+the rule the priority chat's `sentOn` already follows.
+
 ## Duplicate and the row menu
 
 Every history row ends in a More actions menu (`OutreachHistoryTable`'s

@@ -75,6 +75,7 @@ export const buildDescribeFilterDimensionsTool = (deps: {
       citizenPanels: deps.citizenPanels,
       state: deps.state,
       contactOverlay: deps.peopleDataset.overlayOrgSlug !== undefined,
+      residents: deps.peopleDataset.residentLayer === true,
     }),
   }),
 })

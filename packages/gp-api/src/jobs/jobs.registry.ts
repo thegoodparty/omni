@@ -17,6 +17,7 @@ import { AnnotationAttachmentService } from '@/annotations/services/annotationAt
 import { ChatAttachmentsService } from '@/chats/services/chatAttachments.service'
 import { FeedbackSynthesisIngestService } from '@/constituentFeedback/services/feedbackSynthesisIngest.service'
 import { OutreachPanelRepliesService } from '@/outreach/services/outreachPanelReplies.service'
+import { OutreachResultsAdminService } from '@/outreach/services/outreachResultsAdmin.service'
 import { PollAnalysisCompleteService } from '@/polls/services/pollAnalysisComplete.service'
 import { PollAnalysisCompleteEventSchema } from '@/queue/queue.types'
 import { CampaignStrategyService } from '@/campaignStrategy/services/campaignStrategy.service'
@@ -28,6 +29,9 @@ import { ManagedPanelWaveJobService } from '@/managedPanelWaves/managedPanelWave
 import { MeetingBriefingsService } from '@/meetings/services/meetingBriefings.service'
 import { OrdinanceDispatchService } from '@/ordinances/services/ordinanceDispatch.service'
 import { PriorityReadService } from '@/priorities/services/priorityRead.service'
+import { PriorityResultsService } from '@/priorities/services/priorityResults.service'
+import { PriorityResultsSummaryService } from '@/priorities/services/priorityResultsSummary.service'
+import { CivicPanelSummaryService } from '@/contacts/services/civicPanelSummary.service'
 import { PriorityRoundTwoDrawService } from '@/priorities/services/priorityRoundTwoDraw.service'
 import { OpponentResearchScheduleService } from '@/raceOpponent/services/opponentResearchSchedule.service'
 import { PollExecutionService } from '@/polls/services/pollExecution.service'
@@ -470,6 +474,35 @@ export const JOBS = {
     // until it lands.
     alertAfterWaitingMinutes: 15,
   }),
+  // The warehouse counts behind a priority's results page: its themes'
+  // people in the read's cells, the tracts of each area, and the squares its
+  // respondents live in for the bubble map. Queued when a
+  // view finds the stored counts stale. Grouped by priority, so the newest
+  // refresh lands last.
+  priorityResultsCensusRefresh: defineJob({
+    schema: z.object({ priorityId: z.string().min(1) }),
+    worker: (job, { get }) => get(PriorityResultsService).refreshCensus(job),
+    // The results page shows its themes without a signal label until it
+    // lands.
+    alertAfterWaitingMinutes: 15,
+  }),
+  // A priority run's summary and top answer phrase for the results page,
+  // written once per run. Queued when the run's themes land and when a view
+  // finds the latest run without them. Keyed by run.
+  priorityResultsSummary: defineJob({
+    schema: z.object({ runId: z.string().min(1) }),
+    worker: (job, { get }) => get(PriorityResultsSummaryService).write(job),
+    // The results page shows no summary and the bare answer until it lands.
+    alertAfterWaitingMinutes: 15,
+  }),
+  // Counts where an office's civic panel members live for the Constituents
+  // page's bubble map. Queued when a view finds the stored bubbles stale.
+  civicPanelBubblesRefresh: defineJob({
+    schema: z.object({ organizationSlug: z.string().min(1) }),
+    worker: (job, { get }) => get(CivicPanelSummaryService).refreshBubbles(job),
+    // The page shows the list without a map until it lands.
+    alertAfterWaitingMinutes: 15,
+  }),
   // Samples a new poll's recipients and posts the CSV to Slack for Tevyn to
   // text. Sent with the poll's row, grouped by poll with pollExpansion so a
   // poll's runs never overlap.
@@ -657,6 +690,28 @@ export const JOBS = {
     worker: (job, { get }) => get(SynthesisStaleRunSweepService).repool(job),
     alertAfterWaitingMinutes: 30,
   }),
+  // Starts a synthesis run for one effort the stale-run sweep found owed
+  // one. Sent grouped by the effort.
+  feedbackSynthesisEffortRun: defineJob({
+    schema: z.object({
+      organizationSlug: z.string(),
+      outreachId: z.number().int(),
+    }),
+    worker: (job, { get }) =>
+      get(SynthesisStaleRunSweepService).runOwedEffort(job),
+    alertAfterWaitingMinutes: 30,
+  }),
+  // Pools a priority's sends again after its last pooled run failed. Sent
+  // by the stale-run sweep, grouped by the priority.
+  feedbackSynthesisPriorityRun: defineJob({
+    schema: z.object({
+      organizationSlug: z.string(),
+      priorityId: z.string(),
+    }),
+    worker: (job, { get }) =>
+      get(SynthesisStaleRunSweepService).runOwedPriority(job),
+    alertAfterWaitingMinutes: 30,
+  }),
   // Starts, polls or restarts one offline memo's Transcribe job. Sent every
   // minute, grouped by the memo.
   feedbackTranscriptionAdvance: defineJob({
@@ -805,6 +860,15 @@ export const JOBS = {
     // A large saved list resolves for minutes before the handoff.
     timeoutMinutes: 30,
     concurrency: 4,
+  }),
+  // Tells the official a Serve text send's results are in: the Segment
+  // event HubSpot emails and texts them from, queued with the claim on
+  // Outreach.resultsFinalAt when staff mark the last results file.
+  serveOutreachResultsReady: defineJob({
+    schema: z.object({ outreachId: z.number().int().positive() }),
+    worker: (job, { get }) =>
+      get(OutreachResultsAdminService).sendResultsReady(job),
+    alertAfterWaitingMinutes: 30,
   }),
   // The automated review of a paid Win text, after finalize and after every
   // edit of an unapproved one. messageHash is not an id: it lets the worker
@@ -1286,8 +1350,10 @@ export const SCHEDULES = {
       get(ContactUploadAbandonedSweepService).fanOut(job),
     alertAfterWaitingMinutes: 30,
   }),
-  // Every 10 minutes. Fails synthesis runs that never reported back, and
-  // sends one feedbackSynthesisRepool job per run owed a re-pool.
+  // Every 10 minutes. Fails synthesis runs that never reported back, sends
+  // one feedbackSynthesisRepool job per run owed a re-pool, one
+  // feedbackSynthesisEffortRun per effort owed a run, and one
+  // feedbackSynthesisPriorityRun per priority whose pooled run failed.
   feedbackSynthesisStaleRuns: defineSchedule({
     cron: '*/10 * * * *',
     worker: (job, { get }) => get(SynthesisStaleRunSweepService).sweep(job),

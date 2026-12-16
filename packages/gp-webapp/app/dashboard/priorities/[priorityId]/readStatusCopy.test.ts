@@ -78,9 +78,6 @@ describe('READ_STATUS_COPY.statusLine', () => {
     expect(READ_STATUS_COPY.label(short)).toBe(
       'Need a few more answers overall',
     )
-    expect(READ_STATUS_COPY.heldBack(short)).toBe(
-      "We'll show what we heard once enough people have answered.",
-    )
   })
 
   it('asks for more answers overall when a group with its own is only unsure', () => {
@@ -92,9 +89,6 @@ describe('READ_STATUS_COPY.statusLine', () => {
     })
     expect(READ_STATUS_COPY.statusLine(short)).toBe(
       'Need a few more answers overall',
-    )
-    expect(READ_STATUS_COPY.heldBack(short)).toBe(
-      "We'll show what we heard once enough people have answered.",
     )
     expect(READ_STATUS_COPY.namesGroups(short)).toBe(false)
   })

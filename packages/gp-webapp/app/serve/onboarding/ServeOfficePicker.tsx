@@ -309,7 +309,6 @@ export default function ServeOfficePicker({
             placeholder="Search by office name"
             value={nameFilter}
             onChange={(event) => setNameFilter(event.target.value)}
-            className="bg-muted/50"
           />
 
           {sortedPills.length > 0 ? (

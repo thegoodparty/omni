@@ -8,6 +8,8 @@ import type {
   OutreachResultsParseReport,
 } from '@goodparty_org/contracts'
 import { PERMISSIONS } from '@/lib/permissions'
+import { extractApiErrorMessage } from '@/lib/utils/sdkError'
+import { SdkError } from '@/shared/gpApi'
 import { getOutreachResultsGateway } from './gateway'
 import { checkResultsFile, uploadBlocker } from './lib/checkResultsFile'
 import { commitResults, requestParseReport } from './lib/resultsUpload'
@@ -64,6 +66,7 @@ interface UploadArgs {
   id: string
   fileName: string
   csv: string
+  final?: boolean
 }
 
 // A server action is a public POST endpoint. Whatever the page did before
@@ -102,4 +105,32 @@ export const commitResultsUpload = async (
   revalidatePath('/dashboard/outreach-results')
   revalidatePath(`/dashboard/outreach-results/${args.kind}/${args.id}`)
   return report
+}
+
+// Same gate as the upload: it rewrites the day every surface dates the send
+// by. Refusals come back as data, since a thrown server action reaches the
+// browser redacted in prod.
+export const correctSendDate = async (
+  id: string,
+  sentOn: string
+): Promise<{ error: string | null }> => {
+  const fallback = 'Could not save the date'
+  try {
+    const { email } = await requireUploader()
+    await getOutreachResultsGateway().correctSendDate(id, {
+      sentOn,
+      correctedBy: email,
+    })
+  } catch (error) {
+    return {
+      error:
+        error instanceof SdkError
+          ? extractApiErrorMessage(error, fallback)
+          : error instanceof Error
+            ? error.message
+            : fallback,
+    }
+  }
+  revalidatePath(`/dashboard/outreach-results/sms/${id}`)
+  return { error: null }
 }

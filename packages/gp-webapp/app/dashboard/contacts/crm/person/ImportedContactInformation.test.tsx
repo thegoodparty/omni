@@ -127,6 +127,42 @@ describe('<ImportedContactInformation>', () => {
     ).toBeInTheDocument()
   })
 
+  it('says a resident typed the address themselves', async () => {
+    api.mock('GET /v1/contacts/:personId/sources', {
+      status: 200,
+      data: sources({
+        fields: {
+          address: { kind: 'resident_signup' },
+          email: { kind: 'constituent_file' },
+          cellPhone: { kind: 'constituent_file' },
+          landline: { kind: 'constituent_file' },
+        },
+      }),
+    })
+
+    render(
+      <ImportedContactInformation
+        isWin={false}
+        person={{ ...person, email: null, landline: null }}
+        showMap={false}
+      />,
+    )
+
+    // The one detail a resident's own sign-up supplies. Not a link, because
+    // there is no upload behind it to open.
+    expect(
+      await within(fieldBlock('Address')).findByText('Came from their sign-up'),
+    ).toBeInTheDocument()
+    expect(
+      within(fieldBlock('Address')).queryByRole('link'),
+    ).not.toBeInTheDocument()
+    expect(
+      within(fieldBlock('Cell Phone Number')).getByText(
+        'Came from the constituent file',
+      ),
+    ).toBeInTheDocument()
+  })
+
   it('shows Unknown, and no source, for a detail nobody supplied', async () => {
     api.mock('GET /v1/contacts/:personId/sources', {
       status: 200,

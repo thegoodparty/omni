@@ -1,6 +1,6 @@
 ---
 title: A civic panel that ran out of texts can be asked, with one warning that it is short of its goal
-status: active
+status: superseded
 decided_by: [bryclevgp]
 date: 2026-11-23
 code: ['#4019']
@@ -15,7 +15,7 @@ scope:
   - packages/gp-webapp/app/dashboard/contacts/citizens-panel/**
 supersedes:
   - 2026-11-04-civic-panel-is-how-a-priority-hears-from-people.md
-superseded_by:
+superseded_by: 2026-12-14-what-was-heard-shows-at-any-read.md
 ---
 
 # A civic panel that ran out of texts can be asked, with one warning that it is short of its goal

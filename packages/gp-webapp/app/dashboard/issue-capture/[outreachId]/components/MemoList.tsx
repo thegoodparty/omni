@@ -52,7 +52,7 @@ const MemoList = ({
   // person's own words, with their own rules, and are not redesigned here.
   if (channel === 'text') {
     return (
-      <ul className="flex flex-col divide-y divide-border rounded-lg border border-border">
+      <ul className="m-0 flex flex-col divide-y divide-border rounded-lg border border-border bg-card p-0">
         {memos.map((memo) => (
           <li key={memo.id} className="flex flex-col gap-1 px-4 py-3">
             <p className="text-xs font-medium text-muted-foreground">
@@ -112,8 +112,7 @@ const MemoList = ({
                   {' · '}
                   <Button
                     variant="link"
-                    size="small"
-                    className="h-auto border-none p-0 align-baseline text-xs no-underline hover:underline"
+                    size="inline"
                     onClick={() => setPersonId(memo.personId)}
                   >
                     {copy.personInfo}

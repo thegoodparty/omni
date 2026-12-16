@@ -4,7 +4,7 @@ import os
 import re
 import threading
 from contextlib import contextmanager
-from typing import Optional, Dict, Any, Callable, Iterator, Literal, TypeVar
+from typing import Optional, Dict, Any, Callable, Iterator, TypeVar
 
 from dotenv import load_dotenv
 from shared.logger import get_logger
@@ -14,23 +14,6 @@ load_dotenv()
 logger = get_logger(__name__)
 
 T = TypeVar('T')
-
-# Whether a prompt returned by `load_prompt` came from the hosted Braintrust
-# build or the in-repo fallback (strict mode raises on an unsupplied
-# placeholder, which is the case this exists to surface — see
-# docs/braintrust.md). Carried onto the pipeline's completion events so a
-# fallback is visible somewhere logs actually reach Grafana.
-PromptSource = Literal['hosted', 'fallback']
-
-# Why a load fell back, carried next to the source so the line gp-api logs
-# says which one happened. 'mismatch' means the hosted prompt rendered but
-# strict mode refused the variables this code sends: fix belongs in the
-# prompt text or in cluster_analyzer.py. 'unavailable' means the prompt never
-# arrived at all -- a rejected BRAINTRUST_API_KEY, a network failure, or a
-# slug that does not exist: fix belongs with the credential or the service,
-# and no amount of comparing prompt placeholders will explain it.
-PromptFallbackReason = Literal['mismatch', 'unavailable']
-
 
 def flatten_prompt_messages(rendered: Any) -> str:
     """Collapse a Braintrust `prompt.build()` result into a single string.
@@ -94,8 +77,6 @@ class BraintrustClient:
         self._initialized = False
         self._cached_prompts: Dict[str, Any] = {}
         self._prompt_cache_lock = threading.Lock()
-        self._prompt_sources: Dict[str, PromptSource] = {}
-        self._prompt_fallback_reasons: Dict[str, PromptFallbackReason] = {}
 
     @classmethod
     def get_instance(cls) -> 'BraintrustClient':
@@ -123,8 +104,6 @@ class BraintrustClient:
         self._enabled = False
         self._initialized = False
         self._cached_prompts = {}
-        self._prompt_sources = {}
-        self._prompt_fallback_reasons = {}
 
     def init(self, project: str, api_key: Optional[str] = None) -> bool:
         if self._initialized:
@@ -311,7 +290,7 @@ class BraintrustClient:
         variables: Optional[Dict[str, Any]] = None,
     ) -> str:
         if not self._enabled or self._braintrust_module is None:
-            return self._fall_back(prompt_name, fallback_prompt, variables, 'unavailable')
+            return self._render_prompt(fallback_prompt, variables)
 
         try:
             prompt = self._braintrust_module.load_prompt(
@@ -319,11 +298,11 @@ class BraintrustClient:
             )
         except Exception as e:
             logger.warning(f"Failed to load prompt '{prompt_name}' from Braintrust: {e}")
-            return self._fall_back(prompt_name, fallback_prompt, variables, 'unavailable')
+            return self._render_prompt(fallback_prompt, variables)
 
         if prompt is None:
             logger.debug(f"Prompt '{prompt_name}' not found in Braintrust, using fallback")
-            return self._fall_back(prompt_name, fallback_prompt, variables, 'unavailable')
+            return self._render_prompt(fallback_prompt, variables)
 
         try:
             rendered = prompt.build(**(variables or {}), strict=True)
@@ -331,42 +310,9 @@ class BraintrustClient:
             logger.warning(
                 f"Prompt '{prompt_name}' does not render with the variables this code sends: {e}"
             )
-            return self._fall_back(prompt_name, fallback_prompt, variables, 'mismatch')
+            return self._render_prompt(fallback_prompt, variables)
 
-        # Sticky to 'fallback': one run calls this many times for the
-        # same prompt name (once per cluster), and a single fallback
-        # among otherwise-hosted calls is exactly the case this exists
-        # to surface. Don't let a later hosted call paper over it.
-        if self._prompt_sources.get(prompt_name) != 'fallback':
-            self._prompt_sources[prompt_name] = 'hosted'
         return flatten_prompt_messages(rendered)
-
-    def _fall_back(
-        self,
-        prompt_name: str,
-        fallback_prompt: str,
-        variables: Optional[Dict[str, Any]],
-        reason: PromptFallbackReason,
-    ) -> str:
-        self._prompt_sources[prompt_name] = 'fallback'
-        # First reason wins, for the same reason the source does.
-        self._prompt_fallback_reasons.setdefault(prompt_name, reason)
-        return self._render_prompt(fallback_prompt, variables)
-
-    def get_prompt_fallback_reason(self, prompt_name: str) -> Optional[PromptFallbackReason]:
-        """Why `load_prompt` fell back for this name, or None when it did not.
-        The first reason recorded wins, so a credential failure followed by a
-        hosted render still reports the failure."""
-        return self._prompt_fallback_reasons.get(prompt_name)
-
-    def get_prompt_source(self, prompt_name: str) -> Optional[PromptSource]:
-        """Where `load_prompt` got this name's prompt from, across every
-        call made for it since the client was (re)initialized. Sticky to
-        'fallback': a run calls `load_prompt` once per cluster for the same
-        prompt name, and once any of those calls falls back this stays
-        'fallback' even if a later call for the same name renders hosted.
-        None if `load_prompt` has never been called for it."""
-        return self._prompt_sources.get(prompt_name)
 
     def _render_prompt(self, prompt: str, variables: Optional[Dict[str, Any]]) -> str:
         if not variables:
@@ -508,16 +454,6 @@ def load_prompt_from_braintrust(
     return BraintrustClient.get_instance().load_prompt(
         prompt_name, fallback_prompt, variables
     )
-
-
-def get_prompt_source(prompt_name: str) -> Optional[PromptSource]:
-    return BraintrustClient.get_instance().get_prompt_source(prompt_name)
-
-
-def get_prompt_fallback_reason(
-    prompt_name: str,
-) -> Optional[PromptFallbackReason]:
-    return BraintrustClient.get_instance().get_prompt_fallback_reason(prompt_name)
 
 
 def flush_logs() -> None:

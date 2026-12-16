@@ -14,8 +14,8 @@ import {
 } from 'helpers/resolvePostAuthRedirectPath.util'
 import { getCookie, setCookie } from 'helpers/cookieHelper'
 import { ORG_SLUG_COOKIE } from '@shared/organizations/constants'
+import { residentOnlyOfficeSlugFrom } from '@shared/organizations/residentOnly'
 import { resolveSlug } from '@shared/hooks/useSelectedOrgSlug'
-import { canBeAmbientOrg } from '@shared/organizations/resolveOrgSlug'
 import { trackRegistrationCompleted } from 'helpers/analyticsHelper'
 import { getReadyAnalytics } from '@shared/utils/analytics'
 import { isSafeInternalPath } from 'helpers/isSafeInternalPath'
@@ -64,6 +64,7 @@ const PostAuthRedirectPage = () => {
         // candidate onboarding instead of /volunteer (ENG-11071) — so retry
         // with backoff a couple of times before giving up.
         let organizations: Organization[] = []
+        let organizationsRead = false
         const ORG_FETCH_RETRY_DELAYS_MS = [500, 1000]
         for (let attempt = 0; ; attempt++) {
           const res = await clientRequest(
@@ -73,6 +74,7 @@ const PostAuthRedirectPage = () => {
           )
           if (res.ok) {
             organizations = res.data.organizations
+            organizationsRead = true
             break
           }
           const delay = ORG_FETCH_RETRY_DELAYS_MS[attempt]
@@ -86,13 +88,7 @@ const PostAuthRedirectPage = () => {
         // link points there, select that org explicitly — otherwise
         // `resolveSlug` falls back to the first org and those pages can't find
         // the elected office, bouncing the user to /dashboard.
-        // `canBeAmbientOrg`: a resident panel is an `eo-` org with an
-        // electedOfficeId, so without the role filter a panel would be taken
-        // for the user's own office and written into the cookie — the slug that
-        // 403s every org-scoped call afterwards.
-        const electedOrg = organizations.find(
-          (o) => o.electedOfficeId && canBeAmbientOrg(o),
-        )
+        const electedOrg = organizations.find((o) => o.electedOfficeId)
         // Only switch to the elected-office org for actual serve routes. The
         // public /serve/welcome redemption page is deliberately excluded by
         // isServeRoutePath so landing there can't overwrite the org-slug cookie
@@ -105,10 +101,7 @@ const PostAuthRedirectPage = () => {
         )
         const serveOrg =
           organizations.find(
-            (o) =>
-              o.electedOfficeId &&
-              o.slug === handedOffSlug &&
-              canBeAmbientOrg(o),
+            (o) => o.electedOfficeId && o.slug === handedOffSlug,
           ) ?? electedOrg
         const slug =
           wantsServe && serveOrg ? serveOrg.slug : resolveSlug(organizations)
@@ -126,22 +119,34 @@ const PostAuthRedirectPage = () => {
           organizations.find((o) => o.slug === slug) ?? organizations[0]
         activeOrgIsVolunteer = activeOrg?.role === 'volunteer'
 
-        // A panel membership is not an account: it opens no org-scoped route,
-        // so a resident whose panel is ALL they hold has exactly one page and
-        // none of the candidate/volunteer routing below applies to them.
+        // A resident holds no organization membership row, so a resident-only
+        // account is a zero-org account. A brand-new signup is also zero-org,
+        // so the civic panel seat is the signal that tells them apart. Looked
+        // up only when there are no orgs: any org at all means the account is
+        // not resident-only and the panel is only reachable from the resident
+        // shell. An unread org list is not zero orgs: retries exhausted, so
+        // treat the account as an established user rather than sending a
+        // panel member off their account on an unread answer.
         //
         // Computed here, above the phone step, because that step is the same
         // case: residents sign up with no phone by design, so sending them to
         // collect one would gate their only page behind a form for data this
         // account never uses.
-        //
-        // `[].every` is true, so this is ALSO the zero-org session. The two
-        // cohorts are not interchangeable: the team-invite probe below wants
-        // both, while the phone step must still run for a brand-new zero-org
-        // account. `holdsResidentOrg` is the panel-holding half.
-        const isResidentOnly = organizations.every((o) => o.role === 'resident')
-        const holdsResidentOrg = isResidentOnly && organizations.length > 0
-        residentOnlySlug = holdsResidentOrg ? (activeOrg?.slug ?? null) : null
+        const isZeroOrgSession = organizationsRead && organizations.length === 0
+        let holdsResidentPanel = false
+        if (isZeroOrgSession) {
+          const panelsRes = await clientRequest(
+            'GET /v1/resident-join/panels',
+            {},
+            { ignoreResponseError: true },
+          )
+          const panels = panelsRes.ok ? panelsRes.data.panels : []
+          residentOnlySlug = residentOnlyOfficeSlugFrom(
+            organizationsRead ? organizations : null,
+            panels,
+          )
+          holdsResidentPanel = residentOnlySlug !== null
+        }
 
         const [userRes, statusRes, electedRes, electedMineRes] =
           await Promise.all([
@@ -188,14 +193,13 @@ const PostAuthRedirectPage = () => {
         // anything else. A volunteer and a resident keep their own routing:
         // SMS is not a surface either of them has, so the step would only gate
         // their real destination behind a form. The resident exemption needs a
-        // panel actually held — a zero-org account is `isResidentOnly` but has
-        // nothing to be exempted for, so it still collects the phone. Runs
-        // before the registration tracking below so the CRM registration
-        // carries the phone. The phone page returns here once the number is
-        // saved.
+        // panel actually held — a brand-new zero-org account holds none, so it
+        // still collects the phone. Runs before the registration tracking
+        // below so the CRM registration carries the phone. The phone page
+        // returns here once the number is saved.
         if (
           !activeOrgIsVolunteer &&
-          !holdsResidentOrg &&
+          !holdsResidentPanel &&
           needsPhoneStep(user)
         ) {
           window.location.replace(
@@ -298,15 +302,11 @@ const PostAuthRedirectPage = () => {
         // An invitee who signed up organically never received Clerk's
         // metadata copy (ENG-11027) — gp-api resolves their invite from the
         // pending invitation on their verified email instead. Probed only for
-        // zero-org and resident-only sessions: those are the two cohorts an
-        // unaccepted invite can still apply to (a resident holds one panel
-        // membership and no team seat), and it keeps this Clerk-backed lookup
-        // off the hot path of every established user's login. `isResidentOnly`
-        // is deliberately the zero-org-INCLUSIVE test here: a resident who
-        // joined a panel is reached because their membership means a plain
-        // `length === 0` test missed them, and skipping it stranded exactly
-        // the person an invite is still for.
-        if (!hasPendingTeamInvite && isResidentOnly) {
+        // zero-org sessions (which a resident-only account also is, since a
+        // panel seat is not an org membership): an unaccepted invite can still
+        // apply there, and it keeps this Clerk-backed lookup off the hot path
+        // of every established user's login.
+        if (!hasPendingTeamInvite && isZeroOrgSession) {
           try {
             const inviteRes = await clientRequest(
               'GET /v1/organizations/team/invites/mine',

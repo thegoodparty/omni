@@ -12,8 +12,9 @@ import {
   SynthesisScope,
 } from '@/generated/prisma'
 import { useTestService } from '@/test-service'
-import { ContactsService } from '@/contacts/services/contacts.service'
 import { FeaturesService } from '@/features/services/features.service'
+import { LlmService } from '@/llm/services/llm.service'
+import { RESULTS_SUMMARY_SYSTEM_PROMPT } from '@/priorities/services/priorityResultsSummary.service'
 import { FeedbackSynthesisService } from '../services/feedbackSynthesis.service'
 import { FeedbackSynthesisIngestService } from '../services/feedbackSynthesisIngest.service'
 import { FeedbackThemeIssueMatchService } from '../services/feedbackThemeIssueMatch.service'
@@ -104,10 +105,23 @@ describe('feedback synthesis across a priority', () => {
         scheduled.push(args)
       })
     onTestFinished(() => spy.mockRestore())
-    vi.spyOn(
-      service.app.get(ContactsService),
-      'pointsForPeople',
-    ).mockResolvedValue({ points: [], truncated: false })
+    const llm = service.app.get(LlmService)
+    const real = llm.jsonCompletion.bind(llm)
+    // The results page's summary, written by a job once a run's themes land.
+    const model = vi
+      .spyOn(llm, 'jsonCompletion')
+      .mockImplementation(async (options) =>
+        options.messages[0]?.content === RESULTS_SUMMARY_SYSTEM_PROMPT
+          ? ({
+              object: options.schema.parse({
+                summary: 'Most said the drains back up.',
+                topPhrase: 'raised drains backing up',
+              }),
+              tokens: 0,
+            } as Awaited<ReturnType<LlmService['jsonCompletion']>>)
+          : real(options),
+      )
+    onTestFinished(() => model.mockRestore())
 
     slug = await createServeOrg(service)
     priorityId = await createPriority('Oak Street flooding')
@@ -215,6 +229,43 @@ describe('feedback synthesis across a priority', () => {
     ).toBe(0)
   })
 
+  it("keeps each theme's answer and splits the results by it", async () => {
+    const texted = await replies(5)
+    const started = await run()
+
+    await ingest().handle(
+      completionEvent(started.id, [
+        {
+          theme: 'Keep the drains crew',
+          memberIds: texted.slice(0, 4).map((r) => r.id),
+          answer: 'Keep current crew',
+        },
+        {
+          theme: 'Hire a contractor',
+          memberIds: [texted[4]!.id],
+          answer: 'Hire a contractor',
+        },
+        { theme: 'Street closes', memberIds: [texted[0]!.id] },
+      ]),
+    )
+
+    const themes = await service.prisma.feedbackTheme.findMany({
+      where: { runId: started.id },
+      orderBy: { rank: 'asc' },
+    })
+    expect(themes.map((theme) => theme.answer)).toEqual([
+      'Keep current crew',
+      'Hire a contractor',
+      null,
+    ])
+    const overview = (await results()).data.overview
+    expect(overview?.questionType).toBe('choice')
+    expect(overview?.answers).toEqual([
+      { label: 'Keep current crew', people: 4, share: 0.8 },
+      { label: 'Hire a contractor', people: 1, share: 0.2 },
+    ])
+  })
+
   it('replaces the last pooled run and shows its themes in the results', async () => {
     const texted = await replies(4)
     await service.prisma.pollIndividualMessage.create({
@@ -255,6 +306,16 @@ describe('feedback synthesis across a priority', () => {
         })
       ).status,
     ).toBe(SynthesisRunStatus.superseded)
+    await service.jobs.settle()
+    expect(
+      await service.prisma.feedbackSynthesisRun.findUniqueOrThrow({
+        where: { id: second.id },
+        select: { resultSummary: true, topAnswerPhrase: true },
+      }),
+    ).toEqual({
+      resultSummary: 'Most said the drains back up.',
+      topAnswerPhrase: 'raised drains backing up',
+    })
     const res = await results()
     expect(res.status).toBe(HttpStatus.OK)
     expect(res.data.summarizing).toBe(false)

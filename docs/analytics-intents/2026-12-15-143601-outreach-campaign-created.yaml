@@ -1,0 +1,4 @@
+event: Outreach - Campaign Created
+intent: changed
+reason: Adds sentToCivicPanel, true when the audience list can only hold civic panel members, so CaS can count sends to a civic panel in HubSpot without matching campaign names.
+date: '2026-12-15'

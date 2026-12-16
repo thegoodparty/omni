@@ -1,6 +1,6 @@
 ---
 title: A resident's address is per user, their consent is per office
-status: active
+status: superseded
 decided_by: [swain]
 date: 2026-12-12
 code: ['#4502']
@@ -11,7 +11,7 @@ scope:
   - packages/contracts/src/residentJoin/**
   - packages/gp-webapp/app/resident/**
 supersedes: []
-superseded_by:
+superseded_by: 2026-12-15-resident-membership-lives-on-the-civic-panel.md
 ---
 
 # A resident's address is per user, their consent is per office

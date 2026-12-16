@@ -18,6 +18,7 @@ import {
   OnboardingFocusSchema,
   OnboardingPriorityOptionsSchema,
   PriorityReadStatusSchema,
+  type PriorityReadStatus,
   PriorityResultsSchema,
   PrioritySchema,
   PriorityThemeCommentsSchema,
@@ -82,12 +83,31 @@ export class PrioritiesController {
   @Get()
   @McpTool({ description: 'List priorities for the elected office.' })
   @ResponseSchema(z.array(PrioritySchema))
-  async list(@ReqElectedOffice() electedOffice: ElectedOffice) {
-    const [priorities, names] = await Promise.all([
+  async list(
+    @ReqElectedOffice() electedOffice: ElectedOffice,
+    @ReqUser() user: User,
+  ) {
+    const [priorities, names, resultsOn] = await Promise.all([
       this.prioritiesService.listActive(electedOffice.id),
       this.officialNames(electedOffice),
+      this.features.isFeatureEnabled({
+        user,
+        feature: SERVE_CITIZEN_PANELS_FLAG,
+      }),
     ])
-    return priorities.map((priority) => this.toApi(priority, names))
+    // How many have answered, so the list can say results are in without
+    // waiting for the agent's next turn to move the step.
+    const reads = resultsOn
+      ? await this.priorityResults.readStatuses(
+          electedOffice.organizationSlug,
+          priorities.map(({ id }) => id),
+        )
+      : new Map<string, PriorityReadStatus>()
+    return priorities.map((priority) => {
+      const answers = reads.get(priority.id)?.answers
+      const dto = this.toApi(priority, names)
+      return answers === undefined ? dto : { ...dto, answers }
+    })
   }
 
   // The office's official, whose name a shown nextAction must not use.

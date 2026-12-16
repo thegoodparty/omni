@@ -34,6 +34,7 @@ describe('ContactEngagementService', () => {
     }
     let mockContactInteractionTextService: {
       findMany: ReturnType<typeof vi.fn>
+      sendDaysFor: ReturnType<typeof vi.fn>
     }
     let mockContactInteractionRobocallService: {
       findMany: ReturnType<typeof vi.fn>
@@ -69,6 +70,7 @@ describe('ContactEngagementService', () => {
       }
       mockContactInteractionTextService = {
         findMany: vi.fn().mockResolvedValue([]),
+        sendDaysFor: vi.fn().mockResolvedValue(new Map()),
       }
       mockContactInteractionRobocallService = {
         findMany: vi.fn().mockResolvedValue([]),
@@ -859,6 +861,8 @@ describe('ContactEngagementService', () => {
             manual: false,
             outreachId: 55,
             replies: [],
+            sentOn: null,
+            firstReplyAt: null,
           },
         },
         {

@@ -17,6 +17,10 @@ import {
 } from '@styleguide'
 import DashboardLayout from 'app/dashboard/shared/DashboardLayout'
 import {
+  outreachHubHref,
+  outreachHubPath,
+} from 'app/dashboard/shared/outreachRoutes'
+import {
   fetchOutreachDetail,
   fetchServeOutreachDetail,
   useOutreachDetail,
@@ -30,7 +34,6 @@ import { reportQueryOptions } from '../queries'
 import DownloadNotesLink from './DownloadNotesLink'
 import MemoList, { type MemoListItem } from './MemoList'
 import ReportCounts from './ReportCounts'
-import SummarizeButton from './SummarizeButton'
 import SummarizingBanner from './SummarizingBanner'
 import ThemeGrid from './ThemeGrid'
 import UnderFloorList from './UnderFloorList'
@@ -54,12 +57,10 @@ const VISIBLE_NOTES = 10
 const EveryNote = ({
   memos,
   channel,
-  outreachId,
   isServe,
 }: {
   memos: MemoListItem[]
   channel: FeedbackReportResponse['channel']
-  outreachId: number
   isServe: boolean
 }) => {
   const copy = whatWeHeardCopy(isServe)
@@ -71,17 +72,9 @@ const EveryNote = ({
   const hidden = memos.length - shown.length
   return (
     <section aria-labelledby={headingId} className="flex flex-col gap-3">
-      <div className="flex items-center justify-between gap-3">
-        <h2 id={headingId} className="text-lg font-semibold text-foreground">
-          {copy.everyNoteHeading(channel)}
-        </h2>
-        <DownloadNotesLink
-          outreachId={outreachId}
-          hasNotes={memos.length > 0}
-          channel={channel}
-          isServe={isServe}
-        />
-      </div>
+      <h2 id={headingId} className="text-lg font-semibold text-foreground">
+        {copy.everyNoteHeading(channel)}
+      </h2>
       <MemoList memos={shown} channel={channel} isServe={isServe} />
       {hidden > 0 && (
         <div className="mt-1 flex justify-center">
@@ -119,12 +112,7 @@ const ReportBody = ({
     return (
       <>
         <SummarizingBanner isServe={isServe} />
-        <EveryNote
-          memos={memos}
-          channel={report.channel}
-          outreachId={outreachId}
-          isServe={isServe}
-        />
+        <EveryNote memos={memos} channel={report.channel} isServe={isServe} />
       </>
     )
   }
@@ -135,7 +123,6 @@ const ReportBody = ({
         floor={report.floor}
         memos={memos}
         channel={report.channel}
-        outreachId={outreachId}
         isServe={isServe}
       />
     )
@@ -157,12 +144,13 @@ const ReportBody = ({
           isServe={isServe}
         />
       )}
-      <EveryNote
-        memos={memos}
-        channel={report.channel}
-        outreachId={outreachId}
-        isServe={isServe}
-      />
+      {/* Once a text send has themes, the replies are read through them
+          and the download; listing every reply under them buried the
+          themes. A door or phone note is the canvasser's summary with its
+          issues, and stays listed. */}
+      {report.channel === 'text' && report.themes.length > 0 ? null : (
+        <EveryNote memos={memos} channel={report.channel} isServe={isServe} />
+      )}
     </>
   )
 }
@@ -202,9 +190,7 @@ const WhatWeHeardPage = ({ outreachId, isServe }: WhatWeHeardPageProps) => {
 
   return (
     <DashboardLayout
-      pathname={
-        isServe ? '/dashboard/constituent-outreach' : '/dashboard/outreach'
-      }
+      pathname={outreachHubPath(!isServe)}
       showAlert={false}
       // Empty until the outreach loads rather than a placeholder that would
       // flash and then change.
@@ -223,17 +209,14 @@ const WhatWeHeardPage = ({ outreachId, isServe }: WhatWeHeardPageProps) => {
             when the link said (a phone list, a turf). Otherwise the hub: the
             Win hub reopens this effort's details when it is named in the
             URL, so the way back lands on the drawer the reader came from.
-            Serve's hub takes no such parameter. */}
+            Serve's is linked on its own, as it always has been. */}
         <Button asChild variant="ghost">
           {/* Reads "Back" like the CRM sheet's, and names the hub it
               returns to for a screen reader. */}
           <Link
             aria-label={from === null ? copy.backToOutreach : copy.backLabel}
             href={
-              from ??
-              (isServe
-                ? '/dashboard/constituent-outreach'
-                : `/dashboard/outreach?outreachId=${outreachId}`)
+              from ?? outreachHubHref(isServe ? null : outreachId, !isServe)
             }
           >
             <ArrowLeftIcon className="size-4" aria-hidden />
@@ -241,14 +224,14 @@ const WhatWeHeardPage = ({ outreachId, isServe }: WhatWeHeardPageProps) => {
           </Link>
         </Button>
         {/* The page's one action sits at the right of the bar, where Voter
-            Data's Create new list sits. */}
-        {report && report.run?.status !== 'running' && (
-          <SummarizeButton
+            Data's Create new list sits: every note or reply as a file.
+            Themes start on their own when an effort finishes. */}
+        {report && (
+          <DownloadNotesLink
             outreachId={outreachId}
-            report={report}
-            reportUpdatedAt={reportQuery.dataUpdatedAt}
+            hasNotes={report.memos.length > 0}
+            channel={report.channel}
             isServe={isServe}
-            underFloor={report.denominators.confirmed < report.floor}
           />
         )}
       </div>

@@ -18,7 +18,6 @@ import type { OrganizationRole } from '@goodparty_org/contracts'
 import { getCookie, setCookie } from 'helpers/cookieHelper'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import { ORG_SLUG_COOKIE } from '@shared/organizations/constants'
-import { canBeAmbientOrg } from '@shared/organizations/resolveOrgSlug'
 import { useSelectedOrgSlug } from '@shared/hooks/useSelectedOrgSlug'
 import { useFeatureFlags } from '@shared/experiments/FeatureFlagsProvider'
 import {
@@ -39,7 +38,6 @@ import { useIsMobile } from '@styleguide/hooks/use-mobile'
 import { usePathname, useRouter } from 'next/navigation'
 import { PlanBadge } from 'app/dashboard/shared/plan/PlanBadge'
 import { useBadgePlan } from 'app/dashboard/shared/plan/useBadgePlan'
-import { residentPath } from 'app/join/paths'
 
 const SHARED_PATHS = [
   '/dashboard/profile',
@@ -144,14 +142,9 @@ export const OrganizationProvider = ({
     initialSlug,
   )
 
-  // A resident panel is never the ambient org (see `canBeAmbientOrg`), so it
-  // never resolves as the selection: an account that holds one plus anything
-  // else lands on its own org even if the stored slug names the panel.
   const selectedOrganization = useMemo(
     () =>
-      organizations.find(
-        (o) => o.slug === selectedSlug && canBeAmbientOrg(o),
-      ) ?? organizations.find(canBeAmbientOrg),
+      organizations.find((o) => o.slug === selectedSlug) ?? organizations[0],
     [organizations, selectedSlug],
   )
 
@@ -241,12 +234,6 @@ export const OrganizationProvider = ({
   // already in effect.
   const setSelectedSlug = useCallback(
     (slug: string) => {
-      // The cookie is the ambient org for every request's header, so a panel
-      // may never be written into it — it opens no org-scoped route, and the
-      // whole dashboard would answer 403. Callers navigate to `/resident/<slug>`
-      // without selecting it.
-      const target = organizations.find((o) => o.slug === slug)
-      if (target && !canBeAmbientOrg(target)) return
       setRawSelectedSlug(slug)
       setCookie(ORG_SLUG_COOKIE, slug)
       void refreshFlags()
@@ -275,10 +262,8 @@ export const OrganizationProvider = ({
 // picker and the resident shell's own list — and a resident who also has a
 // campaign, office or volunteer seat must land in the right one whichever of
 // them they used. `volunteer` gets the reductive shell (ENG-11052); a Serve
-// office opens on chief of staff; a resident membership is not a dashboard at
-// all, so it goes back to the office's own panel page.
+// office opens on chief of staff.
 export const orgHomePath = (org: Organization | undefined): string => {
-  if (org?.role === 'resident') return residentPath(org.slug)
   if (org?.role === 'volunteer') return '/volunteer'
   return org?.electedOfficeId ? '/dashboard/chief-of-staff' : '/dashboard'
 }
@@ -300,33 +285,33 @@ const trackOrgSwitch = (org: Organization) => {
 
 // The resident shell's switcher. A resident has no dashboard and no sidebar, so
 // this is a menu in their own header rather than `OrganizationPicker` (a
-// sidebar item), and it takes the list as props instead of reading the org
-// context: the panel this page is showing is not the ambient org (it must never
-// be, see `residentOnlyOfficeSlug`), so the context would name the wrong one in
-// the trigger. It shares the picker's destination rule (`orgHomePath`), so a
-// resident who also holds a campaign, an office or a volunteer seat has one way
-// back to it from the panel.
+// sidebar item). A resident holds no organization membership for the panel they
+// are viewing, so the org list it is given contains only the real orgs the
+// account also holds (a campaign, an office, a volunteer seat). It shares the
+// picker's destination rule (`orgHomePath`), so that person has one way back to
+// their own home from the panel.
 //
-// It renders nothing for a user who holds only their resident membership: there
-// is nothing to switch to, and a control with one item is a dead end.
+// It renders nothing for a resident-only account, which holds no organizations
+// at all: there is nothing to switch to, and a control with one item is a dead
+// end.
 export const ResidentOrgSwitcher = ({
   organizations,
-  activeSlug,
+  label,
 }: {
   organizations: Organization[]
-  activeSlug: string
+  label?: string
 }): React.JSX.Element | null => {
   const router = useRouter()
   const ctx = useContext(OrganizationContext)
 
-  if (organizations.length < 2 || !ctx) return null
+  if (organizations.length === 0 || !ctx) return null
 
   const { setSelectedSlug } = ctx
   const selected =
-    organizations.find((org) => org.slug === activeSlug) ?? organizations[0]
+    organizations.find((org) => org.slug === ctx.selected?.slug) ??
+    organizations[0]
 
   const handleOrgSwitch = (org: Organization) => {
-    if (!selected || org.slug === selected.slug) return
     trackOrgSwitch(org)
     // Through the provider, never the cookie directly: it owns the selection,
     // and a cookie written behind its back diverges from the slug it holds, so
@@ -334,10 +319,10 @@ export const ResidentOrgSwitcher = ({
     // back. It also refreshes the org-scoped flags and clears the departed
     // org's client cache, both of which a bare cookie write would skip.
     //
-    // A panel is the exception, and never becomes the selection: moving
-    // between panels only navigates, so the cookie keeps naming the org the
-    // account actually lives in.
-    if (canBeAmbientOrg(org)) setSelectedSlug(org.slug)
+    // Every item navigates, including the org already selected: on the panel
+    // shell the context's selection is the account's own org and clicking it is
+    // exactly the way back to that org's home.
+    setSelectedSlug(org.slug)
     startTransition(() => router.push(orgHomePath(org)))
   }
 
@@ -346,7 +331,7 @@ export const ResidentOrgSwitcher = ({
       <DropdownMenuTrigger asChild>
         <Button variant="ghost" size="small" className="gap-1">
           <span className="max-w-[200px] truncate">
-            {selected?.name ?? 'Your account'}
+            {label ?? selected?.name ?? 'Your account'}
           </span>
           <ChevronDownIcon className="size-4" />
         </Button>
@@ -419,14 +404,6 @@ export const OrganizationPicker = () => {
   const handleOrgSwitch = (org: Organization) => {
     if (org.slug === selected.slug) return
     trackOrgSwitch(org)
-    // A panel can be visited but never selected: the cookie stays on the org
-    // the account lives in, or every dashboard call under the panel's header
-    // 403s. `canBeAmbientOrg` is the same rule `resolveOrgSlug` applies to the
-    // cookie, so the two can't disagree.
-    if (!canBeAmbientOrg(org)) {
-      startTransition(() => router.push(orgHomePath(org)))
-      return
-    }
     const isOnSharedPage = SHARED_PATHS.some((p) => pathname?.startsWith(p))
     if (isOnSharedPage) {
       setSelectedSlug(org.slug)

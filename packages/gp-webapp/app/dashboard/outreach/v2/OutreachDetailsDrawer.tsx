@@ -100,7 +100,7 @@ import {
 } from 'app/dashboard/campaign-verification/verificationCopy'
 import { useSmsCompliance } from 'app/dashboard/shared/smsCutoff/useSmsCompliance'
 import { type ResumeChannel } from './gate/gateCopy'
-import { shortOutreachDate } from './outreachDate.util'
+import { outreachRowDate, shortOutreachDate } from './outreachDate.util'
 import {
   fetchOutreachDetail,
   outreachDetailQueryKey,
@@ -833,8 +833,9 @@ export const OutreachDetailsDrawer = ({
     })
 
   // A saved draft reads its planned day and list size, as its history row does.
-  const displayDate = row?.plannedSendAt ?? row?.date ?? row?.createdAt
-  const dateOptions = { instant: isEmailRow(row) }
+  const shownDate = row ? outreachRowDate(row) : null
+  const displayDate = shownDate?.raw
+  const dateOptions = { instant: !shownDate?.dayOnly && isEmailRow(row) }
   const voterFileFilter = (row as DetailRow | null)?.voterFileFilter
   const audienceLabels = formatAudienceLabels(voterFileFilter || {})
   // The canvas always shows an audience pill; our rows only have one when the
@@ -950,8 +951,8 @@ export const OutreachDetailsDrawer = ({
       <div className="shrink-0 border-t border-border bg-background px-4 py-4 lg:px-6">
         <div className="mx-auto flex w-full max-w-[608px] items-center gap-3">
           <Button
-            variant="ghost"
-            className="shrink-0 text-destructive hover:bg-destructive/10"
+            variant="ghostDestructive"
+            className="shrink-0"
             onClick={() => setDraftDeleteConfirmOpen(true)}
           >
             <Trash2Icon className="size-4" />
@@ -1077,8 +1078,8 @@ export const OutreachDetailsDrawer = ({
             </Button>
           )}
           <Button
-            variant="outline"
-            className="flex-1 border-destructive text-destructive hover:bg-destructive/10"
+            variant="ghostDestructive"
+            className="flex-1"
             disabled={cancelMutation.isPending}
             onClick={() => setCancelConfirmOpen(true)}
           >
@@ -1254,8 +1255,8 @@ export const OutreachDetailsDrawer = ({
                       isPhoneBanking &&
                       phoneBanking && (
                         <Button
-                          variant="ghost"
-                          className="shrink-0 text-destructive hover:bg-destructive/10"
+                          variant="ghostDestructive"
+                          className="shrink-0"
                           onClick={() => setDeleteConfirmOpen(true)}
                         >
                           <Trash2Icon className="size-4" />
@@ -1395,6 +1396,14 @@ export const OutreachDetailsDrawer = ({
       >
         {row && (
           <>
+            {/* What people said is why an official opens a finished text,
+                so it leads the drawer as its main action. It says nothing
+                until somebody has replied, and a send on a priority opens
+                the priority's results, the same page Priorities shows. */}
+            {isServe && isSms && isCompleted && (
+              <WhatWeHeardLink outreachId={row.id} isServe primary />
+            )}
+
             {(audienceName || audienceLabels.length > 0) && (
               // "Applied filters" describes what BUILT the audience, which is
               // the right title for a send composed out of voter-file
@@ -1608,16 +1617,6 @@ export const OutreachDetailsDrawer = ({
                 filters — see SmsRepliesSection's own note. */}
             {isServe && isSms && isCompleted && (
               <>
-                {/* The replies are grouped into themes the way a turf's
-                    notes are, so a send with replies gets the same way into
-                    its report. The counted link rather than the drawer's
-                    action: it says nothing until somebody has replied, which
-                    for a text send is the whole question. */}
-                <WhatWeHeardLink
-                  outreachId={row.id}
-                  isServe
-                  className="rounded-lg border border-border bg-card p-4"
-                />
                 <SmsRepliesSection outreachId={row.id} mode="serve" />
               </>
             )}
@@ -1653,16 +1652,13 @@ export const OutreachDetailsDrawer = ({
                 {receiptUrl && (
                   <Button
                     type="button"
-                    // px-0 loses to the size variant's has-[>svg]:px-4
-                    // (different modifier group in tailwind-merge), so
-                    // the icon needs its own zero to sit flush left.
-                    variant="link"
-                    className="h-auto px-0 no-underline has-[>svg]:px-0"
+                    variant="ghostPrimary"
+                    size="small"
+                    icon={<ReceiptIcon aria-hidden />}
                     onClick={() => {
                       window.open(receiptUrl, '_blank', 'noopener')
                     }}
                   >
-                    <ReceiptIcon className="size-4" />
                     View receipt
                   </Button>
                 )}

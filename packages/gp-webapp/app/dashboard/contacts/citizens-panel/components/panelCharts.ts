@@ -7,13 +7,11 @@ import {
   type CivicPanelMilestone,
   type CivicPanelShortGroup,
   type CivicPanelJoinedBy,
-  type CivicPanelCompositionGroup,
   type CivicPanelCompositionPlace,
-  type UnderrepresentedGroup,
 } from '@goodparty_org/contracts'
 
 // The district as a 100-seat half circle, and the panel's groups as petals:
-// pure geometry and allocation, drawn by CivicPanelSeats and
+// pure geometry and allocation, drawn by CivicPanelHero and
 // CivicPanelBloom.
 
 export const SEAT_COUNT = 100
@@ -279,12 +277,41 @@ export type PetalBucket = 'over' | 'under' | 'even'
 export const petalBucket = (ratio: number): PetalBucket =>
   Math.abs(ratio - 1) < EVEN_WITHIN ? 'even' : ratio > 1 ? 'over' : 'under'
 
+// The petals' color: under half its share, short of about even, or about
+// even and more. The bubble map keeps `bucket`'s over, under and even.
+export const HALF_SHARE = 0.5
+
+export type PetalReach = 'low' | 'short' | 'met'
+
+export const petalReach = (ratio: number): PetalReach =>
+  petalBucket(ratio) !== 'under' ? 'met' : ratio < HALF_SHARE ? 'low' : 'short'
+
+// A share as a whole percent. Under 1% but above none reads "<1%", so a
+// small group never reads as none.
+export const sharePercent = (share: number): string => {
+  const percent = share * 100
+  if (percent <= 0) return '0%'
+  if (percent < 1) return '<1%'
+  return `${Math.round(percent)}%`
+}
+
+// One petal's input: a group or a place, its share of the district and of
+// who it is drawn from (members, or a priority's answers).
+export interface BloomItem {
+  key: string
+  label: string
+  districtShare: number
+  memberShare: number
+}
+
 export interface Petal {
-  group: UnderrepresentedGroup
+  key: string
+  label: string
   ratio: number
   bucket: PetalBucket
-  // Whole percent of its share, for the label.
-  percent: number
+  reach: PetalReach
+  districtShare: number
+  memberShare: number
   radius: number
   a0: number
   a1: number
@@ -295,11 +322,11 @@ export interface Bloom {
   petals: Petal[]
   atShare: number
   ringRadius: number
-  // The group furthest under its share, null when none is.
-  furthestUnder: UnderrepresentedGroup | null
+  // The key of the petal furthest under its share, null when none is.
+  furthestUnder: string | null
 }
 
-export const buildBloom = (groups: CivicPanelCompositionGroup[]): Bloom => {
+export const buildBloom = (groups: BloomItem[]): Bloom => {
   const n = groups.length
   const step = n > 0 ? (Math.PI * 2) / n : 0
   const gap = Math.min(0.05, step * 0.2)
@@ -308,11 +335,16 @@ export const buildBloom = (groups: CivicPanelCompositionGroup[]): Bloom => {
     const a0 = -Math.PI / 2 - step / 2 + i * step + gap / 2
     const a1 = a0 + step - gap
     return {
-      group: g.group,
+      key: g.key,
+      label: g.label,
       ratio,
       bucket: petalBucket(ratio),
-      percent: Math.round(ratio * 100),
-      radius: Math.max(bloomRadius(ratio), BLOOM_R0 + 4),
+      reach: petalReach(ratio),
+      districtShare: g.districtShare,
+      memberShare: g.memberShare,
+      // A sliver keeps a small share visible; none at all draws no fill,
+      // so it never reads as a few.
+      radius: ratio > 0 ? Math.max(bloomRadius(ratio), BLOOM_R0 + 4) : BLOOM_R0,
       a0,
       a1,
       mid: (a0 + a1) / 2,
@@ -323,9 +355,9 @@ export const buildBloom = (groups: CivicPanelCompositionGroup[]): Bloom => {
     .sort((a, b) => a.ratio - b.ratio)
   return {
     petals,
-    atShare: petals.filter((p) => p.bucket !== 'under').length,
+    atShare: petals.filter((p) => p.reach === 'met').length,
     ringRadius: bloomRadius(1),
-    furthestUnder: under[0]?.group ?? null,
+    furthestUnder: under[0]?.key ?? null,
   }
 }
 

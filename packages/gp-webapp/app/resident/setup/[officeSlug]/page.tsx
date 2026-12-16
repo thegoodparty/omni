@@ -3,9 +3,8 @@ import { auth } from '@clerk/nextjs/server'
 import type { ResidentJoinLookupResponse } from '@goodparty_org/contracts'
 import { unAuthFetch } from 'gpApi/unAuthFetch'
 import { serverRequest } from 'gpApi/server-request'
-import { getCurrentUserOrganizations } from 'helpers/getCurrentUserOrganizations'
+import { getCurrentUserResidentPanels } from 'helpers/getCurrentUserResidentPanels'
 import pageMetaData from 'helpers/metadataHelper'
-import { residentPath } from 'app/join/paths'
 import ResidentSetup from './ResidentSetup'
 
 const meta = pageMetaData({
@@ -24,19 +23,25 @@ export const dynamic = 'force-dynamic'
 // in `PUBLIC_PATH_PREFIXES` — the middleware bounces a visitor with no session
 // to sign in and back. The page then checks the two things the middleware
 // cannot: the office is still open to sign-up, and this account actually holds
-// a `resident` row on it. Either failure is a 404, because a page that would
+// a civic panel seat on it. Either failure is a 404, because a page that would
 // refuse to save anything must not say whether the office exists.
 //
 // The steps live here rather than in the URL because they are one task with one
-// answer each, and the second (the voter-file match) is coming next: a resident
-// who has consented for this office is forwarded to their shell, which keeps
-// the flow resumable without a step in the path.
+// answer each: where the resident lives, and which person in the voter file
+// they are. `SETUP_STEPS` in `ResidentSetup` is the model, and the page only
+// decides where to start.
 //
 // The gate is consent for THIS office, not "does a profile exist". The address
 // is a fact about the person and is stored once, but consent is an agreement
 // with one office: a resident who joined a second office has a profile already,
 // and must still be asked to agree to the second one. The form is pre-filled
 // with the address they already gave, so the only new answer is the consent.
+//
+// A resident who HAS given consent for this office starts at the match step
+// instead, which is the answer to the question consent unlocks. That step asks
+// the match endpoint, which replies `settled` to a resident who already
+// answered anywhere and forwards them on to their shell, so this page never has
+// to read `residentPersonId` to know whether a question is left.
 //
 // A profile read that FAILS is not the same as one that returns nothing. The
 // write is an upsert, so rendering the empty form at somebody who already
@@ -62,14 +67,12 @@ export default async function ResidentSetupPage({
   const office = lookup?.office
   if (!office) notFound()
 
-  const membership = (await getCurrentUserOrganizations()).find(
-    (org) => org.slug === officeSlug,
-  )
-  // Somebody who does not hold a `resident` row on this office has no
+  const panels = await getCurrentUserResidentPanels()
+  // Somebody who does not hold a civic panel seat on this office has no
   // onboarding to do here: a manager, a volunteer, the office's own owner and a
   // stranger all get the same 404. There is nowhere useful to send them, and a
   // 404 is what the profile route answers the same caller.
-  if (membership?.role !== 'resident') notFound()
+  if (!panels.some((p) => p.officeSlug === officeSlug)) notFound()
 
   const existing = await serverRequest(
     'GET /v1/resident-join/profile',
@@ -92,16 +95,13 @@ export default async function ResidentSetupPage({
     )
   }
   const profile = existing.data.profile
-  // Consent for this office is the whole gate. A resident who has an address
-  // but no consent here (a second office, or a first visit that never
-  // finished) still owes the step.
-  if (profile?.consentAcceptedAt) redirect(residentPath(officeSlug))
 
   return (
     <ResidentSetup
       officeSlug={officeSlug}
       officeName={office.officeName ?? 'your elected official'}
       initialAddress={profile}
+      initialStep={profile?.consentAcceptedAt ? 2 : 1}
     />
   )
 }

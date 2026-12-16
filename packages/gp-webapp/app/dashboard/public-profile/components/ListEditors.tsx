@@ -93,8 +93,8 @@ export function RecentExperienceEditor({
       ))}
       <Button
         type="button"
-        variant="outline"
-        size="small"
+        variant="ghostPrimary"
+        className="lg:self-center"
         disabled={disabled}
         onClick={() =>
           onChange([
@@ -102,8 +102,9 @@ export function RecentExperienceEditor({
             { title: '', organization: '', term: '', source: 'user' },
           ])
         }
+        icon={<PlusIcon aria-hidden />}
       >
-        <PlusIcon className="mr-1 h-4 w-4" /> Add experience
+        Add experience
       </Button>
     </div>
   )
@@ -183,14 +184,15 @@ export function AccomplishmentsEditor({
       ))}
       <Button
         type="button"
-        variant="outline"
-        size="small"
+        variant="ghostPrimary"
+        className="lg:self-center"
         disabled={disabled}
         onClick={() =>
           onChange([...value, { title: '', description: '', date: '' }])
         }
+        icon={<PlusIcon aria-hidden />}
       >
-        <PlusIcon className="mr-1 h-4 w-4" /> Add accomplishment
+        Add accomplishment
       </Button>
     </div>
   )

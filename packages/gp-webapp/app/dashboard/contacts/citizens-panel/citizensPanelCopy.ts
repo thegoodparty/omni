@@ -17,10 +17,67 @@ const count = (n: number): string => n.toLocaleString('en-US')
 const askWhenever = (place: string | null): string =>
   `Ask them what they think whenever you want to hear from ${place ? `all of ${place}` : 'your whole district'}.`
 
+// The petals and the bubble map compare two shares, side by side: a
+// group's or an area's share of the district's residents, and its share of
+// whoever the chart counts. The civic panel counts members; a priority's
+// results count answers (ANSWER_SHARE_COPY in resultsCopy.ts).
+export interface ShareChartCopy {
+  groupsCaption: string
+  areasCaption: Record<CivicPanelPlaceKind, string>
+  groupsSummary: (aboutRight: number, total: number) => string
+  // Under the count in the flower's center.
+  centerLabel: string
+  shares: (residents: string, counted: string) => string
+  bloomLegend: Record<'low' | 'short' | 'met', string>
+  legendRing: string
+  mapLegend: Record<'over' | 'under' | 'even', string>
+  everyGroup: string
+}
+
+export const MEMBER_SHARE_COPY: ShareChartCopy = {
+  groupsCaption:
+    "Your civic panel should look like your district. Here's how each group compares.",
+  areasCaption: {
+    tract:
+      "Your civic panel should look like your district. Here's how each area compares.",
+    precinct:
+      "Your civic panel should look like your district. Here's how each precinct compares.",
+  },
+  groupsSummary: (aboutRight, total) =>
+    `${aboutRight} of ${total} groups are about right or more on your civic panel.`,
+  centerLabel: 'about right',
+  shares: (residents, members) =>
+    `${residents} of residents, ${members} of members`,
+  bloomLegend: {
+    low: 'Joined much less',
+    short: 'Joined a bit less',
+    met: 'About right or more',
+  },
+  legendRing: 'Your district',
+  mapLegend: {
+    under: 'Joined less',
+    even: 'About right',
+    over: 'Joined more',
+  },
+  everyGroup: 'Every group is about right or more.',
+}
+
 // A name that starts its line: a group, or a tract label like "around Calm
 // Water Dr", which reads lower case mid-sentence.
 export const capitalizeFirst = (words: string): string =>
   words.charAt(0).toUpperCase() + words.slice(1)
+
+// A priority's title mid-sentence. One that opens on an acronym ("ADU
+// rules") keeps it.
+const lowerFirst = (words: string): string =>
+  /^.[A-Z]/.test(words) ? words : words.charAt(0).toLowerCase() + words.slice(1)
+
+// How many have joined, against the goal until they pass it: never "234 of
+// 178". gp-api's home card (managedPanelProgressCardContent) says the same.
+const joinedOfGoal = (members: number, goal: number): string =>
+  members >= goal
+    ? `${count(members)} ${members === 1 ? 'resident has' : 'residents have'} joined`
+    : `${count(members)} of ${count(goal)} residents have joined`
 
 export const CITIZENS_PANEL_PATH = '/dashboard/contacts/citizens-panel'
 
@@ -33,6 +90,8 @@ export type CivicPanelEntry =
   | 'outreach'
 export const civicPanelHref = (from: CivicPanelEntry): string =>
   `${CITIZENS_PANEL_PATH}?${CIVIC_PANEL_ENTRY_PARAM}=${from}`
+// The page opened on a priority's gaps, from that priority's What we heard.
+export const CIVIC_PANEL_PRIORITY_PARAM = 'priority'
 // The built-in list under Constituent lists. The segment doubles as the list
 // id in the path, the way "all" does for All constituents.
 export const CITIZENS_PANEL_LIST_PATH = `/dashboard/contacts/lists/${CIVIC_PANEL_SEGMENT}`
@@ -57,29 +116,10 @@ export const SERVE_CITIZENS_PANEL_COPY = {
     `Showing the first ${count(shown)} of ${count(total)}.`,
   listTitle: 'Civic panel',
   listFilter: 'On your civic panel.',
-  // The seats' places in the words of what the district was split by.
-  seatPlaces: {
-    tract: {
-      title: "Who's on your civic panel, by census tract",
-      name: (name: string) => `Tract ${name}`,
-      one: 'tract',
-      many: 'tracts',
-    },
-    precinct: {
-      title: "Who's on your civic panel, by precinct",
-      name: (name: string) => `Precinct ${name}`,
-      one: 'precinct',
-      many: 'precincts',
-    },
-  } satisfies Record<
-    CivicPanelPlaceKind,
-    {
-      title: string
-      name: (name: string) => string
-      one: string
-      many: string
-    }
-  >,
+  // Where the members live, over the map and the list of places.
+  placesTitle: 'Where your civic panel members live',
+  // A precinct as filed. A tract goes by its label, else `unnamedTract`.
+  precinctName: (name: string) => `Precinct ${name}`,
   milestone: {
     firstYes: () => 'First yes',
     canCompare: (at: number) => `${at} members`,
@@ -92,46 +132,16 @@ export const SERVE_CITIZENS_PANEL_COPY = {
     upcoming: 'Not yet',
   },
   milestonesLabel: "Your civic panel's milestones",
-  seatsCaption:
-    'Your district as 100 seats, filling as people join your civic panel.',
-  // The tract chart's count: a place's seats fill only up to its share, so
-  // this is never the member total the hero and the section lead with.
-  seatsAtShare: (filled: number, one: string) =>
-    `${filled} of 100 seats filled, counting each ${one} only up to its share`,
-  seatsAtShareSummary: (
-    filled: number,
-    behind: number,
-    one: string,
-    many: string,
-  ) =>
-    `Your district as 100 seats. ${filled} of 100 seats filled, counting each ${one} only up to its share.${
-      behind > 0
-        ? ` ${behind} ${behind === 1 ? `${one} is` : `${many} are`} behind the rest.`
-        : ''
-    }`,
   seatsSummary: (filled: number, behind: number, one: string, many: string) =>
     behind > 0
       ? `Your district as 100 seats. ${filled} of 100 seats filled. ${behind} ${
           behind === 1 ? `${one} is` : `${many} are`
         } behind the rest.`
       : `Your district as 100 seats. ${filled} of 100 seats filled.`,
-  legendMember: 'Someone from your civic panel',
-  legendNotFilled: 'Not filled yet',
-  legendBehind: 'Behind the rest',
   legendEmpty: 'Empty seat',
-  bloomCaption:
-    'Each petal is a group, and past the ring means more than its share.',
-  bloomAtShare: (atShare: number, total: number) => `${atShare} of ${total}`,
-  bloomAtShareLabel: 'at their share',
-  bloomSummary: (atShare: number, total: number) =>
-    `${atShare} of ${total} groups have at least their share of members.`,
-  aboutShare: 'About its share',
-  percentOfShare: (percent: number) => `${percent}% of its share`,
-  legendOver: 'More than their share',
-  legendUnder: 'Fewer than their share',
-  legendEven: 'About even',
-  legendRing: 'Their share of your district',
-  everyGroupShare: 'Every group has its share.',
+  placesMapLabel: 'Map of where members live, compared with residents',
+  bubbleMembers: (members: number) =>
+    members === 1 ? '1 member' : `${members.toLocaleString()} members`,
   // A petal's name, short enough to sit around the flower.
   groupLabel: {
     age18to24: '18 to 24',
@@ -165,7 +175,7 @@ export const SERVE_CITIZENS_PANEL_COPY = {
       line: (members: number, goal: number) =>
         members === 0
           ? 'Nobody has joined yet. Resume invites to start filling it.'
-          : `${count(members)} of ${count(goal)} residents have joined. Resume invites to keep filling it.`,
+          : `${joinedOfGoal(members, goal)}. Resume invites to keep filling it.`,
     },
     ready: {
       title: 'Your civic panel is ready',
@@ -175,7 +185,7 @@ export const SERVE_CITIZENS_PANEL_COPY = {
     exhausted: {
       title: 'Every resident we can text has an invite',
       line: (members: number, goal: number) =>
-        `${count(members)} of ${count(goal)} residents have joined your civic panel.`,
+        `${joinedOfGoal(members, goal)} your civic panel.`,
     },
   } satisfies Record<
     CivicPanelStage,
@@ -185,8 +195,7 @@ export const SERVE_CITIZENS_PANEL_COPY = {
     }
   >,
   // The hero's bar below lg, in place of the seats.
-  joinedOfGoal: (members: number, goal: number) =>
-    `${count(members)} of ${count(goal)} residents have joined`,
+  joinedOfGoal: (members: number, goal: number) => joinedOfGoal(members, goal),
   firstJoinTitle: 'Who joins first',
   firstJoinLine: (firstInvites: string | null, place: string) =>
     `${firstInvites ? `Your first invites go out ${firstInvites}. ` : ''}As residents reply, they take their seats here, and you'll see which parts of ${place} we still need to hear from.`,
@@ -196,6 +205,11 @@ export const SERVE_CITIZENS_PANEL_COPY = {
     `These groups have fewer seats than their share of ${place}, so the next invites lean toward them.`,
   nextLineExhausted: () =>
     'Everyone we can text has been invited. Reach these groups at the door or by phone.',
+  // Opened on a priority: the groups it has not heard enough from.
+  focusTitle: (priority: string) =>
+    `Who we haven't heard from on ${lowerFirst(priority)}`,
+  focusLine: 'Reach these groups at the door or by phone.',
+  backToResults: 'Back to what we heard',
   // Each short group's two ways to reach it once the texts are done, and
   // the list each one saves.
   knockDoors: 'Knock doors',

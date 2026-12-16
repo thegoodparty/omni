@@ -50,6 +50,13 @@ model FeedbackSynthesisRun {
   error             String?
   requestedByUserId Int?               @map("requested_by_user_id")
   requestedBy       User?              @relation(fields: [requestedByUserId], references: [id], onDelete: SetNull)
+  // A priority run's read of its answers for the results page, written once
+  // by a model after the run (PriorityResultsSummaryService): what people
+  // said in a sentence or two, and the words after "71%" for the top
+  // answer or theme, which `topAnswerLabel` names.
+  resultSummary     String?            @map("result_summary") @db.Text
+  topAnswerLabel    String?            @map("top_answer_label")
+  topAnswerPhrase   String?            @map("top_answer_phrase")
 
   themes       FeedbackTheme[]
   tagsApplied  ConstituentFeedbackTag[]
@@ -70,6 +77,10 @@ model FeedbackTheme {
   title     String
   summary   String               @db.Text
   details   String               @db.Text
+  // The listed answer this theme holds, when the pipeline grouped a choice
+  // question's replies by answer ("Keep current provider"). Null for a theme
+  // clustered by meaning.
+  answer    String?
   // The tag this theme matched or proposed, linked at ingest. A proposed tag
   // becomes accepted through curation; the link does not change.
   tagId     String?              @map("tag_id")

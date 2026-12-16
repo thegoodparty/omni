@@ -19,6 +19,7 @@ import { useTestService } from '@/test-service'
 import { SlackService } from '@/vendors/slack/services/slack.service'
 import { recordManagedPanelHandoffAlarm } from '../observability/managedPanelHandoff.metrics'
 import { OutreachTextHandoffService } from '../services/outreachTextHandoff.service'
+import { OutreachTextIngestService } from '../services/outreachTextIngest.service'
 
 vi.mock('../observability/managedPanelHandoff.metrics', () => ({
   recordManagedPanelHandoffAlarm: vi.fn(),
@@ -37,6 +38,8 @@ const SEND_AT = new Date('2026-11-10T19:00:00Z')
 const TIME_ZONE = 'America/Los_Angeles'
 // The sweep's cut-off: the 48-hour reply window plus 6 hours of grace.
 const CUTOFF = new Date(SEND_AT.getTime() + 54 * 60 * 60_000)
+const daysAfterSend = (days: number) =>
+  new Date(SEND_AT.getTime() + days * 24 * 60 * 60_000)
 const minutesPastCutoff = (minutes: number) =>
   new Date(CUTOFF.getTime() + minutes * 60_000)
 
@@ -221,6 +224,79 @@ describe('needs_human alarm count', () => {
     counter.mockClear()
     await handoffs().markOverdue(minutesPastCutoff(60))
     expect(counter).toHaveBeenCalledWith('needs_human', 0)
+  })
+
+  it('counts a flagged non-panel row for 7 days after sendAt, then drops it', async () => {
+    const counter = vi.mocked(recordManagedPanelHandoffAlarm)
+    await handoff()
+
+    counter.mockClear()
+    await handoffs().markOverdue(daysAfterSend(6))
+    expect(counter).toHaveBeenCalledWith('needs_human', 1)
+
+    counter.mockClear()
+    await handoffs().markOverdue(daysAfterSend(8))
+    expect(counter).toHaveBeenCalledWith('needs_human', 0)
+  })
+
+  it('keeps counting a flagged panel-wave row past 7 days until its wave closes', async () => {
+    const counter = vi.mocked(recordManagedPanelHandoffAlarm)
+    const enrollment = await service.prisma.managedCivicPanel.create({
+      data: {
+        organizationSlug: slug,
+        inviteMessage: 'Reply JOIN to share your perspectives.',
+        consentVersion: '2026-10-22',
+        approvedAt: new Date(),
+        goalMembers: 3,
+      },
+    })
+    const wave = await service.prisma.managedPanelWave.create({
+      data: { enrollmentId: enrollment.id, wave: 1 },
+    })
+    const { row } = await handoff()
+    await service.prisma.outreach.update({
+      where: { id: row.outreachId },
+      data: { managedPanelWaveId: wave.id },
+    })
+
+    counter.mockClear()
+    await handoffs().markOverdue(daysAfterSend(8))
+    expect(counter).toHaveBeenCalledWith('needs_human', 1)
+  })
+})
+
+describe('an api row whose replies were ingested', () => {
+  it('is never flagged overdue', async () => {
+    const { outreach, row } = await handoff({
+      handler: OutreachHandoffHandler.api,
+      mode: 'auto',
+      apiStep: OutreachHandoffApiStep.checked,
+      apiCampaignId: 'campaign-ingested',
+    })
+    await service.prisma.outreach.update({
+      where: { id: outreach.id },
+      data: { status: OutreachStatus.in_progress },
+    })
+    await service.prisma.outreachTextRecipient.create({
+      data: {
+        outreachId: outreach.id,
+        organizationSlug: slug,
+        personId: 'person-1',
+        phone: '+13035550101',
+      },
+    })
+
+    await service.app.get(OutreachTextIngestService).ingestReplies({
+      outreachId: outreach.id,
+      sourceLabel: 'staff_upload',
+      rows: [{ phone: '3035550101', content: 'A reply' }],
+    })
+
+    expect(await handoffs().markOverdue(minutesPastCutoff(30))).toEqual([])
+    const after = await reload(row.id)
+    expect(after.status).toBe(OutreachHandoffStatus.replies_submitted)
+    expect(after.needsHumanAt).toBeNull()
+    expect(slackMessage).not.toHaveBeenCalled()
   })
 })
 

@@ -235,6 +235,10 @@ describe('ContactsService.getFilterDimensions', () => {
   const organization = (slug: string): Organization =>
     ({ slug }) as Organization
   const PANELS_ON = { citizenPanels: true, contactOverlay: true }
+  // Source is now the one dimension both modes express, each rendering only
+  // the values it can hold, so the symmetric comparison below needs Serve's
+  // own value available as well as Win's.
+  const PANELS_ON_BOTH_SOURCES = { ...PANELS_ON, residents: true }
 
   it('leaves the civic panel dimensions out while the flag is off', () => {
     const off = buildService()
@@ -257,18 +261,39 @@ describe('ContactsService.getFilterDimensions', () => {
     ])
   })
 
-  it('offers source only to a Win campaign with imported contacts', () => {
-    const keysFor = (slug: string, contactOverlay: boolean) =>
+  it('offers source only where one of its values can be true', () => {
+    const dimensionFor = (
+      slug: string,
+      options: { contactOverlay?: boolean; residents?: boolean },
+    ) =>
       buildService()
         .getFilterDimensions(organization(slug), {
           citizenPanels: true,
-          contactOverlay,
+          ...options,
         })
-        .map((d) => d.key)
+        .find((d) => d.key === 'source')
+    const valuesFor = (
+      slug: string,
+      options: { contactOverlay?: boolean; residents?: boolean },
+    ) => {
+      const dimension = dimensionFor(slug, options)
+      return dimension?.kind === 'multi-value'
+        ? dimension.values.map((value) => value.key)
+        : []
+    }
 
-    expect(keysFor('win-campaign', true)).toContain('source')
-    expect(keysFor('win-campaign', false)).not.toContain('source')
-    expect(keysFor('eo-city-council', true)).not.toContain('source')
+    expect(valuesFor('win-campaign', { contactOverlay: true })).toEqual([
+      'voterFile',
+      'imported',
+    ])
+    expect(valuesFor('win-campaign', {})).toEqual([])
+    // Serve's one source value, and only where an office has residents to
+    // match: its own imports are not a thing, and its people are not split by
+    // the voter file.
+    expect(valuesFor('eo-city-council', { residents: true })).toEqual([
+      'residentSignup',
+    ])
+    expect(valuesFor('eo-city-council', { contactOverlay: true })).toEqual([])
   })
 
   it('includes party for a Win organization', () => {
@@ -339,10 +364,13 @@ describe('ContactsService.getFilterDimensions', () => {
     const winOnlyKeys = keysForMode('win')
     const serveOnlyKeys = keysForMode('serve')
     const winKeys = buildService()
-      .getFilterDimensions(organization('win-campaign'), PANELS_ON)
+      .getFilterDimensions(organization('win-campaign'), PANELS_ON_BOTH_SOURCES)
       .map((d) => d.key)
     const serveKeys = buildService()
-      .getFilterDimensions(organization('eo-city-council'), PANELS_ON)
+      .getFilterDimensions(
+        organization('eo-city-council'),
+        PANELS_ON_BOTH_SOURCES,
+      )
       .map((d) => d.key)
 
     expect(winKeys.filter((key) => !winOnlyKeys.has(key))).toEqual(

@@ -16,8 +16,6 @@ const createPollAnalysisCompleteData = (data: {
   pollId: string
   totalResponses?: number
   responsesLocation?: string
-  promptSource?: 'hosted' | 'fallback'
-  promptFallbackReason?: 'mismatch' | 'unavailable'
   issues?: Array<{
     pollId: string
     rank: number
@@ -32,10 +30,6 @@ const createPollAnalysisCompleteData = (data: {
   totalResponses: data.totalResponses ?? 10,
   responsesLocation:
     data.responsesLocation ?? 'polls/poll-1/all_cluster_analysis.json',
-  ...(data.promptSource ? { promptSource: data.promptSource } : {}),
-  ...(data.promptFallbackReason
-    ? { promptFallbackReason: data.promptFallbackReason }
-    : {}),
   issues: data.issues ?? [
     {
       pollId: data.pollId,
@@ -207,43 +201,6 @@ describe('PollAnalysisCompleteService - handlePollAnalysisComplete', () => {
     await service.handlePollAnalysisComplete(data)
     expect(s3Service.getFile).not.toHaveBeenCalled()
     expect(pollIssuesService.model.deleteMany).not.toHaveBeenCalled()
-  })
-
-  it('warns when the cluster-analysis prompt fell back to the in-repo prompt', async () => {
-    pollsService.findUnique.mockResolvedValue(null)
-    const data = createPollAnalysisCompleteData({
-      pollId,
-      promptSource: 'fallback',
-      promptFallbackReason: 'unavailable',
-    })
-
-    await service.handlePollAnalysisComplete(data)
-
-    expect(logger.warn).toHaveBeenCalledWith(
-      { pollId, promptFallbackReason: 'unavailable' },
-      'Synthesis run used the in-repo theme prompt',
-    )
-  })
-
-  it('does not warn when the prompt came from the hosted build', async () => {
-    pollsService.findUnique.mockResolvedValue(null)
-    const data = createPollAnalysisCompleteData({
-      pollId,
-      promptSource: 'hosted',
-    })
-
-    await service.handlePollAnalysisComplete(data)
-
-    expect(logger.warn).not.toHaveBeenCalled()
-  })
-
-  it('does not warn when the pipeline sent no promptSource at all', async () => {
-    pollsService.findUnique.mockResolvedValue(null)
-    const data = createPollAnalysisCompleteData({ pollId })
-
-    await service.handlePollAnalysisComplete(data)
-
-    expect(logger.warn).not.toHaveBeenCalled()
   })
 
   it('acks and does not create messages when poll is not SCHEDULED or IN_PROGRESS', async () => {

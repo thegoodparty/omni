@@ -17,6 +17,7 @@ def _make_record(
     cluster_id: int = 1,
     theme: str = "Roads",
     is_opt_out: bool = False,
+    answer: str | None = None,
 ) -> UnifiedCampaignRecord:
     cluster_data = {
         "15": {
@@ -25,6 +26,7 @@ def _make_record(
             "issues_summary": f"Summary for {theme}",
             "detailed_analysis": f"Analysis for {theme}",
             "quotes": [{"quote": "Fix the roads", "phone_number": phone_number}],
+            "answer": answer,
         }
     }
     return UnifiedCampaignRecord(
@@ -144,60 +146,6 @@ class TestContractCompliance:
         pub = SQSEventPublisher(config, s3_client=mock_s3, sqs_client=mock_sqs)
         loc = pub._compute_responses_location("test-campaign")
         assert loc == "prefix/path/consolidated/test-campaign_all_cluster_analysis.json"
-
-    @pytest.mark.asyncio
-    async def test_prompt_source_omitted_when_not_provided(self, publisher, call_log):
-        records = [_make_record("+1111111111", "poll-1")]
-        await publisher.publish_poll_completion(
-            poll_ids=["poll-1"], unified_records=records, campaign_name="test-campaign"
-        )
-
-        sqs_calls = [c for c in call_log if c[0] == "sqs_send_message"]
-        body = json.loads(sqs_calls[0][1]["MessageBody"])
-        assert "promptSource" not in body["data"]
-
-    @pytest.mark.asyncio
-    async def test_prompt_source_is_carried_onto_the_event(self, publisher, call_log):
-        records = [_make_record("+1111111111", "poll-1")]
-        await publisher.publish_poll_completion(
-            poll_ids=["poll-1"],
-            unified_records=records,
-            campaign_name="test-campaign",
-            prompt_source="fallback",
-        )
-
-        sqs_calls = [c for c in call_log if c[0] == "sqs_send_message"]
-        body = json.loads(sqs_calls[0][1]["MessageBody"])
-        assert body["data"]["promptSource"] == "fallback"
-
-    @pytest.mark.asyncio
-    async def test_prompt_fallback_reason_is_carried_onto_the_event(self, publisher, call_log):
-        records = [_make_record("+1111111111", "poll-1")]
-        await publisher.publish_poll_completion(
-            poll_ids=["poll-1"],
-            unified_records=records,
-            campaign_name="test-campaign",
-            prompt_source="fallback",
-            prompt_fallback_reason="unavailable",
-        )
-
-        sqs_calls = [c for c in call_log if c[0] == "sqs_send_message"]
-        body = json.loads(sqs_calls[0][1]["MessageBody"])
-        assert body["data"]["promptFallbackReason"] == "unavailable"
-
-    @pytest.mark.asyncio
-    async def test_prompt_fallback_reason_omitted_when_not_provided(self, publisher, call_log):
-        records = [_make_record("+1111111111", "poll-1")]
-        await publisher.publish_poll_completion(
-            poll_ids=["poll-1"],
-            unified_records=records,
-            campaign_name="test-campaign",
-            prompt_source="hosted",
-        )
-
-        sqs_calls = [c for c in call_log if c[0] == "sqs_send_message"]
-        body = json.loads(sqs_calls[0][1]["MessageBody"])
-        assert "promptFallbackReason" not in body["data"]
 
 
 class TestS3UploadBeforeSqsSend:
@@ -508,6 +456,7 @@ class TestFeedbackCompletion:
                         "responseCount": 2,
                         "quotes": [{"quote": "Fix the roads", "respondent_id": "memo-a"}],
                         "memberIds": ["memo-a", "memo-b"],
+                        "answer": None,
                     },
                     {
                         "rank": 2,
@@ -517,10 +466,44 @@ class TestFeedbackCompletion:
                         "responseCount": 1,
                         "quotes": [{"quote": "Fix the roads", "respondent_id": "memo-c"}],
                         "memberIds": ["memo-c"],
+                        "answer": None,
                     },
                 ],
             },
         }
+
+    @pytest.mark.asyncio
+    async def test_every_answer_group_is_published_with_its_answer(
+        self, publisher: SQSEventPublisher, call_log: list[tuple[str, dict[str, Any]]]
+    ) -> None:
+        def group(
+            prefix: str, count: int, cluster_id: int, theme: str, answer: str | None
+        ) -> list[UnifiedCampaignRecord]:
+            return [
+                _make_record(f"{prefix}-{i}", "run-1", cluster_id=cluster_id, theme=theme, answer=answer)
+                for i in range(count)
+            ]
+
+        # Four embedding clusters outrank the one-person answer, which the floor of two and the
+        # top three would otherwise both drop.
+        records = [
+            *group("keep", 6, 1, "Keep the provider", "Keep current provider"),
+            *group("trucks", 5, 2, "Loud trucks", None),
+            *group("cost", 4, 3, "Cost", None),
+            *group("bins", 3, 4, "Bins", None),
+            *group("switch", 1, 5, "Switch providers", "Switch providers"),
+        ]
+
+        await publisher.publish_feedback_completion(
+            source_type="constituent_feedback", source_id="run-1", unified_records=records
+        )
+
+        body = json.loads(next(c[1]["MessageBody"] for c in call_log if c[0] == "sqs_send_message"))
+        assert [(i["theme"], i["answer"]) for i in body["data"]["issues"]] == [
+            ("Keep the provider", "Keep current provider"),
+            ("Loud trucks", None),
+            ("Switch providers", "Switch providers"),
+        ]
 
     @pytest.mark.asyncio
     async def test_message_group_is_keyed_by_the_source_id(
@@ -559,46 +542,6 @@ class TestFeedbackCompletion:
         )
 
         assert [c for c in call_log if c[0] == "s3_put_object"] == []
-
-    @pytest.mark.asyncio
-    async def test_prompt_source_omitted_when_not_provided(
-        self, publisher: SQSEventPublisher, call_log: list[tuple[str, dict[str, Any]]]
-    ) -> None:
-        await publisher.publish_feedback_completion(
-            source_type="constituent_feedback", source_id="run-1", unified_records=[_make_record("memo-a", "run-1")]
-        )
-
-        body = json.loads(next(c[1]["MessageBody"] for c in call_log if c[0] == "sqs_send_message"))
-        assert "promptSource" not in body["data"]
-
-    @pytest.mark.asyncio
-    async def test_prompt_source_is_carried_onto_the_event(
-        self, publisher: SQSEventPublisher, call_log: list[tuple[str, dict[str, Any]]]
-    ) -> None:
-        await publisher.publish_feedback_completion(
-            source_type="constituent_feedback",
-            source_id="run-1",
-            unified_records=[_make_record("memo-a", "run-1")],
-            prompt_source="hosted",
-        )
-
-        body = json.loads(next(c[1]["MessageBody"] for c in call_log if c[0] == "sqs_send_message"))
-        assert body["data"]["promptSource"] == "hosted"
-
-    @pytest.mark.asyncio
-    async def test_prompt_fallback_reason_is_carried_onto_the_event(
-        self, publisher: SQSEventPublisher, call_log: list[tuple[str, dict[str, Any]]]
-    ) -> None:
-        await publisher.publish_feedback_completion(
-            source_type="constituent_feedback",
-            source_id="run-1",
-            unified_records=[_make_record("memo-a", "run-1")],
-            prompt_source="fallback",
-            prompt_fallback_reason="mismatch",
-        )
-
-        body = json.loads(next(c[1]["MessageBody"] for c in call_log if c[0] == "sqs_send_message"))
-        assert body["data"]["promptFallbackReason"] == "mismatch"
 
     @pytest.mark.asyncio
     async def test_saves_the_event_locally(self, tmp_path: Path, mock_s3: MagicMock) -> None:

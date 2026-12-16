@@ -28,13 +28,6 @@ export const PriorityResultsSendSchema = z.object({
 })
 export type PriorityResultsSend = z.infer<typeof PriorityResultsSendSchema>
 
-// One respondent's home, rounded to about 100m so the map shows where people
-// are without pinning anyone's house. No ids ride with it.
-export const PriorityResultsPointSchema = z.object({
-  lat: z.number(),
-  lng: z.number(),
-})
-
 // Whether enough voices stand behind a theme: strong when every group the
 // read counts (the results page's "who you're hearing from") has at least
 // THEME_VOICES_PER_GROUP of the theme's people, fair when at least half the
@@ -78,6 +71,26 @@ export const PriorityThemeCommentsSchema = z.object({
   comments: z.array(PriorityThemeCommentSchema),
 })
 export type PriorityThemeComments = z.infer<typeof PriorityThemeCommentsSchema>
+
+// How much the whole read can be leaned on, with the theme cards' labels
+// (Strong signal, Solid signal, Low signal): strong when every major group of
+// the read has at least three answers, some when at least half do, low when
+// fewer.
+export const PrioritySignalSchema = z.enum(['strong', 'some', 'low'])
+export type PrioritySignal = z.infer<typeof PrioritySignalSchema>
+
+export const PRIORITY_SIGNAL_LABELS: Record<PrioritySignal, string> = {
+  strong: 'Strong signal',
+  some: 'Solid signal',
+  low: 'Low signal',
+}
+
+// The signal said in a line, by the home card and the agents alike.
+export const PRIORITY_SIGNAL_LINES: Record<PrioritySignal, string> = {
+  strong: "Strong signal: we've heard from every group",
+  some: "Solid signal: we've heard from most groups",
+  low: "Low signal: we haven't heard from most groups yet",
+}
 
 // How far a priority's answers have got toward a read of every major group
 // in the district: no voices from some, or too few from some.
@@ -176,6 +189,37 @@ export const READ_REPRESENTATIVENESS_LABELS: Record<
 // it, and the area of a district not reached yet is drawn from it.
 export const DISTRICT_GRID_CELL_DEGREES = 0.004
 
+// Cells about 170m (a tenth of a mile) on a side at US latitudes, for the
+// bubble maps of where people are: fine enough that a bubble can stand for
+// one person, coarse enough that it covers a block or so of homes, never
+// one. The map clusters cells where they are dense and stops zooming in
+// before one cell is wider than a few houses.
+export const PLACE_BUBBLE_CELL_DEGREES = 0.0015
+
+// One cell of a bubble map, at the cell's center, never a person's point or
+// id. `people` is how many of the people mapped live in it, `share` their
+// share of all of them, `districtShare` the district's residents it stands
+// for: its own, and its part (by residents) of the cells in its half-mile
+// square nobody mapped lives in. Shares are fractions, so a cluster of
+// cells sums them to compare its people with its residents. A row with no
+// people (`people` 0, `share` 0) is a half-mile or wider square nobody
+// mapped lives in, residents only: summed into the clusters around it and
+// never drawn.
+// `areaShare` and `areaDistrictShare` are the same two shares over the
+// half-mile square around a cell with people, which a bubble standing
+// alone is colored by: a tenth-mile cell holds too few residents to
+// expect even one person in it.
+export const PlaceBubbleSchema = z.object({
+  lat: z.number(),
+  lng: z.number(),
+  people: z.number().int().nonnegative(),
+  share: z.number(),
+  districtShare: z.number(),
+  areaShare: z.number().optional(),
+  areaDistrictShare: z.number().optional(),
+})
+export type PlaceBubble = z.infer<typeof PlaceBubbleSchema>
+
 // Whether a priority has heard from every major group in the district:
 // answers pooled across texts, calls and doors, at least three from each
 // major group (3% or more of the district by age, neighborhood, race when it
@@ -232,6 +276,10 @@ export const PriorityReadStatusSchema = z.object({
   // ask. Before a good read, what it heard is shown with a warning rather
   // than held back: better to hear from someone than no one.
   shortCivicPanel: z.boolean().optional(),
+  // The results overview's signal, decided by the same rule so the two
+  // never disagree. Null with too few answers in all, or when the district
+  // could not be read. Absent from reads served before it existed.
+  signal: PrioritySignalSchema.nullable().optional(),
 })
 export type PriorityReadStatus = z.infer<typeof PriorityReadStatusSchema>
 
@@ -243,6 +291,137 @@ export const PriorityResultsGroupSchema = z.object({
   answerShare: z.number(),
 })
 export type PriorityResultsGroup = z.infer<typeof PriorityResultsGroupSchema>
+
+// A major part of the district the read counts by: a census tract, or in a
+// large district an area of tracts. `label` is its human name ("West
+// Asheville"), absent until it has one, when the page calls it a part of
+// the place; never a tract number. Shares only, like groups, so no one's
+// home is shown.
+export const PriorityResultsPlaceSchema = z.object({
+  key: z.string(),
+  label: z.string().optional(),
+  districtShare: z.number(),
+  answerShare: z.number(),
+})
+export type PriorityResultsPlace = z.infer<typeof PriorityResultsPlaceSchema>
+
+// The top of the results page: what was asked, how many answered, and what
+// the answers came to.
+//
+// `question` is a short plain paraphrase of what the send asked, written once
+// per send by a model ("Should Fulshear keep its current waste provider or
+// switch?"), from the most recent send that has one. Null until written.
+//
+// `questionType` is `choice` when the answers were grouped by the options the
+// question offered, else `open_ended`.
+export const PriorityQuestionTypeSchema = z.enum(['choice', 'open_ended'])
+export type PriorityQuestionType = z.infer<typeof PriorityQuestionTypeSchema>
+
+// One option of a choice question: its short label (the page's bar list
+// truncates near 24 characters), the distinct people who gave it, and their
+// share of everyone who gave one of the options, a fraction. Most first.
+export const PriorityAnswerShareSchema = z.object({
+  label: z.string(),
+  people: z.number().int().nonnegative(),
+  share: z.number(),
+})
+export type PriorityAnswerShare = z.infer<typeof PriorityAnswerShareSchema>
+
+// What the answers came to. `clear`: a choice question's top option holds at
+// least 60% of the answers, or on an open-ended question one theme was raised
+// by at least a third of respondents; `headline` names that option or theme.
+// `split`: enough answers, but nothing clears that bar. `not_enough`: fewer
+// answers in all than the district's answersNeeded. Only the answers decide
+// it: who is still missing (`gaps`) never changes it.
+export const PriorityOutcomeKindSchema = z.enum([
+  'clear',
+  'split',
+  'not_enough',
+])
+export type PriorityOutcomeKind = z.infer<typeof PriorityOutcomeKindSchema>
+
+export const PriorityOutcomeSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('clear'), headline: z.string() }),
+  z.object({ kind: z.literal('split') }),
+  z.object({ kind: z.literal('not_enough') }),
+])
+export type PriorityOutcome = z.infer<typeof PriorityOutcomeSchema>
+
+export const CompassDirectionSchema = z.enum([
+  'east',
+  'northeast',
+  'north',
+  'northwest',
+  'west',
+  'southwest',
+  'south',
+  'southeast',
+])
+export type CompassDirection = z.infer<typeof CompassDirectionSchema>
+
+// An area's name in parts, so a list of them can write each one short.
+// `name` is the neighborhood, or the street the area is named from, never
+// with "around" ("Fulshear Lake Trce"). `street` tells two areas of one
+// neighborhood apart, and `direction` says which way it lies from the
+// others still named alike.
+export const PriorityResultsAreaNameSchema = z.object({
+  name: z.string(),
+  street: z.string().optional(),
+  direction: CompassDirectionSchema.optional(),
+})
+export type PriorityResultsAreaName = z.infer<
+  typeof PriorityResultsAreaNameSchema
+>
+
+// An area written short for a list, its street and direction in
+// parentheses: "Fulshear Lake Trce (southwest)".
+export const shortAreaName = ({
+  name,
+  street,
+  direction,
+}: PriorityResultsAreaName): string => {
+  const detail = [street, direction].filter(Boolean).join(', ')
+  return detail ? `${name} (${detail})` : name
+}
+
+// Who the read still needs to hear from: every major area and group short of
+// three answers, largest first. `areas` are neighborhood names, never a
+// tract number; `unnamedAreas` counts the ones with no name yet. `groups`
+// are plain words ("people 18 to 24"). `areaNames` are the same areas as
+// `areas`, in order, in parts; absent from results served before it.
+export const PriorityResultsGapsSchema = z.object({
+  areas: z.array(z.string()),
+  areaNames: z.array(PriorityResultsAreaNameSchema).optional(),
+  unnamedAreas: z.number().int().nonnegative(),
+  groups: z.array(z.string()),
+})
+export type PriorityResultsGaps = z.infer<typeof PriorityResultsGapsSchema>
+
+export const PriorityResultsOverviewSchema = z.object({
+  question: z.string().nullable(),
+  summary: z.string().nullable().optional(),
+  questionType: PriorityQuestionTypeSchema,
+  counts: z.object({
+    // Distinct people the sends asked (texted, called, knocked).
+    sentTo: z.number().int().nonnegative(),
+    // Distinct people who answered, as `respondents.total`.
+    responded: z.number().int().nonnegative(),
+    // Distinct people who opted out in reply to a text send. Null when no
+    // send could carry an opt-out reply (calls and doors only).
+    optedOut: z.number().int().nonnegative().nullable(),
+  }),
+  // A choice question's options, most first. Empty on an open-ended one.
+  answers: z.array(PriorityAnswerShareSchema),
+  // Null while there are enough answers but none has been grouped yet: the
+  // first themes are still being written.
+  outcome: PriorityOutcomeSchema.nullable(),
+  // Null on `not_enough`, and when the district could not be read.
+  signal: PrioritySignalSchema.nullable(),
+  gaps: PriorityResultsGapsSchema,
+})
+export type PriorityResultsOverview = z.infer<
+  typeof PriorityResultsOverviewSchema
+>
 
 export const PriorityResultsSchema = z.object({
   priorityId: z.string(),
@@ -262,10 +441,21 @@ export const PriorityResultsSchema = z.object({
   themes: z.array(PriorityThemeSchema),
   // A pooled run is in flight: the themes shown are the previous run's.
   summarizing: z.boolean(),
-  points: z.array(PriorityResultsPointSchema),
   // Each major group the read counts (age band, gender, and race when it may
   // be named): its share of the district and of the coded answers. Empty
   // when the district could not be read.
   groups: z.array(PriorityResultsGroupSchema),
+  // Each major tract or area, the same way. Empty when the district could
+  // not be read.
+  places: z.array(PriorityResultsPlaceSchema),
+  // Where respondents live, as bubbles on cells of the district. Empty
+  // while the counts are being worked out, or when the district could not
+  // be read. Absent from results served before it existed.
+  bubbles: z.array(PlaceBubbleSchema).optional(),
+  // The page top. Absent from results served before it existed.
+  overview: PriorityResultsOverviewSchema.optional(),
+  // Always empty. Kept for one release so a page still on the previous
+  // webapp bundle reads no points instead of crashing; remove after.
+  points: z.array(z.never()),
 })
 export type PriorityResults = z.infer<typeof PriorityResultsSchema>

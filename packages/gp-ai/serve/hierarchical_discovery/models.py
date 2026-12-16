@@ -6,6 +6,24 @@ from datetime import datetime
 import uuid
 import numpy as np
 
+# Metadata key for the choice a statement gives when its question offered a fixed set
+# of answers (set by the AI message processor). Statements carrying it are grouped by
+# that answer instead of by embedding, so one theme never holds opposite answers.
+# Not a plain "Answer": standalone CSV runs copy every input column into metadata.
+ANSWER_METADATA_KEY = "_pipeline_answer"
+
+# ClusterAssignment.clustering_algorithm for a group built from one answer to one question.
+ANSWER_CLUSTERING = "answer"
+
+# Set on every statement of a reply to a choice question that leans to none of its
+# answers. They form one group per question instead of being clustered by embedding,
+# where a cluster of "cheaper is fine if service holds" replies reads as a second
+# theme for one answer.
+NO_CLEAR_ANSWER_METADATA_KEY = "_pipeline_no_clear_answer"
+
+# ClusterAssignment.clustering_algorithm for a question's no-clear-answer group.
+NO_CLEAR_ANSWER_CLUSTERING = "no_clear_answer"
+
 @dataclass
 class RawMessage:
     """Original message from CSV with complete metadata"""

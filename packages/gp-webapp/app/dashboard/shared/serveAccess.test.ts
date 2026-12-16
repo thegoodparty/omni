@@ -57,18 +57,6 @@ const electedOfficeOrg: Organization = {
   electedOfficeId: 'eo-123',
 }
 
-// A resident panel is an `eo-` org too, so an unfiltered elected-office
-// lookup picks it and would send the user through /post-auth-redirect on its
-// slug — making the panel the ambient org, which 403s every org-scoped call.
-const residentPanelOrg: Organization = {
-  ...campaignOrg,
-  slug: 'eo-resident-panel',
-  name: 'Resident Panel',
-  electedOfficeId: 'eo-panel',
-  campaignId: null,
-  role: 'resident',
-}
-
 const setCookieSlug = (slug?: string) =>
   mockCookiesGet.mockImplementation((name: string) =>
     name === 'organization-slug' && slug ? { value: slug } : undefined,
@@ -184,29 +172,10 @@ describe('serveAccess', () => {
     expect(mockRedirect).toHaveBeenCalledWith('/dashboard')
   })
 
-  it('never takes a resident panel for the viewer elected-office org', async () => {
+  it('switches to an elected-office org when one is also held', async () => {
     mockServerFetch.mockResolvedValue({ ok: false, data: null })
     mockGetCurrentUserOrganizations.mockResolvedValue([
       campaignOrg,
-      residentPanelOrg,
-    ])
-    setCookieSlug('campaign-1')
-
-    await serveAccess()
-
-    // No office of their own to switch to, so it falls back rather than
-    // routing through the panel.
-    expect(mockRedirect).toHaveBeenCalledWith('/dashboard')
-    expect(mockRedirect).not.toHaveBeenCalledWith(
-      expect.stringContaining('eo-resident-panel'),
-    )
-  })
-
-  it('still switches to a real elected-office org when a panel is also held', async () => {
-    mockServerFetch.mockResolvedValue({ ok: false, data: null })
-    mockGetCurrentUserOrganizations.mockResolvedValue([
-      campaignOrg,
-      residentPanelOrg,
       electedOfficeOrg,
     ])
     setCookieSlug('campaign-1')

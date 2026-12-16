@@ -10,11 +10,14 @@ import { createMockLogger } from '@/shared/test-utils/mockLogger.util'
 import { useTestService } from '@/test-service'
 import {
   Outreach,
+  OutreachHandoffHandler,
+  OutreachHandoffStatus,
   OutreachStatus,
   OutreachType,
   PollIndividualMessageSender,
 } from '../../generated/prisma'
 import {
+  IngestRepliesInput,
   IngestReplyRow,
   OutreachTextIngestService,
 } from './outreachTextIngest.service'
@@ -49,6 +52,26 @@ const messagesForOutreach = () =>
   service.prisma.pollIndividualMessage.findMany({
     where: { outreachId: outreach.id },
     orderBy: { personId: 'asc' },
+  })
+
+const SEND_AT = new Date('2026-08-10T15:00:00.000Z')
+
+const addHandoff = (sendSeq = 1) =>
+  service.prisma.outreachTextHandoff.create({
+    data: {
+      outreachId: outreach.id,
+      sendSeq,
+      handler: OutreachHandoffHandler.api,
+      mode: 'auto',
+      sendAt: SEND_AT,
+      timeZone: 'America/Denver',
+    },
+  })
+
+const handoffRows = () =>
+  service.prisma.outreachTextHandoff.findMany({
+    where: { outreachId: outreach.id },
+    orderBy: { sendSeq: 'asc' },
   })
 
 const interactionFor = (personId: string) =>
@@ -601,6 +624,120 @@ describe('OutreachTextIngestService.ingestReplies', () => {
     expect(retry.committed).toBe(true)
     expect(await messagesForOutreach()).toHaveLength(1)
     expect((await interactionFor('person-1')).optedOutAt).toEqual(RECEIVED_AT)
+  })
+
+  describe('the hand-off rows', () => {
+    it('closes every queued row of the outreach when a reply is recorded', async () => {
+      await addHandoff(1)
+      await addHandoff(2)
+
+      await ingest.ingestReplies({
+        outreachId: outreach.id,
+        sourceLabel: 'staff_upload',
+        rows: [row('3035550101', 'A reply')],
+      })
+
+      const rows = await handoffRows()
+      expect(rows).toHaveLength(2)
+      for (const handoff of rows) {
+        expect(handoff.status).toBe(OutreachHandoffStatus.replies_submitted)
+        expect(handoff.repliesSubmittedAt).toBeInstanceOf(Date)
+      }
+    })
+
+    it('closes the rows even when the spine was already completed', async () => {
+      await addHandoff()
+      await service.prisma.outreach.update({
+        where: { id: outreach.id },
+        data: { status: OutreachStatus.completed },
+      })
+
+      await ingest.ingestReplies({
+        outreachId: outreach.id,
+        sourceLabel: 'staff_upload',
+        rows: [row('3035550101', 'A reply')],
+      })
+
+      expect((await handoffRows())[0]?.status).toBe(
+        OutreachHandoffStatus.replies_submitted,
+      )
+    })
+
+    it('leaves them queued when nothing matched, then closes them on the corrected upload', async () => {
+      await addHandoff()
+
+      await ingest.ingestReplies({
+        outreachId: outreach.id,
+        sourceLabel: 'staff_upload',
+        rows: [row('9995550999', 'Who is this?')],
+      })
+
+      const [queued] = await handoffRows()
+      expect(queued?.status).toBe(OutreachHandoffStatus.queued)
+      expect(queued?.repliesSubmittedAt).toBeNull()
+
+      await ingest.ingestReplies({
+        outreachId: outreach.id,
+        sourceLabel: 'staff_upload',
+        rows: [row('3035550101', 'The right file')],
+      })
+
+      expect((await handoffRows())[0]?.status).toBe(
+        OutreachHandoffStatus.replies_submitted,
+      )
+    })
+
+    it('leaves them queued on a dry run', async () => {
+      await addHandoff()
+
+      await ingest.ingestReplies({
+        outreachId: outreach.id,
+        sourceLabel: 'staff_upload',
+        rows: [row('3035550101', 'A reply')],
+        dryRun: true,
+      })
+
+      const [queued] = await handoffRows()
+      expect(queued?.status).toBe(OutreachHandoffStatus.queued)
+      expect(queued?.repliesSubmittedAt).toBeNull()
+    })
+
+    it('keeps repliesSubmittedAt on a re-upload of the same file', async () => {
+      await addHandoff()
+      const input: IngestRepliesInput = {
+        outreachId: outreach.id,
+        sourceLabel: 'staff_upload',
+        rows: [row('3035550101', 'A reply')],
+      }
+
+      await ingest.ingestReplies(input)
+      const [first] = await handoffRows()
+      await ingest.ingestReplies(input)
+      const [second] = await handoffRows()
+
+      expect(first?.repliesSubmittedAt).toBeInstanceOf(Date)
+      expect(second?.repliesSubmittedAt).toEqual(first?.repliesSubmittedAt)
+      expect(second?.updatedAt).toEqual(first?.updatedAt)
+    })
+
+    it('closes the rows when the CRM write-back fails, since the replies are committed', async () => {
+      await addHandoff()
+      vi.spyOn(textInteractions, 'applyInboundEvent').mockRejectedValueOnce(
+        new Error('connection terminated'),
+      )
+
+      await expect(
+        ingest.ingestReplies({
+          outreachId: outreach.id,
+          sourceLabel: 'staff_upload',
+          rows: [row('3035550101', 'STOP')],
+        }),
+      ).rejects.toThrow('connection terminated')
+
+      expect((await handoffRows())[0]?.status).toBe(
+        OutreachHandoffStatus.replies_submitted,
+      )
+    })
   })
 
   it('throws for an outreach that does not exist', async () => {

@@ -12,6 +12,7 @@ import {
   ASSISTANT_PLACEHOLDER,
   type AssistantChatBinding,
 } from './assistantChat'
+import { HiddenFileUploadInput } from '@shared/inputs/HiddenFileUploadInput'
 
 interface Props {
   // Only the history popover's two fields: the bar reads no more of the
@@ -81,18 +82,15 @@ export default function AssistantBar({
             >
               <PaperclipIcon className="size-5" aria-hidden />
             </IconButton>
-            <input
+            <HiddenFileUploadInput
               ref={fileInputRef}
-              type="file"
               accept=".pdf,.docx,.txt,image/jpeg,image/png"
-              className="hidden"
               aria-hidden
               tabIndex={-1}
               data-testid="crm-assistant-file-input"
-              onChange={(e) => {
-                const file = e.target.files?.[0]
-                e.target.value = ''
-                if (file) onAttachFile(file)
+              onChange={(file) => {
+                if (fileInputRef.current) fileInputRef.current.value = ''
+                onAttachFile(file)
               }}
             />
             <IconButton

@@ -145,6 +145,8 @@ export {
   type SupportStatusRollup,
   CivicPanelActivitySchema,
   type CivicPanelActivity,
+  ContactSourceSchema,
+  type ContactSource,
 } from './people/Person.schema'
 
 export {
@@ -223,6 +225,7 @@ export {
   allocateSeats,
   placeSeats,
   type PlaceSeats,
+  civicPanelSeatRows,
   civicPanelShortGroups,
   type CivicPanelShortGroup,
 } from './people/CivicPanelShortGroups'
@@ -1070,7 +1073,8 @@ export {
   type PriorityResultsChannel,
   PriorityResultsSendSchema,
   type PriorityResultsSend,
-  PriorityResultsPointSchema,
+  PriorityResultsPlaceSchema,
+  type PriorityResultsPlace,
   PriorityResultsSchema,
   type PriorityResults,
   PriorityReadStatusSchema,
@@ -1085,6 +1089,9 @@ export {
   joinGroupNames,
   READ_REPRESENTATIVENESS_LABELS,
   DISTRICT_GRID_CELL_DEGREES,
+  PLACE_BUBBLE_CELL_DEGREES,
+  PlaceBubbleSchema,
+  type PlaceBubble,
   PriorityThemeSchema,
   PriorityResultsGroupSchema,
   type PriorityResultsGroup,
@@ -1098,6 +1105,27 @@ export {
   ThemeVoicesSchema,
   type ThemeVoices,
   THEME_VOICES_PER_GROUP,
+  PriorityQuestionTypeSchema,
+  type PriorityQuestionType,
+  PriorityAnswerShareSchema,
+  type PriorityAnswerShare,
+  PriorityOutcomeKindSchema,
+  type PriorityOutcomeKind,
+  PriorityOutcomeSchema,
+  type PriorityOutcome,
+  PrioritySignalSchema,
+  PRIORITY_SIGNAL_LABELS,
+  PRIORITY_SIGNAL_LINES,
+  type PrioritySignal,
+  PriorityResultsGapsSchema,
+  type PriorityResultsGaps,
+  CompassDirectionSchema,
+  type CompassDirection,
+  PriorityResultsAreaNameSchema,
+  type PriorityResultsAreaName,
+  shortAreaName,
+  PriorityResultsOverviewSchema,
+  type PriorityResultsOverview,
 } from './priorities/PriorityResults.schema'
 
 export {
@@ -1635,6 +1663,10 @@ export {
   type OutreachAwaitingResultsResponse,
   OutreachResultsTargetSchema,
   type OutreachResultsTarget,
+  OutreachSendDateSchema,
+  type OutreachSendDate,
+  OutreachSendDateCorrectionRequestSchema,
+  type OutreachSendDateCorrectionRequest,
   OutreachResultsUploadRequestSchema,
   type OutreachResultsUploadRequest,
 } from './outreach/ServeSms.schema'
@@ -1752,6 +1784,10 @@ export {
   type ResidentJoinRequest,
   ResidentJoinResponseSchema,
   type ResidentJoinResponse,
+  ResidentPanelSchema,
+  type ResidentPanel,
+  ResidentPanelsResponseSchema,
+  type ResidentPanelsResponse,
 } from './residentJoin/ResidentJoin.schema'
 
 export {
@@ -1766,6 +1802,26 @@ export {
   ResidentProfileUpsertResponseSchema,
   type ResidentProfileUpsertResponse,
 } from './residentJoin/ResidentProfile.schema'
+
+export {
+  RESIDENT_MATCH_OUTCOMES,
+  ResidentMatchOutcomeSchema,
+  type ResidentMatchOutcome,
+  ResidentMatchCandidateSchema,
+  type ResidentMatchCandidate,
+  RESIDENT_MATCH_BASES,
+  ResidentMatchBasisSchema,
+  type ResidentMatchBasis,
+  ResidentMatchFactsSchema,
+  type ResidentMatchFacts,
+  RESIDENT_MATCH_DECISIONS,
+  ResidentMatchDecisionSchema,
+  type ResidentMatchDecision,
+  ResidentMatchRequestSchema,
+  type ResidentMatchRequest,
+  ResidentMatchResponseSchema,
+  type ResidentMatchResponse,
+} from './residentJoin/ResidentMatch.schema'
 
 export {
   ContactStatsBucketSchema,

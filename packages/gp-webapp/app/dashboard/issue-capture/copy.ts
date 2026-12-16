@@ -51,9 +51,6 @@ export const WHAT_WE_HEARD_COPY = {
     showMoreNotes: (hidden: number): string =>
       `Show ${count(hidden, 'more note', 'more notes')}`,
     failed: "We couldn't summarize this time.",
-    summarize: 'Summarize notes',
-    coolingDown: 'This was summarized a few minutes ago. Try again later.',
-    summarizeFailed: "We couldn't start a summary. Try again in a moment.",
     downloadNotes: 'Download',
     noNotes: (channel: FeedbackReportChannel): string =>
       isText(channel)
@@ -127,9 +124,6 @@ export const WHAT_WE_HEARD_COPY = {
     showMoreNotes: (hidden: number): string =>
       `Show ${count(hidden, 'more note', 'more notes')}`,
     failed: "We couldn't summarize this time.",
-    summarize: 'Summarize notes',
-    coolingDown: 'This was summarized a few minutes ago. Try again later.',
-    summarizeFailed: "We couldn't start a summary. Try again in a moment.",
     downloadNotes: 'Download',
     noNotes: (channel: FeedbackReportChannel): string =>
       isText(channel)

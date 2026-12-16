@@ -10,6 +10,7 @@ import {
   ContactStatusField,
   ContactStatusSource,
   Organization,
+  OutreachHandoffStatus,
   OutreachStatus,
   PollIndividualMessageSender,
   Prisma,
@@ -433,6 +434,16 @@ export class OutreachTextIngestService extends createPrismaBase(
     await this.client.outreachPollExpansion.updateMany({
       where: { outreachId, status: OutreachStatus.in_progress },
       data: { status: OutreachStatus.completed },
+    })
+    // Every queued row, so an expansion's second row closes with the first:
+    // their replies reach us as one upload. The queued guard keeps a
+    // re-upload from moving repliesSubmittedAt.
+    await this.client.outreachTextHandoff.updateMany({
+      where: { outreachId, status: OutreachHandoffStatus.queued },
+      data: {
+        status: OutreachHandoffStatus.replies_submitted,
+        repliesSubmittedAt: new Date(),
+      },
     })
     return advanced.count > 0
   }

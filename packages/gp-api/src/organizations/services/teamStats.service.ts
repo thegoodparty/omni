@@ -47,8 +47,8 @@ export class TeamStatsService extends createPrismaBase(
         this.membership.model.findMany({
           where: {
             organizationSlug: organization.slug,
-            // A resident holds no team seat and logs no work, so they never
-            // appear in the per-member roll-up.
+            // Transitional: a legacy `resident` row is not a team seat.
+            // Dropped with the enum value.
             role: { not: OrganizationRole.resident },
           },
           select: { userId: true },

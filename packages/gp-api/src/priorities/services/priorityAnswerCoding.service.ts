@@ -23,6 +23,7 @@ import type { JobRun, ScheduleData } from '@/jobs/jobs.registry'
 import { JobsService } from '@/jobs/jobs.service'
 import { LlmService } from '@/llm/services/llm.service'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
+import { PriorityQuestionParaphraseService } from './priorityQuestionParaphrase.service'
 import { PriorityReadService } from './priorityRead.service'
 
 const SWEEP_WINDOW_DAYS = 30
@@ -161,6 +162,7 @@ export class PriorityAnswerCodingService extends createPrismaBase(
     private readonly jobs: JobsService,
     private readonly moduleRef: ModuleRef,
     private readonly priorityReads: PriorityReadService,
+    private readonly paraphrases: PriorityQuestionParaphraseService,
   ) {
     super()
   }
@@ -218,6 +220,7 @@ export class PriorityAnswerCodingService extends createPrismaBase(
         priorityId: true,
         outreachType: true,
         message: true,
+        questionParaphrase: true,
         priorityStepId: true,
         priorityCheckSide: true,
         phoneBankingListId: true,
@@ -234,6 +237,10 @@ export class PriorityAnswerCodingService extends createPrismaBase(
       organizationSlug,
     })
     const question = this.questionOf(outreach)
+    await this.paraphrases.writeOnce(
+      { ...outreach, organizationSlug },
+      question,
+    )
     // Before the coded check below, so replies coded before this existed
     // get their issues on the next pass too.
     if (outreach.outreachType === OutreachType.text) {

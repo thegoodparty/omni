@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   changedProtectedMetrics,
   evaluateAnalyticsApproval,
+  pushersFrom,
   type AnalyticsReview,
 } from './analytics-approval'
 
@@ -16,7 +17,7 @@ const evaluate = (
     protectedEvents: new Set(['Activated']),
     author: 'author',
     head: 'latest',
-    approvers: ['analyst', 'product', 'author'],
+    approvers: ['analyst', 'product'],
     reviews,
   })
 
@@ -65,6 +66,44 @@ describe('analytics approval', () => {
       approved: false,
       reviewer: null,
     })
+  })
+
+  it('passes a change a designated reviewer authored without a second approval', () => {
+    const own = (author: string, pushers = [author.toLowerCase()]) =>
+      evaluateAnalyticsApproval({
+        changedEvents: ['Activated'],
+        changedMetrics: ['Activated'],
+        protectedEvents: new Set(['Activated']),
+        author,
+        pushers,
+        head: 'latest',
+        approvers: ['analyst', 'product'],
+        reviews: [],
+      })
+    expect(own('Product')).toEqual({
+      required: ['Activated', 'Activated'],
+      events: ['Activated'],
+      metrics: ['Activated'],
+      approved: true,
+      reviewer: 'Product',
+    })
+    expect(own('author').approved).toBe(false)
+  })
+
+  it('needs an approval when anyone else pushed to a PR a designated reviewer opened', () => {
+    const own = (pushers: (string | null)[]) =>
+      evaluateAnalyticsApproval({
+        changedEvents: ['Activated'],
+        protectedEvents: new Set(['Activated']),
+        author: 'product',
+        pushers,
+        head: 'latest',
+        approvers: ['analyst', 'product'],
+        reviews: [],
+      }).approved
+    expect(own(['product', 'outsider'])).toBe(false)
+    expect(own(['product', null])).toBe(false)
+    expect(own([])).toBe(false)
   })
 
   it.each(['DISMISSED', 'CHANGES_REQUESTED'])(
@@ -177,5 +216,39 @@ metrics:
     expect(
       changedProtectedMetrics(semantic(metric('win')), semantic(reordered)),
     ).toEqual([])
+  })
+})
+
+describe('branch pushers', () => {
+  const push = (actor: string | null, after: string, type = 'push') => ({
+    type,
+    actor,
+    after,
+  })
+
+  it('reads every push back to the newest creation of the branch', () => {
+    expect(
+      pushersFrom(
+        [
+          push('product', 'head'),
+          push(null, 'second'),
+          push('product', 'first', 'branch_creation'),
+          push('outsider', 'old', 'push'),
+          push('outsider', 'older', 'branch_creation'),
+        ],
+        'head',
+      ),
+    ).toEqual(['product', null, 'product'])
+  })
+
+  it('returns nothing for a partial history', () => {
+    expect(pushersFrom([push('product', 'head')], 'head')).toEqual([])
+    expect(
+      pushersFrom(
+        [push('product', 'stale'), push('product', 'first', 'branch_creation')],
+        'head',
+      ),
+    ).toEqual([])
+    expect(pushersFrom([], 'head')).toEqual([])
   })
 })

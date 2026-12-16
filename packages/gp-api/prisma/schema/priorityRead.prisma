@@ -18,3 +18,31 @@ model PriorityRead {
   @@index([computedAt])
   @@map("priority_read")
 }
+
+/// The warehouse counts behind a priority's results page, computed in the
+/// background by the priorityResultsCensusRefresh job so the page never
+/// waits on the warehouse. inputsKey names the read, the themes and whether
+/// areas were wanted; a reader that finds it stale serves the themes without
+/// their signal label and queues a refresh.
+model PriorityResultsCensus {
+  priorityId String   @id @map("priority_id")
+  priority   Priority @relation(fields: [priorityId], references: [id], onDelete: Cascade)
+
+  inputsKey  String @map("inputs_key")
+  /// [PriorityThemeCells]
+  themeCells Json?  @map("theme_cells") @db.JsonB
+  /// [PriorityAreaTracts]
+  areaTracts Json?  @map("area_tracts") @db.JsonB
+  /// [PlaceBubbles]
+  /// Where the respondents live, as the bubble map draws them. Counted on
+  /// its own key and clock, so new respondents never recount the themes.
+  bubbles           Json?     @db.JsonB
+  bubblesKey        String?   @map("bubbles_key")
+  bubblesComputedAt DateTime? @map("bubbles_computed_at")
+
+  computedAt DateTime @map("computed_at")
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  @@map("priority_results_census")
+}

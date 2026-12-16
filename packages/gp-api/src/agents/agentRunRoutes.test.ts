@@ -100,19 +100,24 @@ describe('membership', () => {
   })
 
   // These routes carry no @UseOrganization() chain, so `requireMembership` is
-  // their only role line. A resident is a membership row on somebody else's
-  // office; it opens no agent and no run artifact, on any deployment.
-  it('refuses a resident membership, and starts nothing', async () => {
+  // their only role line. A civic panel member holds no org membership at all,
+  // so it opens no agent and no run artifact, on any deployment.
+  it('refuses a civic panel member, and starts nothing', async () => {
     const other = await service.prisma.user.create({
       data: { clerkId: 'user_resident_owner', email: 'resident-owner@x.org' },
     })
     const slug = await seedOrg(other.id, 'resident-panel-org')
-    await service.prisma.organizationMembership.create({
+    const panel = await service.prisma.managedCivicPanel.create({
       data: {
         organizationSlug: slug,
-        userId: service.user.id,
-        role: OrganizationRole.resident,
+        inviteMessage: 'Reply JOIN to hear from me.',
+        consentVersion: 'v1',
+        approvedAt: new Date(),
+        goalMembers: 100,
       },
+    })
+    await service.prisma.civicPanelMembership.create({
+      data: { civicPanelId: panel.id, userId: service.user.id },
     })
 
     const res = await startRun('trending_issues', {
@@ -124,17 +129,22 @@ describe('membership', () => {
     expect(await service.prisma.agentRun.count()).toBe(0)
   })
 
-  it('refuses to read a run in an org the caller is only a resident of', async () => {
+  it('refuses to read a run in an org whose civic panel the caller sits on', async () => {
     const other = await service.prisma.user.create({
       data: { clerkId: 'user_resident_owner', email: 'resident-owner@x.org' },
     })
     const slug = await seedOrg(other.id, 'resident-panel-org')
-    await service.prisma.organizationMembership.create({
+    const panel = await service.prisma.managedCivicPanel.create({
       data: {
         organizationSlug: slug,
-        userId: service.user.id,
-        role: OrganizationRole.resident,
+        inviteMessage: 'Reply JOIN to hear from me.',
+        consentVersion: 'v1',
+        approvedAt: new Date(),
+        goalMembers: 100,
       },
+    })
+    await service.prisma.civicPanelMembership.create({
+      data: { civicPanelId: panel.id, userId: service.user.id },
     })
     const run = await service.prisma.agentRun.create({
       data: {

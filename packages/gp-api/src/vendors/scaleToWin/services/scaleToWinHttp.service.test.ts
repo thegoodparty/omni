@@ -160,7 +160,12 @@ describe('ScaleToWinHttpService', () => {
     http.put.mockReturnValue(throwError(() => axiosError(429)))
 
     await expect(
-      service.putPresigned('https://uploads.example/abc?sig=s', stream, 20),
+      service.putPresigned(
+        'https://uploads.example/abc?sig=s',
+        stream,
+        20,
+        'text/csv',
+      ),
     ).rejects.toBeInstanceOf(ScaleToWinApiError)
 
     const [url, body, config] = http.put.mock.calls[0] ?? []
@@ -175,11 +180,48 @@ describe('ScaleToWinHttpService', () => {
     expect(http.put).toHaveBeenCalledTimes(1)
   })
 
+  it('sends the declared content type on a media PUT', async () => {
+    http.put.mockReturnValue(of(ok('')))
+
+    await service.putPresigned(
+      'https://uploads.example/abc',
+      Readable.from([]),
+      9,
+      'image/png',
+    )
+
+    expect(http.put.mock.calls[0]?.[2].headers).toEqual({
+      'Content-Type': 'image/png',
+      'Content-Length': '9',
+    })
+  })
+
+  it('surfaces a rejected media PUT as an API error', async () => {
+    http.put.mockReturnValue(throwError(() => axiosError(403)))
+
+    await expect(
+      service.putPresigned(
+        'https://uploads.example/abc',
+        Readable.from([]),
+        9,
+        'image/png',
+      ),
+    ).rejects.toMatchObject({
+      constructor: ScaleToWinApiError,
+      vendorStatus: 403,
+    })
+  })
+
   it('never logs the presigned URL on a failed upload', async () => {
     http.put.mockReturnValue(throwError(() => axiosError(403)))
 
     await service
-      .putPresigned('https://uploads.example/secret-sig', Readable.from([]), 0)
+      .putPresigned(
+        'https://uploads.example/secret-sig',
+        Readable.from([]),
+        0,
+        'text/csv',
+      )
       .catch(() => undefined)
 
     expect(JSON.stringify(vi.mocked(logger.error).mock.calls)).not.toContain(

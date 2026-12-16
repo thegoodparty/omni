@@ -32,7 +32,15 @@ export type PeopleDataScope = {
   state: string
   districtType: string
   districtName: string
-  overlay?: { organizationSlug: string; districtId: string }
+  // `uploads` and `residents` are separate because the orgs they serve are
+  // gated by different flags: an office that only has residents must not read
+  // an upload's values through the agent either.
+  overlay?: {
+    organizationSlug: string
+    districtId: string
+    uploads?: true
+    residents?: true
+  }
   fakeIdentities?: true
 }
 
@@ -51,6 +59,8 @@ export const serverPeopleRelation = (
         base: scope.base,
         overlayOrgSlug: organizationSlug,
         overlayDistrictId: districtId,
+        ...(scope.overlay.uploads === true && { overlayUploads: true }),
+        ...(scope.overlay.residents === true && { residentLayer: true }),
       },
       useVoterOnlyPath: scope.districtType === 'State',
     },

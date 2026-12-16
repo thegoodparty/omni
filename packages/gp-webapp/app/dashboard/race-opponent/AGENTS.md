@@ -165,12 +165,7 @@ is `gap-4` from its content, and list rows are `gap-3` apart.
   legacy fallback (rich-first now that the wire always backfills `url`); see
   the transitional-type gotcha below.
 - **Strict engine (P1)**: `OpponentResearch`, `SelfResearch`, `SelfResearchIntakeForm`,
-  `SelfResearchReport`, `ContrastList`, `ContrastCard`, `RegenerateContrasts`,
-  `SourceAttribution`, `OpponentActivityFeed`. `ContrastList`/`RegenerateContrasts`
-  (the "Review your contrasts" section) are currently unreferenced by any route —
-  ENG-10633 dropped them from this page's composition on purpose (the redesign has
-  no contrasts section here) and no other route has picked them up yet; kept in
-  the tree for the strict engine's next UI pass rather than deleted.
+  `SelfResearchReport`, `OpponentActivityFeed`.
 - **Source citations v2 (P5, ENG-10634)**: `SourceChip` + `SourceRow` are the
   redesigned citation primitive — a compact chip (favicon-letter + domain +
   "+N") that opens a Radix `HoverCard` carousel over every cited source
@@ -192,12 +187,7 @@ is `gap-4` from its content, and list rows are `gap-3` apart.
   `@shared/briefings/displaySource`. ENG-10635 wired `SourceRow` into the
   opponent card's detail body (overview, background, and issues-that-matter
   citations) via the `RaceOpponentSummarySourceRef`/`SummarySource` rich
-  fields (`url` directly, no `sourceUrl ??` fallback). `SourceAttribution` (the old
-  `source: <url>` line) has no production callers left on this page — it was
-  only used by the now-deleted `IssueContrastCard` and the old merged-overview
-  renderer — but stays in the tree (its own test still exercises it)
-  following the same "kept for a future pass" precedent as
-  `ContrastList`/`RegenerateContrasts` above.
+  fields (`url` directly, no `sourceUrl ??` fallback).
 - **Field SWOT (P5 ENG-10636, removed P6 ENG-10661)**: the campaign-level SWOT
   ("How your campaign stacks up against the field") no longer renders anywhere
   — `FieldAnalysisSection` (+ its test) and the PDF's `buildFieldAnalysisBrief`
@@ -225,8 +215,8 @@ is `gap-4` from its content, and list rows are `gap-3` apart.
   clicked on each CTA press before the `router.push`.
 - **Texting cutoff.** Once gp-api reports `smsCompliance === 'closed'`
   (`useSmsCompliance`), `StandoutActionsSection` drops its "Send SMS to
-  voters" button (the cards stay) and `ContrastCard` drops "Route to
-  Texting". Nothing else changes and no notice is shown.
+  voters" button (the cards stay). Nothing else changes and no notice is
+  shown.
 
 ## Status polling — one poller, it is the source of truth
 

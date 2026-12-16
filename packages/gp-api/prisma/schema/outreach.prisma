@@ -67,6 +67,10 @@ model Outreach {
   // after the create that carried them.
   priorityStepId                    String?                            @map("priority_step_id")
   priorityCheckSide                 String?                            @map("priority_check_side")
+  // A short plain paraphrase of what a priority send asked, written once by
+  // a model from the send's own text, for the results page. Null until the
+  // answer coding pass writes it.
+  questionParaphrase                String?                            @map("question_paraphrase")
   // Set at create when the message carries the civic panel JOIN line, so the
   // reply ingest reads JOIN replies off this send and nothing else.
   asksToJoinCivicPanel              Boolean                            @default(false) @map("asks_to_join_civic_panel")
@@ -238,6 +242,21 @@ model Outreach {
   // Set when the owning organization archives the row from the history
   // drawer; cleared on restore. Never set at creation.
   archivedAt                        DateTime?                          @map("archived_at")
+  // Set by the staff results upload marked final: every reply is in. Fires
+  // `Serve Outreach - Results Ready` once, which HubSpot turns into the
+  // official's email and text. Null on every send before it existed.
+  resultsFinalAt                    DateTime?                          @map("results_final_at")
+  // The day a Serve text really went out (yyyy-MM-dd, Eastern), which
+  // every surface reads ahead of scheduledLocalDate and the first reply.
+  // Fulfilment sends by hand and can send before the scheduled day. Filled
+  // from the results file's earliest outbound row, or set by staff on
+  // gp-admin's results page; staff's day is never overwritten by a file.
+  sentOn                            String?                            @map("sent_on")
+  // Staff's correction of sentOn: who, when, and the day surfaces showed
+  // before. A follow-up moved with its first send is stamped the same way.
+  sendDateCorrectedAt               DateTime?                          @map("send_date_corrected_at")
+  sendDateCorrectedBy               String?                            @map("send_date_corrected_by")
+  sendDateCorrectedFrom             String?                            @map("send_date_corrected_from")
   // Groups multiple door-knocking turfs under one campaign — every turf
   // in the group points at the campaign's anchor Outreach (the first
   // turf drawn). NULL means "this outreach is its own campaign" (an
@@ -282,7 +301,7 @@ model Outreach {
   managedPanelConfirmationForId     String?                            @unique @map("managed_panel_confirmation_for_id")
   managedPanelConfirmationFor       ManagedCivicPanel?                 @relation(fields: [managedPanelConfirmationForId], references: [id], onDelete: NoAction)
   priorityAnswers                   PriorityAnswer[]
-  textHandoff                       OutreachTextHandoff?
+  textHandoffs                      OutreachTextHandoff[]
   creditReservedCents               Int                                @default(0) @map("credit_reserved_cents")
   creditSettledAt                   DateTime?                          @map("credit_settled_at")
   // What settle drew from the reserve; the amount a refund of the send gives back.
@@ -327,8 +346,11 @@ model OutreachTextHandoff {
   id                 String                 @id @default(uuid(7))
   createdAt          DateTime               @default(now()) @map("created_at")
   updatedAt          DateTime               @updatedAt @map("updated_at")
-  outreachId         Int                    @unique @map("outreach_id")
+  outreachId         Int                    @map("outreach_id")
   outreach           Outreach               @relation(fields: [outreachId], references: [id], onDelete: Cascade)
+  // One row per send: a poll expansion reuses its outreach under a higher
+  // sendSeq. Existing rows are first sends, which the default backfills.
+  sendSeq            Int                    @default(1) @map("send_seq")
   handler            OutreachHandoffHandler
   status             OutreachHandoffStatus  @default(queued)
   // "shadow" | "auto", frozen from the flag at creation.
@@ -350,6 +372,7 @@ model OutreachTextHandoff {
   previewSentAt      DateTime?               @map("preview_sent_at")
   sentAt             DateTime?               @map("sent_at")
 
+  @@unique([outreachId, sendSeq])
   @@index([status, sendAt])
   @@index([handler, apiStep])
   @@map("outreach_text_handoff")

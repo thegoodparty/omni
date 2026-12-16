@@ -7,6 +7,16 @@ import { useServeCitizenPanelsFlag } from '@shared/experiments/serveCitizenPanel
 import { useContactsTable } from '../../crm/ContactsTableProvider'
 import { CitizensPanelSection } from './CitizensPanelSection'
 
+// The map is the bubble map's own test; here it only needs to not draw.
+vi.mock('maplibre-gl', () => ({
+  default: {
+    Map: class {
+      constructor() {
+        throw new Error('Failed to initialize WebGL')
+      }
+    },
+  },
+}))
 vi.mock('../../crm/ContactsTableProvider', () => ({
   useContactsTable: vi.fn(),
 }))
@@ -51,6 +61,7 @@ const summary = (
     },
     balance: null,
     composition: null,
+    bubbles: [],
     ...overrides,
   }
 }
@@ -133,7 +144,7 @@ describe('CitizensPanelSection', () => {
     expect(screen.queryByText('Ready to ask')).not.toBeInTheDocument()
   })
 
-  it('draws the tract chart and leaves who is behind to the civic panel page', async () => {
+  it('maps where members live and leaves who is behind to the civic panel page', async () => {
     api.mock('GET /v1/contacts/civic-panel', {
       status: 200,
       data: summary({
@@ -145,23 +156,52 @@ describe('CitizensPanelSection', () => {
           placeKind: 'tract',
           places: [
             { key: '37021000100', name: '1', districtShare: 0.6, members: 110 },
-            { key: '37021000200', name: '2', districtShare: 0.4, members: 10 },
+            {
+              key: '37021000200',
+              name: '2',
+              label: 'around Fulshear Lake Trce, to the north',
+              districtShare: 0.4,
+              members: 10,
+            },
           ],
           groups: [],
         },
+        bubbles: [
+          {
+            lat: 35.204,
+            lng: -82.396,
+            people: 9,
+            share: 0.5,
+            districtShare: 0.3,
+          },
+        ],
       }),
     })
 
     render(<CitizensPanelSection />)
 
-    const seats = await screen.findByTestId('civic-panel-seats')
+    const places = await screen.findByTestId('civic-panel-places')
     expect(
-      within(seats).getByRole('heading', {
-        name: "Who's on your civic panel, by census tract",
+      within(places).getByRole('heading', {
+        name: 'Where your civic panel members live',
       }),
     ).toBeInTheDocument()
-    expect(within(seats).queryByText('Furthest behind')).toBeNull()
-    expect(within(seats).queryByRole('list')).toBeNull()
+    // Each tract compared by share, never a count of seats.
+    const rows = within(
+      within(places).getByRole('list', {
+        name: 'Map of where members live, compared with residents',
+      }),
+    ).getAllByRole('listitem')
+    // Named in words, never a tract number.
+    expect(rows[0]).toHaveTextContent('Around Fulshear Lake Trce, to the north')
+    expect(rows[1]).toHaveTextContent('A part of your district')
+    expect(within(places).queryByText(/Tract/)).toBeNull()
+    expect(
+      within(places).getByText(
+        "Your civic panel should look like your district. Here's how each area compares.",
+      ),
+    ).toBeInTheDocument()
+    expect(within(places).queryByText(/seats filled/)).toBeNull()
     // No group count of its own to disagree with the panel page's petals.
     expect(screen.queryByText(/ of 12 groups/)).not.toBeInTheDocument()
     expect(
@@ -169,7 +209,35 @@ describe('CitizensPanelSection', () => {
     ).toBeInTheDocument()
   })
 
-  it("leads with the panel page's count, not the tract chart's", async () => {
+  it('maps stored bubbles even when no place holds a major share', async () => {
+    api.mock('GET /v1/contacts/civic-panel', {
+      status: 200,
+      data: summary({
+        members: 40,
+        composition: null,
+        bubbles: [
+          {
+            lat: 35.204,
+            lng: -82.396,
+            people: 5,
+            share: 0.5,
+            districtShare: 0.3,
+          },
+        ],
+      }),
+    })
+
+    render(<CitizensPanelSection />)
+
+    const places = await screen.findByTestId('civic-panel-places')
+    expect(
+      within(places).getByText(
+        "Your civic panel should look like your district. Here's how each area compares.",
+      ),
+    ).toBeInTheDocument()
+  })
+
+  it("leads with the panel page's count, not a chart's", async () => {
     api.mock('GET /v1/contacts/civic-panel', {
       status: 200,
       data: summary({
@@ -193,15 +261,31 @@ describe('CitizensPanelSection', () => {
     expect(
       await screen.findByTestId('citizens-panel-joined'),
     ).toHaveTextContent('120 of 240 residents have joined')
-    const seats = screen.getByTestId('civic-panel-seats')
+    // The map compares shares, so no number there can disagree with it.
     expect(
-      within(seats).getByText(
-        /of 100 seats filled, counting each tract only up to its share$/,
+      within(screen.getByTestId('civic-panel-places')).queryByText(
+        /residents have joined/,
       ),
-    ).not.toHaveTextContent(/^50 /)
+    ).toBeNull()
   })
 
-  it('leaves the seats out when the district could not be read', async () => {
+  it('says the count alone once members pass the goal', async () => {
+    api.mock('GET /v1/contacts/civic-panel', {
+      status: 200,
+      data: summary({
+        members: 234,
+        progress: { ...summary().progress, members: 234, goal: 178 },
+      }),
+    })
+
+    render(<CitizensPanelSection />)
+
+    expect(
+      await screen.findByTestId('citizens-panel-joined'),
+    ).toHaveTextContent(/^234 residents have joined$/)
+  })
+
+  it('leaves the places out when the district could not be read', async () => {
     api.mock('GET /v1/contacts/civic-panel', {
       status: 200,
       data: summary({ members: 120, reachedRecently: 30, askableNow: 90 }),
@@ -212,7 +296,35 @@ describe('CitizensPanelSection', () => {
     expect(
       await screen.findByTestId('citizens-panel-joined'),
     ).toHaveTextContent('120 of 240 residents have joined')
-    expect(screen.queryByTestId('civic-panel-seats')).toBeNull()
+    expect(screen.queryByTestId('civic-panel-places')).toBeNull()
+  })
+
+  it('leaves the places out when no place is a major part of the district', async () => {
+    api.mock('GET /v1/contacts/civic-panel', {
+      status: 200,
+      data: summary({
+        members: 120,
+        reachedRecently: 30,
+        askableNow: 90,
+        composition: {
+          placeKind: 'precinct',
+          places: Array.from({ length: 50 }, (_, i) => ({
+            key: `p${i}`,
+            name: `${i}`,
+            districtShare: 0.02,
+            members: 2,
+          })),
+          groups: [],
+        },
+      }),
+    })
+
+    render(<CitizensPanelSection />)
+
+    expect(
+      await screen.findByTestId('citizens-panel-joined'),
+    ).toHaveTextContent('120 of 240 residents have joined')
+    expect(screen.queryByTestId('civic-panel-places')).toBeNull()
   })
 
   it('says nobody has joined yet', async () => {
@@ -250,7 +362,7 @@ describe('CitizensPanelSection', () => {
     expect(
       await screen.findByText('Nobody has joined your civic panel yet.'),
     ).toBeInTheDocument()
-    expect(screen.queryByTestId('civic-panel-seats')).toBeNull()
+    expect(screen.queryByTestId('civic-panel-places')).toBeNull()
   })
 
   it('says what to do when the numbers cannot be read', async () => {

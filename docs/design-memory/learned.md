@@ -171,8 +171,16 @@ Rules 67 to 73 came from the texting opt-out list design on 2026-12-10
     under a rule holding quiet ghost actions (Improve with AI, the mic). (earned)
 24. Every icon-only button gets a tooltip that says what it does, except a
     close ×, which everyone already reads. (earned)
-25. An "add another" control under a list is a `Button variant="outline"` with
-    a plus icon, never a gray dashed box that reads as an empty slot. (earned)
+25. An "add another" control under a list of cards in a form is a
+    `Button variant="ghostPrimary"` with a plus icon, centered on desktop and
+    full width on a phone (Your Story, community issues, the candidate
+    profile's policy priorities, website issues, public profile experience and
+    accomplishments). Opponents keeps it centered at its own width. Under a
+    grid of cards (website issues) it sits at the left edge on desktop, since
+    a half-filled last row makes a centered button look off. In a toolbar,
+    a map panel, a filter row or a dialog it is a `Button variant="outline"`
+    with a plus icon. Never a gray dashed box that reads as an empty slot.
+    Decided by Eugene 2026-12-14. (earned)
 26. End every page with 128px of space. See `product-design.md` §8. (earned)
 27. A page you step into and back out of drops the sidebar and opens on a back arrow. See `product-design.md` §8. (earned)
 36. Mobile first, fold first. See `product-design.md` §10. (earned)
@@ -216,6 +224,9 @@ Rules 67 to 73 came from the texting opt-out list design on 2026-12-10
     never the default action recolored red through `className`. (earned)
 75. A colored tag takes a `Badge` color variant (`lavender`, `blue`,
     `green`…), never a fill painted on through `className`. (earned)
+77. Text never sits straight on the page's gray background: it goes in a
+    white card (`bg-card`, with its border). A bordered block on a gray page
+    is a card, so it is white too. (earned)
 
 ## Review
 
@@ -249,6 +260,13 @@ Rules 67 to 73 came from the texting opt-out list design on 2026-12-10
     same thing. (earned)
 52. Shipped menus and their wording stay as they are unless the task names them.
     A new action does not take the place of a shipped one by default. (earned)
+76. A text link is `Button variant="link" size="inline"` only where it sits in a
+    sentence or a line of text ("Need team logins? Upgrade to Team"). A quiet
+    action that does something where it stands (Try again, Select all, View
+    receipt, Work on this, show more, back) is `Button variant="ghostPrimary"
+    size="small"`, never ghost at the inline size, which hugs the text. Keep the
+    look it had: an icon only where it had one, medium where it was 16px.
+    Decided by Eugene 2026-12-15. (earned)
 
 ---
 

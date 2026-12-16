@@ -9,6 +9,7 @@ import {
   ElectedOffice,
   ManagedCivicPanelStatus,
   MeetingBriefing,
+  Outreach,
   OutreachStatus,
   OutreachType,
   Prisma,
@@ -33,6 +34,7 @@ import {
   DashboardCardBucket,
   PRIORITY_STEP_IDS,
   PRIORITY_STEP_LABELS,
+  PRIORITY_SIGNAL_LINES,
   READ_REPRESENTATIVENESS_LABELS,
   type PriorityReadStatus,
 } from '@goodparty_org/contracts'
@@ -49,6 +51,10 @@ import {
   REPORT_BACK_DUE_DAYS,
 } from '@/outreach/services/outreachReportBack.service'
 import { ManagedCivicPanelService } from '@/contacts/services/managedCivicPanel.service'
+import {
+  hasWords,
+  textRepliesWhere,
+} from '@/constituentFeedback/services/feedbackReport.service'
 
 // Community issues have no natural deadline; give their cards a fixed window so
 // they ride the existing active/this_week/missed bucketing off dueDate.
@@ -100,19 +106,44 @@ export const reportBackCardHref = (
 
 // Where the read stands, then the one thing to do: tell the people who
 // answered what you heard. A card is made for each status a priority's read
-// reaches, so the words always match what the priority page shows.
+// reaches; its words lead with the signal the priority page shows, else the
+// status while there are too few answers to have one.
 const reportBackCardContent = (
   outreachId: number,
   priorityId: string,
   priorityTitle: string,
-  read: Pick<PriorityReadStatus, 'good' | 'status'>,
+  read: Pick<PriorityReadStatus, 'good' | 'status' | 'signal'>,
 ) => ({
   title: `Show people their voice counted on ${priorityTitle}`,
-  summary: read.good
-    ? `${READ_REPRESENTATIVENESS_LABELS[read.status]}. Tell everyone who answered what you heard.`
-    : `${READ_REPRESENTATIVENESS_LABELS[read.status]}. Tell everyone who answered what you heard so far.`,
+  summary: `${
+    read.signal
+      ? PRIORITY_SIGNAL_LINES[read.signal]
+      : READ_REPRESENTATIVENESS_LABELS[read.status]
+  }. Tell everyone who answered what you heard${read.good ? '' : ' so far'}.`,
   ctaLabel: 'Report back',
   ctaHref: reportBackCardHref(priorityId, outreachId),
+})
+
+// How long a results-ready card stays open after the last results file.
+export const RESULTS_READY_CARD_DAYS = 14
+
+const resultsReadyCardContent = (
+  send: Pick<Outreach, 'id' | 'name' | 'priorityId'>,
+  people: number,
+) => ({
+  title: send.name?.trim()
+    ? `Results are in: ${send.name.trim()}`
+    : 'Results are in for your text',
+  summary:
+    people === 0
+      ? 'Nobody replied to your text this time.'
+      : `${people} ${people === 1 ? 'person' : 'people'} replied to your text.`,
+  ctaLabel: 'See what we heard',
+  // The same page the Results Ready event links the email and text to
+  // (OutreachResultsAdminService.sendResultsReady).
+  ctaHref: send.priorityId
+    ? `/dashboard/priorities/${send.priorityId}/results`
+    : `/dashboard/issue-capture/${send.id}`,
 })
 
 type ManagedPanelRead = {
@@ -176,7 +207,12 @@ export const managedPanelProgressCardContent = (
   place: string | null = null,
 ): CardWords => {
   const { members, goalMembers, nextWaveAt } = panel.progress
-  const joined = `${members} of ${goalMembers} residents have joined`
+  // Past the goal the count stands alone: never "234 of 178". The civic
+  // panel page's joinedOfGoal says the same.
+  const joined =
+    members >= goalMembers
+      ? `${members.toLocaleString('en-US')} ${members === 1 ? 'resident has' : 'residents have'} joined`
+      : `${members.toLocaleString('en-US')} of ${goalMembers.toLocaleString('en-US')} residents have joined`
   const see = {
     ctaLabel: MANAGED_CIVIC_PANEL_PROGRESS_CARD_CTA,
     ctaHref: CIVIC_PANEL_PAGE_HREF,
@@ -186,7 +222,7 @@ export const managedPanelProgressCardContent = (
     return {
       title: 'Your civic panel is ready',
       summary:
-        `${members} residents said yes. Ask them what they think ` +
+        `${members.toLocaleString('en-US')} residents said yes. Ask them what they think ` +
         `whenever you want to hear from ${hearFrom}.`,
       ...see,
     }
@@ -235,8 +271,8 @@ export const managedPanelProgressCardContent = (
   }
   const who = members === 1 ? 'resident is' : 'residents are'
   const ready = place
-    ? `${members} ${place} ${who} ready to share their views`
-    : `${members} ${who} ready to share their views`
+    ? `${members.toLocaleString('en-US')} ${place} ${who} ready to share their views`
+    : `${members.toLocaleString('en-US')} ${who} ready to share their views`
   return {
     title: 'Your civic panel is filling up',
     summary: nextWaveAt
@@ -423,6 +459,69 @@ export class DashboardCardsService extends createPrismaBase(
         })
       }
     }
+  }
+
+  // One card per Serve text whose last results file is in, open for two
+  // weeks from then. Older sends get none, so the home page is not filled
+  // with results the official heard about long ago. Results are final once
+  // set, so a card is only ever made, never rewritten.
+  async syncResultsReadyCards(
+    electedOffice: Pick<ElectedOffice, 'id' | 'organizationSlug'>,
+  ): Promise<void> {
+    const now = new Date()
+    const sends = await this.client.outreach.findMany({
+      where: {
+        organizationSlug: electedOffice.organizationSlug,
+        campaignId: null,
+        // The two types the results upload takes (RESULTS_OUTREACH_TYPES),
+        // so every send the Results Ready email covers gets a card too.
+        outreachType: { in: [OutreachType.text, OutreachType.poll] },
+        resultsFinalAt: { gte: addDays(now, -RESULTS_READY_CARD_DAYS) },
+      },
+      select: {
+        id: true,
+        name: true,
+        priorityId: true,
+        resultsFinalAt: true,
+      },
+    })
+    if (sends.length === 0) return
+    await this.client.$transaction(async (tx) => {
+      // Same reason as the panel cards: a null sourceItemId leaves the
+      // unique key unable to stop the home page and the archive both
+      // inserting one.
+      const lockKey = `results_ready_cards:${electedOffice.id}`
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`
+      const existing = await tx.dashboardCard.findMany({
+        where: {
+          electedOfficeId: electedOffice.id,
+          type: DashboardCardType.results_ready,
+          sourceExternalId: { in: sends.map((send) => String(send.id)) },
+        },
+        select: { sourceExternalId: true },
+      })
+      const carded = new Set(existing.map((card) => card.sourceExternalId))
+      for (const send of sends) {
+        if (carded.has(String(send.id)) || !send.resultsFinalAt) continue
+        const replies = await tx.pollIndividualMessage.findMany({
+          where: textRepliesWhere(send.id),
+          select: { personId: true, content: true },
+        })
+        const people = new Set(
+          replies.filter(hasWords).map((reply) => reply.personId),
+        ).size
+        await tx.dashboardCard.create({
+          data: {
+            electedOfficeId: electedOffice.id,
+            type: DashboardCardType.results_ready,
+            sourceExternalId: String(send.id),
+            sourceItemId: null,
+            ...resultsReadyCardContent(send, people),
+            dueDate: addDays(send.resultsFinalAt, RESULTS_READY_CARD_DAYS),
+          },
+        })
+      }
+    })
   }
 
   // Generates/reconciles cards for a single briefing from its artifact JSONB

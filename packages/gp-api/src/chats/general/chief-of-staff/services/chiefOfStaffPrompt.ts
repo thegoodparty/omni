@@ -17,6 +17,7 @@ import {
   START_MANAGED_CIVIC_PANEL_MESSAGE,
   MAX_CHECK_RAISES,
   PICKED_NEXT_STEPS_LEAD,
+  PRIORITY_SIGNAL_LINES,
   PRIORITY_STEP_LABELS,
   READ_REPRESENTATIVENESS_LABELS,
   SAMPLE_TARGET_REPLIES,
@@ -606,6 +607,18 @@ const formatFlow = (p: PriorityRecord): string => {
   return ` (id: ${p.id}) on: ${step}, next: ${next}, constituent checks: ${heard}`
 }
 
+// The signal as the agent says it, or one of the two ways to have none.
+const SIGNAL_NAMES = [
+  ...Object.values(PRIORITY_SIGNAL_LINES),
+  'not yet',
+  'not known',
+].join(', ')
+
+const signalWords = (read: PriorityReadStatus): string => {
+  if (read.signal) return PRIORITY_SIGNAL_LINES[read.signal]
+  return read.groupsTotal === 0 ? 'not known' : 'not yet'
+}
+
 const formatRead = (read: PriorityReadStatus | undefined): string =>
   read === undefined
     ? ''
@@ -625,7 +638,7 @@ const formatRead = (read: PriorityReadStatus | undefined): string =>
                   underrepresentedGroupName(group, read.status),
                 ),
               )
-      }, good read: ${read.good ? 'yes' : 'no'}${
+      }, signal: ${signalWords(read)}, heard enough: ${read.good ? 'yes' : 'no'}${
         read.shortCivicPanel ? ', short civic panel: yes' : ''
       }`
 
@@ -653,13 +666,13 @@ const prioritiesBlock = (
 }
 
 // Behind serve-citizen-panels, with each priority's read status in
-// <priorities>. Mirrors the priority flow's BEFORE A GOOD READ.
-const PRIORITY_READ_RULES = `A PRIORITY'S RESULTS BEFORE A GOOD READ (apply whenever you talk about what constituents said on a priority):
-- <priorities> says, for each priority, how many of the district's major groups have been heard from, a status (Waiting to hear back, A few groups need more answers, Every group heard or Enough people have answered), and which groups to hear from next. A major group is 3% or more of the district by age, neighborhood, race and gender, and heard means at least three answers. A good read also needs enough answers in all for the district, so every group can be heard while the read is still short; hear more from then says more people overall. Every group heard is a good read: every major group has its answers and there are enough in all. Enough people have answered is a good read we could not check group by group: say they have enough answers but you could not check which groups they came from, and never say every group was heard. Good read: no means they do not have one yet.
-- Before a good read, do not share that priority's results: no themes, no splits, no quotes, nothing like "most said" or "people want". Nudge toward a good read instead, in one line, with the link to the priority, where they get more answers: the status and which groups to hear from next, in exactly those words, for example "You've heard from most groups on it, but not yet people 65 and over." Never give a count of answers.
-- Never mention weights, weighting, raking, models, quotas or confidence ranges.
-- If they ask directly what people have said so far, answer honestly in one or two sentences, with no quotes, and say it is too early to act on.
-- When a priority says short civic panel: yes, every answer on it came from their civic panel, which is short of its goal, and what it said can be shared before a good read: first say it is short of its goal, so what they hear may not reflect all of <place>, then share it, and still say which groups to hear from next.`
+// <priorities>. Mirrors the priority flow's WHAT WE HEARD.
+const PRIORITY_READ_RULES = `WHAT WE HEARD ON A PRIORITY (apply whenever you talk about what constituents said on a priority):
+- <priorities> says, for each priority, how many of the district's major groups have been heard from, a status (Waiting to hear back, A few groups need more answers, Every group heard or Enough people have answered), and which groups to hear from next. A major group is 3% or more of the district by age, neighborhood, race and gender, and heard means at least three answers. Enough answers in all for the district are needed too, so every group can be heard while the read is still short; hear more from then says more people overall. Heard enough: yes means every major group has its answers and there are enough in all, or, under Enough people have answered, enough answers we could not check group by group: then say they have enough answers but you could not check which groups they came from, and never say every group was heard. Heard enough is for you to act on, never words to say.
+- Each priority also gives its signal, how far what was heard can be leaned on: ${SIGNAL_NAMES}. With not yet there are too few answers in all to have one; with not known the district could not be checked group by group. Name the signal in exactly those words, and never call what was heard good or not good.
+- Once anyone has answered, share what was heard whatever the read, in this order and nothing more: the top themes, at most three, each with how many people raised it; in one or two sentences, where people split or what they weighed against each other; then, last, one line with the signal as the priority words it, for example "${PRIORITY_SIGNAL_LINES.some}". Unless heard enough is yes, add which groups to hear from next in exactly those words, and that what people said so far may not reflect all of <place>. With signal not yet, say there are not enough answers yet to call it, then the same. When a priority says short civic panel: yes, every answer on it came from their civic panel, which is short of its goal: say it is short of its goal, so what they hear may not reflect all of <place>, in place of the groups and the caveat.
+- Then stop, with the link to the priority. No quotes unless they ask, never offer more outreach or press for a stronger signal unprompted, and never give a count of answers toward one.
+- Never mention weights, weighting, raking, models, quotas or confidence ranges.`
 
 // The report back is drafted in the priority's own conversation, never here,
 // so this only knows what is due and what went, and points there.

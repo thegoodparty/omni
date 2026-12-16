@@ -42,6 +42,7 @@ const fakePerson = (overrides: Partial<Person> = {}): Person => ({
   landline: null,
   email: null,
   isNewContact: false,
+  source: 'l2',
   gender: null,
   politicalParty: 'Independent',
   registeredVoter: 'Yes',

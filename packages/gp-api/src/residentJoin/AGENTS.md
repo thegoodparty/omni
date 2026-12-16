@@ -1,14 +1,24 @@
 # src/residentJoin/
 
 A resident signs themselves up for one elected official's civic panel, and then
-answers one onboarding step. Two resources, one module:
+answers their onboarding steps. Two resources, one module:
 
-| Route                            | Auth          | Writes                                      |
-| -------------------------------- | ------------- | ------------------------------------------- |
-| `GET /v1/resident-join`          | public        | nothing                                     |
-| `POST /v1/resident-join`         | session       | an `OrganizationMembership` (`resident` only) |
-| `GET /v1/resident-join/profile`  | session       | nothing                                     |
-| `PUT /v1/resident-join/profile`  | session       | the caller's one `ResidentProfile` row, and this office's membership consent |
+| Route                           | Auth    | Writes                                                                |
+| ------------------------------- | ------- | --------------------------------------------------------------------- |
+| `GET /v1/resident-join`         | public  | nothing                                                               |
+| `POST /v1/resident-join`        | session | a `CivicPanelMembership` on the office's `ManagedCivicPanel`          |
+| `GET /v1/resident-join/panels`  | session | nothing (every panel seat the caller holds)                           |
+| `GET /v1/resident-join/profile` | session | nothing                                                               |
+| `PUT /v1/resident-join/profile` | session | the caller's one `ResidentProfile` row, and this panel's seat consent |
+| `POST /v1/resident-join/match`  | session | `User.residentPersonId`, on an explicit reject                        |
+
+- **A resident belongs to the panel, not the organization.** Their seat is a
+  `CivicPanelMembership` (`@@id([civicPanelId, userId])`) on
+  `ManagedCivicPanel`, keyed on the panel id, never an `OrganizationMembership`
+  with a `resident` role (ADR
+  `2026-12-15-resident-membership-lives-on-the-civic-panel.md`). `ManagedCivicPanel`
+  keeps `organizationSlug @unique`; a panel spanning several organizations is a
+  later change and this key already supports it.
 
 - **One gate for all four endpoints.** `resolveJoinableOffice` is the whole
   predicate: an `eo-` org with an `ElectedOffice`, whose `ManagedCivicPanel` the
@@ -16,30 +26,42 @@ answers one onboarding step. Two resources, one module:
   `serve-civic-panel-sign-up` reads on, and whose position resolves. `paused`
   stays open — pause holds the text invites, not the panel. The flag is read for
   the office's owner, never the visitor: the rollout follows the office.
-- **Plus one gate of its own on the profile routes: a `resident` row on that
-  office.** The owner and every team role are refused, and so is anyone with no
-  row. It is a 404, not a 403, matching the join: an office that is not open to
-  sign-up must not say whether it exists.
+- **Plus one gate of its own on the profile and match routes: a
+  `CivicPanelMembership` on that office's panel.** The owner and every team role
+  are refused, and so is anyone with no seat. It is a 404, not a 403, matching
+  the join: an office that is not open to sign-up must not say whether it exists.
+  `assertResident` is public so `ResidentMatchService` gates on exactly the same
+  predicate rather than restating it.
+- **The match route also requires THIS office's consent.** `assertConsented` is
+  `assertResident` plus a non-null `consentAcceptedAt` on the same panel seat,
+  refused with a 400. The UI already forces address and consent before the
+  match, but a route reachable directly must not depend on the UI: a resident who
+  agreed to office A holds a seat on office B too, and the column the answer
+  belongs in is the one global `residentPersonId`. The profile read does NOT gate
+  on consent — it is what tells the page whether consent is still owed.
 - **The lookup is cached per slug for 60s** (`resolveJoinableOfficeCached`), so a
   repeat view of a shared link costs no metered Amplitude call. `POST` and
   `PUT` deliberately read uncached: they authorise a real row and must see a
   panel the moment it closes. `GET profile` uses the cache, because a read
   authorises nothing.
-- **`POST` is idempotent and additive.** An owner or an existing member of any
-  role gets that role back and no row is touched. Nothing here writes any role
-  but `resident`.
-- **The address is per user; the consent is per office.** `ResidentProfile` is
+- **`POST` is idempotent and additive.** An owner or an existing organization
+  member of any role gets that role back and no panel seat is written; only a
+  caller with neither gets a seat, and the response reports `role: 'resident'`.
+  Nothing here writes an `OrganizationMembership` row at all. The response role
+  literal is the enum's transitional `resident` value, which the contract
+  migration drops.
+- **The address is per user; the consent is per panel.** `ResidentProfile` is
   one row per person and holds only the address, because a resident who joins a
-  second panel has not moved. `OrganizationMembership.consentVersion` and
+  second panel has not moved. `CivicPanelMembership.consentVersion` and
   `consentAcceptedAt` hold the agreement, because the consent copy agrees to
   share an address with "the office I joined" and to hear from them — an
   agreement with one office, not with the panel programme. Both columns are
-  nullable and null is "this office has no consent yet"; a second office gets
-  its own, and re-saving the address never touches another office's stamp. The
+  nullable and null is "this panel has no consent yet"; a second office gets
+  its own, and re-saving the address never touches another panel's stamp. The
   setup page's gate is this office's `consentAcceptedAt`, not "does a profile
-  exist". ADR `2026-12-12-resident-address-per-user-consent-per-office.md`.
+  exist".
 - **`PUT profile` upserts** the address on `User`, stamped `consentAcceptedAt:
-  new Date()` server-side, on the caller's membership for that office. A
+new Date()` server-side, on the caller's panel seat for that office. A
   client-supplied timestamp is not evidence of consent, and the request schema
   has no field for one. `addressLine2` and `googlePlaceId` store as `null` when
   empty, so "no unit line" has one representation.
@@ -50,14 +72,115 @@ answers one onboarding step. Two resources, one module:
 - **`User.residentPersonId` is not `User.personId`.** The latter is the
   election-api `gp_candidate_id` of the officeholder or candidate the account
   IS, written only by the data team's reverse-ETL. `residentPersonId` is the
-  civics Person this account is as a RESIDENT, meant for a later match against
-  the voter file. One column for both would let a match overwrite an identity
-  the data team owns. Nothing writes `residentPersonId` yet.
+  civics Person this account is as a RESIDENT, matched against the voter file by
+  the match step. One column for both would let a match overwrite an identity the
+  data team owns. It is `@unique`: one Person is one account, and it is on
+  `User`, so it is one identity across every office the resident joined. Once an
+  id is recorded, a later visit reads `settled` for every office and is never
+  asked again.
+- **The match writes `residentPersonId` on ONE answer: an explicit reject.**
+  When the resident is shown a candidate and says "that's not me", they answered
+  a question we asked, so the route mints a uuid v7 and records it write-once
+  (`updateMany where residentPersonId: null`, re-read the winner, unique
+  violation answers `unavailable`). Confirming is off (below), so the column is
+  never set from a claim, and a first run that finds nobody writes NOTHING:
+  nobody was shown and no answer was given, so the column stays null and a later
+  visit retries. Do not re-add a mint on mount or on the no-candidate ending.
+- **The match runs inline and shows at most one candidate** (`ResidentMatchService`).
+  It sends one row through the contact-import engine
+  (`VoterQueryService.matchContactUploadRows` with `buildContactUploadMatchSql`),
+  so the scoring is the import's and is not forked. It never writes
+  `contact_upload_match` — that table needs a parent `ContactUpload`, and one
+  resident must not mint one. `verified` is a name plus one hard identifier that
+  outscores every other candidate; `needs_confirmation` is a single candidate
+  worth showing (a name alone, a nickname or a prefix); `new` is nobody to show
+  (writes nothing) or the candidate the resident rejected (writes the mint);
+  `unavailable` is a read we could not finish (writes nothing, retryable).
+- **Confirming is off until a second channel can corroborate it.**
+  `decision: 'confirm'` is refused with a 400 and `confirmable` is always
+  `false`. Every field the gate would check is typed by the resident (their own
+  name, the address they entered), there is no phone on this path, and
+  `residentPersonId` is write-once and `@unique`: anyone could type a voter's
+  name and street and claim that voter's record permanently, locking the real
+  person out. The route and the contract stay so the PR that adds a verified
+  phone or code is additive. ADR `2026-12-13-confirm-needs-a-second-channel`.
+- **The resident path uses the stricter address predicate** (`strictAddress`).
+  The import path compares a first street token by prefix (`street_key LIKE
+'oak%'`), which agrees 'Oak St' with 'Oakwood Ave'. The resident path compares
+  the whole house number (letter suffix included) and the whole street name
+  exactly. `addressParts` returns both key shapes; only the resident path reads
+  the strict pair, so existing imports match exactly as they did — `streetKey` is
+  still built from the UNCUT address tokens, `#` included, because an import
+  compares it by prefix and its reach must not change.
+- **The name gate is the import's, kept.** Last name equal and first name
+  near-exact, then phone or address. Address and phone agreeing under a
+  different surname is a co-resident, not the same person, so there is no
+  any-two-of-three rule.
+- **Matching never blocks onboarding.** The read has a budget
+  (`RESIDENT_MATCH_TIMEOUT_MS`, 15s) under the statement's 60s ceiling; an
+  unreachable warehouse, a timeout, or a failed read is `outcome:
+'unavailable'` with nothing written, and the resident continues to the shell
+  with the step retryable. A `resolveEligibleDistrict` failure (an office still
+  being set up, or a transient org/dataset read) is `unavailable` too, never
+  `new`: it is a read we could not finish, so the resident continues and the step
+  stays retryable. A candidate the statement found but the `findPeople` read-back
+  could not name is the same answer, for the same reason: a half-finished read is
+  not "nobody".
+- **A tie is not a match.** The import engine requires the top candidate to
+  outscore every other, and the resident path needs that more: binding the wrong
+  half of a Sr/Jr pair to a write-once `@unique` column locks the right one out.
+  A tie is shown (so the resident can say "that's not me") but is
+  `needs_confirmation`, not `verified`, and is not confirmable.
+- **Only candidates worth showing compete.** `offeredCandidates` filters before
+  ranking, so a stronger candidate the flow refuses to ask about (a name-only
+  namesake when several people share the name) cannot veto the corroborated one
+  below it. `streetNameKey` drops one pre-direction, one designator and one
+  post-direction, each only in its own position, so `123 North Street` keeps
+  'north' and `123 Fox Run Rd` keeps 'foxrun'.
+- **The match returns a name and an outcome, nothing else from the voter file.**
+  The candidate is a name only: the voter's first name when
+  `firstNameMatch === 'exact'`; on a prefix (`Mic` for Michael) or a typo, the
+  response echoes the first name the CALLER typed instead. The last name needs
+  no such rule: last-name equality is the engine's gate, so the caller supplied
+  it. `age`, `addressLine` and the `match` fact flags are all withheld
+  (`null`): `addressLine` would be the voter file's own line, and the fact flags
+  would say which of the typed fields agreed. The candidate carries no internal
+  person id, and the caller's OWN id still comes back as `residentPersonId`.
+  What remains is `outcome`, which is an existence signal accepted as a residual
+  risk (ADR `2026-12-13-confirm-needs-a-second-channel`), bounded by the per-account
+  rate limit and the withheld fields. A verified second channel is what would let
+  the card show more.
+- **The match route is rate limited per account** (`ResidentMatchRateLimitGuard`,
+  an in-memory token bucket keyed on user id). Each call runs up to two
+  warehouse statements and a resident who never answers can re-run it, so the
+  guard bounds the statement budget and how many times the existence answer can
+  be asked. This reverses an earlier removal that assumed the warehouse reaped
+  abandoned statements; the guard is a stopgap until an edge rate limit exists.
+- **A name-only candidate is shown without a confirm.** `isWorthShowing` decides
+  what is offered (`reject` always works and mints), nothing is confirmable, for
+  the reason above.
+- **The budget reaches the warehouse.** Both reads (the match statement and the
+  `findPeople` read-back) receive the caller's signal, and the match's own
+  budget races the read and aborts it when the resident's 15s runs out. How long
+  the submit waits is the statement client's business, not this module's: do not
+  re-add a parameter here for it.
+- **`unavailable` after an answer keeps the resident on the step.** The first
+  read treats it as "try again next visit" and forwards them on. A decision that
+  comes back `unavailable` wrote nothing, so the step shows its retry alert
+  instead of letting the resident believe their answer was saved.
 - **Never copy a resident's address or consent into a fixture, a log or an
-  error.** Tests (`tests/residentJoin.routes.test.ts`) seed their own rows.
+  error.** Tests (`tests/residentJoin.routes.test.ts`,
+  `tests/residentMatch.routes.test.ts`) seed their own rows, and the match logs
+  only the caller's own user id and org slug.
 - **A resident can hold more than one panel.** The address is shared, the
-  consent is not: read that office's membership, never another office's.
+  consent is not: read that panel's seat, never another panel's.
+- **`GET /v1/resident-join/panels` is the resident-only signal.** A resident
+  holds no organization membership, so a resident-only account is a zero-org
+  account; a brand-new signup is also zero-org. This endpoint is what tells them
+  apart for the webapp's post-auth redirect, invite probe and phone-step
+  exemption (`residentOnlyOfficeSlug`).
 
 The page and its copy live in gp-webapp (`app/join/` is the one public
-landing page; the setup step and the shell are under `app/resident/`); the
-product map entry is gp-api's `product-knowledge/productMap.ts`.
+landing page; the onboarding is one page with a `SETUP_STEPS` stepper —
+address-and-consent, then the match — and the shell is under `app/resident/`);
+the product map entry is gp-api's `product-knowledge/productMap.ts`.

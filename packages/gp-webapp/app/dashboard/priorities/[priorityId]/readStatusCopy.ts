@@ -44,19 +44,6 @@ const shortLine = (read: PriorityReadStatus): string => {
     : `${still}, and a few more answers from ${groupList(read, few)}`
 }
 
-// The people toward a balanced read and the people it needs, for the seats
-// and the bar. A read served before the API counted them falls back to
-// everyone who answered, up to the total needed.
-export const representativeCount = (
-  read: PriorityReadStatus,
-): { have: number; need: number } => {
-  const need = read.representativeNeeded ?? read.needed
-  return {
-    have: Math.min(read.representativeAnswers ?? read.answers, need),
-    need,
-  }
-}
-
 // Shared by the priority page and its results page, so a read reads the
 // same everywhere it shows.
 export const READ_STATUS_COPY = {
@@ -77,15 +64,6 @@ export const READ_STATUS_COPY = {
     !read.followUpSent,
   seeWhatWeHeard: 'See what we heard',
   whatWeHeard: 'What we heard',
-  progress: (read: PriorityReadStatus): string => {
-    const { have, need } = representativeCount(read)
-    return `${have.toLocaleString()} of the ${need.toLocaleString()} answers we need`
-  },
-  legendHeard: 'Heard',
-  legendNeeded: 'Still needed',
-  // The groups holding the read back, for the results page's held card.
-  stillNeed: (read: PriorityReadStatus): string =>
-    `Still need: ${groupList(read, read.underrepresented)}.`,
   label: (read: PriorityReadStatus): string => {
     if (!read.good && !read.checkOut) return NO_ONE_ASKED
     return onlyTotalShort(read)
@@ -107,14 +85,8 @@ export const READ_STATUS_COPY = {
     }
     return shortLine(read)
   },
-  // The results page's held card, under the status line: why what was
-  // heard is not shown yet, without claiming nobody answered.
-  heldBack: (read: PriorityReadStatus): string => {
-    if (read.groupsTotal === 0 || onlyTotalShort(read)) {
-      return "We'll show what we heard once enough people have answered."
-    }
-    return "We'll show what people said once every group has enough answers, so a few loud voices can't tip the read."
-  },
+  earlyCaveat: (place: string | null): string =>
+    `What people said so far may not reflect all of ${place ?? 'your district'}.`,
   // A follow-up text paid for with the first: when it goes and to whom.
   followUp: (texts: number, date: string): string =>
     `Follow-up text to ${texts.toLocaleString()} people on ${date}`,
@@ -129,25 +101,6 @@ export const GET_ANSWERS_PARAM = 'getAnswers'
 
 export const getAnswersHref = (priorityId: string): string =>
   `/dashboard/priorities/${encodeURIComponent(priorityId)}?${GET_ANSWERS_PARAM}=1`
-
-export const readPercent = (read: PriorityReadStatus): number => {
-  const { have, need } = representativeCount(read)
-  return Math.min(100, Math.round((have / need) * 100))
-}
-
-// The bar takes its status's tone, so it is never the success colour before
-// a good read. gettingClose keeps an entry because the contract's enum
-// still has it, though no read reports it.
-export const READ_PROGRESS_TONE: Record<PriorityReadStatus['status'], string> =
-  {
-    tooEarly:
-      'bg-muted-foreground/20 [&>[data-slot=progress-indicator]]:bg-muted-foreground',
-    notYetRepresentative:
-      'bg-destructive/20 [&>[data-slot=progress-indicator]]:bg-destructive',
-    gettingClose: 'bg-warning/20 [&>[data-slot=progress-indicator]]:bg-warning',
-    representative: '',
-    enoughAnswers: '',
-  }
 
 // The dot beside a status, so the label is never read by colour alone.
 export const READ_STATUS_DOT: Record<PriorityReadStatus['status'], string> = {

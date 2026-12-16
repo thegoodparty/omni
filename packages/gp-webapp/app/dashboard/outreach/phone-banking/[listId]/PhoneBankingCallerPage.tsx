@@ -42,6 +42,7 @@ import {
   cn,
 } from '@styleguide'
 import DashboardLayout from 'app/dashboard/shared/DashboardLayout'
+import { outreachHubPath } from 'app/dashboard/shared/outreachRoutes'
 import { useSnackbar } from 'helpers/useSnackbar'
 import { clientRequest } from 'gpApi/typed-request'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
@@ -152,9 +153,7 @@ export default function PhoneBankingCallerPage({
   // surface overrides this entirely — it always exits to the assignments
   // list, regardless of whether the underlying list is Win or Serve.
   const isServe = list?.isServe === true
-  const hubPathname =
-    surface?.exitHref ??
-    (isServe ? '/dashboard/constituent-outreach' : '/dashboard/outreach')
+  const hubPathname = surface?.exitHref ?? outreachHubPath(!isServe)
   const hubLabel =
     surface?.exitLabel ?? (isServe ? 'Outreach' : 'Voter Outreach')
   const showDeleteAction = surface?.showDeleteAction ?? true

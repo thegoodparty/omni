@@ -261,6 +261,28 @@ contacted in the last 30 days" holds. The same read carries `progress`,
 `balance` and `composition` (see "Sizing and steering the panel"): the panel
 page and the Constituents section draw their seats and milestones from it.
 
+`bubbles` is where the members live, for the Constituents section's bubble
+map: one per `PLACE_BUBBLE_CELL_DEGREES` (0.0015°, about a tenth of a
+mile) cell holding at least one member, at the cell's center, with the
+members in it and their share against the cell's share of residents
+(`CensusCompositionSource.placeBubbles`, `buildPlaceBubblesSql`). A cell
+of one member is sent; a member's id or point never is: the warehouse
+returns cell indexes and counts only, and `mapPlaceBubbles` keeps only
+whole indexes. Each member cell's `districtShare` takes its part, by
+residents, of the cells in its half-mile square with no member, and it
+carries that square's shares (`areaShare`, `areaDistrictShare`). A square
+with no member comes as a `people: 0` row, residents only (wider for a big
+district, at most `MAX_UNHEARD_AREAS`). The webapp
+clusters the cells with those rows and never draws them
+(`docs/adr/2026-12-15-bubble-clusters-count-unheard-residents.md`). The summary never
+reads the warehouse for them: the `civicPanelBubblesRefresh` job counts
+them and stores them in `civic_panel_bubbles`, stamped with a hash of the
+member ids and `BUBBLES_VERSION`. A view whose row is under another key,
+or older than 20 hours (an hour when the warehouse gave nothing), serves
+the last stored bubbles (none before the first count) and queues the job.
+With no members, or a test office, it reads nothing and sends none
+(`docs/adr/2026-12-15-bubbles-cluster-on-tenth-mile-cells.md`).
+
 The built-in panel list's outreach history
 (`ContactsService.civicPanelOutreachHistory`) is every send of the org that
 reached at least one current member, read off the same four interaction
@@ -406,7 +428,9 @@ major group is short of members, else `everyGroup`. `inviteMore` is the
 largest missing group, set whenever groups are missing, even once the goal
 is met; a wave's `steeredToward` is that same group (draw weights still
 follow the share gaps). The balance section's line names the next group.
-The official never sees a share, weight or target as a number. The
+The official never sees a weight or target as a number, nor a share as a
+ratio: where a chart compares, it shows the two shares side by side ("12%
+of residents, 21% of members"). The
 summary's `composition` (null with no members, or when
 nothing can be read) feeds the panel page's seats and petals: `places` is
 every census tract from `weightingTargets`' tract shares with the members
@@ -417,12 +441,13 @@ filed there (`precinctPlaces` over `VoterQueryService.findPrecincts` and
 `findPrecinctMembers`, `placeKind: 'precinct'`, the unknown precinct left
 out). `groups` is each major group by age, gender and nameable race with
 its district share and the members' share among those with a known value,
-from the same mix the balance reads. The page draws seats and petal
-lengths from them and shows only seats and "X% of its share".
+from the same mix the balance reads. The page draws seats from them, and
+the Constituents section's map lists each place's two shares, never a
+ratio.
 
 **Tract names** (`CensusTractNameService`, `utils/censusTractName.util.ts`,
 Bryan, 2026-10-22). A tract place carries `label`, its human name, once it
-has one; without it the page shows the number. Names live in
+has one; without it the page says "A part of {place}", never the number. Names live in
 `census_tract_name`, one row per 11-digit GEOID, kept forever (see
 `docs/adr/2026-10-23-census-tract-names-filled-on-managed-approval.md`).
 Every summary read looks them up (one Postgres read). Names are filled in
@@ -432,7 +457,8 @@ district's census tract list, so they are usually ready before the official
 first opens the panel page. As a backstop, a summary read that finds a tract
 with no row names the missing ones after its response. Naming reads each tract's mean resident point and
 top street in one aggregate (peopleDb `findTractPlaces`), writes the street
-name ("around Haywood Rd", source `street`, else `none`) to claim the row,
+name ("around Haywood Rd", source `street`, else `none`) and the point
+(`lat`, `lng`) to claim the row,
 then reverse geocodes the point (`GeoapifyReverseGeocodeService`, one
 credit) and takes the first of `neighbourhood`, `suburb`, `quarter`,
 `district` that is not the city, county or road (source `neighborhood`). A
@@ -440,7 +466,12 @@ failed call deletes the claim, so a later read tries again; a road-only
 answer keeps the street, and is never asked again. Labels are made
 distinct within the district at read time: two tracts in one neighborhood
 add their top street ("West Asheville, around Haywood Rd"), and any still
-alike add "(Tract 25.03)". About 1 credit per tract, once: a city council
+alike add which way each lies from the middle of them, on an eight-point
+compass ("around Haywood Rd, to the north"). Any still alike after that, or
+alike with no point, go without a label. A row named before points were
+kept gets its point on a later `fillMissing` while its label is still
+alike (one `findTractPlaces`, no geocode), so it is retried each read until
+the warehouse gives a point. About 1 credit per tract, once: a city council
 district of 15 to 40 tracts costs 15 to 40 credits, ever.
 
 **Round 1 sizing** (`sizeRoundOne` in `utils/civicPanelAllocation.util.ts`,

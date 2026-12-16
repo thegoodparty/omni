@@ -38,7 +38,7 @@ pads `var(--chat-dock-height)` plus 8rem so the last card clears the bar.
   (`sourceSeats`: filled is members over goal as in `plainSeats`, split by
   how members joined, text then door then phone, each in its color) with a
   legend of the sources plus Empty seat (dropped once every seat is
-  filled, as `CivicPanelSeats` drops its empty keys), and below `lg` a bar of the same
+  filled), and below `lg` a bar of the same
   three segments (each a source's share of the goal) with the legend minus
   Empty seat (CSS breakpoints, both always rendered; "{members} of {goal}
   residents have joined" sits over the bar only at the start, since every
@@ -89,6 +89,21 @@ pads `var(--chat-dock-height)` plus 8rem so the last card clears the bar.
   a note to mark a yes, which the knock and call forms' join question
   records as a door or phone join. A 422 says nobody there is left to
   reach that way.
+- **Opened on a priority** (`?priority=<id>`, from that priority's What
+  we heard): `usePriorityFocus` reads `GET /v1/priorities/:id` and its
+  results in the browser, and with `overview.gaps` the focused card
+  (`CivicPanelFocus`, in `CivicPanelNext.tsx`) takes the place of Who we're
+  inviting next, the makeup or Who joins first: "Who we haven't heard from
+  on {priority}", the gaps' areas (matched to the composition's places by
+  label, and written short from `areaNames` as the results page's gaps
+  line writes them: "Fulshear Lake Trce (southwest)"), then "People in some parts of your district" for unnamed ones,
+  then the groups, each on its seats row with Knock doors and Call stacked
+  under it at every width, whatever the stage. A gap with no seats row, and
+  the unnamed areas, are named with no buttons. A gap whose seats row is
+  already full (have at or over need) is left out (`civicPanelFocusRows`).
+  Back goes to the priority's What we heard. A priority the office does not
+  hold (both reads 404), a failed read, no gaps, or gaps that are all full
+  leave the page as it is.
 - **Your members by age, gender and race** (`CivicPanelMakeup`, in `CivicPanelNext.tsx`)
   with a composition once the stage is `ready`, in place of Who we're
   inviting next: every age, gender and race group of the composition (never
@@ -133,29 +148,57 @@ pads `var(--chat-dock-height)` plus 8rem so the last card clears the bar.
   (`buildSeats`). A record's `Constituent Data - Contact Viewed` carries
   `onCivicPanel`. Every join or leave
   is server truth and fires from gp-api (contacts AGENTS.md).
-- **The full seats chart** (`CivicPanelSeats`) is the Constituents page
-  section's (`CitizensPanelSection`), not this page's. The section is kept
-  short for a phone: this page's count (`joinedOfGoal`, members over goal,
-  so the two never disagree), the chart, and See your civic panel. Who is
-  behind (Who we're inviting next) and the members' numbers live only on
-  this page. The chart is the goal as 100
-  seats in six rows, split by each place's district share (largest
-  remainder), census tracts or, where the district has no tract data,
-  precincts, named by `placeKind` ("Tract 9501.02", "Precinct 01.1") or a
-  tract's human `label`. A place's members fill seats only up to its share
-  (its count reads "{n} of 100 seats filled, counting each tract only up to
-  its share", never a member total),
-  each place one brand family cycled in arc order (`seatHue`, `seatTint`,
-  fixed by position so server and client agree). From 30 members a place
-  is behind when its progress is under half the panel's, outlined in
-  warning; from 80% of the goal every empty seat is outlined. The chart is
-  one unlabeled arc with a legend, the same at every width: it names and
-  lists no place. The petals
-  (`CivicPanelBloom`) are drawn by the priority results page. Geometry and
-  allocation are pure, in `components/panelCharts.ts`. Every drawn
-  coordinate goes through `roundCoord` or `polar` (hundredths): a float's
-  last digit can print differently on the server and in the browser,
-  which React reports as a hydration mismatch.
+- **Where your civic panel members live** (`BubbleShareMap` with
+  `placeMapItems`)
+  is the Constituents page section's (`CitizensPanelSection`), not this
+  page's. The section is kept short for a phone: this page's count
+  (`joinedOfGoal`, members over goal, or the count alone once members
+  reach the goal, so the two never disagree), the
+  map, and See your civic panel. Who is behind (Who we're inviting next)
+  and the members' numbers live only on this page. The map is the
+  summary's `bubbles`: tenth-mile cells (`PLACE_BUBBLE_CELL_DEGREES`) at
+  their centers, a cell of one member included, never a member's id or
+  point. maplibre's GeoJSON source clusters them (`cluster: true`,
+  `clusterProperties` summing people and both shares), so close cells fold
+  into one bubble with a count that unfolds as the map zooms in, and a
+  click on one zooms to where it splits. A cell's `districtShare` already
+  holds its part of the residents of its half-mile square nobody mapped
+  lives in, and the source also holds `people: 0` rows, the half-mile
+  squares nobody mapped lives in: they add to a cluster's
+  `districtShare` sum only, and the
+  circle layer's filter (`people > 0`) never draws them or a cluster of
+  only them. A bubble is sized by its people and colored by the
+  `petalBucket` rule as a map expression, blue over, orange under, the
+  darker gray (`grayscale-700`) about even, all fully opaque: a cluster
+  by its summed share against its summed share of residents, a cell
+  standing alone by its half-mile square (`areaShare` against
+  `areaDistrictShare`), since a tenth-mile cell expects less than one
+  person and would always read as over. The popup shows the shares the
+  color is judged by (`judgedShares`). The bubbles
+  and their counts go under the basemap's first `place` symbol layer, so
+  a town's name stays readable over the biggest cluster. The map
+  stops at `BUBBLE_MAX_ZOOM` (15), where one cell is still wider than a
+  bubble. Legend and list text are all `text-foreground`; only the dots
+  carry color. The same map draws where answers came from on the priority
+  results page. Under it, the list names the tracts (or precincts) holding
+  `MAJOR_GROUP_SHARE` (3%) or more of the district, furthest under first,
+  each on two lines: the name, then "12% of residents, 21% of members"
+  (never a ratio; the legend reads "Joined more", "Joined less", "About
+  right"). The chart copy is a `ShareChartCopy` per page:
+  `MEMBER_SHARE_COPY` here, `ANSWER_SHARE_COPY` on the results page, so
+  members never read as answers,
+  from `composition`; with no member's place known it lists nothing, and
+  the map still shows when there are bubbles. No
+  bubbles yet (gp-api counts them in the background) or no WebGL
+  (`MAP_UNAVAILABLE_MESSAGE`) leaves the list.
+  A tract goes by its human `label` (first letter capitalized), else "A
+  part of {place}" (`unnamedTract`), never its number; a precinct as filed. A bubble's count is the members
+  in its cells, and the list compares shares, never counts. The hero's seats (`sourceSeats`) are
+  the only seat chart left. Geometry and allocation are pure, in
+  `components/panelCharts.ts`. Every drawn coordinate goes through
+  `roundCoord` or `polar` (hundredths): a float's last digit can print
+  differently on the server and in the browser, which React reports as a
+  hydration mismatch.
 
 ## Import contacts (`crm/import/`, `uploads/`)
 

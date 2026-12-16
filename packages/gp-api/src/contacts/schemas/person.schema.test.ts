@@ -27,6 +27,7 @@ const validPerson = {
   landline: null,
   email: null,
   isNewContact: false,
+  source: 'l2',
   gender: 'Female',
   politicalParty: 'Independent',
   registeredVoter: 'Yes',

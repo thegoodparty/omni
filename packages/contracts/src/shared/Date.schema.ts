@@ -9,8 +9,9 @@ import { z } from 'zod'
 // JSON Schema changes; runtime parsing is identical to the wrapped
 // z.coerce.date()/z.date().
 const withDateTimeJsonSchema = <T extends z.ZodType>(schema: T): T => {
-  ;(schema as unknown as { _zod: { toJSONSchema: () => unknown } })._zod.toJSONSchema =
-    () => ({ type: 'string', format: 'date-time' })
+  ;(
+    schema as unknown as { _zod: { toJSONSchema: () => unknown } }
+  )._zod.toJSONSchema = () => ({ type: 'string', format: 'date-time' })
   return schema
 }
 

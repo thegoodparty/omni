@@ -34,7 +34,9 @@ manual wave's upload, the stall alert and the five-day backstop):
   off) the
   job sets only `sentAt` and passes `agentHandoff` through `claimFree` and the
   `outreachTextSend` job, and fires Wave Sent only for manual waves. A null
-  window is dated from the hand-off row's own `sendAt` (`+ MANAGED_WAVE_REPLY_HOURS`),
+  window is dated from the hand-off row's own `sendAt` (`+ MANAGED_WAVE_REPLY_HOURS`;
+  the row is read through `Outreach.textHandoffs` with `sendSeq: 1`, since a panel
+  wave is always a first send),
   so the stall alert and the five-day backstop reach an agent wave too and a
   wave the swarm never reported cannot hold the panel open for good; without a
   hand-off row yet, a null window still just waits. Past that window it waits
@@ -44,3 +46,8 @@ manual wave's upload, the stall alert and the five-day backstop):
   on the hand-off row, `api_auto` acts as shadow outside prod, and an org whose
   owner `isInternalUser` matches stays manual:
   `docs/adr/2026-11-23-api-panel-waves-progress-on-the-text-handoff.md`.
+- **`serve-text-send-api` never touches a wave's own plan.** Delivery reads it
+  only for a send with no `agentHandoff`, so a wave the job gave a plan keeps
+  it. A wave sent with no plan (`serve-panel-wave-agent` off) is a plain Serve
+  send to delivery: it gets an api row if its org owner has
+  `serve-text-send-api` on (`outreach/docs/text-delivery.md`).

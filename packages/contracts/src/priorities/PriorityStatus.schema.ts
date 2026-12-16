@@ -32,7 +32,7 @@ export const PRIORITY_STEP_LABELS: Record<PriorityStepId, string> = {
   evidence: 'What we know',
   listen_problem: 'Who to hear from',
   options: 'Your options',
-  listen_options: 'What people back',
+  listen_options: 'What residents said',
   method: 'The path',
   plan: 'The plan',
 }

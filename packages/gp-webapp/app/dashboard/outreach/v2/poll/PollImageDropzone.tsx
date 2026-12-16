@@ -14,6 +14,7 @@ import {
 import { uploadFileToS3 } from '@shared/utils/s3Upload'
 import { apiRoutes } from 'gpApi/routes'
 import { SERVE_POLL_QUESTION_COPY } from './pollCopy'
+import { HiddenFileUploadInput } from '@shared/inputs/HiddenFileUploadInput'
 
 const IMAGE_TYPES = ['image/png', 'image/jpeg']
 
@@ -115,14 +116,12 @@ export const PollImageDropzone = ({
         </button>
       )}
       {error && <p className="text-xs text-destructive">{error}</p>}
-      <input
+      <HiddenFileUploadInput
         ref={fileInputRef}
-        type="file"
         accept={IMAGE_TYPES.join(',')}
-        className="hidden"
-        onChange={(e) => {
-          handleFile(e.target.files?.[0])
-          e.target.value = ''
+        onChange={(file) => {
+          handleFile(file)
+          if (fileInputRef.current) fileInputRef.current.value = ''
         }}
       />
     </div>

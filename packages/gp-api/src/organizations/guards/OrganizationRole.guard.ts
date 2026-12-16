@@ -12,8 +12,7 @@ import { isManagerOrAbove } from '../util/organizationRole.util'
 
 // The roles @AllowVolunteer() admits, spelled as an allow-list rather than
 // "any resolved role": a role added to the enum later must be denied until a
-// route opts it in. `resident` is exactly that case — a civic panel member
-// resolves as a member, and every volunteer surface has to keep shutting.
+// route opts it in.
 const VOLUNTEER_OR_MANAGER: readonly OrganizationRole[] = [
   OrganizationRole.owner,
   OrganizationRole.campaignAdmin,
@@ -31,7 +30,7 @@ const VOLUNTEER_OR_MANAGER: readonly OrganizationRole[] = [
  * Semantics:
  * - no `@OwnerOnly()` / `@AllowVolunteer()`: owner or campaignAdmin
  * - `@OwnerOnly()`: owner only
- * - `@AllowVolunteer()`: owner, campaignAdmin or volunteer — never resident
+ * - `@AllowVolunteer()`: owner, campaignAdmin or volunteer
  * - `request.organizationRole` unset (no scoping guard ran, or it ran with
  *   `continueIfNotFound` and found nothing): pass through unchanged —
  *   this guard only gates routes that actually have org context.

@@ -72,6 +72,12 @@ Claude (Send to Claude or @claude) reaches the session at once; plain ones are
 read when the person says to look at the comments (`ArtifactComments`). Act on
 each and update the canvas. Reply on the ones sent to Claude and leave resolving to the person;
 report the plain ones in chat, since only sent ones take a reply.
+A claim that the proposal matches other places ("same as the four other PIN
+fields") is checked at every call site, never read off the component's
+default: a `className` there changes what ships. Give each place's file:line
+and its value, and draw the places next to the proposal. The person decides on
+that claim; a wrong one gets the wrong decision (the texting PIN went to 40px
+because its 48px sibling went unread).
 `inventory.md` keeps the same groups as text for agents and the next run.
 Groups waiting on a decision get the full visuals; the rest get their row and
 places until their turn. Ask the person to decide each group: **fix** (with the
@@ -81,11 +87,14 @@ date), and which groups go first.
 ## 5. Fix one group per PR
 
 Apply the decided solution at every place in the group, nothing else, no copy
-or behavior changes. Before the PR, look at each risk on screen. A risk that
-changes the decision goes back to the person (field help left the info tooltip
-group this way: shrunk, it no longer matched the check and cross that share its
-slot). List the risks that remain in the PR body. A PR that changes a styleguide
-component or token opens its body with the `## For designers` section in
+or behavior changes. If the work shows that a fact the decision rested on was
+wrong, stop before committing and ask again, even when told to merge once
+green: a risk line in the PR body does not replace the question. Before the
+PR, look at each risk on screen. A risk that changes the decision goes back
+to the person (field help left the info tooltip group this way: shrunk, it
+no longer matched the check and cross that share its slot). List the risks
+that remain in the PR body. A PR that changes a styleguide component or token
+opens its body with the `## For designers` section in
 `docs/product-design.md` §7. Lower the CI baseline by what
 the group removed. Record the decision where the next run reads it: a Part 4
 entry for a new component or an exception, a `learned.md` rule for a pattern.
