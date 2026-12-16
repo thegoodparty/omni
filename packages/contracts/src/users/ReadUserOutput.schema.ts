@@ -7,7 +7,6 @@ import { makeOptional } from '../shared/zod.util'
 import { zCoerceDate } from '../shared/Date.schema'
 
 export const ReadUserOutputSchema = CreateUserInputSchema.omit({
-  password: true,
   allowTexts: true,
   signUpMode: true,
 }).extend({
@@ -31,7 +30,6 @@ export const ReadUserOutputSchema = CreateUserInputSchema.omit({
   id: z.number(),
   email: EmailSchema,
   avatar: z.string().nullish(),
-  hasPassword: z.boolean(),
   metaData: UserMetaDataSchema,
   createdAt: zCoerceDate(),
 })

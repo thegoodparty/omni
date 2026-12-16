@@ -6,7 +6,12 @@ model User {
   lastName                    String?                          @default("") @map("last_name")
   name                        String?
   avatar                      String?
+  /// Deprecated and unread: every reader was removed once sign-in moved to
+  /// Clerk. Dropped in the follow-up PR that ships the migration — an old task
+  /// still names these columns in every `user` SELECT during a rollout, so they
+  /// outlive their last reader by one deploy.
   password                    String?
+  /// Deprecated and unread, see `password`.
   hasPassword                 Boolean                          @default(false) @map("has_password")
   /// Also unique case-insensitively via a raw-SQL expression index
   /// (user_email_lower_unique on LOWER(email)) that schema.prisma can't declare.
@@ -34,6 +39,7 @@ model User {
   campaignUpdateHistory       CampaignUpdateHistory[]
   organizations               Organization[]
   campaigns                   Campaign[] //TODO: Pretty sure this is supposed to be a 1-to-1 relation here
+  /// Deprecated and unread, see `password`.
   passwordResetToken          String?                          @map("password_reset_token")
   outreachReplyFlags          OutreachReplyFlag[]
   electedOffices              ElectedOffice[]

@@ -16,9 +16,8 @@ import { isPublicPath } from '@shared/auth/publicPaths'
  *
  * Only a bare `Unauthorized` counts, which is what the guards throw when a
  * request has no session. A few routes also 401 with a live session and say why
- * in the message — a wrong current password on `PUT /v1/users/:id/password`
- * ('Invalid password'), a campaign id that does not match — and sending a
- * signed-in user to `/login` for one of those would throw away what they were
+ * in the message — a campaign id that does not match, for instance — and sending
+ * a signed-in user to `/login` for one of those would throw away what they were
  * doing. An unrecognised message therefore stays with the caller, as before.
  *
  * A bare one can still come from a live session: the guard also throws it when a

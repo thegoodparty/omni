@@ -20,9 +20,6 @@ function createMockUser(overrides: Partial<User> = {}): User {
     metaData: null,
     avatar: null,
     zip: '62701',
-    password: null,
-    hasPassword: false,
-    passwordResetToken: null,
     ...overrides,
   }
 }
@@ -90,8 +87,6 @@ function createMockUser(overrides: Partial<User> = {}): User {
     lastName: 'Doe',
     name: 'Jane Doe',
     zip: '62701',
-    password: null,
-    hasPassword: false,
     ...overrides,
   })
 }

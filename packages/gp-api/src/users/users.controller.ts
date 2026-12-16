@@ -21,7 +21,6 @@ import {
   ChangeUserEmailOutputSchema,
   ListUsersPaginationSchema,
   ReadUserOutputSchema,
-  UpdatePasswordSchema,
 } from '@goodparty_org/contracts'
 import { User } from '../generated/prisma'
 import { isPrismaError } from '../prisma/util/prismaErrors.util'
@@ -37,7 +36,6 @@ import { ReqFile } from 'src/files/decorators/ReqFiles.decorator'
 import { FilesInterceptor } from 'src/files/interceptors/files.interceptor'
 import { CacheControls, MimeTypes } from 'http-constants-ts'
 import { ASSET_DOMAIN } from 'src/shared/util/appEnvironment.util'
-import { AuthenticationService } from '../authentication/authentication.service'
 import {
   ChangeUserEmailInputSchema,
   UpdateUserAdminInputSchema,
@@ -52,8 +50,6 @@ import { PinoLogger } from 'nestjs-pino'
 
 class ListUsersPaginationDto extends createZodDto(ListUsersPaginationSchema) {}
 
-class UpdatePasswordDto extends createZodDto(UpdatePasswordSchema) {}
-
 @Controller('users')
 @UsePipes(ZodValidationPipe)
 @UseInterceptors(ZodResponseInterceptor)
@@ -61,7 +57,6 @@ export class UsersController {
   constructor(
     private usersService: UsersService,
     private readonly s3: S3Service,
-    private readonly authenticationService: AuthenticationService,
     private readonly logger: PinoLogger,
   ) {
     this.logger.setContext(UsersController.name)
@@ -209,26 +204,5 @@ export class UsersController {
       }
       throw error
     }
-  }
-
-  @UseGuards(UserOwnerOrAdminGuard)
-  @Put(':id/password')
-  async updatePassword(@Body() body: UpdatePasswordDto, @ReqUser() user: User) {
-    const { hasPassword, password } = user
-    const { newPassword, oldPassword } = body
-    if (hasPassword && !oldPassword) {
-      throw new BadRequestException('oldPassword is required')
-    }
-    if (oldPassword) {
-      const passwordValidated =
-        await this.authenticationService.validatePassword(
-          oldPassword,
-          password || '',
-        )
-      if (!passwordValidated) {
-        throw new UnauthorizedException('Invalid password')
-      }
-    }
-    return this.usersService.updatePassword(user.id, newPassword)
   }
 }

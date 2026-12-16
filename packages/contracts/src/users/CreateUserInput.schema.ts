@@ -1,6 +1,5 @@
 import { z } from 'zod'
 import { EmailSchema } from '../shared/Email.schema'
-import { PasswordSchema } from '../shared/Password.schema'
 import { PhoneSchema } from '../shared/Phone.schema'
 import { ZipSchema } from '../shared/Zip.schema'
 
@@ -15,7 +14,6 @@ export const CreateUserInputSchema = z.object({
   firstName: z.string().trim().min(2),
   lastName: z.string().trim().min(2),
   email: EmailSchema,
-  password: PasswordSchema.optional(),
   name: z.string().trim().optional(),
   zip: ZipSchema.optional(),
   phone: PhoneSchema.optional(),

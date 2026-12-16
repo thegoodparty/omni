@@ -22,7 +22,6 @@ const user: User = {
   firstName: 'Jane',
   lastName: 'Doe',
   email: 'jane@example.com',
-  hasPassword: true,
 }
 
 beforeEach(() => {

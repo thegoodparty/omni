@@ -50,7 +50,6 @@ const user: User = {
   firstName: 'Val',
   lastName: 'Unteer',
   email: 'val@example.com',
-  hasPassword: true,
 }
 
 const orgOne: Organization = {

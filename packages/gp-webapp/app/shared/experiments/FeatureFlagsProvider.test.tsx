@@ -36,7 +36,6 @@ const fullUser: User = {
   email: 'jane@example.com',
   phone: '555-1234',
   zip: '90210',
-  hasPassword: true,
 }
 
 // gp-api-resolved variants the /api/feature-flags route returns, controllable

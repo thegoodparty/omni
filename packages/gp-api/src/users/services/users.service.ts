@@ -35,7 +35,6 @@ import {
   toLowerAndTrim,
 } from '../../shared/util/strings.util'
 import { StripeService } from '../../vendors/stripe/services/stripe.service'
-import { hashPassword } from '../util/passwords.util'
 import {
   FIXTURE_USER_EMAIL_DOMAIN,
   FIXTURE_USER_EMAIL_PATTERN,
@@ -83,8 +82,8 @@ const IMPERSONATION_SESSION_MAX_DURATION_SECONDS = 3600
 const DELETE_USER_TX_TIMEOUT_MS = 180_000
 
 // Refusal shown to sales when an EO magic link targets an email that already
-// belongs to a real, self-owned GoodParty login (password set or owns a
-// campaign). Reusing such an account would hand an admin-initiated sign-in
+// belongs to a real, self-owned GoodParty login (owns a campaign or holds a
+// Clerk sign-in). Reusing such an account would hand an admin-initiated sign-in
 // token to someone else's account.
 export const EXISTING_ACCOUNT_MAGIC_LINK_ERROR =
   "This email already belongs to an existing GoodParty account and can't be sent an elected-official magic link."
@@ -130,40 +129,6 @@ export class UsersService extends createPrismaBase(MODELS.User) {
           path: ['customerId'],
           equals: customerId,
         },
-      },
-    })
-  }
-
-  findUserByResetToken(email: string, token: string) {
-    return this.findFirstOrThrow({
-      where: {
-        email: { equals: email, mode: Prisma.QueryMode.insensitive },
-        passwordResetToken: token,
-      },
-    })
-  }
-
-  async updatePassword(
-    userId: number,
-    password: string,
-    clearResetToken?: boolean,
-  ) {
-    return this.model.update({
-      where: { id: userId },
-      data: {
-        // hash password
-        password: await hashPassword(password),
-        // clear reset token
-        passwordResetToken: clearResetToken ? null : undefined,
-      },
-    })
-  }
-
-  setResetToken(userId: number, passwordResetToken: string) {
-    return this.model.update({
-      where: { id: userId },
-      data: {
-        passwordResetToken,
       },
     })
   }

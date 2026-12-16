@@ -381,7 +381,6 @@ export {
 export { EmailSchema } from './shared/Email.schema'
 export { PhoneSchema, StoredPhoneSchema } from './shared/Phone.schema'
 export { ZipSchema } from './shared/Zip.schema'
-export { PasswordSchema } from './shared/Password.schema'
 export {
   PaginationSchema,
   PaginationOptionsSchema,
@@ -418,11 +417,6 @@ export {
   ReadUserOutputSchema,
   type ReadUserOutput,
 } from './users/ReadUserOutput.schema'
-
-export {
-  UpdatePasswordSchema,
-  type UpdatePasswordInput,
-} from './users/UpdatePassword.schema'
 
 export {
   USER_SORT_KEYS,

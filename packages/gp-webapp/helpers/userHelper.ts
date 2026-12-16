@@ -2,8 +2,6 @@ import { clientFetch } from 'gpApi/clientFetch'
 import { apiRoutes } from 'gpApi/routes'
 import { User } from './types'
 
-export const passwordRegex = /^(?=.*[A-Za-z])(?=.*\d)[A-Za-z\d\W_]{8,}$/i
-
 export const updateUser = async (
   updateFields: Partial<User> = {},
 ): Promise<User | undefined> => {
