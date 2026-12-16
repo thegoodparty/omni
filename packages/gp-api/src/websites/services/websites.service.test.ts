@@ -155,6 +155,19 @@ describe('WebsitesService.verifyLive', () => {
     }
   })
 
+  it('sends the live-check user agent that the candidate-sites firewall lets through', async () => {
+    mockedAxiosGet.mockResolvedValue({ status: 200, data: buildHtml() })
+
+    await service.verifyLive(1)
+
+    expect(mockedAxiosGet).toHaveBeenCalledWith(
+      'https://vote-jane.com/',
+      expect.objectContaining({
+        headers: { 'User-Agent': 'GoodParty-LiveCheck/1.0' },
+      }),
+    )
+  })
+
   it('returns verified=true when HTTP 200 + all required sections + identity present', async () => {
     mockedAxiosGet.mockResolvedValue({ status: 200, data: buildHtml() })
 
