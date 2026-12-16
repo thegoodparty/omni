@@ -73,9 +73,11 @@ describe('VoterQueryService', () => {
       base: 'constituents',
     })
 
-    expect(databricks.findPeople).toHaveBeenCalledWith(dto, {
-      base: 'constituents',
-    })
+    expect(databricks.findPeople).toHaveBeenCalledWith(
+      dto,
+      { base: 'constituents' },
+      {},
+    )
     expect(measure).toHaveBeenCalledWith(
       expect.objectContaining({
         op: 'list',

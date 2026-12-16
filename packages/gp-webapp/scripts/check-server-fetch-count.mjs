@@ -32,6 +32,10 @@ import { dirname, join, relative } from 'node:path'
 // profile for one reason only: to forward somebody who already answered on to
 // their shell instead of showing the step a second time. The data the step
 // shows is empty by construction, so there is nothing for the browser to load.
+// 2026-12-12: the profile read now also decides WHICH step to start on (address
+// for an office whose consent is not given yet, the match otherwise). Same one
+// call, same reason it is in the server render: it is the page's gate, and the
+// match step is a step behind it, not a route with a read of its own.
 const BASELINE = 19
 
 const PACKAGE_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')

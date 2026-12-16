@@ -7,11 +7,7 @@ import { api } from 'helpers/test-utils/api-mocking'
 import ResidentAddressForm from './ResidentAddressForm'
 import { RESIDENT_CONSENT_VERSION } from '../consentCopy'
 
-const { replace } = vi.hoisted(() => ({ replace: vi.fn() }))
-
-vi.mock('next/navigation', () => ({
-  useRouter: () => ({ replace }),
-}))
+const { onSaved } = vi.hoisted(() => ({ onSaved: vi.fn() }))
 
 // AddressAutocomplete pulls the Google Places widget in; the widget itself is
 // not what this test is about, so the input is stubbed with a plain one and the
@@ -81,7 +77,7 @@ const fillAddress = async (user: ReturnType<typeof userEvent.setup>) => {
 }
 
 beforeEach(() => {
-  replace.mockReset()
+  onSaved.mockReset()
   api.mock('PUT /v1/resident-join/profile', {
     status: 200,
     data: {
@@ -105,11 +101,12 @@ const renderForm = (initialAddress: ResidentProfile | null = null) =>
       officeSlug="eo-city-council"
       officeName="City Council"
       initialAddress={initialAddress}
+      onSaved={onSaved}
     />,
   )
 
 describe('ResidentAddressForm', () => {
-  it('writes the address and the consent version, then lands on the shell', async () => {
+  it('writes the address and the consent version, then advances to the match step', async () => {
     const user = userEvent.setup()
     const writes: unknown[] = []
     api.mock('PUT /v1/resident-join/profile', ({ body }) => {
@@ -134,7 +131,7 @@ describe('ResidentAddressForm', () => {
         consentVersion: RESIDENT_CONSENT_VERSION,
       },
     ])
-    expect(replace).toHaveBeenCalledWith('/resident/eo-city-council')
+    expect(onSaved).toHaveBeenCalledTimes(1)
   })
 
   it('keeps the submit disabled until the address and the consent are both there', async () => {
@@ -162,7 +159,7 @@ describe('ResidentAddressForm', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'We could not save your address. Please try again.',
     )
-    expect(replace).not.toHaveBeenCalled()
+    expect(onSaved).not.toHaveBeenCalled()
   })
 
   it('offers a way to skip, pointed at the shell', async () => {
@@ -214,7 +211,7 @@ describe('ResidentAddressForm', () => {
         consentVersion: RESIDENT_CONSENT_VERSION,
       }),
     ])
-    expect(replace).toHaveBeenCalledWith('/resident/eo-city-council')
+    expect(onSaved).toHaveBeenCalledTimes(1)
   })
 })
 
