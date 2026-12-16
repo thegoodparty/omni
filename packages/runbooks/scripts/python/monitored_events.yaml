@@ -1225,3 +1225,41 @@ relabels:
   - {event: "Win - Opponent Upgrade Viewed", surface: "know-your-opponent", display_name: "Know Your Opponent - Opponent Upgrade Viewed", reason: "Product name in the prefix; fires only on Know Your Opponent", date: "2026-10-03"}
   - {event: "Win - Opponents Manually Added", surface: "know-your-opponent", display_name: "Know Your Opponent - Opponents Manually Added", reason: "Product name in the prefix; fires only on Know Your Opponent", date: "2026-10-03"}
 intents:
+synced_intent_files:
+  - {file: "2026-12-03-222116-briefing-assistant-agenda-created.yaml"}
+  - {file: "2026-12-03-222116-priorities-priority-archived.yaml"}
+  - {file: "2026-12-03-222116-priorities-priority-created.yaml"}
+  - {file: "2026-12-03-222116-serve-onboarding-first-focus-completed.yaml"}
+  - {file: "2026-12-03-222116-serve-onboarding-first-focus-viewed.yaml"}
+  - {file: "2026-12-03-222116-serve-onboarding-first-meeting-completed.yaml"}
+  - {file: "2026-12-03-222116-serve-onboarding-first-meeting-viewed.yaml"}
+  - {file: "2026-12-03-222116-serve-onboarding-meeting-briefing-completed.yaml"}
+  - {file: "2026-12-03-222116-serve-onboarding-meeting-briefing-viewed.yaml"}
+  - {file: "2026-12-03-222116-serve-onboarding-recap-completed.yaml"}
+  - {file: "2026-12-03-222116-serve-onboarding-recap-viewed.yaml"}
+  - {file: "2026-12-03-222116-serve-onboarding-residents-completed.yaml"}
+  - {file: "2026-12-03-222116-serve-onboarding-residents-viewed.yaml"}
+  - {file: "2026-12-03-222116-serve-onboarding-you-won-completed.yaml"}
+  - {file: "2026-12-03-222116-serve-onboarding-you-won-viewed.yaml"}
+  - {file: "2026-12-03-233740-win-opponent-upgrade-viewed.yaml"}
+  - {file: "2026-12-06-001702-briefing-assistant-agenda-not-created.yaml"}
+  - {file: "2026-12-06-023732-campaign-plan-v2-opposition-research-generation-started.yaml"}
+  - {file: "2026-12-06-052250-campaign-plan-v2-opportunities-challenges-generation-started.yaml"}
+  - {file: "2026-12-07-160817-campaign-plan-v2-opportunities-challenges-generation-started.yaml"}
+  - {file: "2026-12-07-160817-campaign-plan-v2-opposition-research-generation-started.yaml"}
+  - {file: "2026-12-08-183626-priorities-list-viewed.yaml"}
+  - {file: "2026-12-08-184530-community-issues-issue-dismissed.yaml"}
+  - {file: "2026-12-09-120000-voter-outreach-campaign-review-completed.yaml"}
+  - {file: "2026-12-09-130000-campaign-review-completed-submitted-stage.yaml"}
+  - {file: "2026-12-09-140000-voter-outreach-campaign-approved-approved-by.yaml"}
+  - {file: "2026-12-09-171900-voter-outreach-campaign-review-completed.yaml"}
+  - {file: "2026-12-10-170000-voter-outreach-peerly-agent-created.yaml"}
+  - {file: "2026-12-10-214214-outreach-opt-out-list-user-added.yaml"}
+  - {file: "2026-12-11-154205-outreach-draft-resumed.yaml"}
+  - {file: "2026-12-11-154206-outreach-draft-deleted.yaml"}
+  - {file: "2026-12-14-220001-priorities-results-viewed.yaml"}
+  - {file: "2026-12-15-000000-serve-outreach-results-ready.yaml"}
+  - {file: "2026-12-15-002906-contacts-civic-panel-viewed.yaml"}
+  - {file: "2026-12-15-143601-outreach-campaign-created.yaml"}
+  - {file: "2026-12-15-143602-outreach-campaign-completed.yaml"}
+  - {file: "2026-12-15-143603-outreach-draft-saved.yaml"}
