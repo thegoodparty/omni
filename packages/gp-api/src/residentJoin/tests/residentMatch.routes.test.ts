@@ -231,23 +231,25 @@ describe('POST /v1/resident-join/match', () => {
 
     const res = await match(slug)
 
-    expect(res.data).toEqual({
+    // A candidate nobody should be shown is the same ending as nobody at all:
+    // the resident answered their name and address, and we mint them their own
+    // id rather than leaving them with none.
+    expect(res.data).toMatchObject({
       outcome: 'new',
-      residentPersonId: null,
       candidate: null,
       match: null,
       confirmable: false,
     })
-    expect(await residentPersonId()).toBeNull()
+    expect(res.data.residentPersonId).toEqual(expect.any(String))
+    expect(await residentPersonId()).toBe(res.data.residentPersonId)
   })
 
-  // Nobody to show writes NOTHING. `residentPersonId` is write-once, `@unique`
-  // and global, and the input behind a "nobody" is the resident's own typed
-  // name and address: a typo, a maiden name, a recent move or a street the
-  // matcher does not know would otherwise stamp an id indistinguishable from a
-  // real answer and close matching for every office. Null keeps the next visit
-  // a fresh attempt, which is right while confirm is off and nothing reads it.
-  it('writes nothing when the district has nobody with the name', async () => {
+  // Nobody to show mints the resident their own id, exactly as an explicit
+  // reject does. Write-once and global, but the alternative — leave the column
+  // null and ask again on a later visit — leaves a resident who gave their
+  // name and address with no person at all: nothing in the product can record
+  // who they are, and the office cannot reach them.
+  it('mints a person when the district has nobody with the name', async () => {
     const slug = await asResident()
     await nameCaller('Jane', 'Doe')
     await writeAddress(slug)
@@ -255,42 +257,37 @@ describe('POST /v1/resident-join/match', () => {
 
     const res = await match(slug)
 
-    expect(res.data).toEqual({
-      outcome: 'new',
-      residentPersonId: null,
-      candidate: null,
-      match: null,
-      confirmable: false,
-    })
-    expect(await residentPersonId()).toBeNull()
+    expect(res.data.outcome).toBe('new')
+    expect(res.data.candidate).toBeNull()
+    expect(res.data.residentPersonId).toEqual(expect.any(String))
+    expect(await residentPersonId()).toBe(res.data.residentPersonId)
   })
 
-  // The column is still null after a "nobody", so the step asks again rather
-  // than short-circuiting to `settled`: a resident who fixes their address or
-  // name later gets a real match instead of being told they already answered.
-  it('re-runs the match on a second visit after a nobody, instead of settling', async () => {
+  // The minted row is settled: a second visit does not re-run the match, it
+  // answers with the same id.
+  it('settles after a nobody once the id is minted', async () => {
     const slug = await asResident()
     await nameCaller('Jane', 'Doe')
     await writeAddress(slug)
     mockCandidates([])
     const first = await match(slug)
     expect(first.data.outcome).toBe('new')
+    const minted = first.data.residentPersonId
 
-    mockCandidates([candidate(PERSON_A)])
+    const read = mockCandidates([candidate(PERSON_A)])
     mockPeople([{ id: PERSON_A, firstName: 'Jane', lastName: 'Doe' }])
-    const read = vi.spyOn(
-      service.app.get(VoterQueryService),
-      'matchContactUploadRows',
-    )
+    read.mockClear()
 
     const second = await match(slug)
 
-    expect(second.data).toMatchObject({
-      outcome: 'verified',
-      candidate: { firstName: 'Jane' },
+    expect(second.data).toEqual({
+      outcome: 'settled',
+      residentPersonId: minted,
+      candidate: null,
+      match: null,
+      confirmable: false,
     })
-    expect(read).toHaveBeenCalled()
-    expect(await residentPersonId()).toBeNull()
+    expect(read).not.toHaveBeenCalled()
   })
 
   // Confirming is OFF until a second channel can corroborate the answer: every

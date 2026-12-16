@@ -21,12 +21,13 @@ contract shape stays, and `reject` still works, and it is the ONE ending that
 writes `User.residentPersonId`: the resident was shown a candidate and said
 "That's not me", which is an answer, so the route mints them their own uuid v7
 under the write-once guard and the step is settled. Confirming is off, so the
-column is never set from a claim, and a match that finds nobody on a first run
-writes nothing either: nobody was shown, no answer was given, so the column
-stays null and a later visit retries.
+column is never set from a claim. (This record's rule that a match finding
+nobody writes nothing is superseded: see 2026-12-17, a nobody match mints the
+resident's own id. Confirming still stays off.)
 
 The mint-on-reject change (only an explicit reject writes the column, not a
-first-run nobody) was approved by swain.
+first-run nobody) was approved by swain; the nobody rule was later reversed by
+swain.
 
 The read is narrowed, not closed, and this record says what remains. The
 candidate this route returns is a name the resident typed (or the voter's first

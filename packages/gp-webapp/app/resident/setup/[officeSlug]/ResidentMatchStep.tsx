@@ -11,6 +11,19 @@ import { Alert, Button, Card, Spinner } from '@styleguide'
 import { clientRequest } from 'gpApi/typed-request'
 import { residentPath } from 'app/join/paths'
 
+// Marks the resident on the office's civic panel in the contact status the
+// official's CRM shows. Called once the match has recorded a person id — the
+// status is keyed by person id, so it cannot be written before the answer.
+// Best-effort: the resident has finished setup either way.
+const joinPanel = async (officeSlug: string): Promise<void> => {
+  try {
+    await clientRequest('POST /v1/resident-join/panel', { officeSlug })
+  } catch {
+    // The shell is where they were going; the panel write can be retried from
+    // the record if it matters.
+  }
+}
+
 const nameOf = (candidate: ResidentMatchCandidate): string =>
   [candidate.firstName, candidate.lastName].filter(Boolean).join(' ') ||
   'this person'
@@ -70,6 +83,14 @@ export default function ResidentMatchStep({
           data.outcome !== 'verified' &&
           data.outcome !== 'needs_confirmation'
         ) {
+          // No question left: the resident already answered (settled) or the
+          // file had nobody to show, which mints their own person id (new).
+          // Either way they hold a person id now, so mark them on the panel
+          // before sending them on. Best-effort: failing to mark the panel
+          // must not hold a resident on a step they have finished.
+          if (data.residentPersonId) {
+            await joinPanel(officeSlug)
+          }
           router.replace(shell)
           return
         }
@@ -101,6 +122,11 @@ export default function ResidentMatchStep({
         setError('We could not save your answer. Please try again.')
         setSaving(false)
         return
+      }
+      // The answer recorded the resident's own person id, so mark them on the
+      // panel before sending them on. Best-effort, as above.
+      if (data.residentPersonId) {
+        await joinPanel(officeSlug)
       }
       router.replace(shell)
     } catch {

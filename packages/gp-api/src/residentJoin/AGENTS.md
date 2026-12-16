@@ -10,7 +10,8 @@ answers their onboarding steps. Two resources, one module:
 | `GET /v1/resident-join/panels`  | session | nothing (every panel seat the caller holds)                           |
 | `GET /v1/resident-join/profile` | session | nothing                                                               |
 | `PUT /v1/resident-join/profile` | session | the caller's one `ResidentProfile` row, and this panel's seat consent |
-| `POST /v1/resident-join/match`  | session | `User.residentPersonId`, on an explicit reject                        |
+| `POST /v1/resident-join/match`  | session | `User.residentPersonId`, on an explicit reject or nobody to show      |
+| `POST /v1/resident-join/panel`  | session | the layered `civic_panel` status for the resident's person id         |
 
 - **A resident belongs to the panel, not the organization.** Their seat is a
   `CivicPanelMembership` (`@@id([civicPanelId, userId])`) on
@@ -39,6 +40,15 @@ answers their onboarding steps. Two resources, one module:
   agreed to office A holds a seat on office B too, and the column the answer
   belongs in is the one global `residentPersonId`. The profile read does NOT gate
   on consent — it is what tells the page whether consent is still owed.
+- **A resident's panel membership in the layered status is written by the
+  client, after the match.** `POST /v1/resident-join/panel` (office slug, session
+  user, `assertConsented`) reads `User.residentPersonId` from the session and
+  writes `contactStatusService.changeStatus({ field: 'civic_panel', toValue:
+  'member', source: 'resident_signup' })`. The record's "On your civic panel"
+  switch, the `civicPanelMember` filter and the panel readers all read that
+  layered status, and nothing else on the sign-up path wrote it — a freshly
+  signed-up resident read as `left`. It is a separate call because the status is
+  keyed by person id, and that id exists only from the match answer on.
 - **The lookup is cached per slug for 60s** (`resolveJoinableOfficeCached`), so a
   repeat view of a shared link costs no metered Amplitude call. `POST` and
   `PUT` deliberately read uncached: they authorise a real row and must see a
@@ -78,14 +88,15 @@ new Date()` server-side, on the caller's panel seat for that office. A
   `User`, so it is one identity across every office the resident joined. Once an
   id is recorded, a later visit reads `settled` for every office and is never
   asked again.
-- **The match writes `residentPersonId` on ONE answer: an explicit reject.**
-  When the resident is shown a candidate and says "that's not me", they answered
-  a question we asked, so the route mints a uuid v7 and records it write-once
-  (`updateMany where residentPersonId: null`, re-read the winner, unique
-  violation answers `unavailable`). Confirming is off (below), so the column is
-  never set from a claim, and a first run that finds nobody writes NOTHING:
-  nobody was shown and no answer was given, so the column stays null and a later
-  visit retries. Do not re-add a mint on mount or on the no-candidate ending.
+- **The match writes `residentPersonId` on an answer, or when there is nobody
+  to show.** A reject ("that's not me"), and an empty or unshowable candidate
+  set, both mint a uuid v7 the same way: an explicit reject is an answer, and
+  nobody to show is a resident who gave their name and address and has no one
+  in the file worth offering — leaving the column null would leave them with no
+  person at all, so the office cannot record or reach them. Both mint
+  write-once (`updateMany where residentPersonId: null`, re-read the winner,
+  unique violation answers `unavailable`). Confirming is off (below), so the
+  column is never set from a claim. Do not re-add a mint on mount.
 - **The match runs inline and shows at most one candidate** (`ResidentMatchService`).
   It sends one row through the contact-import engine
   (`VoterQueryService.matchContactUploadRows` with `buildContactUploadMatchSql`),
@@ -94,8 +105,8 @@ new Date()` server-side, on the caller's panel seat for that office. A
   resident must not mint one. `verified` is a name plus one hard identifier that
   outscores every other candidate; `needs_confirmation` is a single candidate
   worth showing (a name alone, a nickname or a prefix); `new` is nobody to show
-  (writes nothing) or the candidate the resident rejected (writes the mint);
-  `unavailable` is a read we could not finish (writes nothing, retryable).
+  or the candidate the resident rejected (both write the mint); `unavailable`
+  is a read we could not finish (writes nothing, retryable).
 - **Confirming is off until a second channel can corroborate it.**
   `decision: 'confirm'` is refused with a 400 and `confirmable` is always
   `false`. Every field the gate would check is typed by the resident (their own

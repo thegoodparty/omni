@@ -91,6 +91,8 @@ import type {
   ResidentProfileLookupResponse,
   ResidentMatchRequest,
   ResidentMatchResponse,
+  ResidentPanelJoinRequest,
+  ResidentPanelJoinResponse,
   ResidentProfileUpsertResponse,
   ResidentProfileWriteRequest,
   SetOnboardingFocusInput,
@@ -1134,13 +1136,20 @@ export type APIEndpoints = {
   }
 
   // The match step behind the address. No `decision` runs the match;
-  // `confirm`/`reject` answer the candidate shown. A reject records the answer
-  // and mints the resident's own identity; nobody to show records nothing and
-  // leaves the step retryable. `unavailable` is the retryable answer when the
-  // voter file could not be read.
+  // `confirm`/`reject` answer the candidate shown. A reject, and nobody to
+  // show, mint the resident's own identity. `unavailable` is the retryable
+  // answer when the voter file could not be read.
   'POST /v1/resident-join/match': {
     Request: ResidentMatchRequest
     Response: ResidentMatchResponse
+  }
+
+  // Marks the resident on the office's civic panel in the contact status the
+  // official's CRM and the panel readers show. Called after the match has
+  // recorded the resident's person id; the id comes from the session.
+  'POST /v1/resident-join/panel': {
+    Request: ResidentPanelJoinRequest
+    Response: ResidentPanelJoinResponse
   }
 
   'GET /v1/organizations/:slug': {

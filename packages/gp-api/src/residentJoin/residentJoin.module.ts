@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common'
+import { ContactInteractionModule } from '@/contactInteraction/contactInteraction.module'
 import { ContactsModule } from '@/contacts/contacts.module'
 import { FeaturesModule } from '@/features/features.module'
 import { OrganizationsModule } from '@/organizations/organizations.module'
@@ -17,6 +18,9 @@ import { ResidentMatchService } from './services/residentMatch.service'
     // it fans out to. Nothing here writes a contact upload.
     ContactsModule,
     PeopleQueryModule,
+    // The resident's panel join writes the layered contact status through the
+    // one service every other civic-panel write goes through.
+    ContactInteractionModule,
   ],
   controllers: [ResidentJoinController],
   providers: [

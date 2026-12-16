@@ -8,17 +8,22 @@ import {
   type ResidentJoinOffice,
   type ResidentJoinLookupResponse,
   type ResidentJoinResponse,
+  type ResidentPanelJoinResponse,
   type ResidentPanelsResponse,
   type ResidentProfileLookupResponse,
   type ResidentProfileUpsertResponse,
   type ResidentProfileWriteRequest,
 } from '@goodparty_org/contracts'
 import {
+  CivicPanelStatus,
+  ContactStatusField,
+  ContactStatusSource,
   ManagedCivicPanelStatus,
   Organization,
   OrganizationRole,
   User,
 } from '../../generated/prisma'
+import { ContactStatusService } from '@/contactInteraction/services/contactStatus.service'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
 import { isUniqueConstraintError } from '@/prisma/util/prismaErrors.util'
 import { FeaturesService } from '@/features/services/features.service'
@@ -58,6 +63,7 @@ export class ResidentJoinService extends createPrismaBase(
   constructor(
     private readonly features: FeaturesService,
     private readonly organizations: OrganizationsService,
+    private readonly contactStatus: ContactStatusService,
   ) {
     super()
   }
@@ -312,6 +318,42 @@ export class ResidentJoinService extends createPrismaBase(
       )
     }
     return resolved
+  }
+
+  // Mark the resident on the office's civic panel in the layered contact
+  // status, which is what the official's CRM (the record's "On your civic
+  // panel" switch, the civicPanelMember filter) and the panel readers actually
+  // show. The sign-up wrote a CivicPanelMembership seat and consent; nothing
+  // on that path writes this table, so a freshly signed-up resident read as
+  // `left` there.
+  //
+  // Called by the resident's own client once the match has recorded
+  // `residentPersonId`: the contact status is keyed by person id, and that id
+  // exists from the match answer on. The request carries no person id — it is
+  // read from the session's own column.
+  async joinPanel(
+    officeSlug: string,
+    user: User,
+  ): Promise<ResidentPanelJoinResponse> {
+    const resolved = await this.assertConsented(officeSlug, user)
+    // Read fresh: the match may have just written it in this session.
+    const { residentPersonId } = await this.client.user.findUniqueOrThrow({
+      where: { id: user.id },
+      select: { residentPersonId: true },
+    })
+    if (residentPersonId) {
+      await this.contactStatus.changeStatus({
+        organizationSlug: resolved.organization.slug,
+        personId: residentPersonId,
+        field: ContactStatusField.civic_panel,
+        toValue: CivicPanelStatus.member,
+        source: ContactStatusSource.resident_signup,
+        // The resident did this themselves; no official acted.
+        actorUserId: null,
+        fallbackFromValue: CivicPanelStatus.left,
+      })
+    }
+    return { civicPanel: CivicPanelStatus.member }
   }
 
   private async resolveOfficeName(

@@ -97,6 +97,9 @@ enum ContactStatusSource {
   // STOP, which takes them off it.
   sms
   share_page
+  // A resident who signed themselves up for the office's civic panel, and
+  // consented. Written when their match records the person, never by hand.
+  resident_signup
 }
 
 // Append-only change log. `fromValue` snapshots the *effective* value at

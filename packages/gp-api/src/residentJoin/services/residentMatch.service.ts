@@ -40,20 +40,6 @@ const UNAVAILABLE: ResidentMatchResponse = {
   confirmable: false,
 }
 
-// Nobody to show, and nothing written. `residentPersonId` stays null so a later
-// visit re-runs the match: the column is write-once, global and `@unique`, and
-// the input behind a "nobody" is the resident's own typed name and address, so
-// a mint here would stamp a random id this account can never undo. A reject is
-// different: there the resident was shown somebody and said "that's not me",
-// which is an answer, and it mints (see `record`).
-const NEW: ResidentMatchResponse = {
-  outcome: 'new',
-  residentPersonId: null,
-  candidate: null,
-  match: null,
-  confirmable: false,
-}
-
 type ShownCandidate = ResidentMatchCandidate
 
 const matchRowOf = (
@@ -179,7 +165,14 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
   ): Promise<ResidentMatchResponse> {
     const offered = await this.offerTo(organization, user)
     if (!offered) return UNAVAILABLE
-    if (!offered.candidate) return NEW
+    // Nobody to show is an ending, not a retry: the resident gave their name
+    // and address and the file has no one worth offering them, so we mint
+    // their own id exactly as an explicit reject does. The alternative — write
+    // nothing and ask again on a later visit — leaves every such resident with
+    // no person at all, so the office cannot reach them and nothing in the
+    // product can record who they are.
+    if (!offered.candidate || !offered.response)
+      return this.record(user, uuidv7(), 'new')
     return offered.response
   }
 
@@ -188,7 +181,8 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
     user: User,
   ): Promise<{
     candidate: ResidentMatchCandidate | null
-    response: ResidentMatchResponse
+    // Null when no candidate survived to show: the caller mints instead.
+    response: ResidentMatchResponse | null
   } | null> {
     const profile = await this.client.residentProfile.findUnique({
       where: { userId: user.id },
@@ -226,7 +220,7 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
     // nothing agreeing is no single person to recognise. Both answer `new`
     // rather than ask. A surviving candidate with no read-back person is the
     // same answer, and none of them writes anything.
-    if (!top || !shown) return { candidate: null, response: NEW }
+    if (!top || !shown) return { candidate: null, response: null }
 
     // A tie is not a match. The import engine requires the top candidate to
     // outscore every other, and the resident path needs that more than the

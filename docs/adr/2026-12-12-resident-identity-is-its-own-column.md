@@ -27,8 +27,8 @@ onboarding") writes `residentPersonId`. It writes it on ONE answer: an explicit
 reject of a candidate the resident was shown ("that's not me"), which mints
 them a uuid v7 of their own under the write-once guard. Confirming is refused
 until a second channel can corroborate it
-(`2026-12-13-confirm-needs-a-second-channel`), and a first run that finds
-nobody writes nothing. The column is on `User`, so it is one identity across
+(`2026-12-13-confirm-needs-a-second-channel`); a first run that finds nobody
+now mints too (`2026-12-17-a-nobody-match-mints-the-residents-own-id`). The column is on `User`, so it is one identity across
 every office the resident joined, and once it is recorded a second office reads
 `settled` instead of asking again.
 

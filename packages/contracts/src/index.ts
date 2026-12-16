@@ -1828,6 +1828,10 @@ export {
   type ResidentMatchRequest,
   ResidentMatchResponseSchema,
   type ResidentMatchResponse,
+  ResidentPanelJoinRequestSchema,
+  type ResidentPanelJoinRequest,
+  ResidentPanelJoinResponseSchema,
+  type ResidentPanelJoinResponse,
 } from './residentJoin/ResidentMatch.schema'
 
 export {
