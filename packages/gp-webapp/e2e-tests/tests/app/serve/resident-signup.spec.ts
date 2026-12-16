@@ -493,9 +493,20 @@ test('a resident signs up through the office’s link, and the office holds thei
 })
 
 /**
- * The assertion the flow is for: once a resident is signed up for an office
- * and matched (the match step's explicit reject writes `residentPersonId`),
- * the people read returns them with `ContactSource = 'residentSignup'`.
+ * The assertion the flow is for: once a resident is signed up for an office and
+ * the match step's explicit reject writes `residentPersonId`, the people read
+ * returns them with `ContactSource = 'residentSignup'` and `isNewContact` true.
+ *
+ * The minted id is what makes those two the same fact: `source` says where the
+ * record was created (`l2` is the voter file, `imported` a contact upload,
+ * `residentSignup` a panel sign-up) and `isNewContact` is derived from it — a
+ * person the file does not hold. A resident the file DOES hold would read `l2`
+ * and `isNewContact` false.
+ *
+ * The matched case is not reachable yet: `POST /v1/resident-join/match` refuses
+ * `decision: 'confirm'` with a 400 until a second channel can corroborate it
+ * (ADR 2026-12-13), and reject mints a fresh uuid rather than binding to the
+ * candidate. Every real sign-up today is therefore a net-new, unmatched one.
  *
  * `@dev-only` because a PR preview writes its data to its own `gpdb_pr_<n>`
  * database, which Databricks cannot reach, so a preview's read can never see
@@ -506,7 +517,7 @@ test('a resident signs up through the office’s link, and the office holds thei
  * It fails loudly if the resident is not visible: the positive assertion is
  * the point, not a skipped branch.
  */
-test('a warehouse read of the office’s people returns the resident with ContactSource residentSignup @dev-only', async ({
+test('a warehouse read of the office’s people returns the resident as a new contact they signed up themselves @dev-only', async ({
   page,
   browser,
 }) => {
@@ -633,9 +644,13 @@ test('a warehouse read of the office’s people returns the resident with Contac
     // surname search: the voter is whichever district voter the seed found,
     // a common surname's rows can land past the first page, and a flake here
     // gates the release train. The id is the one thing that cannot miss.
+    //
+    // `isNewContact` is derived from the source, so the person the file does
+    // not hold is a new contact.
     const residentRead = await official.client.get<{
       source?: string
       firstName?: string | null
+      isNewContact?: boolean
     }>(`/v1/contacts/${rejectedBody.residentPersonId}`, {
       validateStatus: () => true,
     })
@@ -644,6 +659,10 @@ test('a warehouse read of the office’s people returns the resident with Contac
       residentRead.data.source,
       'the resident appears in the people read with ContactSource residentSignup',
     ).toBe('residentSignup')
+    expect(
+      residentRead.data.isNewContact,
+      'a resident we minted the id for is a new contact',
+    ).toBe(true)
     expect(residentRead.data.firstName).toBe(voter.firstName)
   } finally {
     await residentContext.close()
