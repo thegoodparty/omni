@@ -123,7 +123,6 @@ export const OutreachAssignModal = ({
           value={search}
           onChange={(event) => setSearch(event.target.value)}
           placeholder="Search by name, email, or phone"
-          className="rounded-full"
         />
 
         <ToggleGroup

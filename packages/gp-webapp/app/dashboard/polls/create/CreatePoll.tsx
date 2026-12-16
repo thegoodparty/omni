@@ -264,7 +264,7 @@ const DetailsForm: React.FC<{
               message: 'Title must be at least 5 characters',
             },
           })}
-          className={errors.title ? 'border-red-500' : ''}
+          aria-invalid={errors.title ? true : undefined}
           id="title"
           placeholder="What would you like to name your poll? "
         />
@@ -331,11 +331,7 @@ const DetailsForm: React.FC<{
         />
 
         <label className="block mb-2 mt-4">Poll Closing</label>
-        <Input
-          className="bg-muted color-muted-foreground"
-          value={STOP_MESSAGE}
-          disabled
-        />
+        <Input className="bg-muted" value={STOP_MESSAGE} disabled />
       </form>
     </FormStep>
   )

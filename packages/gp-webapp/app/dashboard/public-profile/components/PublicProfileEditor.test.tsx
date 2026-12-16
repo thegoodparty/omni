@@ -887,7 +887,8 @@ describe('PublicProfileEditor — priorities publication (serve)', () => {
       .getByText('Show publicly')
       .closest('label') as HTMLElement
     await userEvent.click(within(showPublicly).getByRole('switch'))
-    await userEvent.selectOptions(screen.getByRole('combobox'), 'PRIORITIZED')
+    await userEvent.click(screen.getByRole('combobox', { name: 'Status' }))
+    await userEvent.click(screen.getByRole('option', { name: 'Prioritized' }))
 
     await userEvent.click(
       screen.getByRole('button', { name: /save priorities/i }),

@@ -1,7 +1,15 @@
 'use client'
 
 import type { JSX } from 'react'
-import { Button, Switch } from '@styleguide'
+import {
+  Button,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Switch,
+} from '@styleguide'
 import { ChevronDownIcon, ChevronUpIcon } from '@styleguide/components/ui/icons'
 import type { PersonProfileIssueStatus } from '../shared/types'
 
@@ -12,6 +20,9 @@ export interface PriorityRow {
   visible: boolean
   status: PersonProfileIssueStatus | null
 }
+
+// Radix Select reserves the empty string, so "no status" needs its own value.
+const NO_STATUS = 'none'
 
 const STATUS_OPTIONS: Array<{
   value: PersonProfileIssueStatus
@@ -96,7 +107,7 @@ export default function PrioritiesPublicationEditor({
                 {row.description}
               </p>
             )}
-            <div className="mt-2 flex flex-wrap items-center gap-3">
+            <div className="mt-2 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
               <label className="flex items-center gap-2 text-sm text-gray-700">
                 <Switch
                   checked={row.visible}
@@ -107,26 +118,30 @@ export default function PrioritiesPublicationEditor({
                 />
                 Show publicly
               </label>
-              <select
-                className="rounded-md border border-gray-300 bg-white px-2 py-1 text-sm disabled:opacity-50"
-                value={row.status ?? ''}
+              <Select
+                value={row.status ?? NO_STATUS}
                 disabled={disabled || !row.visible}
-                onChange={(e) =>
+                onValueChange={(value) =>
                   patch(index, {
                     status:
-                      e.target.value === ''
+                      value === NO_STATUS
                         ? null
-                        : (e.target.value as PersonProfileIssueStatus),
+                        : (value as PersonProfileIssueStatus),
                   })
                 }
               >
-                <option value="">No status</option>
-                {STATUS_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
+                <SelectTrigger aria-label="Status" className="w-full sm:w-fit">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={NO_STATUS}>No status</SelectItem>
+                  {STATUS_OPTIONS.map((opt) => (
+                    <SelectItem key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
           </div>
         </div>
