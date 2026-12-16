@@ -3,7 +3,7 @@ title: gp-ai drops Braintrust; LLM calls are traced by nothing
 status: active
 decided_by: [bryclevgp]
 date: 2026-12-16
-code: ['#TBD']
+code: ['#4606']
 scope:
   - packages/gp-ai/shared/**
   - packages/gp-ai/serve/hierarchical_discovery/**
