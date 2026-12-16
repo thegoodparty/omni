@@ -217,6 +217,10 @@ describe('PeopleDatasetService.resolve', () => {
 })
 
 describe('PeopleDatasetService.resolveAgentScope', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
   it('uses the office override district and its owner flag', async () => {
     const { service, findUnique, findDistrictById, isFeatureEnabled } = setup([
       SERVE_CONSUMER_DATA_FLAG,
@@ -266,6 +270,115 @@ describe('PeopleDatasetService.resolveAgentScope', () => {
       expect(scope?.fakeIdentities).toBe(fakes ? true : undefined)
     },
   )
+
+  it('joins a Win org to its imported contacts when the flag is on', async () => {
+    const { service, findUnique, membershipFindFirst } = setup([
+      SERVE_IMPORT_CONTACTS_FLAG,
+    ])
+    findUnique.mockResolvedValue({
+      ...ORG,
+      slug: 'campaign-1',
+      campaign: { isPro: true },
+    })
+
+    await expect(
+      service.resolveAgentScope('campaign-1', 'win'),
+    ).resolves.toEqual({
+      mode: 'win',
+      base: 'voters',
+      state: 'MO',
+      districtType: 'City_Ward',
+      districtName: 'EXAMPLE WARD',
+      overlay: {
+        organizationSlug: 'campaign-1',
+        districtId: 'district-1',
+        uploads: true,
+      },
+    })
+    // Residents are a Serve concept: a Win scope never asks for them.
+    expect(membershipFindFirst).not.toHaveBeenCalled()
+  })
+
+  it('keeps a Win org with no imports on the plain voter table', async () => {
+    const { service, findUnique } = setup([SERVE_IMPORT_CONTACTS_FLAG], {
+      hasUploads: false,
+    })
+    findUnique.mockResolvedValue({
+      ...ORG,
+      slug: 'campaign-1',
+      campaign: { isPro: true },
+    })
+
+    await expect(
+      service.resolveAgentScope('campaign-1', 'win'),
+    ).resolves.toEqual({
+      mode: 'win',
+      base: 'voters',
+      state: 'MO',
+      districtType: 'City_Ward',
+      districtName: 'EXAMPLE WARD',
+    })
+  })
+
+  const serveOrg = {
+    ...ORG,
+    slug: 'eo-1',
+    electedOffice: { winSource: null },
+  }
+
+  it('joins a Serve office to its imported contacts only', async () => {
+    const { service, findUnique } = setup([SERVE_IMPORT_CONTACTS_FLAG])
+    findUnique.mockResolvedValue(serveOrg)
+
+    await expect(service.resolveAgentScope('eo-1', 'serve')).resolves.toEqual({
+      mode: 'serve',
+      base: 'voters',
+      state: 'MO',
+      districtType: 'City_Ward',
+      districtName: 'EXAMPLE WARD',
+      overlay: {
+        organizationSlug: 'eo-1',
+        districtId: 'district-1',
+        uploads: true,
+      },
+    })
+  })
+
+  it('joins a Serve office to its residents only', async () => {
+    vi.stubEnv('PEOPLE_DBX_RESIDENT_LAYER', 'true')
+    const { service, findUnique } = setup([], {
+      hasUploads: false,
+      hasResidents: true,
+    })
+    findUnique.mockResolvedValue(serveOrg)
+
+    await expect(service.resolveAgentScope('eo-1', 'serve')).resolves.toEqual({
+      mode: 'serve',
+      base: 'voters',
+      state: 'MO',
+      districtType: 'City_Ward',
+      districtName: 'EXAMPLE WARD',
+      overlay: {
+        organizationSlug: 'eo-1',
+        districtId: 'district-1',
+        residents: true,
+      },
+    })
+  })
+
+  it('joins neither layer for a Serve office with no imports or residents', async () => {
+    vi.stubEnv('PEOPLE_DBX_RESIDENT_LAYER', 'true')
+    const { service, findUnique } = setup([], { hasUploads: false })
+    findUnique.mockResolvedValue(serveOrg)
+
+    await expect(service.resolveAgentScope('eo-1', 'serve')).resolves.toEqual({
+      mode: 'serve',
+      base: 'voters',
+      state: 'MO',
+      districtType: 'City_Ward',
+      districtName: 'EXAMPLE WARD',
+    })
+  })
 
   it('asks Prisma for the owner email', async () => {
     const { service, findUnique } = setup([])

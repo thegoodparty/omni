@@ -746,6 +746,37 @@ describe('buildCampaignManagerSystemPrompt', () => {
     }
   })
 
+  it('stops denying imported contacts once the Win scope joins its overlay', () => {
+    const peopleTools = ['query_people_data', 'describe_people_data']
+    const base = {
+      mode: 'win' as const,
+      base: 'voters' as const,
+      state: 'CA',
+      districtType: 'City',
+      districtName: 'EXAMPLE',
+    }
+    const without = buildCampaignManagerSystemPrompt(
+      ctx({ peopleScope: base }),
+      peopleTools,
+    )
+    const withOverlay = buildCampaignManagerSystemPrompt(
+      ctx({
+        peopleScope: {
+          ...base,
+          overlay: {
+            organizationSlug: 'campaign-1',
+            districtId: 'district-1',
+            uploads: true,
+          },
+        },
+      }),
+      peopleTools,
+    )
+    expect(without).toContain('not imported contacts')
+    expect(withOverlay).not.toContain('not imported contacts')
+    expect(withOverlay).toContain('the campaign’s imported contacts')
+  })
+
   it('advertises the CRM contact tools only when they are registered', () => {
     const off = buildCampaignManagerSystemPrompt(ctx())
     expect(off).not.toContain('count_contacts')

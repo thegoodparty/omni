@@ -759,7 +759,11 @@ const dataBlock = (
 ): string =>
   ctx.peopleScope && toolNames.includes('query_people_data')
     ? PEOPLE_DATA_PROMPT_RULES +
-      ' These records are voters, not imported contacts or constituents. Use ' +
+      (ctx.peopleScope.overlay?.uploads === true
+        ? ' These records are voters and the campaign’s imported contacts,' +
+          ' not constituents. Use '
+        : ' These records are voters, not imported contacts or' +
+          ' constituents. Use ') +
       partyWord(ctx.districtState) +
       ' accurately when describing party.'
     : PERSON_LOOKUP_UNAVAILABLE

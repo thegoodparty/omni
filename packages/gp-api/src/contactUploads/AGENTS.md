@@ -302,6 +302,11 @@ write their own database, so a preview's imports never reach people reads.
 It runs on the release train against dev, and checks that new people and a
 matched voter's email show in search, person detail and counts (`source`,
 `hasEmail`, `newContactsCount`), then that undo takes them back out.
+`e2e-tests/tests/app/contacts/import-contacts-agent-reads.spec.ts` carries the
+same tag and proves the Win campaign's people read — the scope its agent reads
+— joins its imports too: the new contact comes back from search with
+`isNewContact`, the counts and `newContactsCount` include it, and the Win
+person record opens in the browser with the "Not in your voter file" badge.
 The wizard in a browser:
 `e2e-tests/tests/app/contacts/import-contacts-wizard.spec.ts` picks a CSV
 through the file input, maps its columns by hand, affirms consent, so the
