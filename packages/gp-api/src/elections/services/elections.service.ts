@@ -429,6 +429,11 @@ export class ElectionsService {
    * filing fee. We deliberately don't throw so this stays an opt-in
    * enrichment.
    */
+  /** See `RacesService.findRaceStateByBrHashId`. */
+  getRaceStateByBrHashId(brHashId: string) {
+    return this.races.findRaceStateByBrHashId(brHashId)
+  }
+
   async fetchFilingFeeByRaceHash(
     brHashId: string,
   ): Promise<FilingFeeByBrHashResult | null> {

@@ -58,6 +58,7 @@ import { ContactUploadAbandonedSweepService } from '@/contactUploads/services/co
 import { DoorKnockingStatsService } from '@/doorKnocking/services/doorKnockingStats.service'
 import { PlanExpiryService } from '@/campaigns/plans/planExpiry.service'
 import { WinOfficeService } from '@/electedOffice/services/winOffice.service'
+import { CampaignRaceBackfillService } from '@/campaigns/services/campaignRaceBackfill.service'
 import { ManagedPanelFundingReconcileService } from '@/outreach/services/managedPanelFundingReconcile.service'
 import { OutreachDraftExpiryService } from '@/outreach/services/outreachDraftExpiry.service'
 import { OutreachPollReviewOverdueService } from '@/outreach/services/outreachPollReviewOverdue.service'
@@ -661,6 +662,36 @@ export const JOBS = {
     worker: (job, { get }) =>
       get(DoorKnockingStatsService).emitScheduledCanvassingTotals(job),
     alertAfterWaitingMinutes: 60,
+  }),
+  // Staff-run from gp-admin: move campaigns off a race BallotReady no longer
+  // returns and onto its replacement, from the reviewed list in
+  // gp-data-platform's int__win_campaign_race_replacements (paste its
+  // campaign_id, from_race_id and to_race_id as campaignId, fromRaceId and
+  // toRaceId). Every move is re-checked before it is written; dryRun writes
+  // nothing and logs what each move would do. One run at a time, and a re-run
+  // skips a campaign it already moved (its raceId no longer matches).
+  campaignRaceBackfill: defineJob({
+    schema: z.object({
+      dryRun: z.boolean(),
+      moves: z
+        .array(
+          z.object({
+            campaignId: z.number().int().positive(),
+            fromRaceId: z.string().min(1),
+            toRaceId: z.string().min(1),
+          }),
+        )
+        .min(1)
+        .max(200),
+    }),
+    worker: async (job, { get }) => {
+      await get(CampaignRaceBackfillService).run(job)
+    },
+    alertAfterWaitingMinutes: 30,
+    timeoutMinutes: 60,
+    attempts: 1,
+    maxConcurrent: 1,
+    dispatchable: true,
   }),
   // Staff-run from gp-admin: Peerly's reply reports for every Win send in
   // retention, one job at a time with a pause between (Peerly allows one

@@ -307,6 +307,36 @@ export class RacesService extends createElectionDbBase(ELECTION_MODELS.Race) {
     }
   }
 
+  /**
+   * What the campaign race backfill needs to know about a race it is moving a
+   * campaign from or to: whether BallotReady still returns it, its election
+   * day, and its BallotReady position. Null when the snapshot has no row.
+   */
+  async findRaceStateByBrHashId(brHashId: string): Promise<{
+    isMissingUpstream: boolean
+    electionDate: string
+    brPositionId: string | null
+  } | null> {
+    const race = await this.model.findFirst({
+      where: { brHashId },
+      select: {
+        isMissingUpstream: true,
+        electionDate: true,
+        Position: { select: { brPositionId: true } },
+      },
+      orderBy: [
+        { isPrimary: { sort: 'asc', nulls: 'last' } },
+        { isRunoff: { sort: 'asc', nulls: 'last' } },
+      ],
+    })
+    if (!race) return null
+    return {
+      isMissingUpstream: race.isMissingUpstream,
+      electionDate: race.electionDate.toISOString().slice(0, 10),
+      brPositionId: race.Position?.brPositionId ?? null,
+    }
+  }
+
   private buildPlaceInclude(
     placeColumns: string | undefined | null,
     includePlace: boolean | undefined | null,

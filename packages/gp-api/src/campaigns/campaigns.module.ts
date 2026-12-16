@@ -29,6 +29,7 @@ import { CampaignPositionsController } from './positions/campaignPositions.contr
 import { CampaignPositionsService } from './positions/campaignPositions.service'
 import { CampaignPlanVersionsService } from './services/campaignPlanVersions.service'
 import { CampaignsService } from './services/campaigns.service'
+import { CampaignRaceBackfillService } from './services/campaignRaceBackfill.service'
 import { CrmCampaignsService } from './services/crmCampaigns.service'
 import { EligibilityService } from './services/eligibility.service'
 import { CampaignTasksController } from './tasks/campaignTasks.controller'
@@ -93,6 +94,7 @@ import { PublicCampaignsService } from './services/public-campaigns.service'
   ],
   providers: [
     CampaignsService,
+    CampaignRaceBackfillService,
     FilingInstructionsService,
     CampaignPlanVersionsService,
     CampaignPositionsService,
