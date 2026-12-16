@@ -76,12 +76,7 @@ export default function RecommendedVoterListCard({
           {count.toLocaleString()}
         </span>
         <div className="flex items-center gap-2">
-          <Button
-            variant="ghost"
-            size="small"
-            className="h-8 px-3 text-xs text-primary hover:bg-primary/5"
-            onClick={onDetails}
-          >
+          <Button variant="ghostPrimary" size="small" onClick={onDetails}>
             Details
           </Button>
           {isFreeOffer ? (

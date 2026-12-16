@@ -200,9 +200,8 @@ export const WhoStep = ({
         <div className="flex items-center justify-between">
           <Overline>Filters</Overline>
           <Button
-            variant="ghost"
+            variant="ghostPrimary"
             size="small"
-            className="text-primary"
             onClick={() => onBuildingChange(false)}
           >
             Back to lists
