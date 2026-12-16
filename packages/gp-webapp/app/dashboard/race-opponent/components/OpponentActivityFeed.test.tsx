@@ -68,4 +68,12 @@ describe('<OpponentActivityFeed>', () => {
     ).not.toBeInTheDocument()
     expect(screen.queryByRole('link')).not.toBeInTheDocument()
   })
+
+  it('renders nothing when there is nothing new', () => {
+    const { container } = render(
+      <OpponentActivityFeed activity={makeActivity([])} />,
+    )
+
+    expect(container).toBeEmptyDOMElement()
+  })
 })

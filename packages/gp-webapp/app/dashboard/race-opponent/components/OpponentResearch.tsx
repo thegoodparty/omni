@@ -1,7 +1,12 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Button, LoaderCircleIcon, TriangleAlertIcon } from '@styleguide'
+import {
+  Button,
+  EmptyState,
+  LoaderCircleIcon,
+  TriangleAlertIcon,
+} from '@styleguide'
 import { clientRequest } from 'gpApi/typed-request'
 import { useSnackbar } from 'helpers/useSnackbar'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
@@ -16,6 +21,7 @@ import RadioGroup, { RadioCardItem } from '@shared/inputs/RadioGroup'
 import OpponentHandbook from './OpponentHandbook'
 import OpponentActivityFeed, {
   Loading as ActivityFeedLoading,
+  hasActivityToShow,
 } from './OpponentActivityFeed'
 
 // How often to poll the opponent profile while a research pass is in flight.
@@ -251,10 +257,7 @@ const OpponentResearch = ({
           </div>
 
           {opponentNames.length === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              We couldn&apos;t find opponents on your race&apos;s roster yet.
-              Check back once your campaign details are complete.
-            </p>
+            <EmptyState message="No opponents on your race's roster yet. Finish your campaign details, then check back." />
           ) : (
             <RadioGroup
               name="opponent"
@@ -320,27 +323,24 @@ const OpponentResearch = ({
       {!showConfirm && status === 'completed' && findings !== null && (
         <div className="flex flex-col gap-10">
           <OpponentHandbook opponentName={confirmedName} findings={findings} />
-          <section className="flex flex-col gap-3">
-            <header className="flex flex-col gap-0.5">
-              <h2 className="text-base font-semibold text-foreground">
-                What&apos;s new
-              </h2>
-              <p className="text-sm text-muted-foreground">
-                New sourced findings since you last checked, as we keep
-                monitoring.
-              </p>
-            </header>
-            {activity ? (
-              <OpponentActivityFeed activity={activity} />
-            ) : activityLoaded ? (
-              <p className="text-sm text-muted-foreground">
-                Nothing new yet. As we monitor your opponent, new sourced
-                findings will appear here.
-              </p>
-            ) : (
-              <ActivityFeedLoading />
-            )}
-          </section>
+          {(activity ? hasActivityToShow(activity) : !activityLoaded) && (
+            <section className="flex flex-col gap-3">
+              <header className="flex flex-col gap-0.5">
+                <h2 className="text-base font-semibold text-foreground">
+                  What&apos;s new
+                </h2>
+                <p className="text-sm text-muted-foreground">
+                  New sourced findings since you last checked, as we keep
+                  monitoring.
+                </p>
+              </header>
+              {activity ? (
+                <OpponentActivityFeed activity={activity} />
+              ) : (
+                <ActivityFeedLoading />
+              )}
+            </section>
+          )}
         </div>
       )}
     </div>

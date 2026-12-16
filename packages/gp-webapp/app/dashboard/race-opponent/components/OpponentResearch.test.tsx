@@ -207,6 +207,7 @@ describe('<OpponentResearch>', () => {
     expect(
       screen.getAllByText('Voted against the transit bond').length,
     ).toBeGreaterThan(0)
+    expect(screen.getByText("What's new")).toBeInTheDocument()
     expect(screen.queryByText('Confirm your opponent')).not.toBeInTheDocument()
     expect(
       screen.queryByRole('button', { name: /confirm and research/i }),
@@ -292,7 +293,27 @@ describe('<OpponentResearch>', () => {
     // A completed run with no findings is still "research exists" — show the
     // empty Handbook, not the confirm gate.
     expect(screen.queryByText('Confirm your opponent')).not.toBeInTheDocument()
-    expect(screen.getByText(/no sourced findings yet/i)).toBeInTheDocument()
+    expect(
+      screen.getByText('New findings on your opponent will show up here.'),
+    ).toBeInTheDocument()
+    // Nothing new yet, so the What's new section stays hidden (rule 59).
+    expect(screen.queryByText("What's new")).not.toBeInTheDocument()
+  })
+
+  it('says the roster is empty when there is no opponent to confirm', () => {
+    render(
+      <OpponentResearch
+        opponentNames={[]}
+        initialProfile={null}
+        initialActivity={null}
+      />,
+    )
+
+    expect(
+      screen.getByText(
+        "No opponents on your race's roster yet. Finish your campaign details, then check back.",
+      ),
+    ).toBeInTheDocument()
   })
 
   it('polls a queued pass and transitions spinner -> Handbook on completion', async () => {

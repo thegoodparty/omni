@@ -165,7 +165,11 @@ is `gap-4` from its content, and list rows are `gap-3` apart.
   legacy fallback (rich-first now that the wire always backfills `url`); see
   the transitional-type gotcha below.
 - **Strict engine (P1)**: `OpponentResearch`, `SelfResearch`, `SelfResearchIntakeForm`,
-  `SelfResearchReport`, `OpponentActivityFeed`.
+  `SelfResearchReport`, `OpponentActivityFeed`. Empty lists use the styleguide
+  `EmptyState` (the Handbook, the self-research report, the confirm card's
+  empty roster, and an opponent panel with no public info). The What's new
+  section is hidden while it has nothing to show (`hasActivityToShow`; design
+  rule 59), never an empty state.
 - **Source citations v2 (P5, ENG-10634)**: `SourceChip` + `SourceRow` are the
   redesigned citation primitive — a compact chip (favicon-letter + domain +
   "+N") that opens a Radix `HoverCard` carousel over every cited source

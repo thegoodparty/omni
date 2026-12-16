@@ -62,7 +62,9 @@ describe('<SelfResearchReport>', () => {
     ).not.toBeInTheDocument()
     expect(screen.queryByRole('link')).not.toBeInTheDocument()
     expect(
-      screen.getByText(/no sourced vulnerabilities were found/i),
+      screen.getByText(
+        "We found nothing in your public record you'll need to answer for.",
+      ),
     ).toBeInTheDocument()
   })
 

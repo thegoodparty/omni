@@ -7,6 +7,7 @@ import {
   AccordionItem,
   AccordionTrigger,
   Button,
+  EmptyState,
   IconButton,
   cn,
 } from '@styleguide'
@@ -255,9 +256,7 @@ const RawResearch = ({
   // empty and matches the Executive Summary's inclusion of the same opponent.
   if (items.length === 0) {
     return (
-      <p className="text-sm text-muted-foreground">
-        We haven&apos;t found public info on this opponent yet.
-      </p>
+      <EmptyState message="New findings on this opponent will show up here." />
     )
   }
   return (

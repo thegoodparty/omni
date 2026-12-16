@@ -664,7 +664,7 @@ describe('<RaceOpponentList>', () => {
     render(<RaceOpponentList initialData={rosterOnly} />)
 
     expect(
-      screen.getByText("We haven't found public info on this opponent yet."),
+      screen.getByText('New findings on this opponent will show up here.'),
     ).toBeInTheDocument()
     // Identity in the trigger row still renders.
     expect(

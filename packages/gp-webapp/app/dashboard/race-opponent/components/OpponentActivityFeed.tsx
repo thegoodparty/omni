@@ -47,21 +47,22 @@ const ActivityItem = ({
   </Card>
 )
 
-const OpponentActivityFeed = ({ activity }: Props): React.JSX.Element => {
+export const hasActivityToShow = (
+  activity: RaceOpponentActivityResponse,
+): boolean =>
+  activity.refresh.status === 'running' ||
+  activity.findings.some((f) => hasSourceLink(f.sourceUrl))
+
+const OpponentActivityFeed = ({
+  activity,
+}: Props): React.JSX.Element | null => {
   const findings = activity.findings.filter((f) => hasSourceLink(f.sourceUrl))
 
   if (findings.length === 0 && activity.refresh.status === 'running') {
     return <Loading />
   }
 
-  if (findings.length === 0) {
-    return (
-      <p className="text-sm text-muted-foreground">
-        Nothing new yet. As we monitor your opponent, new sourced findings will
-        appear here.
-      </p>
-    )
-  }
+  if (findings.length === 0) return null
 
   return (
     <div className="flex flex-col gap-3">

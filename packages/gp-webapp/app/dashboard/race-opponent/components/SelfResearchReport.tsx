@@ -1,6 +1,6 @@
 'use client'
 
-import { Card, ExternalLinkIcon, ShieldIcon } from '@styleguide'
+import { Card, EmptyState, ExternalLinkIcon, ShieldIcon } from '@styleguide'
 import type { SelfResearchFinding } from 'gpApi/api-endpoints'
 
 type Props = {
@@ -65,10 +65,7 @@ const SelfResearchReport = ({ findings }: Props): React.JSX.Element => {
 
   if (sourced.length === 0) {
     return (
-      <p className="text-sm text-muted-foreground">
-        No sourced vulnerabilities were found. That&apos;s good news — there was
-        nothing in your public footprint we could verify against a source.
-      </p>
+      <EmptyState message="We found nothing in your public record you'll need to answer for." />
     )
   }
 
