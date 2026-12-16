@@ -321,9 +321,14 @@ export const seedResidentAddress = async (
     .filter(hasPlainNameAndAddress)
     .slice(0, 12)) {
     // The typeahead's own query, verbatim: the CRM searches "first last" and
-    // keeps the first 8 hits by id. Asking the same question and requiring the
-    // person to be in the answer is the exact test — a namesake with a lower
-    // id is the only thing that can push them off that page.
+    // keeps the first 8 hits by id.
+    //
+    // The sign-up mints a SECOND row with this name (the resident), and that
+    // id sorts wherever uuidv7 lands — it can be after all of these. So the
+    // voter must not merely be in the top 8: the search must return fewer
+    // than 8 rows, leaving room for the minted row to fit regardless of its
+    // id. A full page can still push the resident off it and fail the test on
+    // a record that is correct.
     const { data: searched } = await client.get<{
       people: Array<{ id: string }>
     }>('/v1/contacts', {
@@ -332,7 +337,10 @@ export const seedResidentAddress = async (
         resultsPerPage: 8,
       },
     })
-    if (searched.people.some((other) => other.id === person.id)) {
+    if (
+      searched.people.length < 8 &&
+      searched.people.some((other) => other.id === person.id)
+    ) {
       voter = person
       break
     }
