@@ -355,13 +355,6 @@ export const ENV_VAR_CONTRACT: Record<string, EnvVarSpec> = {
   CHAT_ATTACHMENTS_BUCKET: { tier: 'optional' },
   // Original CSVs from Import contacts (src/contactUploads/AGENTS.md).
   CONTACT_UPLOADS_BUCKET: { tier: 'optional' },
-  // The foreign catalog over gp-api's own Postgres, which the overlay join
-  // reads directly (contact_upload_match, contact_upload, the resident
-  // tables). Env-selected because dev and prod are different catalogs.
-  PEOPLE_DBX_FEDERATION_CATALOG: {
-    tier: 'optional',
-    default: 'gp_api_pg_dev',
-  },
   // Whether the people read joins the office's residents (the civic panel ->
   // user -> resident_profile branch and ContactSource). Off in prod until dev
   // has confirmed the layer: naming a table or column that is not there fails

@@ -19,8 +19,8 @@ superseded_by:
 ## Decision
 
 `contactOverlayTable` joins gp-api's Postgres in the SQL gp-api writes, over
-the foreign catalog selected by `PEOPLE_DBX_FEDERATION_CATALOG`
-(`gp_api_pg_dev` / `gp_api_pg`), and not through a dbt view.
+the deploy environment's foreign catalog (`gp_api_pg_dev` in dev and previews,
+`gp_api_pg` in prod), and not through a dbt view.
 There is no gp-data-platform change: the upload fold that the
 `gp_api_contact_overlay` view ran now lives in gp-api, and the resident branch
 joins `civic_panel_membership` -> `managed_civic_panel.organization_slug` ->
