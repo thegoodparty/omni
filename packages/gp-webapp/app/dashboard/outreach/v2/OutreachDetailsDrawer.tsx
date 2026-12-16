@@ -27,6 +27,7 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
+  EllipsisVerticalIcon,
   IconButton,
   Overline,
   PhoneMessagePreview,
@@ -52,7 +53,6 @@ import {
   ListChecksIcon,
   Loader2Icon,
   MessageSquareOffIcon,
-  MoreHorizontalIcon,
   RadioIcon,
   ReceiptIcon,
   ShieldCheckIcon,
@@ -1168,7 +1168,7 @@ export const OutreachDetailsDrawer = ({
                       size="medium"
                       aria-label="More actions"
                     >
-                      <MoreHorizontalIcon className="size-4" />
+                      <EllipsisVerticalIcon className="size-4" />
                     </IconButton>
                   </DropdownMenuTrigger>
                 </TooltipTrigger>

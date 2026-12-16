@@ -386,7 +386,7 @@ export default function PhoneBankingCallerPage({
                     size="small"
                     aria-label="More actions"
                   >
-                    <EllipsisVerticalIcon size={18} />
+                    <EllipsisVerticalIcon className="size-4" />
                   </IconButton>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">

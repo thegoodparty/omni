@@ -21,15 +21,12 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
-  Overline,
+  EllipsisVerticalIcon,
   IconButton,
+  Overline,
   Skeleton,
 } from '@styleguide'
-import {
-  MoreHorizontalIcon,
-  PlusIcon,
-  Trash2Icon,
-} from '@styleguide/components/ui/icons'
+import { PlusIcon, Trash2Icon } from '@styleguide/components/ui/icons'
 import { clientRequest } from 'gpApi/typed-request'
 import { useOrganization } from '@shared/organization-picker'
 import { useSnackbar } from 'helpers/useSnackbar'
@@ -270,7 +267,7 @@ export const OutreachAssigneesSection = ({
                         size="small"
                         aria-label={`Manage ${displayName}`}
                       >
-                        <MoreHorizontalIcon />
+                        <EllipsisVerticalIcon className="size-4" />
                       </IconButton>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end">
