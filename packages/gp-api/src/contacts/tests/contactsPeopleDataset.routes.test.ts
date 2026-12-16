@@ -212,7 +212,11 @@ describe('POST /v1/contacts/count — people table', () => {
         `FROM (SELECT * FROM ${VOTERS_TABLE}` +
           " WHERE `State` = 'MI' AND `City` = 'Lansing') b FULL OUTER JOIN",
       )
-      expect(statement).toContain(`WHERE organization_slug = '${slug}') o`)
+      expect(statement).toContain(
+        ` AND matches.organization_slug = '${slug}'` +
+          ` AND uploads.organization_slug = '${slug}'`,
+      )
+      expect(statement).not.toContain('contact_overlay')
       expect(statement).not.toContain('AND NOT is_new')
       expect(statement).not.toContain(CONSTITUENTS_TABLE)
     }
@@ -231,7 +235,11 @@ describe('POST /v1/contacts/count — people table', () => {
         `FROM (SELECT * FROM ${CONSTITUENTS_TABLE}` +
           " WHERE `State` = 'MI' AND `City` = 'Lansing') b FULL OUTER JOIN",
       )
-      expect(statement).toContain(`WHERE organization_slug = '${slug}') o`)
+      expect(statement).toContain(
+        ` AND matches.organization_slug = '${slug}'` +
+          ` AND uploads.organization_slug = '${slug}'`,
+      )
+      expect(statement).not.toContain('contact_overlay')
       expect(statement).not.toContain('AND NOT is_new')
     }
   })
@@ -274,16 +282,17 @@ describe('POST /v1/contacts/count — people table', () => {
       for (const statement of sql) {
         // The join happens...
         expect(statement).toContain('FULL OUTER JOIN')
-        // ...and reaches only the residents.
-        expect(statement).toContain(
-          `organization_slug = '${slug}'` +
-            " AND `contact_source` = 'resident_signup'",
-        )
+        // ...and reaches only the residents: the panel carries the office,
+        // and no upload table is even referenced.
+        expect(statement).toContain(` AND p.organization_slug = '${slug}'`)
+        expect(statement).toContain('user_resident_identity u')
+        expect(statement).not.toContain('contact_upload_match')
+        expect(statement).not.toContain('contact_upload uploads')
         // No upload column can win, and no row can read as imported.
-        expect(statement).not.toContain('o.`cell_phone`')
-        expect(statement).not.toContain('o.`address_line`')
-        expect(statement).not.toContain('o.`email` AS `Email`')
-        expect(statement).toContain('false AS `ContactIsNew`')
+        expect(statement).not.toContain('upload_cell_phone')
+        expect(statement).not.toContain('upload_address_line')
+        expect(statement).not.toContain('upload_email')
+        expect(statement).toContain('o.`resident_email` AS `Email`')
         expect(statement).not.toContain("THEN 'imported'")
       }
     })
@@ -327,12 +336,11 @@ describe('POST /v1/contacts/count — people table', () => {
       expect(sql.length).toBeGreaterThan(0)
       for (const statement of sql) {
         expect(statement).toContain('FULL OUTER JOIN')
-        expect(statement).toContain('o.`cell_phone`')
-        expect(statement).toContain('o.`email` AS `Email`')
+        expect(statement).toContain('o.`upload_cell_phone`')
+        expect(statement).toContain('o.`resident_email`')
         expect(statement).toContain("THEN 'imported'")
-        expect(statement).not.toContain(
-          " AND `contact_source` = 'resident_signup'",
-        )
+        expect(statement).toContain('user_resident_identity u')
+        expect(statement).not.toContain('contact_overlay')
       }
     })
   })

@@ -2725,7 +2725,8 @@ describe('Win campaigns', () => {
     expect(sql).toContain(
       'FROM (SELECT * FROM goodparty_data_catalog.mart_gp_api.gp_api_voters',
     )
-    expect(sql).toContain(`WHERE organization_slug = '${winSlug}'`)
+    expect(sql).toContain(`matches.organization_slug = '${winSlug}'`)
+    expect(sql).toContain(`uploads.organization_slug = '${winSlug}'`)
   })
 
   it('still reads a voter-file person with no party as Other', async () => {
@@ -2778,7 +2779,8 @@ describe('Win campaigns', () => {
     }
 
     const withImports = await countSql()
-    expect(withImports).toContain(`WHERE organization_slug = '${winSlug}'`)
+    expect(withImports).toContain(`matches.organization_slug = '${winSlug}'`)
+    expect(withImports).toContain(`uploads.organization_slug = '${winSlug}'`)
     expect(withImports).toContain(
       '(v.`Parties_Description` IS NULL OR v.`Parties_Description` NOT IN',
     )

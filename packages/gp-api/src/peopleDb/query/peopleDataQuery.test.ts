@@ -31,7 +31,11 @@ const logger = { error: vi.fn() }
 type Query = PeopleDbxStatementClient['query']
 const uploadScope = {
   ...serve,
-  overlay: { organizationSlug: 'eo-synthetic', districtId: 'district-1' },
+  overlay: {
+    organizationSlug: 'eo-synthetic',
+    districtId: 'district-1',
+    uploads: true as const,
+  },
 }
 const reads = {
   query: (query: Query, signal?: AbortSignal) =>

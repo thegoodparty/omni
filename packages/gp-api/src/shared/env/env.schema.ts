@@ -355,16 +355,17 @@ export const ENV_VAR_CONTRACT: Record<string, EnvVarSpec> = {
   CHAT_ATTACHMENTS_BUCKET: { tier: 'optional' },
   // Original CSVs from Import contacts (src/contactUploads/AGENTS.md).
   CONTACT_UPLOADS_BUCKET: { tier: 'optional' },
-  // The dbt view the people reads join for orgs with serve-import-contacts
-  // on; dev reads the view over the dev federated catalog.
-  PEOPLE_DBX_CONTACT_OVERLAY_VIEW: {
+  // The foreign catalog over gp-api's own Postgres, which the overlay join
+  // reads directly (contact_upload_match, contact_upload, the resident
+  // tables). Env-selected because dev and prod are different catalogs.
+  PEOPLE_DBX_FEDERATION_CATALOG: {
     tier: 'optional',
-    default: 'gp_api_contact_overlay',
+    default: 'gp_api_dev_catalog',
   },
-  // Whether that view carries the resident layer (contact_source and the
-  // office-membership join). Off until the gp-data-platform view lands, since
-  // reading a column the view lacks fails every joined read; on is what
-  // projects ContactSource as residentSignup and lets Serve filter on it.
+  // Whether the people read joins the office's residents (the civic panel ->
+  // user_resident_identity -> resident_profile branch and ContactSource).
+  // Off until the migration that creates the view has run in the environment:
+  // naming a table or column that is not there fails every joined read.
   PEOPLE_DBX_RESIDENT_LAYER: { tier: 'optional', default: 'false' },
   // The same overlay for the Serve agents' mart, keyed by voter_key.
   SERVE_AGENT_CONTACT_OVERLAY_VIEW: {

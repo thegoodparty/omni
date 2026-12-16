@@ -33,10 +33,19 @@ import {
   type ExcludableVoterColumn,
 } from '../voter.select'
 import type { PeopleDataset } from '../services/peopleDataset.service'
-import { PEOPLE_DBX_CATALOG, PEOPLE_DBX_SCHEMA } from './peopleDbx.config'
+import {
+  PEOPLE_DBX_CATALOG,
+  PEOPLE_DBX_SCHEMA,
+  peopleDbxFederationCatalog,
+} from './peopleDbx.config'
 
 const TABLE = (name: string): string =>
   `${PEOPLE_DBX_CATALOG}.${PEOPLE_DBX_SCHEMA}.${name}`
+
+// A gp-api Postgres table read live through Lakehouse Federation, for the
+// contact overlay join.
+const federatedTable = (name: string): string =>
+  `${peopleDbxFederationCatalog()}.public.${name}`
 
 const PEOPLE_TABLE_NAMES: Record<PeopleDataset['base'], string> = {
   voters: 'gp_api_voters',
@@ -186,10 +195,9 @@ export type DbxDistrict = {
 const stringLiteral = (value: string): string =>
   `'${value.replace(/[\\']/g, '\\$&')}'`
 
-const OVERLAY_VIEW_RE = /^[A-Za-z0-9_]+$/
-
 // Contact values an upload supplies win over L2's; names stay L2's for a
-// matched person, who matched on name.
+// matched person, who matched on name. A resident's own sign-up wins over
+// both, per column.
 const UPLOAD_FIRST_COLUMNS = [
   ['VoterTelephones_CellPhoneFormatted', 'cell_phone'],
   ['VoterTelephones_LandlineFormatted', 'landline'],
@@ -214,18 +222,32 @@ const UPLOAD_FIRST_COLUMNS = [
 // Registered_Voter and inflate Win's new-contact totals, which are about
 // imports alone.
 //
-// What the join may reach is `overlayUploads` and `residentLayer`, separately,
-// because the orgs those two serve are gated by different flags. An office
-// whose only reason to join is its residents must not see an upload's values
-// or a person only an import added, which its `serve-import-contacts` flag is
-// off for. So without `overlayUploads` the overlay side is restricted to the
-// resident rows, and every upload column projects what an org with no imports
-// reads.
+// The overlay side is read straight from gp-api's Postgres through Lakehouse
+// Federation, not through the dbt `gp_api_contact_overlay` view: one repo owns
+// the read. The upload branch is the same fold the view ran
+// (`max_by(... upload_order)` per (organization_slug, person_id), `is_new`
+// ANDed across a person's rows), and the org predicate is inlined into every
+// federated branch, on each table that carries `organization_slug`, so it
+// reaches both scans.
 //
-// The resident branch reads `contact_source`, which the view gains with the
-// resident layer, so the column is referenced only when `residentLayer` is set
-// for an org that has residents and only with the switch on. Before that view
-// lands, naming it fails every joined read.
+// Two branches, narrowed by the two flags, because the orgs those two serve
+// are gated by different feature flags: an office whose only reason to join is
+// its residents must not see an upload's values or a person only an import
+// added, which its `serve-import-contacts` flag is off for.
+//
+// - uploads: contact_upload_match JOIN contact_upload on upload_id and
+//   organization_slug, folded to one row per person.
+// - residents: civic_panel_membership -> managed_civic_panel
+//   (organization_slug) -> user_resident_identity -> resident_profile. A
+//   resident holds no organization membership; the panel carries the office.
+//   `user_resident_identity` is a Postgres view because the federation
+//   connector cannot load a table whose federation grant is column-level only.
+//
+// Precedence per column: a resident's own sign-up first, then an upload, then
+// L2, for email, phone, address line, city and zip. A resident's typed name
+// wins over L2 and an upload; an upload's name still only fills a blank L2
+// name, as it always did for a matched person. A resident has no landline, so
+// a landline stays an upload's or L2's.
 export const contactOverlayTable = (
   district: Omit<DbxDistrict, 'table'>,
   personIdMarker?: string,
@@ -234,30 +256,13 @@ export const contactOverlayTable = (
   const { dataset } = district
   const orgSlug = dataset.overlayOrgSlug
   if (orgSlug === undefined) return peopleTable(dataset)
-  const view =
-    process.env.PEOPLE_DBX_CONTACT_OVERLAY_VIEW || 'gp_api_contact_overlay'
-  if (!OVERLAY_VIEW_RE.test(view)) {
-    throw new Error(`Refusing to read a contact overlay view named ${view}`)
-  }
   const uploads = dataset.overlayUploads === true
   const residents = dataset.residentLayer === true
-  // `contact_source` names what the view's row is, so it is also what tells an
-  // upload row from a resident's. An upload row matched to an L2 person has
-  // `is_new` false, so `is_new` cannot stand in for this: a resident-only org
-  // would read that upload's values. Named only when the resident layer is on:
-  // on the view without it, every overlay row was an upload.
-  // Unqualified, for the overlay subquery's own WHERE; `o` is the alias it
-  // takes once the join binds it.
-  const residentRow = `${ident('contact_source')} = ${stringLiteral('resident_signup')}`
-  const isResidentRow = `o.${residentRow}`
-  const overlayRow = !residents
-    ? 'TRUE'
-    : !uploads
-      ? 'FALSE'
-      : `o.${ident('contact_source')} <> ${stringLiteral('resident_signup')}`
+  if (!uploads && !residents) return peopleTable(dataset)
   const ownDistrict = district.districtId === dataset.overlayDistrictId
   const value = options?.bind ?? stringLiteral
   const state = value(district.state)
+  const org = value(orgSlug)
   const scope: Array<[string, string]> = district.useVoterOnlyPath
     ? [['State', state]]
     : [
@@ -268,30 +273,56 @@ export const contactOverlayTable = (
   const replace = (column: string, expression: string) => {
     if (!replaced.has(column)) replaced.set(column, expression)
   }
+  const onePerson = (column: string): string =>
+    personIdMarker === undefined ? '' : ` AND ${column} = ${personIdMarker}`
+  const uploadCol = (field: string): string => `o.${ident(`upload_${field}`)}`
+  const residentCol = (field: string): string =>
+    `o.${ident(`resident_${field}`)}`
+  // A resident has no landline, so a landline stays an upload's or L2's.
+  const contactColumn = (column: string, field: string): string => {
+    const sources = [
+      ...(residents && field !== 'landline' ? [residentCol(field)] : []),
+      ...(uploads ? [uploadCol(field)] : []),
+    ]
+    return sources.length === 0
+      ? `b.${ident(column)}`
+      : `coalesce(${[...sources, `b.${ident(column)}`].join(', ')})`
+  }
+  // A resident's typed name wins over L2 and an upload; an upload's name keeps
+  // filling only a blank L2 name.
+  const nameColumn = (column: string, field: string): string => {
+    if (residents && uploads)
+      return `coalesce(${residentCol(field)}, b.${ident(column)}, ${uploadCol(field)})`
+    if (residents) return `coalesce(${residentCol(field)}, b.${ident(column)})`
+    if (uploads) return `coalesce(b.${ident(column)}, ${uploadCol(field)})`
+    return `b.${ident(column)}`
+  }
   replace('id', 'coalesce(b.`id`, o.`id`)')
-  replace('FirstName', 'coalesce(b.`FirstName`, o.`first_name`)')
-  replace('LastName', 'coalesce(b.`LastName`, o.`last_name`)')
+  replace('FirstName', nameColumn('FirstName', 'first_name'))
+  replace('LastName', nameColumn('LastName', 'last_name'))
   // An org that may not read uploads keeps L2's value even where L2 has none:
   // a fallback would still hand it an upload's number for a person L2 left
   // blank, which is the leak the flag exists to prevent.
-  for (const [column, upload] of UPLOAD_FIRST_COLUMNS) {
-    replace(
-      column,
-      uploads
-        ? `coalesce(o.${ident(upload)}, b.${ident(column)})`
-        : `b.${ident(column)}`,
-    )
+  for (const [column, field] of UPLOAD_FIRST_COLUMNS) {
+    replace(column, contactColumn(column, field))
   }
   replace(
     'Residence_Addresses_State',
     `coalesce(b.\`Residence_Addresses_State\`, ${state})`,
   )
+  const email = residents
+    ? uploads
+      ? `coalesce(${residentCol('email')}, ${uploadCol('email')})`
+      : residentCol('email')
+    : uploads
+      ? uploadCol('email')
+      : 'CAST(NULL AS STRING)'
   const residentSignup = stringLiteral('residentSignup')
   // What the join may say a person is. An org that may not read its uploads
   // cannot call a person imported either, so its only sources are the file and
   // a resident sign-up.
   const source = residents
-    ? `CASE WHEN ${isResidentRow} THEN ${residentSignup}` +
+    ? `CASE WHEN o.${ident('is_resident')} THEN ${residentSignup}` +
       (uploads
         ? ` WHEN coalesce(o.${ident('is_new')}, false)` +
           ` THEN ${stringLiteral('imported')}`
@@ -301,45 +332,136 @@ export const contactOverlayTable = (
       ` THEN ${stringLiteral('imported')}` +
       ` ELSE ${stringLiteral('l2')} END`
   // `ContactIsNew` is the import flag, never a resident's: a resident who is
-  // also an L2 voter would otherwise read as a fabricated contact.
-  const contactIsNew = uploads
-    ? `coalesce(o.${ident('is_new')}, false)`
-    : 'false'
+  // also an L2 voter would otherwise read as a fabricated contact. The merged
+  // overlay already sets `is_new` false for a resident row.
+  const contactIsNew = `coalesce(o.${ident('is_new')}, false)`
+  // A resident row carries an id in the overlay too, so presence cannot mean
+  // "uploaded": the marker excludes a resident's row.
+  const uploadedMarker = !uploads
+    ? 'false'
+    : residents
+      ? `(o.${ident('id')} IS NOT NULL AND NOT o.${ident('is_resident')})`
+      : `(o.${ident('id')} IS NOT NULL)`
   const projection = [
     `b.* EXCEPT (${[...replaced.keys()].map(ident).join(', ')})`,
     ...[...replaced].map(
       ([column, expression]) => `${expression} AS ${ident(column)}`,
     ),
-    uploads ? 'o.`email` AS `Email`' : 'CAST(NULL AS STRING) AS `Email`',
+    `${email} AS ${ident('Email')}`,
     `${contactIsNew} AS ${ident('ContactIsNew')}`,
     `${source} AS ${ident('ContactSource')}`,
     ...(options?.includeUploadMarker
-      ? [
-          `(o.${ident('id')} IS NOT NULL AND ${overlayRow})` +
-            ` AS ${ident('OnUploadedList')}`,
-        ]
+      ? [`${uploadedMarker} AS ${ident('OnUploadedList')}`]
       : []),
   ].join(', ')
-  const onePerson =
-    personIdMarker === undefined ? '' : ` AND \`id\` = ${personIdMarker}`
   const base =
     `SELECT * FROM ${peopleTable(dataset)}` +
     ` WHERE ${scope.map(([column, value]) => `${ident(column)} = ${value}`).join(' AND ')}` +
-    onePerson
-  // Without uploads the overlay side is the org's residents alone, so its
-  // imports cannot reach this read at all. Only when the resident layer is
-  // what opened the join: `contact_source` is that layer's column, and a
-  // dataset with neither flag never gets here (`resolve` returns the plain
-  // table), but naming it anyway would turn that into broken SQL.
-  const overlayWhere = [
-    `organization_slug = ${value(orgSlug)}`,
-    ...(ownDistrict ? [] : ['NOT is_new']),
-    ...(residents && !uploads ? [residentRow] : []),
-  ].join(' AND ')
-  const overlay = `SELECT * FROM ${TABLE(view)} WHERE ${overlayWhere}${onePerson}`
+    (personIdMarker === undefined ? '' : ` AND \`id\` = ${personIdMarker}`)
+
+  // The upload fold the dbt view ran, with the org predicate on both federated
+  // tables that carry organization_slug.
+  const uploadFold =
+    `SELECT matches.person_id AS id,` +
+    ` bool_and(matches.is_new_person) AS is_new,` +
+    ` max_by(matches.first_name, struct(uploads.created_at, matches.row_index)) FILTER (WHERE matches.first_name IS NOT NULL) AS first_name,` +
+    ` max_by(matches.last_name, struct(uploads.created_at, matches.row_index)) FILTER (WHERE matches.last_name IS NOT NULL) AS last_name,` +
+    ` max_by(matches.email, struct(uploads.created_at, matches.row_index)) FILTER (WHERE matches.email IS NOT NULL) AS email,` +
+    ` max_by(matches.cell_phone, struct(uploads.created_at, matches.row_index)) FILTER (WHERE matches.cell_phone IS NOT NULL) AS cell_phone,` +
+    ` max_by(matches.landline, struct(uploads.created_at, matches.row_index)) FILTER (WHERE matches.landline IS NOT NULL) AS landline,` +
+    ` max_by(matches.address_line, struct(uploads.created_at, matches.row_index)) FILTER (WHERE matches.address_line IS NOT NULL) AS address_line,` +
+    ` max_by(matches.city, struct(uploads.created_at, matches.row_index)) FILTER (WHERE matches.city IS NOT NULL) AS city,` +
+    ` max_by(matches.zip, struct(uploads.created_at, matches.row_index)) FILTER (WHERE matches.zip IS NOT NULL) AS zip` +
+    ` FROM ${federatedTable('contact_upload_match')} matches` +
+    ` INNER JOIN ${federatedTable('contact_upload')} uploads` +
+    ` ON matches.upload_id = uploads.id` +
+    ` AND matches.organization_slug = uploads.organization_slug` +
+    ` WHERE matches.person_id IS NOT NULL` +
+    ` AND matches.organization_slug = ${org}` +
+    ` AND uploads.organization_slug = ${org}` +
+    onePerson('matches.person_id') +
+    ` GROUP BY matches.person_id`
+
+  // The resident branch. The org predicate lands on the one table that carries
+  // organization_slug (managed_civic_panel), and the resident's line appends
+  // addressLine2 only when it is non-empty.
+  const residentRows =
+    `SELECT u.resident_person_id AS id,` +
+    ` nullif(trim(u.first_name), '') AS first_name,` +
+    ` nullif(trim(u.last_name), '') AS last_name,` +
+    ` nullif(trim(u.email), '') AS email,` +
+    ` nullif(trim(u.phone), '') AS cell_phone,` +
+    ` nullif(trim(concat_ws(' ', rp.address_line1, nullif(trim(rp.address_line2), ''))), '') AS address_line,` +
+    ` nullif(trim(rp.city), '') AS city,` +
+    ` nullif(trim(rp.zip), '') AS zip` +
+    ` FROM ${federatedTable('civic_panel_membership')} m` +
+    ` INNER JOIN ${federatedTable('managed_civic_panel')} p` +
+    ` ON p.id = m.civic_panel_id` +
+    ` AND p.organization_slug = ${org}` +
+    ` INNER JOIN ${federatedTable('user_resident_identity')} u` +
+    ` ON u.id = m.user_id` +
+    ` LEFT JOIN ${federatedTable('resident_profile')} rp` +
+    ` ON rp.user_id = m.user_id` +
+    ` WHERE u.resident_person_id IS NOT NULL` +
+    onePerson('u.resident_person_id')
+
+  let merged: string
+  if (uploads && residents) {
+    merged =
+      `SELECT coalesce(up.id, r.id) AS id,` +
+      ` CASE WHEN r.id IS NOT NULL THEN false ELSE coalesce(up.is_new, false) END AS is_new,` +
+      ` (r.id IS NOT NULL) AS is_resident,` +
+      ` r.first_name AS resident_first_name,` +
+      ` r.last_name AS resident_last_name,` +
+      ` r.email AS resident_email,` +
+      ` r.cell_phone AS resident_cell_phone,` +
+      ` r.address_line AS resident_address_line,` +
+      ` r.city AS resident_city,` +
+      ` r.zip AS resident_zip,` +
+      ` up.first_name AS upload_first_name,` +
+      ` up.last_name AS upload_last_name,` +
+      ` up.email AS upload_email,` +
+      ` up.cell_phone AS upload_cell_phone,` +
+      ` up.landline AS upload_landline,` +
+      ` up.address_line AS upload_address_line,` +
+      ` up.city AS upload_city,` +
+      ` up.zip AS upload_zip` +
+      ` FROM (${uploadFold}) up` +
+      ` FULL OUTER JOIN (${residentRows}) r ON r.id = up.id`
+  } else if (uploads) {
+    merged =
+      `SELECT up.id AS id,` +
+      ` coalesce(up.is_new, false) AS is_new,` +
+      ` false AS is_resident,` +
+      ` up.first_name AS upload_first_name,` +
+      ` up.last_name AS upload_last_name,` +
+      ` up.email AS upload_email,` +
+      ` up.cell_phone AS upload_cell_phone,` +
+      ` up.landline AS upload_landline,` +
+      ` up.address_line AS upload_address_line,` +
+      ` up.city AS upload_city,` +
+      ` up.zip AS upload_zip` +
+      ` FROM (${uploadFold}) up`
+  } else {
+    merged =
+      `SELECT r.id AS id,` +
+      ` false AS is_new,` +
+      ` true AS is_resident,` +
+      ` r.first_name AS resident_first_name,` +
+      ` r.last_name AS resident_last_name,` +
+      ` r.email AS resident_email,` +
+      ` r.cell_phone AS resident_cell_phone,` +
+      ` r.address_line AS resident_address_line,` +
+      ` r.city AS resident_city,` +
+      ` r.zip AS resident_zip` +
+      ` FROM (${residentRows}) r`
+  }
+  const overlay = ownDistrict
+    ? `(${merged})`
+    : `(SELECT * FROM (${merged}) m WHERE NOT m.is_new)`
   return (
     `(SELECT ${projection} FROM (${base}) b` +
-    ` FULL OUTER JOIN (${overlay}) o ON o.\`id\` = b.\`id\`)`
+    ` FULL OUTER JOIN ${overlay} o ON o.\`id\` = b.\`id\`)`
   )
 }
 

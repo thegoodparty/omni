@@ -1018,18 +1018,24 @@ jwIDAQAB
         dev: '',
         prod: '73',
       }),
-      // Dev and previews read the overlay views over the dev federated
-      // catalog; prod reads the prod one.
-      PEOPLE_DBX_CONTACT_OVERLAY_VIEW: select({
-        preview: 'gp_api_contact_overlay_dev',
-        dev: 'gp_api_contact_overlay_dev',
-        prod: 'gp_api_contact_overlay',
+      // The overlay join reads gp-api's Postgres directly through Lakehouse
+      // Federation; dev and previews read the dev foreign catalog, prod the
+      // prod one.
+      PEOPLE_DBX_FEDERATION_CATALOG: select({
+        preview: 'gp_api_dev_catalog',
+        dev: 'gp_api_dev_catalog',
+        prod: 'gp_api_prod_catalog',
       }),
-      // Off in every environment until gp-data-platform ships the resident
-      // layer in those views; the read of a missing column fails the whole
-      // statement, so this is the switch that predates it and disables it
-      // after.
-      PEOPLE_DBX_RESIDENT_LAYER: 'false',
+      // Dev joins its residents, on the migration that creates
+      // `public.user_resident_identity` (20261216070000). Preview stays off
+      // because a preview's database (gpdb_pr_<n>) is unreachable by
+      // Databricks, so its reads could never see its own residents; prod stays
+      // off until dev has confirmed the layer.
+      PEOPLE_DBX_RESIDENT_LAYER: select({
+        preview: 'false',
+        dev: 'true',
+        prod: 'false',
+      }),
       SERVE_AGENT_CONTACT_OVERLAY_VIEW: select({
         preview: 'serve_agent_contact_overlay_dev',
         dev: 'serve_agent_contact_overlay_dev',

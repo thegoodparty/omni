@@ -29,8 +29,9 @@ in `gp-data-platform`, not here. This repo only _reads_ Databricks.
 
 ### gp-api Postgres, live (Lakehouse Federation)
 
-The foreign catalogs `gp_api_pg_dev` and `gp_api_pg` read gp-api's Aurora
-database live, as the read-only Postgres role `databricks_federation`. Serverless
+The foreign catalogs `gp_api_dev_catalog` and `gp_api_prod_catalog` read
+gp-api's Aurora database live, as the read-only Postgres role
+`databricks_federation`. Serverless
 warehouses reach Aurora through an internet-facing NLB, allowlisted to
 Databricks' us-west-2 ranges, and an RDS Proxy, both created by gp-api's
 Pulumi. Access is through the readers groups `gp_api_pg_dev_readers` and

@@ -163,8 +163,9 @@ describe('DatabricksVoterService', () => {
       })
 
       expect(findDistrictById).toHaveBeenCalledTimes(1)
-      expect(orgA.table).toContain("organization_slug = 'eo-a')")
-      expect(orgB.table).toContain("organization_slug = 'eo-b' AND NOT is_new)")
+      expect(orgA.table).toContain("matches.organization_slug = 'eo-a'")
+      expect(orgB.table).toContain("matches.organization_slug = 'eo-b'")
+      expect(orgB.table).toContain(') m WHERE NOT m.is_new)')
       expect(orgB.table).not.toContain('eo-a')
       expect(plain.table).toBe(
         'goodparty_data_catalog.mart_gp_api.gp_api_voters',

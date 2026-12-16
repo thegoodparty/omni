@@ -1,6 +1,6 @@
 ---
 title: Residents join the people read inside the existing overlay, as their own provenance column
-status: active
+status: superseded
 decided_by: [swain]
 date: 2026-12-12
 code: ['#4587']
@@ -12,7 +12,7 @@ scope:
   - packages/contracts/src/people/Person.schema.ts
   - packages/contracts/src/people/PeopleFilters.schema.ts
 supersedes: []
-superseded_by:
+superseded_by: 2026-12-16-people-reads-join-the-federated-tables-directly.md
 ---
 
 # Residents join the people read inside the existing overlay, as their own provenance column

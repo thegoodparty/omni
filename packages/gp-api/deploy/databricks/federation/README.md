@@ -5,10 +5,10 @@ through a Unity Catalog connection and a foreign catalog. Nothing is copied:
 every query runs against Postgres, as the read-only role
 `databricks_federation`.
 
-| Env  | Aurora cluster   | Connection    | Foreign catalog |
-| ---- | ---------------- | ------------- | --------------- |
-| dev  | `gp-api-db`      | `gp_api_dev`  | `gp_api_pg_dev` |
-| prod | `gp-api-db-prod` | `gp_api_prod` | `gp_api_pg`     |
+| Env  | Aurora cluster   | Connection    | Foreign catalog       |
+| ---- | ---------------- | ------------- | --------------------- |
+| dev  | `gp-api-db`      | `gp_api_dev`  | `gp_api_dev_catalog`  |
+| prod | `gp-api-db-prod` | `gp_api_prod` | `gp_api_prod_catalog` |
 
 Federated queries run on serverless compute, which cannot use the workspace's
 VPC peering, and PrivateLink to serverless is not on our Databricks plan. So
@@ -51,6 +51,18 @@ CI while the role can read a listed secret column.
 `user` carries no secret columns since `user.password` and
 `user.password_reset_token` were dropped, so it is on the plain table-level
 grant like every other table.
+
+**A column-granted table cannot be read through federation at all.** The
+PostgreSQL connector resolves a table's schema across every column when it
+loads it, so a table with only column-level grants fails before any column
+pruning reaches Postgres:
+`[FAILED_JDBC.LOAD_TABLE] Failed JDBC ... Load the table public.user` — even
+when selecting only granted columns (verified against `gp_api_dev_catalog` on
+2026-12-16, for `user`, `peerly_phone_list` and `outreach_email_sender`). That
+is why `user` had to go back to a table grant rather than a wider column list.
+Readers of a table that must stay column-granted (`peerly_phone_list`,
+`outreach_email_sender`) need a **view** over the safe columns with a
+table-level grant. Add a view, not a table grant, for those.
 
 ## Security
 
