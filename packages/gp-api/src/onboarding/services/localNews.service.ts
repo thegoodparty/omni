@@ -357,9 +357,17 @@ export class OnboardingLocalNewsService {
         outlet.addressEvidenceUrl,
       ].filter((url): url is string => !!url && research.sourceUrls.has(url)),
     )
-    const pages = contactUrls.length
+    const { pages, unreadUrls } = contactUrls.length
       ? await this.webResearch.readCitedPages(contactUrls)
-      : new Map<string, readonly string[]>()
+      : { pages: new Map<string, readonly string[]>(), unreadUrls: [] }
+    if (unreadUrls.length > 0) {
+      // A contact page that would not read leaves its value unverified. Do
+      // not cache that gap as a finished list; the next attempt after the
+      // cooldown tries the whole jurisdiction again.
+      throw new Error(
+        `Local news could not read ${unreadUrls.length} cited contact page(s)`,
+      )
+    }
     const outlets = verifiedOutlets(result.object.outlets, research, pages)
     // Web Answer did not cite any of the extracted outlets. Caching an
     // empty ready list would answer this jurisdiction with nothing forever;

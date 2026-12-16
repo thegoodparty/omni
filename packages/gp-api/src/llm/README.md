@@ -41,11 +41,13 @@ gateway's HTTP status only.
 
 `readCitedPages(urls)` exists because a citation is a URL, not a page anyone
 read, and a caller that wants to verify a contact detail or a quote has to see
-the page. It reads up to eight cited URLs through `fetchPage`'s
-`readPage`/`AgentWebService` — the same SSRF-checked public reader the
-background agents use — under a 60-second total and 15-second per-page budget,
-and returns each readable URL (requested and final) to the text it returned. A
-page that will not read is simply absent. Nothing is persisted.
+the page. It reads up to 27 cited URLs (nine outlets with three contact fields
+each), six at a time, through `fetchPage`'s `readPage`/`AgentWebService` — the
+same SSRF-checked public reader the background agents use — under a 60-second
+total and 15-second per-page budget. It returns each readable URL (requested
+and final) to the text it returned, plus the URLs it did not read. A caller
+must treat an unread URL as "no evidence", never as a pass. Nothing is
+persisted.
 
 ## Inference transports
 

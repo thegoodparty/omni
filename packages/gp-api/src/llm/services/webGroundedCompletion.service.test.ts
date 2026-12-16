@@ -109,9 +109,12 @@ describe('WebGroundedCompletionService', () => {
       body: Buffer.from('<p>Call the stormwater office at 303-555-0100.</p>'),
     })
 
-    const pages = await service.readCitedPages(['https://example.gov/fee'])
+    const { pages, unreadUrls } = await service.readCitedPages([
+      'https://example.gov/fee',
+    ])
 
     expect(request).toHaveBeenCalledTimes(1)
+    expect(unreadUrls).toEqual([])
     expect([...pages.keys()]).toEqual(['https://example.gov/fee'])
     expect(pages.get('https://example.gov/fee')?.[0]).toContain('303-555-0100')
   })
@@ -119,15 +122,16 @@ describe('WebGroundedCompletionService', () => {
   it('drops a cited page the safe reader refused, and never throws', async () => {
     const { service } = build(ANSWER)
 
-    const pages = await service.readCitedPages([
+    const { pages, unreadUrls } = await service.readCitedPages([
       'http://127.0.0.1/private',
       'not a url',
     ])
 
     expect(pages.size).toBe(0)
+    expect(unreadUrls).toEqual(['http://127.0.0.1/private', 'not a url'])
   })
 
-  it('reads each cited page once and bounds how many it reads', async () => {
+  it('reads each cited page once across a full outlet run', async () => {
     const { service, web } = build(ANSWER)
     const request = vi.spyOn(web, 'request').mockResolvedValue({
       status: 200,
@@ -135,14 +139,36 @@ describe('WebGroundedCompletionService', () => {
       body: Buffer.from('page'),
     })
     const urls = Array.from(
-      { length: 20 },
+      { length: 27 },
       (_, index) => `https://example.gov/${index}`,
     )
 
-    const pages = await service.readCitedPages([...urls, urls[0]!])
+    const { pages, unreadUrls } = await service.readCitedPages([
+      ...urls,
+      urls[0]!,
+    ])
 
-    expect(pages.size).toBeLessThanOrEqual(8)
-    expect(request).toHaveBeenCalledTimes(pages.size)
+    expect(pages.size).toBe(27)
+    expect(unreadUrls).toEqual([])
+    expect(request).toHaveBeenCalledTimes(27)
+  })
+
+  it('reports cited pages beyond the cap as unread', async () => {
+    const { service, web } = build(ANSWER)
+    vi.spyOn(web, 'request').mockResolvedValue({
+      status: 200,
+      contentType: 'text/plain; charset=utf-8',
+      body: Buffer.from('page'),
+    })
+    const urls = Array.from(
+      { length: 29 },
+      (_, index) => `https://example.gov/${index}`,
+    )
+
+    const { pages, unreadUrls } = await service.readCitedPages(urls)
+
+    expect(pages.size).toBe(27)
+    expect(unreadUrls).toEqual(urls.slice(27))
   })
 
   it('reads one more chunk of a truncated page, keyed to its final URL', async () => {
@@ -164,9 +190,12 @@ describe('WebGroundedCompletionService', () => {
             },
       )
 
-    const pages = await service.readCitedPages(['https://example.gov/fee'])
+    const { pages, unreadUrls } = await service.readCitedPages([
+      'https://example.gov/fee',
+    ])
 
     expect(request).toHaveBeenCalledTimes(3)
+    expect(unreadUrls).toEqual([])
     expect([...pages.keys()]).toEqual([
       'https://example.gov/fee',
       'https://www.example.gov/fee',
@@ -184,6 +213,9 @@ describe('WebGroundedCompletionService', () => {
 
     await expect(
       service.readCitedPages(['https://example.gov/fee']),
-    ).resolves.toEqual(new Map())
+    ).resolves.toEqual({
+      pages: new Map(),
+      unreadUrls: ['https://example.gov/fee'],
+    })
   })
 })

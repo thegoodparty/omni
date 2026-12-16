@@ -89,7 +89,7 @@ const setup = () => {
     })
   const readPages = vi
     .spyOn(service.app.get(WebGroundedCompletionService), 'readCitedPages')
-    .mockResolvedValue(RESEARCH_PAGES)
+    .mockResolvedValue({ pages: RESEARCH_PAGES, unreadUrls: [] })
   const jsonCompletion = vi
     .spyOn(service.app.get(LlmService), 'jsonCompletion')
     .mockResolvedValue(llmResult([aiOutlet('KMGH Denver7')]))
@@ -497,6 +497,92 @@ describe('OnboardingLocalNewsService.getLocalNews', () => {
     expect((await readRow()).outlets).toEqual(readyOutlets())
   })
 
+  it('fails instead of caching when a cited contact page could not be read', async () => {
+    const { localNews, research, jsonCompletion, readPages } = setup()
+    research.mockResolvedValue({
+      text: RESEARCH_TEXT,
+      sourceUrls: new Set([RESEARCH_URL, UNREAD_URL]),
+      citations: [...CITATIONS, { url: UNREAD_URL, label: 'lead.example.com' }],
+    })
+    readPages.mockResolvedValue({
+      pages: RESEARCH_PAGES,
+      unreadUrls: [UNREAD_URL],
+    })
+    jsonCompletion.mockResolvedValue(
+      llmResult([
+        aiOutlet('KMGH Denver7', {
+          email: 'newsroom@denver7.com',
+          emailEvidenceUrl: UNREAD_URL,
+        }),
+      ]),
+    )
+
+    await localNews.getLocalNews({
+      state: STATE,
+      office: OFFICE,
+      userId: USER_ID,
+    })
+
+    await vi.waitFor(async () => {
+      const row = await readRow()
+      expect(row.status).toBe('failed')
+    })
+    const row = await readRow()
+    expect(row.outlets).toBeNull()
+    expect(row.startedAt).not.toBeNull()
+  })
+
+  it('keeps contact details for all nine outlets across their cited pages', async () => {
+    const { localNews, research, readPages, jsonCompletion } = setup()
+    const outlets = Array.from({ length: 9 }, (_, index) => {
+      const page = `https://www.outlet${index}.com/contact`
+      return {
+        page,
+        text: `Newsroom ${index}: newsroom${index}@outlet.com, (303) 555-01${String(index).padStart(2, '0')}.`,
+        ai: aiOutlet(`Outlet ${index}`, {
+          email: `newsroom${index}@outlet.com`,
+          emailEvidenceUrl: page,
+          phone: `(303) 555-01${String(index).padStart(2, '0')}`,
+          phoneEvidenceUrl: page,
+          outletEvidenceUrl: page,
+        }),
+      }
+    })
+    const citations = outlets.map(({ page }) => ({
+      url: page,
+      label: new URL(page).hostname,
+    }))
+    research.mockResolvedValue({
+      text: RESEARCH_TEXT,
+      sourceUrls: new Set(citations.map(({ url }) => url)),
+      citations,
+    })
+    readPages.mockResolvedValue({
+      pages: new Map(outlets.map(({ page, text }) => [page, [text]])),
+      unreadUrls: [],
+    })
+    jsonCompletion.mockResolvedValue(llmResult(outlets.map(({ ai }) => ai)))
+
+    await localNews.getLocalNews({
+      state: STATE,
+      office: OFFICE,
+      userId: USER_ID,
+    })
+
+    await vi.waitFor(async () => {
+      expect((await readRow()).status).toBe('ready')
+    })
+    const row = await readRow()
+    expect(row.outlets).toHaveLength(9)
+    for (const [index, outlet] of (row.outlets ?? []).entries()) {
+      expect(outlet).toMatchObject({
+        name: `Outlet ${index}`,
+        email: `newsroom${index}@outlet.com`,
+        phone: `(303) 555-01${String(index).padStart(2, '0')}`,
+      })
+    }
+  })
+
   it('keeps a contact value only when its cited page states it', async () => {
     const { localNews, jsonCompletion } = setup()
     jsonCompletion.mockResolvedValue(
@@ -602,12 +688,13 @@ describe('OnboardingLocalNewsService.getLocalNews', () => {
       sourceUrls: new Set(citations.map(({ url }) => url)),
       citations,
     })
-    readPages.mockResolvedValue(
-      new Map([
+    readPages.mockResolvedValue({
+      pages: new Map([
         [RESEARCH_URL, [RESEARCH_TEXT]],
         [postUrl, ['Denver Post newsroom.']],
       ]),
-    )
+      unreadUrls: [],
+    })
     jsonCompletion.mockResolvedValue(
       llmResult([
         aiOutlet('KMGH Denver7'),
@@ -663,14 +750,15 @@ describe('OnboardingLocalNewsService.getLocalNews', () => {
       sourceUrls: new Set(citations.map(({ url }) => url)),
       citations,
     })
-    readPages.mockResolvedValue(
-      new Map([
+    readPages.mockResolvedValue({
+      pages: new Map([
         [RESEARCH_URL, ['Denver7 is a TV station.']],
         [emailUrl, ['Email newsroom@denver7.com.']],
         [phoneUrl, ['Call (303) 555-0100.']],
         [addressUrl, ['500 Speer Blvd, Denver, CO']],
       ]),
-    )
+      unreadUrls: [],
+    })
     jsonCompletion.mockResolvedValue(
       llmResult([
         aiOutlet('KMGH Denver7', {
@@ -720,13 +808,14 @@ describe('OnboardingLocalNewsService.getLocalNews', () => {
       sourceUrls: new Set(citations.map(({ url }) => url)),
       citations,
     })
-    readPages.mockResolvedValue(
-      new Map([
+    readPages.mockResolvedValue({
+      pages: new Map([
         [RESEARCH_URL, ['Denver7 is a TV station.']],
         [emailUrl, ['Email us at the address on our contact form.']],
         [phoneUrl, ['Call (303) 555-0100.']],
       ]),
-    )
+      unreadUrls: [],
+    })
     jsonCompletion.mockResolvedValue(
       llmResult([
         aiOutlet('KMGH Denver7', {
