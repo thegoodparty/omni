@@ -479,8 +479,10 @@ account, so every job that builds an image logs in to ECR Public first
 (`aws-actions/amazon-ecr-login` with `registry-type: public`). Main runs log
 in with `vars.AWS_ROLE_ARN`. On a pull request, a job whose only AWS call is
 that login (gp-ai's image build, gp-api's test shards pulling the testcontainers
-Postgres image) assumes the pull-request role instead, which can mint that
-login token. Local builds need no login.
+Postgres image, gp-api's checks starting the shadow database) assumes the
+pull-request role instead, which can mint that login token. A job that needs
+a Postgres starts it in a step, never a `services:` container: those are pulled
+during job initialization, before any login can run. Local builds need no login.
 
 A logged-in pull can still fail on the network, so the train retries the pulls
 it controls. It pre-pulls the buildx builder image with retries; buildx falls
