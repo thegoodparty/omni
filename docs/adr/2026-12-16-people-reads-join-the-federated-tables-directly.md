@@ -60,8 +60,9 @@ catalogs are `gp_api_dev_catalog` / `gp_api_prod_catalog`, not the
   solve the `user` column-grant load failure.
 - **Grant `SELECT (resident_person_id)` on `user`.** The connector cannot load
   a column-granted table at all, so the grant changes nothing.
-- **Table-level `SELECT` on `user`.** Would expose `password` and
-  `password_reset_token`; the whole reason the table is column-granted.
+- **A view over `user`'s safe columns.** What #4605 first shipped. It went when
+  #4611 dropped `password` and `password_reset_token` and restored the
+  table-level grant, which is what the view existed to work around.
 - **`remote_query()` TVF.** Needs `USE_CONNECTION` for gp-api's service
   principal in another repo and inlines SQL as a string.
 
