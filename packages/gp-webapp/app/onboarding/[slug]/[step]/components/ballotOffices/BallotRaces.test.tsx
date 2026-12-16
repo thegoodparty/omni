@@ -381,4 +381,129 @@ describe('BallotRaces', () => {
     expect(mayorCard?.className).toContain('border-black')
     expect(councilCard?.className).not.toContain('border-black')
   })
+
+  describe('a saved office the list no longer offers', () => {
+    const council2028: Race = {
+      id: 'zip-to-pos-uuid-2028',
+      brPositionId: 'br-pos-council-4',
+      position: { id: 'pos-4', name: 'City Council - District 4' },
+      election: { id: 'elec-2028', electionDay: '2028-11-07' },
+    }
+    const mayor: Race = {
+      id: 'zip-to-pos-uuid-mayor',
+      brPositionId: 'br-pos-mayor',
+      position: { id: 'pos-1', name: 'Mayor' },
+      election: { id: 'elec-1', electionDay: '2026-11-03' },
+    }
+    // The campaign saved the 2027 race, which BallotReady moved to 2028.
+    const saved2027 = {
+      id: 'br-race-hash-2027',
+      election: { id: 'elec-2027', electionDay: '2027-11-02' },
+      brPositionId: 'br-pos-council-4',
+    }
+
+    const listRaces = (races: Race[]) =>
+      useQueryMock.mockReturnValue({
+        isPending: false,
+        data: {
+          sortedRaces: races,
+          fuse: { search: () => races.map((item) => ({ item })) },
+        },
+      })
+
+    it('says so and offers the same office on its new date', async () => {
+      listRaces([mayor, council2028])
+      vi.mocked(clientRequest).mockResolvedValueOnce({
+        data: { ...council2028, id: 'br-race-hash-2028' },
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+      } as any)
+      const onSelect = vi.fn()
+
+      render(
+        <BallotRaces
+          campaign={campaign}
+          onSelect={onSelect}
+          zip="78701"
+          selectedOffice={saved2027}
+        />,
+      )
+
+      expect(
+        screen.getByText(/your saved office is no longer listed/i),
+      ).toBeInTheDocument()
+      const notice = screen.getByRole('status')
+      expect(notice.textContent).toContain('City Council - District 4')
+      expect(notice.textContent).toContain('2028')
+
+      fireEvent.click(screen.getByRole('button', { name: /select it/i }))
+
+      await waitFor(() => {
+        expect(onSelect).toHaveBeenCalledWith(
+          expect.objectContaining({ id: 'br-race-hash-2028' }),
+        )
+      })
+    })
+
+    it('still says so when no race for the same office is listed', () => {
+      listRaces([mayor])
+
+      render(
+        <BallotRaces
+          campaign={campaign}
+          onSelect={vi.fn()}
+          zip="78701"
+          selectedOffice={saved2027}
+        />,
+      )
+
+      expect(
+        screen.getByText(/your saved office is no longer listed/i),
+      ).toBeInTheDocument()
+      expect(
+        screen.queryByRole('button', { name: /select it/i }),
+      ).not.toBeInTheDocument()
+    })
+
+    it('stays quiet when the saved office is listed', () => {
+      listRaces([mayor, council2028])
+
+      render(
+        <BallotRaces
+          campaign={campaign}
+          onSelect={vi.fn()}
+          zip="78701"
+          selectedOffice={{ ...saved2027, election: council2028.election }}
+        />,
+      )
+
+      expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    })
+
+    it('stays quiet for a search outside the campaign ZIP or level', () => {
+      listRaces([mayor])
+
+      const { rerender } = render(
+        <BallotRaces
+          campaign={campaign}
+          onSelect={vi.fn()}
+          zip="10001"
+          selectedOffice={saved2027}
+        />,
+      )
+      expect(screen.queryByRole('status')).not.toBeInTheDocument()
+
+      rerender(
+        <BallotRaces
+          campaign={campaign}
+          onSelect={vi.fn()}
+          zip="78701"
+          level="CITY"
+          selectedOffice={saved2027}
+        />,
+      )
+      expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    })
+  })
 })

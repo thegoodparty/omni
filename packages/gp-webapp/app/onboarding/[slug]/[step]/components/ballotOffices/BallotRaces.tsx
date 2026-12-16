@@ -22,6 +22,7 @@ import { Race } from './types'
 import { useSnackbar } from 'helpers/useSnackbar'
 import { reportClientError } from '@shared/observability/reportClientError'
 import { FetchError } from 'ofetch'
+import { dateUsHelper } from 'helpers/dateHelper'
 
 interface BallotRacesCampaign extends Campaign {
   currentStep?: number
@@ -100,6 +101,37 @@ const getHighlightedText = (text: string, searchTerm: string): ReactNode => {
       part
     ),
   )
+}
+
+// A saved office whose race the list no longer offers, and the listed race that
+// most likely replaced it: the same position, on the nearest election day.
+// BallotReady sometimes moves a race to a new election (a city shifting its
+// elections to even years), and the office search stops listing the old one.
+// Only judged against the campaign's own ZIP with no level filter, since a
+// different search can leave the saved race out for ordinary reasons.
+export const findMissingSavedOffice = (
+  races: Race[],
+  selectedOffice: SelectedOffice | false,
+): { replacement: Race | null } | null => {
+  if (!selectedOffice || races.length === 0) return null
+  if (races.some((race) => matchesSelected(race, selectedOffice))) return null
+  const saved = selectedOffice as Race
+  const savedPosition = saved.brPositionId ?? saved.position?.id
+  const savedDay = saved.election?.electionDay
+  if (!savedPosition || !savedDay) return { replacement: null }
+  const distance = (race: Race) =>
+    Math.abs(
+      new Date(race.election?.electionDay ?? '').getTime() -
+        new Date(savedDay).getTime(),
+    )
+  const sameOffice = races
+    .filter(
+      (race) =>
+        (race.brPositionId ?? race.position?.id) === savedPosition &&
+        race.election?.electionDay,
+    )
+    .sort((a, b) => distance(a) - distance(b))
+  return { replacement: sameOffice[0] ?? null }
 }
 
 // Composite (brPositionId, electionDay) match when available; id fallback
@@ -317,6 +349,12 @@ export default function BallotRaces({
     }
   }
 
+  const missingSavedOffice =
+    !level && zip === campaign?.details?.zip
+      ? findMissingSavedOffice(races, selectedOffice)
+      : null
+  const replacement = missingSavedOffice?.replacement ?? null
+
   const racesLength = filteredRaces?.length || 0
   const countMessage = `${racesLength} office${
     racesLength === 1 ? '' : 's'
@@ -333,6 +371,34 @@ export default function BallotRaces({
         </div>
       ) : (
         <Body2>
+          {missingSavedOffice && (
+            <div
+              role="status"
+              className="mb-4 rounded-lg border border-amber-300 bg-amber-50 p-4"
+            >
+              <p>
+                Your saved office is no longer listed. Its election may have
+                been moved or cancelled.
+              </p>
+              {replacement && (
+                <p className="mt-2">
+                  It may now be{' '}
+                  <strong>
+                    {replacement.position?.name},{' '}
+                    {dateUsHelper(replacement.election?.electionDay)}
+                  </strong>
+                  .{' '}
+                  <button
+                    type="button"
+                    className="text-blue-600 hover:text-blue-700 underline"
+                    onClick={() => handleSelect(replacement)}
+                  >
+                    Select it
+                  </button>
+                </p>
+              )}
+            </div>
+          )}
           <span className="mb-4 block">{countMessage}</span>
           {racesLength === 0 ? (
             <div className="bg-white rounded-lg p-6 border border-gray-200 mt-4">
