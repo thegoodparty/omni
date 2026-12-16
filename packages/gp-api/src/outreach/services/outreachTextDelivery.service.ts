@@ -29,9 +29,13 @@ import { FeaturesService } from '@/features/services/features.service'
 import { OrganizationsService } from '@/organizations/services/organizations.service'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
 import { csvEscape } from '@/shared/util/csv.util'
+import { IS_NON_PROD_DEPLOY } from '@/shared/util/appEnvironment.util'
 import { SERVE_TEXT_SEND_API_FLAG } from '@/shared/util/servePanelWaveAgentFlag.util'
 import { resolveSendWindowTimeZone } from '@/shared/util/sendWindowTimeZone.util'
-import { isInternalUser } from '@/users/util/users.util'
+import {
+  FIXTURE_USER_EMAIL_PATTERN,
+  isInternalUser,
+} from '@/users/util/users.util'
 import {
   normalizePhoneNumber,
   phoneDigitsKey,
@@ -295,7 +299,12 @@ export class OutreachTextDeliveryService extends createPrismaBase(
         sendAt: existing.sendAt,
       }
     }
-    if (isInternalUser({ email: official.email })) {
+    // Temporary, for the ENG-11912 dev end-to-end: /validate-feature fixture
+    // users are @goodparty.org, so the staff bypass would keep them off the
+    // flag. Removed by the follow-up PR.
+    const isFixtureOnNonProd =
+      IS_NON_PROD_DEPLOY && FIXTURE_USER_EMAIL_PATTERN.test(official.email)
+    if (!isFixtureOnNonProd && isInternalUser({ email: official.email })) {
       return undefined
     }
     const variant = await this.features.getFeatureVariant({

@@ -1123,6 +1123,29 @@ describe('OutreachTextDeliveryService', () => {
       expect(getFeatureVariant).not.toHaveBeenCalled()
     })
 
+    it('lets a fixture user reach the flag on a non-prod deploy', async () => {
+      appEnvOverrides.IS_NON_PROD_DEPLOY = true
+      const { outreach, args } = await seedOwnedSend(
+        'qa-0a1b2c3d-0a1b-0a1b-0a1b-0a1b2c3d4e5f+clerk_test@goodparty.org',
+      )
+
+      await delivery.requestSend(args())
+
+      expect(await handoffRows(outreach.id)).toHaveLength(1)
+    })
+
+    it('keeps a fixture-shaped staff email manual on a prod deploy', async () => {
+      appEnvOverrides.IS_NON_PROD_DEPLOY = false
+      const { outreach, args } = await seedOwnedSend(
+        'qa-0a1b2c3d-0a1b-0a1b-0a1b-0a1b2c3d4e5f+clerk_test@goodparty.org',
+      )
+
+      await delivery.requestSend(args())
+
+      expect(await handoffRows(outreach.id)).toHaveLength(0)
+      expect(getFeatureVariant).not.toHaveBeenCalled()
+    })
+
     it('keeps the plan a job carries and never reads the flag for it', async () => {
       variant = 'off'
       const { outreach, args } = await seedOwnedSend()
