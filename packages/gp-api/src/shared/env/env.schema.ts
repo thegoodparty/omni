@@ -360,16 +360,6 @@ export const ENV_VAR_CONTRACT: Record<string, EnvVarSpec> = {
   // off in preview, whose database is unreachable from Databricks. Naming a
   // table or column that is not there fails every joined read.
   PEOPLE_DBX_RESIDENT_LAYER: { tier: 'optional', default: 'false' },
-  // The same overlay for the Serve agents' mart, keyed by voter_key.
-  SERVE_AGENT_CONTACT_OVERLAY_VIEW: {
-    tier: 'optional',
-    default: 'serve_agent_contact_overlay',
-  },
-  // The same overlay for the Win Campaign Manager's mart.
-  WIN_AGENT_CONTACT_OVERLAY_VIEW: {
-    tier: 'optional',
-    default: 'win_agent_contact_overlay',
-  },
   // Resident comments for the Serve welcome's map, as catalog.schema.table.
   // A sandbox table until the data team publishes it; the read answers
   // empty while the people identity cannot select from it.
