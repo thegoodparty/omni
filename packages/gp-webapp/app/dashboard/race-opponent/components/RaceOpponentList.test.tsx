@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { render } from 'helpers/test-utils/render'
 import { api } from 'helpers/test-utils/api-mocking'
@@ -868,7 +868,13 @@ describe('<RaceOpponentList>', () => {
       />,
     )
 
-    expect(screen.getByText(/collection failed/i)).toBeInTheDocument()
+    const alert = screen.getByRole('alert')
+    expect(alert).toHaveTextContent(
+      "We couldn't finish researching your opponents",
+    )
+    expect(
+      within(alert).getByRole('button', { name: /try again/i }),
+    ).toBeInTheDocument()
     expect(
       screen.queryByText(/add the opponents you want to analyze/i),
     ).not.toBeInTheDocument()
@@ -892,7 +898,9 @@ describe('<RaceOpponentList>', () => {
       />,
     )
 
-    expect(screen.getByText('Collection failed')).toBeInTheDocument()
+    expect(
+      screen.getByText(/we couldn.t finish researching your opponents/i),
+    ).toBeInTheDocument()
     expect(
       screen.getByRole('button', { name: /Jane Rival/i }),
     ).toBeInTheDocument()
@@ -1529,7 +1537,9 @@ describe('<RaceOpponentList>', () => {
       await vi.advanceTimersByTimeAsync(5000)
 
       await waitFor(() =>
-        expect(screen.getByText(/collection failed/i)).toBeInTheDocument(),
+        expect(
+          screen.getByText(/we couldn.t finish researching your opponents/i),
+        ).toBeInTheDocument(),
       )
       // Failure is terminal: collect is NOT auto-dispatched (retry is manual,
       // via the "Try again" button on the failure card).

@@ -26,7 +26,7 @@ user flickers into the wrong state on first paint:
 isPro:
   running/discovering, idle-mid-  → <OpponentResearchProgress/>   (4-step cosmetic screen)
     run, or never-ran auto-start
-  failed                          → failure card + "Try again" (re-dispatches collect),
+  failed                          → destructive Alert + "Try again" (re-dispatches collect),
                                      alongside the previous report if present
   opponents > 0                   → the report (list + threat tiers + issue contrasts)
   settled empty, non-failed       → <AddOpponentsForm/>  (manual entry, shown directly) —
@@ -165,7 +165,9 @@ is `gap-4` from its content, and list rows are `gap-3` apart.
   legacy fallback (rich-first now that the wire always backfills `url`); see
   the transitional-type gotcha below.
 - **Strict engine (P1)**: `OpponentResearch`, `SelfResearch`, `SelfResearchIntakeForm`,
-  `SelfResearchReport`, `OpponentActivityFeed`.
+  `SelfResearchReport`, `OpponentActivityFeed`. A failed pass shows a
+  destructive `Alert` naming what didn't finish, with Try again in its
+  `AlertAction`, the same pattern as the main page and the free preview.
 - **Source citations v2 (P5, ENG-10634)**: `SourceChip` + `SourceRow` are the
   redesigned citation primitive — a compact chip (favicon-letter + domain +
   "+N") that opens a Radix `HoverCard` carousel over every cited source

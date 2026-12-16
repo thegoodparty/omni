@@ -6,6 +6,9 @@ import {
   AccordionContent,
   AccordionItem,
   AccordionTrigger,
+  Alert,
+  AlertAction,
+  AlertTitle,
   Button,
   IconButton,
   cn,
@@ -13,7 +16,6 @@ import {
 import {
   DownloadIcon,
   ExternalLinkIcon,
-  RefreshIcon,
   TriangleAlertIcon,
 } from '@styleguide/components/ui/icons'
 import { clientRequest } from 'gpApi/typed-request'
@@ -649,26 +651,21 @@ const RaceOpponentList = ({
   return (
     <div className="mx-auto flex w-full max-w-[608px] flex-col gap-8">
       {status === 'failed' && (
-        <div className="flex flex-col items-center gap-3 rounded-lg border border-destructive/20 bg-destructive/10 px-6 py-12 text-center">
-          <span className="flex size-12 items-center justify-center rounded-full bg-destructive/10 text-destructive">
-            <TriangleAlertIcon className="size-6" aria-hidden />
-          </span>
-          <div className="flex flex-col gap-1">
-            <h2 className="text-base font-semibold text-foreground">
-              Collection failed
-            </h2>
-            <p className="max-w-sm text-sm text-muted-foreground">
-              Something went wrong gathering research on your opponents.
-            </p>
-          </div>
-          <Button
-            onClick={collect}
-            disabled={collecting || isBusy}
-            icon={<RefreshIcon aria-hidden />}
-          >
-            Try again
-          </Button>
-        </div>
+        <Alert variant="destructive" icon={<TriangleAlertIcon />}>
+          <AlertTitle>
+            We couldn&apos;t finish researching your opponents
+          </AlertTitle>
+          <AlertAction>
+            <Button
+              variant="outline"
+              onClick={() => void collect()}
+              loading={collecting}
+              disabled={isBusy}
+            >
+              Try again
+            </Button>
+          </AlertAction>
+        </Alert>
       )}
       {data.opponents.length === 0 ? (
         status !== 'failed' && (

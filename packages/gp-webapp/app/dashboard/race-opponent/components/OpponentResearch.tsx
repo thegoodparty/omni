@@ -1,7 +1,14 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Button, LoaderCircleIcon, TriangleAlertIcon } from '@styleguide'
+import {
+  Alert,
+  AlertAction,
+  AlertTitle,
+  Button,
+  LoaderCircleIcon,
+  TriangleAlertIcon,
+} from '@styleguide'
 import { clientRequest } from 'gpApi/typed-request'
 import { useSnackbar } from 'helpers/useSnackbar'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
@@ -299,22 +306,22 @@ const OpponentResearch = ({
       )}
 
       {!showConfirm && status === 'failed' && (
-        <div className="flex flex-col items-center gap-3 rounded-lg border border-destructive bg-destructive/5 p-8 text-center">
-          <TriangleAlertIcon className="size-8 text-destructive" />
-          <p className="text-base font-medium text-foreground">
-            Opponent research didn&apos;t complete
-          </p>
-          <p className="text-sm text-muted-foreground">
-            Something went wrong while researching{' '}
-            {confirmedName ?? 'your opponent'}.{' '}
-            {confirmedName
-              ? 'Try again.'
-              : 'Pick your opponent again to retry.'}
-          </p>
-          <Button onClick={retry} loading={starting} loadingText="Starting…">
-            {confirmedName ? 'Try again' : 'Choose opponent'}
-          </Button>
-        </div>
+        <Alert variant="destructive" icon={<TriangleAlertIcon />}>
+          <AlertTitle>
+            We couldn&apos;t finish researching{' '}
+            {confirmedName ?? 'your opponent'}
+          </AlertTitle>
+          <AlertAction>
+            <Button
+              variant="outline"
+              onClick={retry}
+              loading={starting}
+              loadingText="Starting…"
+            >
+              {confirmedName ? 'Try again' : 'Choose opponent'}
+            </Button>
+          </AlertAction>
+        </Alert>
       )}
 
       {!showConfirm && status === 'completed' && findings !== null && (

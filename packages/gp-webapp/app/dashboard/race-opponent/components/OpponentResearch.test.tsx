@@ -235,7 +235,7 @@ describe('<OpponentResearch>', () => {
     // A failed run is unambiguous existing research: show the failure UI, never
     // the confirm gate, and never auto-fire a new run.
     expect(
-      screen.getByText(/opponent research didn.t complete/i),
+      screen.getByText(/we couldn.t finish researching/i),
     ).toBeInTheDocument()
     expect(screen.queryByText('Confirm your opponent')).not.toBeInTheDocument()
     expect(researchCall).not.toHaveBeenCalled()
@@ -263,7 +263,7 @@ describe('<OpponentResearch>', () => {
     )
 
     expect(
-      screen.getByText(/opponent research didn.t complete/i),
+      screen.getByText(/we couldn.t finish researching/i),
     ).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: /try again/i }))

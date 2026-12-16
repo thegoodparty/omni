@@ -2,6 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
+  Alert,
+  AlertAction,
+  AlertTitle,
   Button,
   LoaderCircleIcon,
   Skeleton,
@@ -151,23 +154,19 @@ const SelfResearch = ({
       )}
 
       {status === 'failed' && (
-        <div className="flex flex-col items-center gap-3 rounded-lg border border-destructive bg-destructive/5 p-8 text-center">
-          <TriangleAlertIcon className="size-8 text-destructive" />
-          <p className="text-base font-medium text-foreground">
-            Your self-research pass didn&apos;t complete
-          </p>
-          <p className="text-sm text-muted-foreground">
-            Something went wrong while researching your footprint. Try running
-            it again.
-          </p>
-          <Button
-            onClick={() => void start()}
-            loading={submitting}
-            loadingText="Starting…"
-          >
-            Try again
-          </Button>
-        </div>
+        <Alert variant="destructive" icon={<TriangleAlertIcon />}>
+          <AlertTitle>We couldn&apos;t finish your self research</AlertTitle>
+          <AlertAction>
+            <Button
+              variant="outline"
+              onClick={() => void start()}
+              loading={submitting}
+              loadingText="Starting…"
+            >
+              Try again
+            </Button>
+          </AlertAction>
+        </Alert>
       )}
 
       {status === 'completed' &&
