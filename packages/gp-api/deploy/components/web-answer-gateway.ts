@@ -92,7 +92,9 @@ export const createWebAnswerGateway = (config: WebAnswerGatewayConfig) => {
         mcp: {
           connector: {
             source: { connectorId: WEB_ANSWER_CONNECTOR_ID },
-            configurations: [{ name: 'WebAnswer' }],
+            configurations: [
+              { name: 'WebAnswer', parameterValues: JSON.stringify({}) },
+            ],
           },
         },
       },

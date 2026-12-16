@@ -448,16 +448,6 @@ jobs:
           cache-from: ${{ steps.docker-cache.outputs.from }}
           cache-to: ${{ steps.docker-cache.outputs.to }}
 
-      - name: Remove an orphaned failed Web Answer Gateway
-        run: |
-          for gateway in $(aws bedrock-agentcore-control list-gateways --region us-east-1 \
-            --query "items[?name=='gp-api-web-answer-pr-${{ github.event.number }}' && status=='FAILED'].gatewayId" \
-            --output text); do
-            echo "Removing orphaned failed Web Answer Gateway ${gateway}"
-            aws bedrock-agentcore-control delete-gateway --region us-east-1 \
-              --gateway-identifier "${gateway}"
-          done
-
       - name: Deploy preview stack (Pulumi)
         id: pulumi
         uses: ./.github/actions/pulumi-deploy
