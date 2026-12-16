@@ -1667,7 +1667,8 @@ describe('contactOverlayTable', () => {
       // The resident branch never feeds is_new: a resident who is an L2 voter
       // would otherwise read NULL Registered_Voter and count as a new contact.
       expect(table).toContain('coalesce(o.`is_new`, false) AS `ContactIsNew`')
-      expect(table).not.toContain('contact_source` = `resident_signup`, true')
+      const isNew = table.match(/[^,]*AS `ContactIsNew`/)?.[0] ?? ''
+      expect(isNew).not.toContain('contact_source')
     })
 
     // The ENG-11574-adjacent trap this layer opened: the resident join and the

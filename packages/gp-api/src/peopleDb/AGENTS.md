@@ -177,6 +177,14 @@ Two properties are load-bearing:
   file" labels, a NULL `Registered_Voter` and Win's new-contact counts, and a
   resident who is also an L2 voter would be mislabelled by all three. The new
   column carries the provenance instead.
+- **One row per `(organization_slug, id)` across the layers.** A person the
+  office both imported and holds as a resident is common (residents are
+  usually L2 voters), so the view must fold them into one row, the way it
+  already folds multiple upload rows: a `resident_signup` row keeps the upload's
+  contact columns (the resident's own address is the one precedence decision,
+  see the open question in the PR), and `is_new` stays false. gp-api's join
+  does no dedup of its own — a second row for the same `id` would double every
+  count and show the person twice on a page.
 - **The resident field source is the address, and it is the resident's own.**
   `ContactSourcesResponse.fields.address` reads `{ kind: 'resident_signup' }`
   only when the read can honour it — `hasResidentLayer` true _and_ this org
@@ -594,7 +602,10 @@ Each page is still one statement over the district (with the overlay join
 where there is one), but a top-n after a cursor rather than a deep sort and
 skip. Email outreach's prepare reads its audience this way, with `skipCount`.
 It relies on one row per `id`: the contact overlay view folds a person's
-upload rows into one, which is also why it ANDs `is_new` across them.
+upload rows into one, which is also why it ANDs `is_new` across them. That
+holds across the two layers too: an office that imported a person AND holds
+them as a resident gets **one** row for that `id`, not one per layer (see
+"Residents join the read").
 
 ## Reject rather than truncate — do not "fix" this into pagination
 

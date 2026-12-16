@@ -68,6 +68,14 @@ The upload marker every "how many did I upload" answer keys on is
 of a view row: a resident has an id there too, and would otherwise be counted
 as an uploaded contact.
 
+The view carries **one row per `(organization_slug, id)` across both layers**,
+the way it already folds a person's upload rows into one. A person the office
+both imported and holds as a resident is common — residents are usually L2
+voters — and gp-api's join does no dedup of its own: a second row for the same
+`id` would double every count, fold a person twice into a page, and let
+`ContactSource` say either value arbitrarily. Precedence on that folded row is
+the view's, not this join's.
+
 ## The join is gated exactly like imports
 
 Databricks caches no federated query, so a join opened on a class of orgs that
