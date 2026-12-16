@@ -125,8 +125,10 @@ describe('PriorityResultsView', () => {
       )
       expect(screen.getByText('Top themes')).toBeInTheDocument()
       expect(screen.getByText('Drains back up into homes')).toBeInTheDocument()
-      expect(screen.getByTestId('priority-places-map')).toBeInTheDocument()
-      expect(screen.getByText("Who you're hearing from")).toBeInTheDocument()
+      expect(screen.getByTestId('who-answered-area')).toBeInTheDocument()
+      expect(
+        screen.getByText('Who answered, by age, gender and race'),
+      ).toBeInTheDocument()
     })
 
     it('counts people, never the answers a read still needs', () => {
@@ -204,8 +206,10 @@ describe('PriorityResultsView', () => {
       screen.queryByRole('link', { name: 'Get answers' }),
     ).not.toBeInTheDocument()
     expect(screen.getByText('Top themes')).toBeInTheDocument()
-    expect(screen.getByText("Who you're hearing from")).toBeInTheDocument()
-    expect(screen.getByTestId('priority-places-map')).toBeInTheDocument()
+    expect(
+      screen.getByText('Who answered, by age, gender and race'),
+    ).toBeInTheDocument()
+    expect(screen.getByTestId('who-answered-area')).toBeInTheDocument()
   })
 
   it('leads with who answered and Download all responses', () => {
@@ -220,27 +224,29 @@ describe('PriorityResultsView', () => {
     ).toHaveAttribute('href', '/api/v1/priorities/p1/results/comments/download')
   })
 
-  it('shows where answers came from as a list under the bubble map', () => {
+  it('lists each area by how well it was heard from, with counts', () => {
     renderView(results())
 
-    const places = screen.getByTestId('priority-places-map')
-    const rows = within(
-      within(places).getByRole('list', {
-        name: 'Map of where answers came from, compared with residents',
-      }),
-    ).getAllByRole('listitem')
-    expect(rows[0]).toHaveTextContent(
-      'West Asheville60% of residents, 30% of answers',
-    )
-    // A place with no name yet is named in words, never by its number.
-    expect(rows[1]).toHaveTextContent(
-      'A part of Asheville40% of residents, 70% of answers',
-    )
-    expect(within(places).queryByText(/Tract/)).toBeNull()
-    expect(within(places).queryByText(/share/)).toBeNull()
+    const card = screen.getByTestId('who-answered-area')
     expect(
-      within(places).getByText(
-        "Your answers should look like your district. Here's how each area compares.",
+      within(card).getByRole('heading', { name: 'Who answered, by area' }),
+    ).toBeInTheDocument()
+    // 0.3 of 25 is 8 answers against 15 expected: a bit under.
+    const bit = within(card).getByTestId('who-answered-area-short')
+    expect(bit).toHaveTextContent('Heard from a bit less1 area')
+    expect(bit).toHaveTextContent('West Asheville8 of 2560% of residents')
+    // A place with no name yet is named in words, never by its number.
+    const met = within(card).getByTestId('who-answered-area-met')
+    expect(met).toHaveTextContent('A part of Asheville18 of 2540% of residents')
+    expect(within(card).queryByText(/Tract/)).toBeNull()
+    expect(
+      within(card).getByText('West Asheville answered a bit under its share.', {
+        exact: false,
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(card).getByText(
+        'Residents: registered voters in Asheville by area (L2). Answers: everyone who answered on this priority.',
       ),
     ).toBeInTheDocument()
   })
@@ -491,31 +497,26 @@ describe('PriorityResultsView', () => {
   it("draws the read's groups as petals against the district", () => {
     renderView(results())
 
-    expect(screen.getByTestId('civic-panel-bloom')).toBeInTheDocument()
+    const card = screen.getByTestId('who-answered-group')
+    expect(within(card).getByTestId('who-answered-petals')).toBeInTheDocument()
     expect(
-      screen.getAllByRole('img', {
-        name: '2 of 3 groups are about right or more in your answers.',
+      within(card).getAllByRole('img', {
+        name: 'Petal chart of 25 answers compared with residents, across 3 groups by age, gender and race',
       }).length,
     ).toBeGreaterThan(0)
-    expect(
-      screen.getAllByText('20% of residents, 10% of answers').length,
-    ).toBeGreaterThan(0)
-    expect(
-      screen.getByText(
-        "Your answers should look like your district. Here's how each group compares.",
-      ),
-    ).toBeInTheDocument()
     for (const entry of [
       'Heard from much less',
       'Heard from a bit less',
       'About right or more',
-      'Your district',
+      'Too few answers to tell',
+      "Your district's share",
+      'Age',
+      'Gender',
     ]) {
-      expect(screen.getByText(entry)).toBeInTheDocument()
+      expect(within(card).getByText(entry)).toBeInTheDocument()
     }
-    expect(screen.queryByText(/share/)).not.toBeInTheDocument()
-    expect(screen.queryByText(/Invite more/)).not.toBeInTheDocument()
-    expect(screen.queryByText('Rent their home')).not.toBeInTheDocument()
+    expect(within(card).queryByText(/about right$/)).not.toBeInTheDocument()
+    expect(within(card).queryByText(/Invite more/)).not.toBeInTheDocument()
   })
 
   it('says when the district census figures are unavailable', () => {
@@ -526,7 +527,7 @@ describe('PriorityResultsView', () => {
         'Census figures for your district are not available yet. Email support@goodparty.org so we can look into it.',
       ),
     ).toBeInTheDocument()
-    expect(screen.queryByTestId('civic-panel-bloom')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('who-answered-petals')).not.toBeInTheDocument()
   })
 
   it('records the view with the read status', () => {
@@ -924,8 +925,10 @@ describe('PriorityResultsView page top', () => {
     renderView(omar())
 
     expect(screen.getByText('Top themes')).toBeInTheDocument()
-    expect(screen.getByTestId('priority-places-map')).toBeInTheDocument()
-    expect(screen.getByText("Who you're hearing from")).toBeInTheDocument()
+    expect(screen.getByTestId('who-answered-area')).toBeInTheDocument()
+    expect(
+      screen.getByText('Who answered, by age, gender and race'),
+    ).toBeInTheDocument()
     expect(
       screen.getByRole('link', { name: 'Download all responses' }),
     ).toBeInTheDocument()

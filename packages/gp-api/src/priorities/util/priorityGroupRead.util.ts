@@ -315,6 +315,8 @@ export const answerGroups = (
       group: named,
       districtShare: group.share,
       answerShare: total > 0 ? group.answers / total : 0,
+      answers: group.answers,
+      answersTotal: total,
     }
   })
 }
@@ -324,7 +326,13 @@ export const answerGroups = (
 // caller names them. Answers with no known tract sit out.
 export const answerPlaces = (
   read: PriorityGroupRead | null,
-): Array<{ key: string; districtShare: number; answerShare: number }> => {
+): Array<{
+  key: string
+  districtShare: number
+  answerShare: number
+  answers: number
+  answersTotal: number
+}> => {
   const tracts = (read?.result.groups ?? []).filter(
     (group) => group.dimension === 'tract',
   )
@@ -335,6 +343,8 @@ export const answerPlaces = (
       key: group.value,
       districtShare: group.share,
       answerShare: total > 0 ? group.answers / total : 0,
+      answers: group.answers,
+      answersTotal: total,
     }))
 }
 

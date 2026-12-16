@@ -108,21 +108,24 @@ export const RESULTS_COPY = {
 const AREAS_CAPTION =
   "Your answers should look like your district. Here's how each area compares."
 
+const WHO_ANSWERED_REACH = {
+  met: 'About right or more',
+  short: 'Heard from a bit less',
+  low: 'Heard from much less',
+  few: 'Too few answers to tell',
+} as const
+
 export const ANSWER_SHARE_COPY: ShareChartCopy = {
   groupsCaption:
     "Your answers should look like your district. Here's how each group compares.",
   areasCaption: { tract: AREAS_CAPTION, precinct: AREAS_CAPTION },
-  groupsSummary: (aboutRight, total) =>
-    `${aboutRight} of ${total} groups are about right or more in your answers.`,
-  centerLabel: 'about right',
+  groupsSummary: (answers, groups) =>
+    `Petal chart of ${answers.toLocaleString()} answers compared with residents, across ${groups} groups by age, gender and race`,
+  centerLabel: 'answers',
   shares: (residents, answers) =>
     `${residents} of residents, ${answers} of answers`,
-  bloomLegend: {
-    low: 'Heard from much less',
-    short: 'Heard from a bit less',
-    met: 'About right or more',
-  },
-  legendRing: 'Your district',
+  bloomLegend: WHO_ANSWERED_REACH,
+  legendRing: "Your district's share",
   mapLegend: {
     under: 'Heard from less',
     even: 'About right',
@@ -177,3 +180,41 @@ const hearFrom = (gaps: PriorityResultsGaps): string | null => {
     .map(listOf)
   return parts.length > 0 ? parts.join(', and from ') : null
 }
+
+// The two "Who answered" cards: by area, and by age, gender and race. The
+// baseline is registered voters (L2) though the labels say residents; the
+// source lines say which.
+export const WHO_ANSWERED_COPY = {
+  areaTitle: 'Who answered, by area',
+  groupTitle: 'Who answered, by age, gender and race',
+  aboutNumbers: 'About these numbers',
+  areaCaveat: (answers: number) =>
+    `With ${answers.toLocaleString()} ${answers === 1 ? 'answer' : 'answers'}, a few people can swing an area's share, so read these as a direction. A gap of one answer either way counts as about right, and areas too small to expect two answers are marked too few to tell.`,
+  groupCaveat: (answers: number) =>
+    `Same ${answers.toLocaleString()} ${answers === 1 ? 'answer' : 'answers'} as above, so the same caution applies. Age, gender and race are separate views of the same people, so each section adds up on its own.`,
+  reach: WHO_ANSWERED_REACH,
+  count: (answers: number, total: number) =>
+    answers === 0
+      ? 'No answers'
+      : `${answers.toLocaleString()} of ${total.toLocaleString()}`,
+  residents: (share: string) => `${share} of residents`,
+  barLabel: (residents: string, answers: string) =>
+    `${residents} of residents, ${answers} of answers`,
+  areas: (count: number) => (count === 1 ? '1 area' : `${count} areas`),
+  showMore: (count: number) => `Show ${count} more`,
+  showLess: 'Show less',
+  keyResidents: 'Share of residents',
+  keyAnswers: 'Share of answers',
+  districtOutline: 'Your district',
+  dimension: {
+    age: 'Age',
+    gender: 'Gender',
+    race: 'Race and ethnicity',
+  },
+  areaSource: (place: string | null) =>
+    // serve-vocabulary-allow: names the data source, L2's registered voters
+    `Residents: registered voters in ${place ?? 'your district'} by area (L2). Answers: everyone who answered on this priority.`,
+  groupSource: (place: string | null) =>
+    // serve-vocabulary-allow: names the data source, L2's registered voters
+    `Residents: registered voters in ${place ?? 'your district'} (L2), with age, gender and race as L2 models them. Answers: everyone who answered on this priority.`,
+} as const

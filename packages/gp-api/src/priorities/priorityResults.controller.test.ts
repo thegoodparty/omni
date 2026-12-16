@@ -327,11 +327,15 @@ describe('GET /v1/priorities/:id/results', () => {
         group: 'age35to44',
         districtShare: expect.closeTo(0.8),
         answerShare: expect.closeTo(8 / 12),
+        answers: 8,
+        answersTotal: 12,
       },
       {
         group: 'age65plus',
         districtShare: expect.closeTo(0.2),
         answerShare: expect.closeTo(4 / 12),
+        answers: 4,
+        answersTotal: 12,
       },
     ])
   })
@@ -2052,11 +2056,15 @@ describe('GET /v1/priorities/:id/results places', () => {
         label: 'West Asheville',
         districtShare: 0.6,
         answerShare: 0.75,
+        answers: 6,
+        answersTotal: 8,
       },
       {
         key: TRACTS[1],
         districtShare: 0.4,
         answerShare: 0.25,
+        answers: 2,
+        answersTotal: 8,
       },
     ])
     expect(fillMissing).toHaveBeenCalledWith(

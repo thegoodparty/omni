@@ -286,6 +286,32 @@ export type PetalReach = 'low' | 'short' | 'met'
 export const petalReach = (ratio: number): PetalReach =>
   petalBucket(ratio) !== 'under' ? 'met' : ratio < HALF_SHARE ? 'low' : 'short'
 
+// Who answered, judged on counts rather than shares, so a few answers never
+// read as a gap: too few expected to tell, within a person and a half of
+// expected, then under half or under 85% of it. The results page's map,
+// list and petals all color by it.
+export const FEW_EXPECTED = 2
+export const ABOUT_RIGHT_WITHIN = 1.5
+export const BIT_LESS_UNDER = 0.85
+
+export type AnswerReach = PetalReach | 'few'
+
+export const answerReach = ({
+  districtShare,
+  answers,
+  total,
+}: {
+  districtShare: number
+  answers: number
+  total: number
+}): AnswerReach => {
+  const expected = districtShare * total
+  if (expected < FEW_EXPECTED) return 'few'
+  if (Math.abs(answers - expected) < ABOUT_RIGHT_WITHIN) return 'met'
+  const ratio = answers / expected
+  return ratio < HALF_SHARE ? 'low' : ratio < BIT_LESS_UNDER ? 'short' : 'met'
+}
+
 // A share as a whole percent. Under 1% but above none reads "<1%", so a
 // small group never reads as none.
 export const sharePercent = (share: number): string => {
@@ -302,6 +328,8 @@ export interface BloomItem {
   label: string
   districtShare: number
   memberShare: number
+  // Judged on counts (answerReach) in place of the share ratio.
+  reach?: AnswerReach
 }
 
 export interface Petal {
@@ -309,7 +337,7 @@ export interface Petal {
   label: string
   ratio: number
   bucket: PetalBucket
-  reach: PetalReach
+  reach: AnswerReach
   districtShare: number
   memberShare: number
   radius: number
@@ -339,7 +367,7 @@ export const buildBloom = (groups: BloomItem[]): Bloom => {
       label: g.label,
       ratio,
       bucket: petalBucket(ratio),
-      reach: petalReach(ratio),
+      reach: g.reach ?? petalReach(ratio),
       districtShare: g.districtShare,
       memberShare: g.memberShare,
       // A sliver keeps a small share visible; none at all draws no fill,

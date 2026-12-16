@@ -214,7 +214,9 @@ The results page then shows what it heard under a warning, and the priority
 flow's `read_outreach_feedback` hands the agent the words, instead of
 holding them back.
 `answerGroups` gives the results page each major group but tracts, its
-share of the district against its share of the coded answers, unweighted;
+share of the district against its share of the coded answers, unweighted,
+with `answers` and `answersTotal` (everyone coded on that dimension) so the
+page can say "4 of 48";
 `answerPlaces` gives the major tracts (areas, in a district read by areas)
 the same way, and `PriorityResultsService.placesFor` names each: a tract
 from `CensusTractNameService.labelsFor` (no `label` until named, and
