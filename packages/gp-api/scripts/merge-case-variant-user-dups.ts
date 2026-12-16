@@ -297,7 +297,6 @@ const captureState = async (label: 'before' | 'after') => {
   const [users, campaigns, organizations, electedOffices] = await Promise.all([
     prisma.user.findMany({
       where: { id: { in: userIds } },
-      omit: { password: true, passwordResetToken: true },
     }),
     prisma.campaign.findMany({
       where: { userId: { in: userIds } },
