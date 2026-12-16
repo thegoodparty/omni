@@ -979,7 +979,8 @@
   white-space: nowrap;
   cursor: pointer;
 }
-.ww .topbar .skip:hover {
+.ww .topbar .skip:hover,
+.ww .topbar .skip:focus-visible {
   color: var(--fg);
   text-decoration: underline;
 }
