@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common'
+import { HttpException, Injectable } from '@nestjs/common'
 import { formatInTimeZone } from 'date-fns-tz'
 import { MimeTypes } from 'http-constants-ts'
 import { z } from 'zod'
@@ -12,7 +12,10 @@ import { AnalyticsService } from '@/analytics/analytics.service'
 import { OrganizationsService } from '@/organizations/services/organizations.service'
 import { trackForOffice } from '@/priorities/util/priorityAnalytics.util'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
-import { VENDOR_CRONS_ENABLED } from '@/shared/util/appEnvironment.util'
+import {
+  ASSET_DOMAIN,
+  VENDOR_CRONS_ENABLED,
+} from '@/shared/util/appEnvironment.util'
 import { getUserFullName } from '@/users/util/users.util'
 import { S3Service } from '@/vendors/aws/services/s3.service'
 import { resolveSendingNumber } from '@/vendors/scaleToWin/config/sendingNumbers.config'
@@ -22,7 +25,12 @@ import {
   resolveTemplateCampaignId,
 } from '@/vendors/scaleToWin/config/templates.config'
 import { ScaleToWinCampaignStatus } from '@/vendors/scaleToWin/schemas/scaleToWinCampaign.schema'
-import { S2W_CONTACT_CSV_UPLOAD_TYPE } from '@/vendors/scaleToWin/schemas/scaleToWinContacts.schema'
+import {
+  S2W_CONTACT_CSV_UPLOAD_TYPE,
+  S2W_MMS_IMAGE_CONTENT_TYPES,
+  S2W_MMS_MEDIA_MAX_BYTES,
+  S2W_MMS_MEDIA_UPLOAD_TYPE,
+} from '@/vendors/scaleToWin/schemas/scaleToWinContacts.schema'
 import { ScaleToWinCampaignService } from '@/vendors/scaleToWin/services/scaleToWinCampaign.service'
 import { ScaleToWinContactsService } from '@/vendors/scaleToWin/services/scaleToWinContacts.service'
 import { ScaleToWinApiError } from '@/vendors/scaleToWin/services/scaleToWinHttp.service'
@@ -33,12 +41,14 @@ import {
   SlackMessageType,
 } from '@/vendors/slack/slackService.types'
 import { recordManagedPanelHandoffApiSteps } from '../observability/managedPanelHandoff.metrics'
+import { keyFromAssetUrl } from '../util/assetUrl.util'
 import { resolveBucket } from '../util/outreachTextCsvLocation.util'
 import { checkS2wLoadCounts } from '../util/s2wCountCheck.util'
 import {
   S2W_SEND_KIND_SELECT,
   s2wCampaignName,
   s2wCsvFileName,
+  s2wMediaFileName,
   s2wSendKind,
   usesPanelTemplate,
 } from '../util/s2wSendKind.util'
@@ -53,6 +63,8 @@ const SWEEP_DEPLOY_ENVIRONMENTS = new Set(['dev', 'prod'])
 const HTTP_FORBIDDEN = 403
 const HTTP_TOO_MANY_REQUESTS = 429
 const HTTP_SERVER_ERROR_MIN = 500
+const HTTP_BAD_GATEWAY = 502
+const HTTP_SERVICE_UNAVAILABLE = 503
 
 const CAMPAIGN_NAME_MAX_LENGTH = 255
 const FIRST_SEND_SEQ = 1
@@ -95,13 +107,31 @@ export type StopDetail = {
   adminUrl?: string
 }
 
+// Our own storage failed in a way the next run may not: marks it for
+// isTransient, which a plain Error would not satisfy.
+class StorageUnavailableError extends Error {}
+
 // No response (a timeout, a dropped connection), a throttle or a server
 // error may succeed on the next run, so the run fails and pg-boss retries.
 const isTransient = (err: Error): boolean =>
-  err instanceof ScaleToWinApiError &&
-  (err.vendorStatus === undefined ||
-    err.vendorStatus === HTTP_TOO_MANY_REQUESTS ||
-    err.vendorStatus >= HTTP_SERVER_ERROR_MIN)
+  err instanceof StorageUnavailableError ||
+  (err instanceof ScaleToWinApiError &&
+    (err.vendorStatus === undefined ||
+      err.vendorStatus === HTTP_TOO_MANY_REQUESTS ||
+      err.vendorStatus >= HTTP_SERVER_ERROR_MIN))
+
+// S3Service maps a throttle to 503 and a server fault to 502, and a dropped
+// connection is no HttpException at all. Every other status (a 403, or a
+// client fault it could not name) is ours to stop on.
+const isTransientStorageError = (err: Error): boolean =>
+  !(err instanceof HttpException) ||
+  err.getStatus() === HTTP_BAD_GATEWAY ||
+  err.getStatus() === HTTP_SERVICE_UNAVAILABLE
+
+const asError = (caught: unknown): Error =>
+  caught instanceof Error ? caught : new Error(String(caught))
+
+type MediaStep = 'fetch' | 'presign' | 'upload'
 
 // Set by the pending step's transition, so a later step without it is a
 // bug, not a state to wait out.
@@ -309,6 +339,7 @@ export class S2wPanelWaveSweepService extends createPrismaBase(
           select: {
             ...S2W_SEND_KIND_SELECT,
             message: true,
+            imageUrl: true,
             organizationSlug: true,
             organization: {
               select: {
@@ -360,10 +391,21 @@ export class S2wPanelWaveSweepService extends createPrismaBase(
     const official = (owner && getUserFullName(owner)) || 'Unknown'
     const name = s2wCampaignName(kind, row.outreachId, row.sendSeq, official)
 
+    // Never copy without the photo the official paid for. A fresh upload on
+    // every run: an unused token is cheap, and a retry must not trust one a
+    // crashed run left behind.
+    let mediaUploadToken: string | undefined
+    if (outreach.imageUrl) {
+      const token = await this.uploadMedia(row, outreach.imageUrl)
+      if (!token) return
+      mediaUploadToken = token
+    }
+
     const campaign = await this.campaigns.copy(templateId, {
       name: name.slice(0, CAMPAIGN_NAME_MAX_LENGTH),
       script: outreach.message,
       sendingPhoneNumber,
+      mediaUploadToken,
     })
     const moved = await this.transition(
       row.id,
@@ -384,9 +426,9 @@ export class S2wPanelWaveSweepService extends createPrismaBase(
   // exact script, then hand Scale to Win the recipient CSV.
   loadContacts: StepHandler = async (row) => {
     const campaignId = requireCampaignId(row)
-    const { message } = await this.client.outreach.findUniqueOrThrow({
+    const { message, imageUrl } = await this.client.outreach.findUniqueOrThrow({
       where: { id: row.outreachId },
-      select: { message: true },
+      select: { message: true, imageUrl: true },
     })
     const campaign = await this.campaigns.get(campaignId)
     const adminUrl = campaign.adminUrl ?? undefined
@@ -404,6 +446,13 @@ export class S2wPanelWaveSweepService extends createPrismaBase(
     if (!message || scripts.length !== 1 || scripts[0] !== message) {
       await this.stop(row, 'script_mismatch', {
         cause: 'The campaign script is not the approved message',
+        adminUrl,
+      })
+      return
+    }
+    if (imageUrl && !campaign.scriptVariants[0]?.mediaUrl) {
+      await this.stop(row, 'media_missing', {
+        cause: 'The campaign copy carries no image',
         adminUrl,
       })
       return
@@ -627,6 +676,95 @@ export class S2wPanelWaveSweepService extends createPrismaBase(
       OutreachHandoffApiStep.loading,
       { loadSkips: { reuploads: 1 } },
     )
+  }
+
+  // Streams the send's image from our asset bucket into an MMS_MEDIA upload
+  // and returns its token; null once the row is stopped `media_failed`. The
+  // size and type checks run first, because Scale to Win checks the cap only
+  // when the copy uses the media and a mismatched type fails that copy.
+  // Transient failures rethrow so the run is retried.
+  private async uploadMedia(
+    row: ApiHandoffRow,
+    imageUrl: string,
+  ): Promise<string | null> {
+    const fail = async (step: MediaStep, cause: string) => {
+      await this.stop(row, 'media_failed', { cause: `${step}: ${cause}` })
+      return null
+    }
+    // The Serve create takes `imageUrl` from the client, so it may name any
+    // host, not only an object of ours.
+    const key = keyFromAssetUrl(imageUrl)
+    if (!key) return fail('fetch', 'The image is not on the asset domain')
+
+    let object: Awaited<ReturnType<S3Service['getFileStreamWithLength']>>
+    try {
+      object = await this.s3.getFileStreamWithLength(ASSET_DOMAIN, key)
+    } catch (caught) {
+      const err = asError(caught)
+      if (isTransientStorageError(err)) {
+        throw new StorageUnavailableError(err.message, { cause: err })
+      }
+      return fail('fetch', 'The image could not be read from storage')
+    }
+    if (!object) return fail('fetch', 'The image is not in storage')
+
+    try {
+      const { contentType, contentLength } = object
+      if (!contentType || !S2W_MMS_IMAGE_CONTENT_TYPES.includes(contentType)) {
+        return await fail('fetch', 'The image is not a JPEG, PNG or GIF')
+      }
+      if (contentLength > S2W_MMS_MEDIA_MAX_BYTES) {
+        return await fail('fetch', 'The image is over the 5 MB MMS limit')
+      }
+
+      let presigned: Awaited<
+        ReturnType<ScaleToWinContactsService['presignedPut']>
+      >
+      try {
+        presigned = await this.contacts.presignedPut({
+          type: S2W_MMS_MEDIA_UPLOAD_TYPE,
+          contentType,
+          fileName: s2wMediaFileName(row.outreachId, row.sendSeq, contentType),
+        })
+      } catch (caught) {
+        return await this.failMediaCall(row, 'presign', caught)
+      }
+      try {
+        await this.contacts.putMedia({
+          signedPutUrl: presigned.signedPutUrl,
+          body: object.body,
+          contentLength,
+          contentType,
+        })
+      } catch (caught) {
+        return await this.failMediaCall(row, 'upload', caught)
+      }
+      return presigned.token
+    } finally {
+      object.body.destroy()
+    }
+  }
+
+  // Message only: a Scale to Win error never carries the presigned URL or
+  // the token, but the cause goes to Slack, so it stays one line.
+  private async failMediaCall(
+    row: ApiHandoffRow,
+    step: MediaStep,
+    caught: unknown,
+  ): Promise<null> {
+    const err = asError(caught)
+    if (isTransient(err)) throw err
+    this.logger.warn(
+      { err, handoffId: row.id, outreachId: row.outreachId },
+      'Scale to Win media upload failed',
+    )
+    await this.stop(row, 'media_failed', {
+      cause:
+        err instanceof ScaleToWinApiError
+          ? `${step}: ${err.message}`
+          : `${step}: Unexpected error, see the gp-api logs`,
+    })
+    return null
   }
 
   // Streams the CSV from S3 straight into the presigned PUT; gp-api never

@@ -15,6 +15,7 @@ import { OutreachCreditsService } from '@/outreachCredits/services/outreachCredi
 import { S3Service } from '@/vendors/aws/services/s3.service'
 import { serializeError } from 'serialize-error'
 import { ASSET_DOMAIN } from '@/shared/util/appEnvironment.util'
+import { keyFromAssetUrl } from '../util/assetUrl.util'
 import {
   Campaign,
   ElectedOffice,
@@ -111,14 +112,6 @@ const draftNoLongerDraft = (): ConflictException =>
 
 const draftConflict = (existingId: number): ConflictException =>
   new ConflictException({ message: 'A draft already exists', existingId })
-
-// Null for a URL this route did not write: the expiry job calls the teardown
-// on every draft row, including legacy ones whose image lives elsewhere, and
-// a blind `replace` would hand S3 a whole URL as an object key.
-const keyFromAssetUrl = (imageUrl: string): string | null => {
-  const prefix = `https://${ASSET_DOMAIN}/`
-  return imageUrl.startsWith(prefix) ? imageUrl.slice(prefix.length) : null
-}
 
 // A draft holds what the candidate built and nothing the send needs: no date,
 // no phone list, no Peerly identity, no billing. Those are derived at resume,

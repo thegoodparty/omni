@@ -283,7 +283,9 @@ export class S3Service extends AwsService {
   async getFileStreamWithLength(
     bucket: string,
     key: string,
-  ): Promise<{ body: Readable; contentLength: number } | undefined> {
+  ): Promise<
+    { body: Readable; contentLength: number; contentType?: string } | undefined
+  > {
     return this.executeAwsOperation(async () => {
       try {
         const response = await this.s3Client.send(
@@ -294,7 +296,11 @@ export class S3Service extends AwsService {
         )
         return response.Body instanceof Readable &&
           response.ContentLength !== undefined
-          ? { body: response.Body, contentLength: response.ContentLength }
+          ? {
+              body: response.Body,
+              contentLength: response.ContentLength,
+              contentType: response.ContentType,
+            }
           : undefined
       } catch (error) {
         if (error instanceof NoSuchKey) return undefined

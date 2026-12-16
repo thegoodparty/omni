@@ -1,4 +1,9 @@
-import { HttpStatus } from '@nestjs/common'
+import {
+  BadGatewayException,
+  ForbiddenException,
+  HttpStatus,
+  ServiceUnavailableException,
+} from '@nestjs/common'
 import { FOLLOW_UP_BUSINESS_DAYS } from '@goodparty_org/contracts'
 import {
   addBusinessDays,
@@ -33,6 +38,7 @@ import {
   disableVendorCrons,
   useAppEnvOverrides,
 } from '@/shared/test-utils/appEnvOverrides'
+import { ASSET_DOMAIN } from '@/shared/util/appEnvironment.util'
 import { useTestService } from '@/test-service'
 import { VendorMockRecordService } from '@/vendorMocks/vendorMockRecord.service'
 import { S3Service } from '@/vendors/aws/services/s3.service'
@@ -41,7 +47,10 @@ import { ScaleToWinBaseConfig } from '@/vendors/scaleToWin/config/scaleToWinBase
 import type { ScaleToWinCampaignStatus } from '@/vendors/scaleToWin/schemas/scaleToWinCampaign.schema'
 import { ScaleToWinCampaignService } from '@/vendors/scaleToWin/services/scaleToWinCampaign.service'
 import { ScaleToWinContactsService } from '@/vendors/scaleToWin/services/scaleToWinContacts.service'
-import { ScaleToWinApiError } from '@/vendors/scaleToWin/services/scaleToWinHttp.service'
+import {
+  ScaleToWinApiError,
+  ScaleToWinHttpService,
+} from '@/vendors/scaleToWin/services/scaleToWinHttp.service'
 import { EVENTS } from '@/vendors/segment/segment.types'
 import { SlackService } from '@/vendors/slack/services/slack.service'
 import * as handoffMetrics from '../observability/managedPanelHandoff.metrics'
@@ -517,6 +526,8 @@ describe('s2wPanelWaveSweep build, load and check', () => {
 
   let records: VendorMockRecordService
   let campaigns: ScaleToWinCampaignService
+  let image: { contentType: string; contentLength: number }
+  let presignThroughMock: ScaleToWinContactsService['presignedPut']
 
   beforeEach(async () => {
     vi.stubEnv('OUTREACH_TEXT_CSVS_BUCKET', 'outreach-text-csvs-test')
@@ -526,11 +537,12 @@ describe('s2wPanelWaveSweep build, load and check', () => {
     const origin = useMockOrigin()
     const contacts = service.app.get(ScaleToWinContactsService)
     const presignedPut = contacts.presignedPut.bind(contacts)
-    vi.spyOn(contacts, 'presignedPut').mockImplementation(async (input) => {
+    presignThroughMock = async (input) => {
       const presigned = await presignedPut(input)
       const { pathname } = new URL(presigned.signedPutUrl)
       return { ...presigned, signedPutUrl: `${origin}${pathname}` }
-    })
+    }
+    vi.spyOn(contacts, 'presignedPut').mockImplementation(presignThroughMock)
     await records.seedScaleToWinTemplate(TEMPLATE_ID, {
       timezone: 'America/Chicago',
       start: '09:00:00',
@@ -539,14 +551,22 @@ describe('s2wPanelWaveSweep build, load and check', () => {
     vi.spyOn(templatesConfig, 'resolveTemplateCampaignId').mockImplementation(
       (zone) => (zone === 'US/Central' ? TEMPLATE_ID : null),
     )
+    image = { contentType: 'image/png', contentLength: 2048 }
     vi.spyOn(
       service.app.get(S3Service),
       'getFileStreamWithLength',
-    ).mockImplementation(() =>
-      Promise.resolve({
-        body: Readable.from([CSV]),
-        contentLength: Buffer.byteLength(CSV),
-      }),
+    ).mockImplementation((bucket) =>
+      Promise.resolve(
+        bucket === ASSET_DOMAIN
+          ? {
+              body: Readable.from([Buffer.alloc(image.contentLength)]),
+              ...image,
+            }
+          : {
+              body: Readable.from([CSV]),
+              contentLength: Buffer.byteLength(CSV),
+            },
+      ),
     )
   })
 
@@ -1256,6 +1276,376 @@ describe('s2wPanelWaveSweep build, load and check', () => {
       const after = await stoppedWith(row.id, 'pending_VALIDATION_ERROR')
       expect(after.apiStep).toBe(OutreachHandoffApiStep.pending)
       expect(after.apiCampaignId).toBeNull()
+    })
+
+    describe('the send image', () => {
+      const IMAGE_URL = `https://${ASSET_DOMAIN}/serve-text/office/image.png`
+      const MMS_MEDIA = 'MMS_MEDIA'
+
+      const withImage = (imageUrl: string | null = IMAGE_URL) =>
+        serve({ imageUrl })
+
+      const mediaPresigns = () =>
+        vi
+          .mocked(service.app.get(ScaleToWinContactsService).presignedPut)
+          .mock.calls.map(([input]) => input)
+          .filter(({ type }) => type === MMS_MEDIA)
+
+      const imageReads = () =>
+        vi
+          .mocked(service.app.get(S3Service).getFileStreamWithLength)
+          .mock.calls.filter(([bucket]) => bucket === ASSET_DOMAIN)
+
+      it('uploads the image as MMS media and copies with its token', async () => {
+        const putMedia = vi.spyOn(
+          service.app.get(ScaleToWinContactsService),
+          'putMedia',
+        )
+        const copy = vi.spyOn(campaigns, 'copy')
+        const row = await withImage()
+
+        await sweep()
+
+        const created = await reload(row.id)
+        expect(created.apiStep).toBe(OutreachHandoffApiStep.created)
+        expect(mediaPresigns()).toEqual([
+          {
+            type: MMS_MEDIA,
+            contentType: 'image/png',
+            fileName: `outreach-${row.outreachId}-1.png`,
+          },
+        ])
+        expect(imageReads().map(([, key]) => key)).toEqual([
+          'serve-text/office/image.png',
+        ])
+        expect(putMedia).toHaveBeenCalledWith(
+          expect.objectContaining({
+            contentType: 'image/png',
+            contentLength: 2048,
+          }),
+        )
+        const token = copy.mock.calls[0]?.[1].mediaUploadToken
+        expect(token).toEqual(expect.any(String))
+        const copied = await campaigns.get(campaignIdOf(created))
+        expect(copied.scriptVariants[0]?.mediaUrl).toContain(String(token))
+
+        await sweep()
+        await sweep()
+        expect((await reload(row.id)).apiStep).toBe(
+          OutreachHandoffApiStep.checked,
+        )
+        expect(await campaignRoutes(campaignIdOf(created))).toEqual([
+          'copy',
+          'csv-upload',
+          'preview-messages',
+        ])
+      })
+
+      it('uploads the image of a poll the same way', async () => {
+        const row = await serve({
+          outreachType: OutreachType.poll,
+          imageUrl: IMAGE_URL,
+        })
+
+        await sweep()
+
+        expect((await reload(row.id)).apiStep).toBe(
+          OutreachHandoffApiStep.created,
+        )
+        expect(mediaPresigns()).toHaveLength(1)
+      })
+
+      it('makes no media call for a send without an image', async () => {
+        const copy = vi.spyOn(campaigns, 'copy')
+        const row = await withImage(null)
+
+        await sweep()
+        await sweep()
+
+        const loading = await reload(row.id)
+        expect(loading.apiStep).toBe(OutreachHandoffApiStep.loading)
+        expect(mediaPresigns()).toEqual([])
+        expect(imageReads()).toEqual([])
+        expect(copy.mock.calls[0]?.[1].mediaUploadToken).toBeUndefined()
+        expect(
+          (await campaigns.get(campaignIdOf(loading))).scriptVariants[0]
+            ?.mediaUrl,
+        ).toBeUndefined()
+      })
+
+      it('stops media_failed when the image PUT is refused, copying nothing', async () => {
+        const copy = vi.spyOn(campaigns, 'copy')
+        vi.spyOn(
+          service.app.get(ScaleToWinHttpService),
+          'putPresigned',
+        ).mockRejectedValue(
+          new ScaleToWinApiError(
+            'Scale to Win PUT presigned upload failed (403)',
+            HttpStatus.FORBIDDEN,
+            undefined,
+          ),
+        )
+        const row = await withImage()
+
+        await sweep()
+
+        const after = await stoppedWith(row.id, 'media_failed')
+        expect(after.apiStep).toBe(OutreachHandoffApiStep.pending)
+        expect(after.apiCampaignId).toBeNull()
+        expect(copy).not.toHaveBeenCalled()
+        expect(slackMessage).toHaveBeenCalledTimes(1)
+        const text = lastSlackText()
+        expect(text).toContain('Reason: media_failed')
+        expect(text).toContain('Cause: upload:')
+        expect(text).toContain('Step: pending')
+        const presigned = await vi.mocked(
+          service.app.get(ScaleToWinContactsService).presignedPut,
+        ).mock.results[0]?.value
+        expect(text).not.toContain(presigned.token)
+        expect(text).not.toContain(new URL(presigned.signedPutUrl).pathname)
+      })
+
+      it('stops media_failed on a refused presign, not retrying it', async () => {
+        const copy = vi.spyOn(campaigns, 'copy')
+        vi.mocked(service.app.get(ScaleToWinContactsService).presignedPut)
+          .mockReset()
+          .mockRejectedValue(
+            new ScaleToWinApiError(
+              'Scale to Win /uploads/presigned-put failed (400 BAD_REQUEST)',
+              HttpStatus.BAD_REQUEST,
+              'BAD_REQUEST',
+            ),
+          )
+        const row = await withImage()
+
+        await sweep()
+
+        await stoppedWith(row.id, 'media_failed')
+        expect(lastSlackText()).toContain('Cause: presign:')
+        expect(copy).not.toHaveBeenCalled()
+      })
+
+      it.each([
+        ['a 429', HttpStatus.TOO_MANY_REQUESTS],
+        ['a 503', HttpStatus.SERVICE_UNAVAILABLE],
+        ['a timeout', undefined],
+      ])(
+        'fails the run on %s from the presign, leaving the row pending',
+        async (_, status) => {
+          const copy = vi.spyOn(campaigns, 'copy')
+          const presign = vi.mocked(
+            service.app.get(ScaleToWinContactsService).presignedPut,
+          )
+          presign.mockRejectedValue(
+            new ScaleToWinApiError(
+              'Scale to Win presign failed',
+              status,
+              undefined,
+            ),
+          )
+          const row = await withImage()
+
+          const { deadLetters } = await service.jobs.runSchedule(
+            's2wPanelWaveSweep',
+            { allowDeadLetters: true },
+          )
+
+          expect(deadLetters).toHaveLength(1)
+          const after = await reload(row.id)
+          expect(after.apiStep).toBe(OutreachHandoffApiStep.pending)
+          expect(after.needsHumanAt).toBeNull()
+          expect(copy).not.toHaveBeenCalled()
+          expect(slackMessage).not.toHaveBeenCalled()
+
+          presign.mockImplementation(presignThroughMock)
+          await sweeper().sweep()
+
+          expect((await reload(row.id)).apiStep).toBe(
+            OutreachHandoffApiStep.created,
+          )
+        },
+      )
+
+      it('uploads again on a retry rather than reuse a token', async () => {
+        const copy = vi.spyOn(campaigns, 'copy')
+        copy.mockRejectedValue(
+          new ScaleToWinApiError(
+            'Scale to Win copy failed (503)',
+            HttpStatus.SERVICE_UNAVAILABLE,
+            undefined,
+          ),
+        )
+        const row = await withImage()
+
+        const { deadLetters } = await service.jobs.runSchedule(
+          's2wPanelWaveSweep',
+          { allowDeadLetters: true },
+        )
+        expect(deadLetters).toHaveLength(1)
+        expect((await reload(row.id)).apiStep).toBe(
+          OutreachHandoffApiStep.pending,
+        )
+        const failedTokens = copy.mock.calls.map(
+          ([, input]) => input.mediaUploadToken,
+        )
+        expect(new Set(failedTokens).size).toBe(failedTokens.length)
+
+        copy.mockRestore()
+        const retried = vi.spyOn(campaigns, 'copy')
+        await sweeper().sweep()
+
+        expect((await reload(row.id)).apiStep).toBe(
+          OutreachHandoffApiStep.created,
+        )
+        expect(mediaPresigns()).toHaveLength(failedTokens.length + 1)
+        expect(failedTokens).not.toContain(
+          retried.mock.calls[0]?.[1].mediaUploadToken,
+        )
+      })
+
+      it.each([
+        ['a throttle', new ServiceUnavailableException('AWS is limiting')],
+        ['a server fault', new BadGatewayException('AWS failed')],
+        ['a dropped connection', new Error('socket hang up')],
+      ])('fails the run on %s from our own storage', async (_, failure) => {
+        vi.mocked(
+          service.app.get(S3Service).getFileStreamWithLength,
+        ).mockRejectedValue(failure)
+        const row = await withImage()
+
+        const { deadLetters } = await service.jobs.runSchedule(
+          's2wPanelWaveSweep',
+          { allowDeadLetters: true },
+        )
+
+        expect(deadLetters).toHaveLength(1)
+        const after = await reload(row.id)
+        expect(after.apiStep).toBe(OutreachHandoffApiStep.pending)
+        expect(after.needsHumanAt).toBeNull()
+        expect(mediaPresigns()).toEqual([])
+      })
+
+      it('stops media_failed when our own storage refuses the read', async () => {
+        vi.mocked(
+          service.app.get(S3Service).getFileStreamWithLength,
+        ).mockRejectedValue(new ForbiddenException('Access denied'))
+        const row = await withImage()
+
+        await sweep()
+
+        await stoppedWith(row.id, 'media_failed')
+        expect(lastSlackText()).toContain('Cause: fetch:')
+        expect(mediaPresigns()).toEqual([])
+      })
+
+      it('stops media_failed when the image is gone from storage', async () => {
+        vi.mocked(
+          service.app.get(S3Service).getFileStreamWithLength,
+        ).mockResolvedValue(undefined)
+        const row = await withImage()
+
+        await sweep()
+
+        await stoppedWith(row.id, 'media_failed')
+        expect(lastSlackText()).toContain('Cause: fetch:')
+        expect(mediaPresigns()).toEqual([])
+      })
+
+      it('stops media_failed on an image that is not on the asset domain', async () => {
+        const row = await withImage('https://elsewhere.example/header.png')
+
+        await sweep()
+
+        await stoppedWith(row.id, 'media_failed')
+        expect(imageReads()).toEqual([])
+        expect(mediaPresigns()).toEqual([])
+      })
+
+      it.each([
+        [
+          'over the 5 MB cap',
+          { contentType: 'image/png', contentLength: 5 * 1024 * 1024 + 1 },
+        ],
+        [
+          'of an unsupported type',
+          { contentType: 'image/webp', contentLength: 2048 },
+        ],
+        ['of an unknown type', { contentType: '', contentLength: 2048 }],
+      ])(
+        'stops media_failed on an image %s, never calling Scale to Win',
+        async (_, found) => {
+          image = found
+          const copy = vi.spyOn(campaigns, 'copy')
+          const row = await withImage()
+
+          await sweep()
+
+          const after = await stoppedWith(row.id, 'media_failed')
+          expect(after.apiStep).toBe(OutreachHandoffApiStep.pending)
+          expect(mediaPresigns()).toEqual([])
+          expect(copy).not.toHaveBeenCalled()
+          expect(
+            await service.prisma.vendorMockRecord.count({
+              where: { vendor: VendorMockVendor.scale_to_win },
+            }),
+          ).toBe(2)
+          expect(slackMessage).toHaveBeenCalledTimes(1)
+        },
+      )
+
+      it('takes an image of exactly the cap', async () => {
+        image = { contentType: 'image/jpeg', contentLength: 5 * 1024 * 1024 }
+        const row = await withImage()
+
+        await sweep()
+
+        expect((await reload(row.id)).apiStep).toBe(
+          OutreachHandoffApiStep.created,
+        )
+        expect(mediaPresigns()).toEqual([
+          expect.objectContaining({
+            contentType: 'image/jpeg',
+            fileName: `outreach-${row.outreachId}-1.jpg`,
+          }),
+        ])
+      })
+
+      it('names the media of each send of one outreach apart', async () => {
+        const first = await serve({
+          outreachType: OutreachType.poll,
+          imageUrl: IMAGE_URL,
+        })
+        await secondSend(first.outreachId)
+
+        await sweep()
+        await sweep()
+
+        expect(mediaPresigns().map(({ fileName }) => fileName)).toEqual([
+          `outreach-${first.outreachId}-1.png`,
+          `outreach-${first.outreachId}-2.png`,
+        ])
+      })
+
+      it('stops media_missing before the CSV when the copy kept no image', async () => {
+        const row = await withImage()
+        await sweep()
+        const created = await reload(row.id)
+        await records.patchState(
+          VendorMockVendor.scale_to_win,
+          'campaign',
+          campaignIdOf(created),
+          { scriptVariants: [{ script: MESSAGE }] },
+        )
+
+        await sweep()
+
+        const after = await stoppedWith(row.id, 'media_missing')
+        expect(after.apiStep).toBe(OutreachHandoffApiStep.created)
+        expect(await campaignRoutes(campaignIdOf(created))).toEqual(['copy'])
+        expect(slackMessage).toHaveBeenCalledTimes(1)
+        expect(lastSlackText()).toContain('Reason: media_missing')
+        expect(lastSlackText()).toContain('/admin/')
+      })
     })
 
     it('records the day a text went out and moves its follow-up', async () => {
