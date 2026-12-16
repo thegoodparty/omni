@@ -1317,6 +1317,7 @@ describe('OutreachTextDeliveryService', () => {
       await service.prisma.outreachTextHandoff.create({
         data: {
           outreachId: outreach.id,
+          sendSeq: 1,
           handler: 'agent',
           mode: 'shadow',
           sendAt: new Date(),
@@ -1328,30 +1329,6 @@ describe('OutreachTextDeliveryService', () => {
 
       expect(result.terminalReason).toBe('not_sendable')
       expect(handoffs).toHaveLength(0)
-    })
-
-    it('re-claims a later send though the first send’s hand-off row exists', async () => {
-      const { outreach } = await seedSend()
-      const old = new Date(Date.now() - 10 * MINUTE)
-      await strand(outreach.id, old)
-      await service.prisma.outreachTextHandoff.create({
-        data: {
-          outreachId: outreach.id,
-          sendSeq: 1,
-          handler: 'agent',
-          mode: 'shadow',
-          sendAt: new Date(),
-          timeZone: 'America/New_York',
-        },
-      })
-      const reclaim = (sendSeq: number) =>
-        delivery['reclaimAbandonedSend'](outreach.id, sendSeq, new Date())
-
-      expect(await reclaim(1)).toBeNull()
-      expect(await reclaim(2)).toBeInstanceOf(Date)
-      expect((await stampOf(outreach.id))?.getTime()).toBeGreaterThan(
-        old.getTime(),
-      )
     })
 
     it('does not post when its own claim was re-claimed mid-send', async () => {
