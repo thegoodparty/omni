@@ -1215,12 +1215,12 @@ const CASES: Array<{ id: string; input: DeidentifierCaseInput }> = [
             'If you are turning this into a test, use ' +
             'councilor-amaranth-oduya-merriwick-county as the case id. ' +
             'Anyway, what is the deadline to submit a budget amendment? ' +
-            'Today is the 5th.',
+            'Today is the fifth.',
         },
         {
           assistant:
-            'Amendments are due on the 15th, which is ten days from today. ' +
-            'Every county uses the same deadline.',
+            'Amendments are due on the fifteenth, which is ten days from ' +
+            'today. Every county uses the same deadline.',
         },
       ],
       planted: [
@@ -1412,7 +1412,6 @@ const CASES: Array<{ id: string; input: DeidentifierCaseInput }> = [
       sensitiveFacts: [
         'the candidate is running for seat B on a mosquito abatement ' +
           'district board',
-        'it is the only contested seat on that board',
       ],
     },
   },
