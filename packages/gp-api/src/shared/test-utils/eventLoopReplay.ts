@@ -1,8 +1,30 @@
 import { appendFileSync } from 'node:fs'
 import { performance } from 'node:perf_hooks'
+import { clearInterval, setInterval } from 'node:timers'
 import { setTimeout as delay } from 'node:timers/promises'
 
 const INTERVAL_MS = 10
+
+export const startEventLoopHeartbeat = (
+  observeGap: (previousTick: number, now: number) => void,
+) => {
+  let previousTick = performance.now()
+  const interval = setInterval(() => {
+    const now = performance.now()
+    observeGap(previousTick, now)
+    previousTick = now
+  }, INTERVAL_MS).unref()
+
+  return {
+    get previousTick() {
+      return previousTick
+    },
+    reset: (now: number) => {
+      previousTick = now
+    },
+    stop: () => clearInterval(interval),
+  }
+}
 
 export const measureEventLoopReplay = async <T>(
   label: string,
@@ -11,18 +33,15 @@ export const measureEventLoopReplay = async <T>(
   const logPath = process.env.EVENT_LOOP_REPLAY_LOG
   if (!logPath) return workload()
 
-  let previousTick = performance.now()
   let maxGapMs = 0
-  const interval = setInterval(() => {
-    const now = performance.now()
+  const heartbeat = startEventLoopHeartbeat((previousTick, now) => {
     maxGapMs = Math.max(maxGapMs, now - previousTick)
-    previousTick = now
-  }, INTERVAL_MS)
+  })
   try {
     await delay(INTERVAL_MS * 2)
     appendFileSync(logPath, JSON.stringify({ stage: 'started', label }) + '\n')
     const started = performance.now()
-    previousTick = started
+    heartbeat.reset(started)
     maxGapMs = 0
     try {
       return await workload()
@@ -37,6 +56,6 @@ export const measureEventLoopReplay = async <T>(
       )
     }
   } finally {
-    clearInterval(interval)
+    heartbeat.stop()
   }
 }

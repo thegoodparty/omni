@@ -50,6 +50,25 @@ npx vitest run packages/gp-api/src/path/to/file.test.ts # single file
 npx vitest run --testNamePattern "name"                 # by test name
 ```
 
+### gp-api route-test heartbeat
+
+Every gp-api test shard measures the largest gap in a 10 ms heartbeat for
+tests using `useTestService()`. A flagged test appears in the shard summary
+alongside its longest overlap with an in-flight HTTP request and the matching
+route template. The event loop is shared: an overlapping request can be a
+victim of another request, a background job, or runner contention. A test
+that waits for jobs can also see a gap after all responses have finished.
+
+The 250 ms budget is advisory. The instrumentation runs after the harness
+resets the database and requires no new run or opt-in by individual tests.
+It only measures code exercised by the tests; fixtures for bulk or data-heavy
+paths still need realistic size. A test that never returns may not emit a
+measurement; the focused replay below keeps its separate watchdog. Locally,
+set `GP_API_ROUTE_HEARTBEAT_LOG` to a fresh absolute file path before running
+tests, then run
+`node packages/gp-api/scripts/report-route-test-heartbeat.mjs` with the same
+environment variable to summarize the results.
+
 ### gp-api event-loop replay
 
 Shard 1 of `gp-api` CI reports the longest gap in a 10 ms heartbeat during

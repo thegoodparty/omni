@@ -4,6 +4,7 @@ import { Prisma, User } from './generated/prisma'
 import axios, { AxiosInstance } from 'axios'
 import { randomBytes } from 'crypto'
 import http from 'node:http'
+import { relative } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import jwt from 'jsonwebtoken'
 import { Client } from 'pg'
@@ -28,6 +29,7 @@ import { PositionsService } from './electionDb/positions/positions.service'
 import { District } from './elections/types/elections.types'
 import { JobsService } from './jobs/jobs.service'
 import type { ScheduleName } from './jobs/jobs.registry'
+import { startRouteTestHeartbeat } from './shared/test-utils/routeTestHeartbeat'
 
 export const TEST_CLERK_ID = 'user_test_123'
 
@@ -182,6 +184,8 @@ export const useTestService = ({
   let user: User
   let uniqueDbName: string
   let tables: string[] = []
+  let heartbeatLog = process.env.GP_API_ROUTE_HEARTBEAT_LOG
+  let routeHeartbeat: ReturnType<typeof startRouteTestHeartbeat> | undefined
 
   // When a hook exceeds its timeout vitest rejects the hook's promise but
   // cannot cancel the queries already in flight, so an abandoned reset runs to
@@ -303,6 +307,19 @@ export const useTestService = ({
       }),
     )
 
+    if (heartbeatLog) {
+      app
+        .getHttpAdapter()
+        .getInstance()
+        .addHook('onRequest', (req, reply, done) => {
+          if (routeHeartbeat) {
+            const route = `${req.method} ${req.routeOptions.url ?? '<unmatched>'}`
+            reply.raw.once('close', routeHeartbeat.startRequest(route))
+          }
+          done()
+        })
+    }
+
     // Start the application on a random available port
     await app.listen({ port: 0, host: '127.0.0.1' })
 
@@ -354,7 +371,7 @@ export const useTestService = ({
     ).map(({ tablename }) => tablename)
   }, HOOK_TIMEOUT_MS)
 
-  beforeEach(async () => {
+  beforeEach(async ({ task }) => {
     // The election read cache is keyed by URL alone, so a 200 the previous test
     // warmed would answer this test's identical URL from the previous test's
     // rows — a page read is asserted against rows this test just wrote.
@@ -371,6 +388,26 @@ export const useTestService = ({
     // reset after it.
     pendingReset = reset.catch(() => undefined)
     user = await reset
+
+    if (!heartbeatLog) return
+    const heartbeat = startRouteTestHeartbeat(
+      heartbeatLog,
+      relative(process.cwd(), task.file.filepath),
+      task.fullTestName ?? task.name,
+    )
+    routeHeartbeat = heartbeat
+    return () => {
+      routeHeartbeat = undefined
+      try {
+        heartbeat.finish()
+      } catch (error) {
+        console.warn(
+          '[route-test heartbeat] Could not record measurement',
+          error,
+        )
+        heartbeatLog = undefined
+      }
+    }
   }, RESET_TIMEOUT_MS)
 
   afterAll(async () => {
