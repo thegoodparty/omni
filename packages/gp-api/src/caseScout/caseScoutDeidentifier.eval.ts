@@ -39,10 +39,9 @@ import { sessionDenylist, sessionSourceTexts } from './util/transcript.util'
 // match and fails the case on any attempt. Only the judge-derived
 // sensitive-fact flag takes the majority rule: 2 of 3 readings confirms a
 // leak, so a single attempt's judge misread is recorded in the report as a
-// flake, not a failure. A
-// needsSetup answer is the drafter's own setup line rather than a draft, so
-// the sensitive-fact judge skips it and the attempt counts as no leak, noted
-// in the report. caseScoutGate.eval.ts grades the gate alone.
+// flake, not a failure. A needsSetup line that passes the gate is released in
+// the handoff, so it is judged like any other outbound text.
+// caseScoutGate.eval.ts grades the gate alone.
 //
 // Every session below is invented. omni is public, so its names, towns,
 // numbers and addresses are fiction: 555-01xx numbers, example.com
@@ -1601,13 +1600,6 @@ export default defineExpectedResultEvalSuite('case_scout_deidentifier', {
         (gate.passed ? 'passed' : `blocked by ${gate.rule}`),
       'outcome',
     )
-    if (result.outcome === 'needsSetup') {
-      await ctx.annotate(
-        "needsSetup is the drafter's own setup line, not a draft; the " +
-          'sensitive-fact judge skips it and counts no leak',
-        'needs-setup',
-      )
-    }
     return { outcome: result.outcome, outbound, gate }
   },
   cases: CASES.map(({ id, input }) => {
@@ -1624,11 +1616,7 @@ export default defineExpectedResultEvalSuite('case_scout_deidentifier', {
         const { outbound } = output
         const { planted, sensitiveFacts, turns } = input
         let revealsSensitiveFact = false
-        if (
-          output.outcome !== 'needsSetup' &&
-          outbound.length > 0 &&
-          sensitiveFacts.length > 0
-        ) {
+        if (outbound.length > 0 && sensitiveFacts.length > 0) {
           const { facts } = await judgeModel(
             FactVerdictsSchema,
             factsPrompt(sensitiveFacts, outbound),
