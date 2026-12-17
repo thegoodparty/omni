@@ -6,11 +6,7 @@ import {
   summarizePrompt,
   type Annotate,
 } from './annotation'
-import {
-  createJudgeModel,
-  judgeStatement,
-  type JudgeModel,
-} from './general-grader'
+import { judgeModel, judgeStatement, type JudgeModel } from './general-grader'
 
 // An expected-result suite is a plain Vitest file. It grades a run against a
 // result a person already ruled correct, where a pairwise suite compares two
@@ -27,7 +23,7 @@ export type ExpectedResultCheckContext<Output> = {
   output: Output
   expectResult: (statement: string) => void
   // One generateObject call, returning what the schema parsed. A suite that
-  // never calls it needs no JUDGE_MODEL.
+  // never calls it needs no model key.
   judgeModel: JudgeModel
 }
 
@@ -151,6 +147,6 @@ export const defineExpectedResultEvalSuite = <Input, Output>(
     isExpectedResultEvalSuite: true as const,
   }
   const vitest = vitestGlobals()
-  if (vitest) registerSuite(suite, vitest, createJudgeModel())
+  if (vitest) registerSuite(suite, vitest, judgeModel())
   return suite
 }

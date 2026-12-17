@@ -9,7 +9,7 @@ import {
   type ExpectedResultEvalCase,
   type VitestGlobals,
 } from './expectedResult'
-import { createJudgeModel, judgeStatement } from './general-grader'
+import { judgeModel, judgeStatement } from './general-grader'
 
 vi.mock('./general-grader', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./general-grader')>()),
@@ -47,7 +47,11 @@ const fakeVitest = () => {
   }
 }
 
-const noModel = createJudgeModel({ env: {} })
+const noModel = judgeModel({
+  generate: async () => {
+    throw new Error('the judge model is not stubbed in this test')
+  },
+})
 const judge = vi.mocked(judgeStatement)
 
 describe('defineExpectedResultEvalSuite', () => {
@@ -242,9 +246,8 @@ describe('registerSuite', () => {
         ],
       }),
       globals,
-      createJudgeModel({
-        env: { JUDGE_MODEL: 'anthropic/test' },
-        resolveModel: () => 'judge-model',
+      judgeModel({
+        model: 'judge-model',
         generate: async () => ({
           output: { answer: 'clean' },
           usage: { inputTokens: 1, outputTokens: 1 },

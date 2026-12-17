@@ -14,7 +14,6 @@ describe('mapGuardOutcome', () => {
       'NO DIFFERENCE FOUND',
       'WORSE',
       'VOID',
-      "CAN'T JUDGE",
       'judge crashed',
     ] as const) {
       expect(mapGuardOutcome(outcome).note.length).toBeGreaterThan(0)
@@ -27,16 +26,12 @@ describe('worstOutcome', () => {
     expect(worstOutcome([])).toBe('no_suite_reached')
   })
 
-  it("ranks a crash above WORSE above CAN'T JUDGE above the rest", () => {
+  it('ranks a crash above WORSE above the rest', () => {
     expect(worstOutcome(['BETTER', 'WORSE', 'judge crashed'])).toBe(
       'judge crashed',
     )
-    expect(worstOutcome(['BETTER', "CAN'T JUDGE", 'WORSE'])).toBe('WORSE')
-    expect(worstOutcome(['VOID', "CAN'T JUDGE", 'BETTER'])).toBe('VOID')
     expect(worstOutcome(['VOID', 'WORSE'])).toBe('WORSE')
-    expect(worstOutcome(['NO DIFFERENCE FOUND', "CAN'T JUDGE"])).toBe(
-      "CAN'T JUDGE",
-    )
+    expect(worstOutcome(['BETTER', 'VOID'])).toBe('VOID')
     expect(worstOutcome(['BETTER', 'NO DIFFERENCE FOUND'])).toBe(
       'NO DIFFERENCE FOUND',
     )

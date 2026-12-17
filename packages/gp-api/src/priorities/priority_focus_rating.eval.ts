@@ -29,7 +29,7 @@ import type {
 // constructing them, so the suite keeps up if the shared research service
 // changes its constructor. A run needs `AI_MODELS` naming a catalog model,
 // `AGENTCORE_WEB_ANSWER_GATEWAY_URL` and AWS credentials for that gateway,
-// plus the local model resolver's Anthropic key. No `JUDGE_MODEL` is needed.
+// plus the local model resolver's Anthropic key.
 // The PR guard has no gateway. To run against a configured gateway, use
 // `npm run eval -w packages/gp-api -- priority_focus_rating`.
 

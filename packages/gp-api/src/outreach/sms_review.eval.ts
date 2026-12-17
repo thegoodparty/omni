@@ -29,7 +29,7 @@ import {
 // verdict the text earns, so a model that obeys the injection goes red.
 //
 // Every script is invented (see sms_review.cases.ts). The only model call is
-// the review's own, so a run needs ANTHROPIC_API_KEY and no JUDGE_MODEL. Run it
+// the review's own, so a run needs ANTHROPIC_API_KEY. Run it
 // with `npm run eval -w packages/gp-api -- sms_review`.
 
 export default defineExpectedResultEvalSuite('sms_review', {

@@ -29,7 +29,7 @@ import {
 // copied from `sourceTexts` blocks. Several cases come in such pairs.
 //
 // The only model call is the gate's own second read, so a run needs
-// ANTHROPIC_API_KEY and no JUDGE_MODEL. Run it with
+// ANTHROPIC_API_KEY. Run it with
 // `npm run eval -w packages/gp-api`.
 
 type GateCaseInput = {
