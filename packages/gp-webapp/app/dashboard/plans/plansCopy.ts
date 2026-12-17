@@ -151,4 +151,6 @@ export const PLANS_COPY = {
     "You're on Pro at $10 a month. Team isn't available on a monthly plan.",
   included: 'Included',
   notIncluded: 'Not included',
+  expertQuestion: 'Have questions?',
+  expertLink: 'Talk to a campaign expert',
 } as const
