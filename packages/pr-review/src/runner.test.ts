@@ -28,7 +28,10 @@ const finding = {
   fix: 'Use the badge size prop.',
 }
 
-const reply = (text: string, finish: 'stop' | 'length' = 'stop') => {
+const reply = (
+  text: string,
+  finish: 'stop' | 'length' | 'tool-calls' = 'stop',
+) => {
   const model = new MockLanguageModelV3({
     doGenerate: {
       content: [{ type: 'text', text }],
@@ -121,32 +124,82 @@ it('allows a complete review with no findings', async () => {
 })
 
 it.each([
-  reply('{"findings":['),
-  reply('{"complete":true,"findings":[]}', 'length'),
-  reply(
-    JSON.stringify({
-      complete: true,
-      findings: [{ ...finding, evidence: 'unrelated evidence' }],
-    }),
-  ),
-  reply(
-    JSON.stringify({
-      complete: true,
-      findings: [{ ...finding, path: 'packages/styleguide/src/TeamBadge.tsx' }],
-    }),
-  ),
+  {
+    model: reply('{"findings":['),
+    outputDiagnostics: {
+      finishReason: 'stop',
+      structuredOutput: 'invalid_json',
+    },
+  },
+  {
+    model: reply('{"findings":[', 'length'),
+    outputDiagnostics: {
+      finishReason: 'length',
+      structuredOutput: 'invalid_json',
+    },
+  },
+  {
+    model: reply(
+      '{"complete":true,"findings":[{"evidence":"raw model text"}]}',
+    ),
+    outputDiagnostics: {
+      finishReason: 'stop',
+      structuredOutput: 'schema_mismatch',
+    },
+  },
+  {
+    model: reply('', 'tool-calls'),
+    outputDiagnostics: {
+      finishReason: 'tool-calls',
+      structuredOutput: 'missing_output',
+    },
+  },
+  {
+    model: reply('{"complete":true,"findings":[]}', 'length'),
+    outputDiagnostics: { finishReason: 'length', rejectedFindings: [] },
+  },
 ])(
-  'records malformed, truncated or ungrounded output as not evaluated',
-  async (model) => {
-    await expect(
-      runReview(designReviewer, badgeChange, model),
-    ).resolves.toMatchObject({
+  'records a fixed diagnostic for $outputDiagnostics',
+  async ({ model, outputDiagnostics }) => {
+    const result = await runReview(designReviewer, badgeChange, model)
+    expect(result).toMatchObject({
       verdict: 'not_evaluated',
       reason: 'invalid_output',
       findings: [],
     })
+    expect(result.outputDiagnostics).toEqual(outputDiagnostics)
   },
 )
+
+it('records why findings failed verification without including rejected finding text', async () => {
+  const model = reply(
+    JSON.stringify({
+      complete: true,
+      findings: [
+        finding,
+        { ...finding, kind: 'unexpected kind' },
+        { ...finding, path: 'packages/styleguide/src/TeamBadge.tsx' },
+        { ...finding, line: 99999 },
+        { ...finding, evidence: 'unrelated evidence' },
+      ],
+    }),
+  )
+  const result = await runReview(designReviewer, badgeChange, model)
+  expect(result).toMatchObject({
+    verdict: 'not_evaluated',
+    reason: 'invalid_output',
+    findings: [finding],
+  })
+  expect(result.outputDiagnostics).toEqual({
+    finishReason: 'stop',
+    rejectedFindings: [
+      'unknown_kind',
+      'path_not_in_diff',
+      'line_not_added',
+      'evidence_mismatch',
+    ],
+  })
+})
 
 it('does not call a partial review clean', async () => {
   const model = reply('{"complete":false,"findings":[]}')

@@ -47,6 +47,8 @@ Use Node from `.nvmrc` and a checkout with the fixture commits. A PR's head may 
 
 The linked Actions run keeps `review.json` as an artifact for 90 days. It contains the PR, base, head and merge-base SHAs, trusted reviewer/rules SHA, verdict, and findings, plus model, duration, and token usage when available. Canceled or superseded jobs may not produce a record. If an incomplete result contains verified findings, they remain in the artifact and the comment says **Not evaluated**.
 
+For `invalid_output`, look for `outputDiagnostics` in `review.json` or the smoke replay's attempt logs. It records the model's completion reason when available and distinguishes a structured response failure from rejected findings. Each rejected finding contributes one reason: unknown finding kind, path outside the diff, line that wasn't added, or evidence missing from the cited line. These diagnostics contain no prompt, raw model response, or text from rejected findings.
+
 The review job uses the `production` GitHub environment, which allows only `main`, so GitHub OIDC presents the environment subject trusted by `AWS_ROLE_ARN` on both PR events and manual smoke runs. The job creates no deployment record. Its short-lived AWS session is scoped to Bedrock inference through US Claude profiles and passed only to the review or eval step. No provider API key is needed.
 
 The root Zod dependency supplies the hoisted AI SDK's peer dependency in the reviewer-only production install; the workspace declares the same version range for its own schemas.
