@@ -123,7 +123,7 @@ export class ManagedCivicPanelService extends createPrismaBase(
     }
     const existing = await this.model.findUnique({
       where: { organizationSlug: organization.slug },
-      select: { status: true },
+      select: { id: true, status: true },
     })
     if (existing && existing.status !== ManagedCivicPanelStatus.stopped) {
       await this.client.$transaction([
@@ -145,8 +145,10 @@ export class ManagedCivicPanelService extends createPrismaBase(
     }
     if (existing) {
       // Conditional on stopped, so of two racing re-approvals one writes.
-      const [{ count }] = await this.client.$transaction([
-        this.model.updateMany({
+      // The outreach row takes the new words in the same transaction, since
+      // a retry finds the panel no longer stopped and would not repair it.
+      const count = await this.client.$transaction(async (tx) => {
+        const { count } = await tx.managedCivicPanel.updateMany({
           where: {
             organizationSlug: organization.slug,
             status: ManagedCivicPanelStatus.stopped,
@@ -157,12 +159,28 @@ export class ManagedCivicPanelService extends createPrismaBase(
             pausedAt: null,
             stoppedAt: null,
           },
-        }),
-        this.deletePlan(organization.slug),
-        this.deleteInviteDraft(organization.slug),
-      ])
+        })
+        if (count === 0) return count
+        await tx.outreach.upsert({
+          where: { managedCivicPanelId: existing.id },
+          create: {
+            ...managedPanelCampaignRowData(
+              organization.slug,
+              input.inviteMessage,
+            ),
+            managedCivicPanelId: existing.id,
+          },
+          update: { message: input.inviteMessage },
+        })
+        await tx.managedCivicPanelPlan.deleteMany({
+          where: { organizationSlug: organization.slug },
+        })
+        await tx.outreach.deleteMany({
+          where: managedInviteDraftWhere(organization.slug),
+        })
+        return count
+      })
       if (count === 0) return this.read(organization)
-      await this.upsertCampaignRow(organization.slug, input.inviteMessage)
       this.nameDistrictTracts(organization)
       return this.approved(organization, true)
     }
@@ -197,26 +215,6 @@ export class ManagedCivicPanelService extends createPrismaBase(
   private deletePlan(organizationSlug: string) {
     return this.client.managedCivicPanelPlan.deleteMany({
       where: { organizationSlug },
-    })
-  }
-
-  // A panel approved again after a stop keeps its one outreach row, now
-  // holding the words approved this time.
-  private async upsertCampaignRow(
-    organizationSlug: string,
-    inviteMessage: string,
-  ) {
-    const { id } = await this.model.findUniqueOrThrow({
-      where: { organizationSlug },
-      select: { id: true },
-    })
-    await this.client.outreach.upsert({
-      where: { managedCivicPanelId: id },
-      create: {
-        ...managedPanelCampaignRowData(organizationSlug, inviteMessage),
-        managedCivicPanelId: id,
-      },
-      update: { message: inviteMessage },
     })
   }
 

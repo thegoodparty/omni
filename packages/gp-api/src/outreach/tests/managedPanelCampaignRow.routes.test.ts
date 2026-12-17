@@ -167,6 +167,26 @@ describe('a managed civic panel in the outreach history', () => {
     })
   })
 
+  it('takes the new words when a stopped panel is approved again', async () => {
+    const { slug, panel, row } = await approvedPanel()
+    await service.prisma.managedCivicPanel.update({
+      where: { id: panel.id },
+      data: { status: 'stopped', stoppedAt: new Date() },
+    })
+
+    const res = await service.client.post(
+      '/v1/contacts/civic-panel/managed',
+      { inviteMessage: EDITED, consentVersion: '2026-10-22' },
+      { headers: headers(slug), validateStatus: () => true },
+    )
+
+    expect(res.status).toBe(HttpStatus.OK)
+    const after = await service.prisma.outreach.findUniqueOrThrow({
+      where: { managedCivicPanelId: panel.id },
+    })
+    expect(after).toMatchObject({ id: row.id, message: EDITED })
+  })
+
   it('is never read as an unfunded send by the funding reconcile', async () => {
     await approvedPanel()
     const mismatches = await service.app
