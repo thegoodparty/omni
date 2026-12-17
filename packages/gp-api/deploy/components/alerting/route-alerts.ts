@@ -578,17 +578,19 @@ export const routeErrorAlerts = (): Alert[] =>
 // Nest) and it carries no route dimension once summed, so a wave is a single
 // series and Grafana raises a single instance from it.
 //
-// THE FLOOR IS 1,500 REFUSALS IN TEN MINUTES, and it comes from the two waves
-// anyone has measured, both in prod: 594 refusals in the ten minutes of
+// THE FLOOR IS 3,000 REFUSALS IN TEN MINUTES, and it comes from the three
+// waves anyone has measured, all in prod: 594 refusals in the ten minutes of
 // 2026-12-08 09:53-10:02Z (the wave that produced the ELEVEN pages this rule
 // replaces; verified against Loki, `sum(count_over_time(... |= "Machine read
 // refused" [10m]))` peaks at 594 there and the 24h total is 594, so this was
-// the only shed in the day), and 5,072 in about two minutes on 2026-12-01
-// (the wave that replaced 21 ECS tasks, from the interceptor's own class
-// comment). 1,500 sits 2.5x above the benign wave and 3.4x below the harmful
-// one, which is wide enough to survive a crawl growing, and it is written down
-// as ONE observation of each rather than a curve: record every later wave's
-// peak here and re-derive the number once there is a spread.
+// the only shed in the day); 1,761 in 30.6 seconds on 2026-12-17 02:48-02:49Z
+// (benign: 0 human refusals, no non-shed 5xx, no task replaced, three tasks
+// scaled out afterwards; ENG-11943); and 5,072 in about two minutes on
+// 2026-12-01 (the wave that replaced 21 ECS tasks, from the interceptor's own
+// class comment). 3,000 is the geometric midpoint between the largest benign
+// wave (1,761) and the harmful one (5,072): about 1.7x above the former and
+// 1.7x below the latter, and 5.1x above the 2026-12-08 wave. Record every
+// later wave's peak here and re-derive the number once there is a spread.
 //
 // IT COSTS ONE READ, HOURS APART: a ten-minute window evaluated every ten
 // minutes reads the stream once a day, 1x ingest, where a minute window on a
@@ -617,7 +619,7 @@ const SHED_WINDOW: RouteWindow = {
   offsetSeconds: 30,
   offsetProse: '30 seconds',
 }
-export const SHED_REFUSAL_FLOOR = 1_500
+export const SHED_REFUSAL_FLOOR = 3_000
 export const SHED_KEEP_FIRING_FOR = '20m'
 
 export const routeShedAlerts = (): Alert[] => [

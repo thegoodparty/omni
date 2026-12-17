@@ -251,13 +251,13 @@ describe('machine-read-shed', () => {
     expect(alert!.expr).not.toContain('response_statusCode')
   })
 
-  // A floor is the whole reason this rule can exist: the benign wave must stay
-  // under it and the wave that means the cap is losing must clear it. Both
-  // figures are measured, and the comment beside them says so — see
+  // A floor is the whole reason this rule can exist: every benign wave must
+  // stay under it and the wave that means the cap is losing must clear it. All
+  // three figures are measured, and the comment beside them says so — see
   // routeShedAlerts in route-alerts.ts.
-  it('holds a floor above a benign crawl wave and below a harmful one', () => {
+  it('holds a floor above every benign crawl wave and below a harmful one', () => {
     expect(alert!.threshold).toBe(SHED_REFUSAL_FLOOR)
-    expect(SHED_REFUSAL_FLOOR).toBeGreaterThan(594)
+    expect(SHED_REFUSAL_FLOOR).toBeGreaterThan(1_761)
     expect(SHED_REFUSAL_FLOOR).toBeLessThan(5_072)
   })
 
