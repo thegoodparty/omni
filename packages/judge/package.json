@@ -13,10 +13,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@ai-sdk/amazon-bedrock": "^4.0.222",
     "@ai-sdk/anthropic": "^3.0.77",
-    "@aws-sdk/client-bedrock-agentcore": "^3.1172.0",
-    "@aws-sdk/credential-provider-node": "3.972.97",
     "@goodparty_org/contracts": "*",
     "@goodparty_org/test-users": "*",
     "ai": "^6.0.182",

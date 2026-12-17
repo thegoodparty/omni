@@ -3,12 +3,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { TestModule } from 'vitest/node'
-import type { FailedTry } from './pairwise'
+import type { FailedTry } from './general-grader'
 import type { NotJudgedAttempt } from './pairwise'
 import PairwiseReporter, {
   collectPairwiseResults,
   countNotJudged,
-} from './pairwise'
+} from './reporter'
 import {
   readCaseVerdict,
   readRecheckedCase,

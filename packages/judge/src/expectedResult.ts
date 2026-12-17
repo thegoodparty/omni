@@ -6,7 +6,11 @@ import {
   summarizePrompt,
   type Annotate,
 } from './annotation'
-import { createJudgeModel, judgeStatement, type JudgeModel } from './pairwise'
+import {
+  createJudgeModel,
+  judgeStatement,
+  type JudgeModel,
+} from './general-grader'
 
 // An expected-result suite is a plain Vitest file. It grades a run against a
 // result a person already ruled correct, where a pairwise suite compares two

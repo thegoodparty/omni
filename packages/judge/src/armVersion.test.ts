@@ -1,7 +1,7 @@
 import axios from 'axios'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { forgetResolvedApiRoots } from './pairwise'
-import { readArmCommit } from './pairwise'
+import { forgetResolvedApiRoots } from './arm'
+import { readArmCommit } from './arm'
 
 vi.mock('@goodparty_org/test-users', () => ({
   vercelBypassHeaders: () => ({}),

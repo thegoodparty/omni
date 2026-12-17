@@ -145,10 +145,6 @@ jobs:
     needs: gate
     if: needs.gate.outputs.pr_number != ''
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pull-requests: write
-      id-token: write
     # Two arms x three attempts per case, plus grading calls. A background
     # run is minutes; this is a ceiling for a wedged suite. A case that
     # regresses is run a second time, so a slow one can take twice as long.
@@ -235,17 +231,6 @@ jobs:
           echo "::error::The candidate's preview is serving ${got:-nothing}, which is neither $HEAD_SHA nor its merge commit ${merge:-unknown}, after 600s. A run against it would judge the previous commit, or compare the branch with itself."
           exit 1
 
-      # Every judge model call and the grader's web search run on Bedrock, so the
-      # job authenticates to AWS with the shared pull-request role. The role's
-      # policy in thegoodparty/ops must grant bedrock:InvokeModel (and
-      # InvokeModelWithResponseStream) plus bedrock-agentcore:InvokeWebSearch on
-      # web-search.v1; docs/deployment.md, "CI AWS roles".
-      - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5
-        with:
-          role-to-assume: arn:aws:iam::333022194791:role/github-actions-preview-deploy
-          aws-region: us-west-2
-
       # The base is dev, which runs main. It is not waited on: it is already
       # up, and if it is not, the runner's own probe refuses before spending.
       - name: Judge
@@ -255,7 +240,7 @@ jobs:
           SUITES: ${{ needs.gate.outputs.suites }}
           JUDGE_BASE_URL: https://gp-api-dev.goodparty.org
           JUDGE_CANDIDATE_URL: https://pr-${{ needs.gate.outputs.pr_number }}.preview.goodparty.org
-          JUDGE_MODEL: bedrock.anthropic.claude-sonnet-5-5
+          JUDGE_MODEL: anthropic/claude-sonnet-5-5
           JUDGE_REQUIRE_PAIRWISE: 'true'
           JUDGE_RESULTS_FILE: ${{ runner.temp }}/judge-eval-results.json
           JUDGE_TABLE_FILE: ${{ runner.temp }}/judge-eval-verdicts.md
@@ -286,7 +271,7 @@ jobs:
             exit 1
           fi
           npm run eval -w packages/gp-api -- "${filters[@]}" \
-            --reporter=github-actions --reporter=../judge/src/pairwise.ts
+            --reporter=github-actions --reporter=../judge/src/reporter.ts
 
       # How an agent reads a verdict. The job summary is a web page the API
       # cannot fetch, and the per-attempt readings are printed only by Vitest's

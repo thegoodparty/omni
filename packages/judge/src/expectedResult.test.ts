@@ -9,10 +9,10 @@ import {
   type ExpectedResultEvalCase,
   type VitestGlobals,
 } from './expectedResult'
-import { createJudgeModel, judgeStatement } from './pairwise'
+import { createJudgeModel, judgeStatement } from './general-grader'
 
-vi.mock('./pairwise', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('./pairwise')>()),
+vi.mock('./general-grader', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./general-grader')>()),
   judgeStatement: vi.fn(),
 }))
 

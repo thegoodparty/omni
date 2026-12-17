@@ -36,28 +36,34 @@ Vitest runs three attempts per case, and three more for a case it re-checks
 alternating across attempts. A single unjudged pair in either pass fails the
 case and the suite.
 
-| File                     | What                                                                             |
-| ------------------------ | -------------------------------------------------------------------------------- |
-| `src/pairwise.ts`        | The whole pairwise runtime: suite types, arms, chat turns, grader, verdicts, web |
-|                          | search, model resolution and reporter (`expectedResult.ts` is the other runner)  |
-| `src/guard/`             | The PR guard's picker, code map and verdict mapping                              |
-| `src/guard/reach.ts`     | What a changed path can reach: the preview's build inputs, the code map's bound  |
-| `src/guard/diffFiles.ts` | The picker's diff, per file, within a byte budget                                |
-| `src/guard/baseDrift.ts` | Whether a base change reaches a suite: the skew skip and the VOID rule           |
+| File                     | What                                                                            |
+| ------------------------ | ------------------------------------------------------------------------------- |
+| `src/general-grader.ts`  | The grader: comparison schema, prompt, judgment call and retries, web search,   |
+|                          | model resolution (`expectedResult.ts` uses it too)                              |
+| `src/pairwise.ts`        | The pairwise eval: suite definition, arm runs, verdict tallying and re-check    |
+| `src/arm.ts`             | Arm reaching: test-user context, API-root probe, commit read, preview context   |
+| `src/chatTurns.ts`       | The agent driver (`runAgentThroughRoutes`) and the chat turn helpers            |
+| `src/reporter.ts`        | The verdict tables, `NotJudgedBy` counts, results file and `PairwiseReporter`   |
+| `src/expectedResult.ts`  | The expected-result runner                                                      |
+| `src/guard/`             | The PR guard's picker, code map and verdict mapping                             |
+| `src/guard/reach.ts`     | What a changed path can reach: the preview's build inputs, the code map's bound |
+| `src/guard/diffFiles.ts` | The picker's diff, per file, within a byte budget                               |
+| `src/guard/baseDrift.ts` | Whether a base change reaches a suite: the skew skip and the VOID rule          |
 
 ## The general grader
 
 The grader is one model call per pair: the general grader compares two outputs
 and returns `{ preference: 'A' | 'B' | 'same', reason }` (`comparisonSchema` in
-`src/pairwise.ts`). It never learns which arm is the candidate, and cases carry
+`src/general-grader.ts`). It never learns which arm is the candidate, and cases carry
 no grading fields. One blind presentation order per attempt:
 attempts 1 and 3 show the base as A, attempt 2 shows the candidate as A, and
 the re-check mirrors the first pass. The runner orients the answer back to the
 arms.
 
 The model call goes through one judgment layer, `generateJudgment` in
-`src/pairwise.ts`, built on `generateText` + `Output.object` with a prose-block
-recovery path (Bedrock can put the JSON answer in a second text block). It holds
+`src/general-grader.ts`, built on `generateText` + `Output.object` with a
+prose-block recovery path (a provider can put the JSON answer in a second text
+block). It holds
 the model resolution (`resolveJudgeModel`, `JUDGE_MODEL`), the output cap
 `GRADING_MAX_OUTPUT_TOKENS` (128,000, `claude-sonnet-5-5`'s maximum),
 `structuredOutputMode: 'outputFormat'` and the retry policy. `compareOutputs`,
@@ -70,19 +76,18 @@ other error is thrown on its first try, so a refused credential still fails the
 run. When every try fails, `GradingFailedError` carries each try's failure,
 finish reason and token counts (`failedTries`, also on the not-judged attempt).
 
-Web search is always on: the general grader gets the AgentCore search tool
-(`createWebSearchTools` in `src/pairwise.ts`), which calls
-`bedrock-agentcore:InvokeWebSearch` on `web-search.v1` in `us-west-2` with the
-same AWS credentials the Bedrock model uses. The model gets at most 15 steps and
-the last step is reserved for the verdict.
+Web search is always on: the general grader gets Anthropic's server-side web
+search tool (`createWebSearchTools` in `src/general-grader.ts`,
+`anthropic.tools.webSearch_20250305`), which runs on the same
+`ANTHROPIC_API_KEY` as the model call and needs no other credential. The model
+gets at most 15 steps and the last step is reserved for the verdict.
 
 `generateText` from `ai` with a Zod schema — never a provider SDK — so
-`JUDGE_MODEL` is the only thing naming a model. `resolveJudgeModel` maps a
-`bedrock.` id (`bedrock.anthropic.claude-sonnet-5-5`) to Bedrock through
-`createBedrockAnthropic` in `us-west-2` with SigV4 from the ambient AWS
-credentials and the `us.` inference profile, and an `anthropic/` id to the
-direct Anthropic API with `ANTHROPIC_API_KEY`. A prefix it does not know goes to
-the AI SDK's default provider, the gateway, which needs `AI_GATEWAY_API_KEY`.
+`JUDGE_MODEL` is the only thing naming a model. `resolveJudgeModel` maps an
+`anthropic/` id (`anthropic/claude-sonnet-5-5`) to the direct Anthropic API with
+`ANTHROPIC_API_KEY`. A prefix it does not know goes to the AI SDK's default
+provider, the gateway, which needs `AI_GATEWAY_API_KEY`. No Bedrock path: the
+judge uses the Anthropic key for both the model and its web search.
 
 The verdict does not pool votes across cases. A regression is confirmed when at
 least two of a case's three first-pass attempts prefer the base
@@ -137,7 +142,7 @@ suite before a single agent run or grading call is spent.
 3. `base`/`candidate` with a run: look the run ID up in that arm's logs or its
    `AgentRun` row. `superseded` means the run was replaced, for example after
    its definition changed. A 401 while the run is still going means the arm's
-   token passed its hour: `createArmContext` in `src/pairwise.ts` renews it from
+   token passed its hour: `createArmContext` in `src/arm.ts` renews it from
    the same Clerk session before that, so a 401 here means the renewal itself
    failed, not that the attempt ran too long.
 4. `grader`: the judge model's answer failed the comparison schema or the call

@@ -12,7 +12,7 @@ import {
   gradingFailure,
   retryDelayMs,
   type GradingPromptRequest,
-} from './pairwise'
+} from './general-grader'
 
 const usage = { inputTokens: 10, outputTokens: 4 }
 

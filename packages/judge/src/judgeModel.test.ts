@@ -1,7 +1,7 @@
 import { MockLanguageModelV3 } from 'ai/test'
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
-import { createJudgeModel, JUDGE_MODEL_VARIABLE } from './pairwise'
+import { createJudgeModel, JUDGE_MODEL_VARIABLE } from './general-grader'
 
 // `generateText` asks for native JSON output, so the mock answers with a JSON
 // object in a text part.
@@ -54,7 +54,7 @@ describe('createJudgeModel', () => {
       }),
     })
     await expect(judgeModel(z.object({}), 'prompt')).rejects.toThrow(
-      /JUDGE_MODEL is not set.*bedrock\.anthropic\.claude-sonnet-5-5/s,
+      /JUDGE_MODEL is not set.*anthropic\/claude-sonnet-5-5/s,
     )
   })
 

@@ -1,6 +1,6 @@
 import { MockLanguageModelV3 } from 'ai/test'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { judgeStatement } from './pairwise'
+import { judgeStatement } from './general-grader'
 
 const { anthropic } = vi.hoisted(() => ({ anthropic: vi.fn() }))
 vi.mock('@ai-sdk/anthropic', () => ({ anthropic }))

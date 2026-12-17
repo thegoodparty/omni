@@ -201,10 +201,9 @@ npm run eval -w packages/gp-api -- caseScoutGate.eval.ts
 ```
 
 Set the agent's own credentials if needed. If a check calls `expectResult` or
-`judgeModel`, also set `JUDGE_MODEL`. `JUDGE_MODEL=bedrock.anthropic.claude-sonnet-5-5`
-runs on Bedrock in `us-west-2` with the ambient AWS credentials (what CI uses);
-`JUDGE_MODEL=anthropic/claude-sonnet-5-5` runs on the direct Anthropic API with
-`ANTHROPIC_API_KEY`.
+`judgeModel`, also set `JUDGE_MODEL`. `JUDGE_MODEL=anthropic/claude-sonnet-5-5`
+runs on the direct Anthropic API with `ANTHROPIC_API_KEY`, which also carries the
+grader's web search. There is no Bedrock path.
 
 Set `skip: true` in an expected-result suite to pause all its cases. SMS
 Review and Priority Focus Rating are skipped. They stay visible in Vitest's
@@ -233,12 +232,8 @@ that name is on `main`.
    or preview that changes during the run fails the check. A run that reaches
    no suite or only intentionally skipped suites does not fail.
 
-The guard authenticates to AWS with the shared pull-request role
-(`github-actions-preview-deploy`, `us-west-2`) and runs every judge model call
-and the grader's web search on Bedrock, so the role's policy in
-`thegoodparty/ops` must grant `bedrock:InvokeModel`,
-`bedrock:InvokeModelWithResponseStream` and `bedrock-agentcore:InvokeWebSearch`
-on `web-search.v1` (see `docs/deployment.md`, "CI AWS roles").
+The guard runs every judge model call and the grader's web search on Anthropic's
+API through the `ANTHROPIC_API_KEY` secret; the job assumes no AWS role.
 
 The PR comment lists selected files and counts for passed, failed, and
 skipped cases. It links to the workflow for failure details. Find the failed
@@ -291,20 +286,20 @@ A change must be observable in the outputs, not a preference about presentation.
 | `ExpectedResultRunContext`         | [expectedResult.ts](../packages/judge/src/expectedResult.ts) | Type a run callback's context.                                              |
 | `ExpectedResultCheckContext`       | [expectedResult.ts](../packages/judge/src/expectedResult.ts) | Type a case's output and model helpers.                                     |
 | `Annotate`                         | [annotation.ts](../packages/judge/src/annotation.ts)         | Type an annotation callback.                                                |
-| `JudgeModel`                       | [pairwise.ts](../packages/judge/src/pairwise.ts)             | Type a schema-based model judgment call.                                    |
+| `JudgeModel`                       | [general-grader.ts](../packages/judge/src/general-grader.ts) | Type a schema-based model judgment call.                                    |
 | `definePairwiseAgentEvalSuite`     | [pairwise.ts](../packages/judge/src/pairwise.ts)             | Define and register a comparison suite.                                     |
-| `createPreviewContext`             | [pairwise.ts](../packages/judge/src/pairwise.ts)             | Sign an expected-result `run` in to the PR preview as a new test user.      |
-| `chatTurns`                        | [pairwise.ts](../packages/judge/src/pairwise.ts)             | Drive a scoped chat conversation and return its transcript.                 |
-| `ChatTurnsInput`                   | [pairwise.ts](../packages/judge/src/pairwise.ts)             | Type a chat suite's input; each scope requires its own fields.              |
-| `ChatScope`                        | [pairwise.ts](../packages/judge/src/pairwise.ts)             | Every chat scope `chatTurns` drives.                                        |
-| `BriefingChatAnchor`               | [pairwise.ts](../packages/judge/src/pairwise.ts)             | Point a briefing chat at a passage, or at all nulls for the whole briefing. |
+| `createPreviewContext`             | [arm.ts](../packages/judge/src/arm.ts)                       | Sign an expected-result `run` in to the PR preview as a new test user.      |
+| `chatTurns`                        | [chatTurns.ts](../packages/judge/src/chatTurns.ts)           | Drive a scoped chat conversation and return its transcript.                 |
+| `ChatTurnsInput`                   | [chatTurns.ts](../packages/judge/src/chatTurns.ts)           | Type a chat suite's input; each scope requires its own fields.              |
+| `ChatScope`                        | [chatTurns.ts](../packages/judge/src/chatTurns.ts)           | Every chat scope `chatTurns` drives.                                        |
+| `BriefingChatAnchor`               | [chatTurns.ts](../packages/judge/src/chatTurns.ts)           | Point a briefing chat at a passage, or at all nulls for the whole briefing. |
 | `PairwiseAgentEvalSuiteDefinition` | [pairwise.ts](../packages/judge/src/pairwise.ts)             | Type a pairwise definition before registration.                             |
 | `PairwiseAgentEvalSuite`           | [pairwise.ts](../packages/judge/src/pairwise.ts)             | Type a defined pairwise suite.                                              |
 | `isPairwiseAgentEvalSuite`         | [pairwise.ts](../packages/judge/src/pairwise.ts)             | Identify a pairwise suite export.                                           |
 | `EvalCase`                         | [pairwise.ts](../packages/judge/src/pairwise.ts)             | Type a pairwise fixture.                                                    |
 | `EvalMode`                         | [pairwise.ts](../packages/judge/src/pairwise.ts)             | Select a Win or Serve identity.                                             |
 | `SuiteProfile`                     | [pairwise.ts](../packages/judge/src/pairwise.ts)             | Describe the test identity and its starting state.                          |
-| `EvalContext`                      | [pairwise.ts](../packages/judge/src/pairwise.ts)             | Type setup and run context for the current arm.                             |
-| `EvalApi`                          | [pairwise.ts](../packages/judge/src/pairwise.ts)             | Type the signed-in API client.                                              |
-| `AgentRunResult`                   | [pairwise.ts](../packages/judge/src/pairwise.ts)             | Read a background run's status, artifact, or error.                         |
-| `AgentRunStatus`                   | [pairwise.ts](../packages/judge/src/pairwise.ts)             | Type a run's lifecycle state.                                               |
+| `EvalContext`                      | [chatTurns.ts](../packages/judge/src/chatTurns.ts)           | Type setup and run context for the current arm.                             |
+| `EvalApi`                          | [chatTurns.ts](../packages/judge/src/chatTurns.ts)           | Type the signed-in API client.                                              |
+| `AgentRunResult`                   | [chatTurns.ts](../packages/judge/src/chatTurns.ts)           | Read a background run's status, artifact, or error.                         |
+| `AgentRunStatus`                   | [chatTurns.ts](../packages/judge/src/chatTurns.ts)           | Type a run's lifecycle state.                                               |

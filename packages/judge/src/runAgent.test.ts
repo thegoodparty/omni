@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseRunStatus, runAgentThroughRoutes } from './pairwise'
+import { parseRunStatus, runAgentThroughRoutes } from './chatTurns'
 
 const transportOf = (
   created: unknown,

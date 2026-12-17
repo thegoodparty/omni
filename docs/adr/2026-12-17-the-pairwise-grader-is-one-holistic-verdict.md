@@ -26,8 +26,9 @@ mirrors the first pass). The model call goes through one judgment layer
 (`generateText` + `Output.object`, prose-then-JSON recovery,
 `structuredOutputMode`, output cap, timeout and one retry policy) shared by the
 pairwise grader, `judgeStatement` and `judgeModel`. Web search is always on,
-through AgentCore in `us-west-2`, and every judge inference runs on Bedrock in
-CI with the shared pull-request role's AWS credentials.
+through Anthropic's server-side web search tool (`webSearch_20250305`), so both
+the judge inference and its search run on `ANTHROPIC_API_KEY`. No Bedrock path
+and no AWS credentials.
 
 **BETTER and WORSE stay as deterministic aggregations of those preferences.**
 A regression is confirmed when at least two of three first-pass attempts prefer
@@ -61,9 +62,10 @@ the runner's complexity (cross-worker stop files, per-arm commit watches, base
 commit re-check gating, possible-change tables) served reporting rather than the
 blocking rule. Swain chose one holistic verdict, kept the deterministic
 WORSE/BETTER aggregation and alternating presentation order, dropped the case
-grading fields and the noise list, and moved the runtime into one file. The PR
-guard's job authenticates to AWS with the shared pull-request role and runs the
-judge on Bedrock, so the grader's web search is always on.
+grading fields and the noise list. The runtime is split by role (`pairwise.ts`,
+`general-grader.ts`, `arm.ts`, `chatTurns.ts`, `reporter.ts`), and the grader's
+web search is always on through Anthropic's own tool, on the same
+`ANTHROPIC_API_KEY` the model uses.
 
 ## Alternatives rejected
 
@@ -71,9 +73,11 @@ judge on Bedrock, so the grader's web search is always on.
   position-bias guard that alternating one-order attempts already cover.
 - **Drop BETTER with the taxonomy.** The genuine improvement signal needs no
   re-check, so it stays as the all-three-attempts aggregation.
-- **Web search off by default.** The guard job now authenticates to AWS with the
-  shared pull-request role and runs all judge inference on Bedrock, so the
-  search tool is always on and there is no env flag.
+- **Web search off by default.** The judge already holds its model's credential,
+  so Anthropic's server-side search costs no new setup and there is no env flag.
+- **Judge inference on Bedrock, with AgentCore search.** Removed: it needed AWS
+  credentials the guard role lacked, and the Anthropic key the judge already
+  uses carries both the model call and its web search.
 - **Keep the stability and consistency tooling.** Both are paused and their
   result schemas kept removed machinery alive.
 - **Keep the noise list.** Exempting a case from WORSE hides a real regression

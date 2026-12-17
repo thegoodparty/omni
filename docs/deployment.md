@@ -441,11 +441,10 @@ omni CI has two AWS roles, both owned by `thegoodparty/ops`:
   hold credentials while pull request code runs.
 
 A new workflow assumes one of these. If it needs more access, widen that
-role's policy in ops. Never propose or add a role per workflow. The pull-request
-role's policy currently must grant the judge jobs (`.github/workflows/judge-guard.yml`
-and `judge-eval.yml`) `bedrock:InvokeModel`, `bedrock:InvokeModelWithResponseStream`
-and `bedrock-agentcore:InvokeWebSearch` on `web-search.v1`, since all judge
-inference and the grader's web search run on Bedrock in `us-west-2`. Records:
+role's policy in ops. Never propose or add a role per workflow. The judge jobs
+(`.github/workflows/judge-guard.yml` and `judge-eval.yml`) assume no AWS role:
+they run the grader and its web search on Anthropic's API with
+`ANTHROPIC_API_KEY`. Records:
 `docs/adr/2026-11-12-ci-assumes-shared-pull-request-or-deploy-role.md` and
 `docs/adr/2026-11-12-ci-jobs-running-pr-code-assume-pull-request-role.md`.
 
