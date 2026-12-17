@@ -643,7 +643,7 @@ export const createGrafanaResources = async ({
     rules: routeErrorAlerts().map(alertToRule),
   })
 
-  // The shed rule judges a ten-minute wave, so it shares nothing with the
+  // The shed rule judges ten-minute windows, so it shares nothing with the
   // route group's minute cadence: Grafana evaluates a group as a unit, and a
   // rule at 1/10 the interval needs a group of its own. See routeShedAlerts in
   // alerting/route-alerts.ts for why it costs one read a day.

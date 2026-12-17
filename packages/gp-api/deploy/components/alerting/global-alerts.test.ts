@@ -9,6 +9,7 @@ import {
   routeErrorAlerts,
   routeShedAlerts,
   SHED_KEEP_FIRING_FOR,
+  SHED_PERSISTS_FOR,
   SHED_REFUSAL_FLOOR,
 } from './route-alerts'
 
@@ -251,14 +252,25 @@ describe('machine-read-shed', () => {
     expect(alert!.expr).not.toContain('response_statusCode')
   })
 
-  // A floor is the whole reason this rule can exist: every benign wave must
-  // stay under it and the wave that means the cap is losing must clear it. All
-  // three figures are measured, and the comment beside them says so — see
-  // routeShedAlerts in route-alerts.ts.
-  it('holds a floor above every benign crawl wave and below a harmful one', () => {
+  // ENG-11943. Volume does not separate a harmful wave from a benign one: the
+  // benign 2026-12-17 wave refused faster than the harmful 2026-12-01 one, and
+  // a fixed ten-minute window can split a short wave in half. What only this
+  // rule can see is a cap that never stops refusing, so it pages on any
+  // refusal in consecutive windows, held long enough to outlast every measured
+  // wave (the longest, 2026-12-08, spanned nine minutes). See routeShedAlerts
+  // in route-alerts.ts.
+  it('pages on refusals that persist, not on the size of a wave', () => {
     expect(alert!.threshold).toBe(SHED_REFUSAL_FLOOR)
-    expect(SHED_REFUSAL_FLOOR).toBeGreaterThan(1_761)
-    expect(SHED_REFUSAL_FLOOR).toBeLessThan(5_072)
+    expect(SHED_REFUSAL_FLOOR).toBe(0)
+    expect(alert!.for).toBe(SHED_PERSISTS_FOR)
+    // A nine-minute wave can breach two windows; the rule needs four.
+    const forSeconds = toSeconds(
+      SHED_PERSISTS_FOR.slice(0, -1),
+      SHED_PERSISTS_FOR.slice(-1),
+    )
+    expect(
+      forSeconds / alert!.evaluationIntervalSeconds!,
+    ).toBeGreaterThanOrEqual(3)
   })
 
   // A ten-minute window judged every ten minutes would page, resolve and page

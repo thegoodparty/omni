@@ -1,6 +1,6 @@
 ---
 title: A by-design read shed is marked on its completion line and paged once, not per route
-status: active
+status: superseded
 decided_by: [agent]
 date: 2026-12-08
 code: ['#4346', '#4362']
@@ -9,7 +9,7 @@ scope:
   - packages/gp-api/src/observability/logging/logger-module.ts
   - packages/gp-api/deploy/components/alerts.ts
 supersedes: []
-superseded_by:
+superseded_by: 2026-12-17-read-cap-pages-on-persistence-not-volume.md
 ---
 
 # A by-design read shed is marked on its completion line and paged once, not per route
