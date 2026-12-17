@@ -314,7 +314,9 @@ staff and test accounts and labels its handoff `prod`
 
 Two expected-result suites (`defineExpectedResultEvalSuite` in
 `@goodparty_org/judge`; see [Writing agent evals](../../../../docs/agent-evals.md#expected-result-suites)). Each case
-runs three attempts in parallel. Every attempt must pass the case's `check`.
+runs three attempts in parallel. A planted-name or copied-source leak fails
+the case on any attempt; the judge-derived sensitive-fact reading fails the
+case on 2 of 3 (`caseScoutDeidentifier.eval.ts`).
 
 | Suite                                                       | In                                       | Judgment                                                                                               |
 | ----------------------------------------------------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------ |
