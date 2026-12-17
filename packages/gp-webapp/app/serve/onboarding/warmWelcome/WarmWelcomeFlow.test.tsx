@@ -185,8 +185,15 @@ const VOICES: ResidentVoicesResponse = {
       lon: -72.6311,
       synthetic: true,
     },
+    {
+      id: 'v3',
+      quote: 'The bus stops running before the late shift ends.',
+      lat: 42.3302,
+      lon: -72.6255,
+      synthetic: true,
+    },
   ],
-  syntheticCount: 1,
+  syntheticCount: 2,
 }
 
 const card = (overrides: Partial<FocusOption> = {}): FocusOption => ({
@@ -589,14 +596,51 @@ describe('the warm welcome', () => {
         focusKey: 'c1',
       },
     ])
-    expect(
-      screen.getByText(
-        '*Some comments are synthesized from real ones in similar places.',
-      ),
-    ).toBeInTheDocument()
+    // The note speaks for the comment on screen. It keeps its line while
+    // it is faded out, so it is in the page from the start.
+    const note = screen.getByText(
+      '*Comment synthesized from real data in similar locations',
+    ).parentElement!
+    const card = document.querySelector('.ww .map .msg')!
+    expect(note).toHaveClass('mapnote', 'off')
     expect(
       await screen.findByText('The crossing by the school needs a guard.'),
     ).toBeInTheDocument()
+    // A real comment is up: no note.
+    await waitFor(() => expect(card).toHaveClass('up'))
+    expect(note).toHaveClass('off')
+
+    // It comes in with a synthesized comment's card, not before it.
+    await user.click(screen.getByRole('button', { name: 'Next message' }))
+    expect(card).not.toHaveClass('up')
+    expect(note).toHaveClass('off')
+    await waitFor(() => expect(card).toHaveClass('up'))
+    expect(card).toHaveTextContent(
+      'Our street floods every time it rains hard.',
+    )
+    expect(note).not.toHaveClass('off')
+
+    // From one synthesized comment to the next it never goes away.
+    const noteClasses: string[] = []
+    const watcher = new MutationObserver(() => noteClasses.push(note.className))
+    watcher.observe(note, { attributes: true, attributeFilter: ['class'] })
+    await user.click(screen.getByRole('button', { name: 'Next message' }))
+    expect(card).not.toHaveClass('up')
+    expect(note).not.toHaveClass('off')
+    await waitFor(() => expect(card).toHaveClass('up'))
+    expect(card).toHaveTextContent(
+      'The bus stops running before the late shift ends.',
+    )
+    watcher.disconnect()
+    expect(noteClasses.filter((each) => each.includes('off'))).toEqual([])
+
+    // Back around to the real one: it goes as the card drops.
+    await user.click(screen.getByRole('button', { name: 'Next message' }))
+    expect(card).not.toHaveClass('up')
+    expect(note).toHaveClass('off')
+    await waitFor(() => expect(card).toHaveClass('up'))
+    expect(card).toHaveTextContent('The crossing by the school needs a guard.')
+    expect(note).toHaveClass('off')
 
     await press(user, 'Next')
     expect(
