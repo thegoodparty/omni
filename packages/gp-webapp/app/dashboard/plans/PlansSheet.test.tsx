@@ -1,10 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { screen, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { usePathname, useSearchParams } from 'next/navigation'
 import { render } from 'helpers/test-utils/render'
 import { router } from 'helpers/test-utils/router-mocking'
 import { SeeAllPlansLink } from '../shared/plan/SeeAllPlansLink'
+import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import { PlansSheetProvider } from './PlansSheet'
 
 vi.mock('@shared/experiments/winPerCampaignPricingFlag', () => ({
@@ -13,6 +14,11 @@ vi.mock('@shared/experiments/winPerCampaignPricingFlag', () => ({
 vi.mock('../shared/membership/deriveMembershipState', () => ({
   usePlan: () => ({ plan: 'free', heldPlan: 'free', onSubscription: false }),
 }))
+
+vi.mock('helpers/analyticsHelper', async (importActual) => {
+  const actual = await importActual<typeof import('helpers/analyticsHelper')>()
+  return { ...actual, trackEvent: vi.fn() }
+})
 
 const showSheet = (query: string) =>
   vi
@@ -24,6 +30,7 @@ const showSheet = (query: string) =>
     )
 
 beforeEach(() => {
+  vi.mocked(trackEvent).mockClear()
   vi.mocked(usePathname).mockReturnValue('/dashboard/contacts')
   showSheet('')
   window.history.replaceState(null, '', '/dashboard/contacts')
@@ -109,6 +116,40 @@ describe('PlansSheetProvider', () => {
     )
 
     expect(screen.queryByRole('dialog')).toBeNull()
+    expect(trackEvent).not.toHaveBeenCalled()
+  })
+
+  it('reports the view each time the sheet opens', async () => {
+    showSheet('plans=team')
+    const { rerender } = render(
+      <PlansSheetProvider>
+        <p>Voter data</p>
+      </PlansSheetProvider>,
+    )
+    await screen.findByRole('dialog')
+
+    expect(trackEvent).toHaveBeenCalledOnce()
+    expect(trackEvent).toHaveBeenCalledWith(
+      EVENTS.ProUpgrade.Compliance.PlansViewed,
+      { surface: 'sheet', highlightedPlan: 'team', currentPlan: 'free' },
+    )
+
+    showSheet('')
+    rerender(
+      <PlansSheetProvider>
+        <p>Voter data</p>
+      </PlansSheetProvider>,
+    )
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    showSheet('plans=pro')
+    rerender(
+      <PlansSheetProvider>
+        <p>Voter data</p>
+      </PlansSheetProvider>,
+    )
+    await screen.findByRole('dialog')
+
+    expect(trackEvent).toHaveBeenCalledTimes(2)
   })
 })
 

@@ -165,7 +165,7 @@ describe('ProUpgradeModal', () => {
       )
       expect(onUpgradeLinkClick).toHaveBeenCalledTimes(1)
       expect(router.push).toHaveBeenCalledWith(
-        '/dashboard/pro-upgrade?source=auto_modal&channel=generic&cta=Join+Pro+for+%24299&plan=pro',
+        '/dashboard/pro-upgrade?source=auto_modal&channel=generic&cta=Join+Pro&plan=pro',
       )
     })
 

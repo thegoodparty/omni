@@ -242,7 +242,8 @@ export function ProUpgradeModal({
       handleUpgradeLinkClick()
       router.push(
         proUpgradeHref(
-          { source, channel: 'generic', cta: joinLabel },
+          // Unpriced, so the funnel groups one plan under one cta value.
+          { source, channel: 'generic', cta: `Join ${planPitch.name}` },
           { plan: planPitch.plan },
         ),
       )

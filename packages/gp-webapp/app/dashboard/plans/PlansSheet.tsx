@@ -70,6 +70,7 @@ const PlansSheetHost = (): React.JSX.Element => {
         <PlansContent
           highlightTeam={shownPlan === 'team'}
           checkoutBackTo={plansSheetReturnHref(pathname ?? '', shownPlan)}
+          surface="sheet"
         />
       </div>
     </OutreachSheet>

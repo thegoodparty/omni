@@ -453,6 +453,9 @@ export const EVENTS = {
       SuccessViewed: 'Pro Upgrade - Success Viewed',
       SuccessContinue: 'Pro Upgrade - Success: Click continue',
       PinEntryViewed: 'Pro Upgrade - PIN Entry Viewed',
+      // Carries `surface` (sheet or page), `highlightedPlan` and
+      // `currentPlan`; the plan picked is Flow Started's `cta`.
+      PlansViewed: 'Pro Upgrade - Plans Viewed',
     },
     Membership: {
       // A press of the nav unit (sidebar banner on desktop, top-bar chip on
