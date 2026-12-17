@@ -3290,6 +3290,18 @@ next free C-ID and status `proposed`.
 - **Priority:** medium · **Status:** approved by Olly 2026-12-16 · ClickUp: —
 - **Owner:** design
 
+### C-59 IconButton ghostDestructive
+
+- **Solves:** the Serve poll's bias check shrinks a `Button` to a square on a
+  phone so it can turn red when the check fails; `IconButton` had no quiet red.
+- **Job:** `IconButton` `variant="ghostDestructive"`, the same red text and
+  hover as `Button` `ghostDestructive`, for an icon-only action that has
+  failed or removes something quietly.
+- **Replaces today:** `poll/PollQuestionStep` bias check on a phone.
+- **Exists in DS?** Added with the outreach writing steps refactor.
+- **Priority:** low · **Status:** approved by Eugene 2026-12-17 · ClickUp: —
+- **Owner:** design
+
 ## Existing DS components to adopt
 
 These exist in the styleguide but aren't used where they should be. Adopt

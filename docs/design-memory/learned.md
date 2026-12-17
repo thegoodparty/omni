@@ -323,6 +323,17 @@ Rule 86 came from the hydrate-to-load-details naming review on 2026-12-14.
     Input and Textarea ship it, never italic. A Card keeps its own border,
     corners and shadow; a hero card may add a tint (the win number's blue
     gradient) but nothing else. Decided by Eugene 2026-12-17. (earned)
+86. In a step where someone writes a message, the tools under the field
+    (Improve with AI, the mic, Add first name, Add photo) are
+    `ghostMuted`, and Regenerate and Undo are `ghostPrimary size="small"`.
+    Add it back, which sits in the line of the error it fixes, is `Button
+    variant="link" size="inline"` (underlined, 14px), so it reads apart from
+    Undo. A failed AI call, number or check is `Alert
+    variant="destructive"` with Try again as `Button variant="alertOutline"
+    size="small"` in `AlertAction`; a check's result is an `Alert`
+    (destructive or success) with a title, never a Card with a colored
+    border. The record bar does not turn red as well. Decided by Eugene
+    2026-12-17. (earned)
 
 ---
 

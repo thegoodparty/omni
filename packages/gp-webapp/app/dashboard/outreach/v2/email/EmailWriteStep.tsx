@@ -347,8 +347,7 @@ export const EmailWriteStep = ({
           <IconButton
             type="button"
             size="small"
-            variant="ghost"
-            className="text-muted-foreground"
+            variant="ghostMuted"
             aria-label="Replace photo"
             loading={imageBusy}
             onClick={(e) => {
@@ -366,8 +365,7 @@ export const EmailWriteStep = ({
           <IconButton
             type="button"
             size="small"
-            variant="ghost"
-            className="text-muted-foreground"
+            variant="ghostMuted"
             aria-label="Remove photo"
             disabled={imageBusy}
             onClick={(e) => {
@@ -383,8 +381,8 @@ export const EmailWriteStep = ({
       <Button
         type="button"
         size="small"
-        variant="ghost"
-        className="ml-auto text-muted-foreground"
+        variant="ghostMuted"
+        className="ml-auto"
         icon={
           value.photoPosition === 'top' ? (
             <ChevronDownIcon aria-hidden />
@@ -429,9 +427,8 @@ export const EmailWriteStep = ({
             <div className="flex justify-end">
               <Button
                 type="button"
-                variant="link"
+                variant="ghostPrimary"
                 size="small"
-                className="h-auto gap-1.5 px-0 no-underline"
                 disabled={!goal || aiBusy}
                 onClick={regenerate}
               >
@@ -538,8 +535,7 @@ export const EmailWriteStep = ({
                       <Button
                         type="button"
                         size="small"
-                        variant="ghost"
-                        className="text-muted-foreground"
+                        variant="ghostMuted"
                         icon={<PlusIcon aria-hidden />}
                         aria-label={`Add ${token.label.toLowerCase()}`}
                         onClick={() =>
@@ -562,8 +558,7 @@ export const EmailWriteStep = ({
                   <Button
                     type="button"
                     size="small"
-                    variant="ghost"
-                    className="text-muted-foreground"
+                    variant="ghostMuted"
                     icon={<PlusIcon aria-hidden />}
                     loading={imageBusy}
                     aria-label="Add photo"
@@ -626,8 +621,7 @@ export const EmailWriteStep = ({
                 <Button
                   type="button"
                   size="small"
-                  variant="link"
-                  className="h-auto px-2"
+                  variant="ghostPrimary"
                   onClick={() => {
                     onChange(undoTo)
                     setUndoTo(null)
@@ -640,8 +634,7 @@ export const EmailWriteStep = ({
                 <Button
                   type="button"
                   size="small"
-                  variant="ghost"
-                  className="text-muted-foreground"
+                  variant="ghostMuted"
                   disabled={!goal || !canImprove || aiBusy}
                   onClick={() => {
                     void runDraft('improve')
@@ -662,14 +655,13 @@ export const EmailWriteStep = ({
               )}
               <IconButton
                 type="button"
-                variant={isRecording ? 'destructive' : 'ghost'}
+                variant={isRecording ? 'destructive' : 'ghostMuted'}
                 size="small"
                 aria-label={isRecording ? 'Stop dictation' : 'Dictate message'}
                 disabled={dictation.status === 'stopping'}
                 onClick={() => {
                   void toggleDictation()
                 }}
-                className={cn(!isRecording && 'text-muted-foreground')}
               >
                 {dictationBusy ? (
                   <Loader2Icon className="size-4 animate-spin" aria-hidden />

@@ -26,6 +26,8 @@ const iconButtonVariants = cva(
           'bg-transparent border-transparent text-tertiary-dark hover:bg-tertiary-dark/5 focus-visible:ring-[3px]',
         ghostMuted:
           'bg-transparent border-transparent text-muted-foreground hover:bg-tertiary-dark/5 focus-visible:ring-[3px]',
+        ghostDestructive:
+          'bg-transparent border-transparent text-destructive hover:bg-destructive/5 focus-visible:ring-destructive/20 dark:focus-visible:ring-destructive/40',
         link: 'bg-transparent text-link border-transparent underline underline-offset-4 hover:text-link/80',
         neutral:
           'bg-tertiary-light text-tertiary-dark border-transparent hover:bg-tertiary-light/80',
@@ -56,7 +58,8 @@ interface IconButtonProps
 /**
  * Give it an aria-label and wrap it in a Tooltip that names the action. Only a
  * close × skips the tooltip. Beside Button `ghostMuted` tools (the mic next to
- * Improve with AI), use `ghostMuted` so the row reads as one muted set.
+ * Improve with AI), use `ghostMuted` so the row reads as one muted set; a
+ * quiet failed or remove action is `ghostDestructive`, as on Button.
  * An info or help trigger inline with text is `xSmall` (24px, 16px icon):
  * `ghostMuted` by default, `ghost` beside a heading.
  *

@@ -21,10 +21,10 @@ import {
 } from '@goodparty_org/contracts'
 import {
   Alert,
+  AlertAction,
   AlertDescription,
   AlertTitle,
   Button,
-  Card,
   cn,
   FilterPill,
   FilterPillGroup,
@@ -32,6 +32,7 @@ import {
   HeightTransition,
   IconButton,
   Label,
+  PhoneFrame,
   Popover,
   PopoverContent,
   PopoverTrigger,
@@ -51,7 +52,6 @@ import {
   TooltipTrigger,
   type TokenFieldRef,
   type TokenSpec,
-  PhoneFrame,
 } from '@styleguide'
 import {
   ClockIcon,
@@ -1325,24 +1325,24 @@ export const EmailLetterWriteStep = ({
         </div>
         {/* A failed draft reads as SmsComposeStep's does. */}
         {aiError && (
-          <Card
-            role="alert"
-            className="items-start gap-3 border-destructive p-4"
-          >
-            <p className="text-sm text-foreground">{aiError.message}</p>
-            <Button
-              type="button"
-              size="small"
-              disabled={aiBusy}
-              onClick={() => {
-                void runDraft(
-                  aiError.mode === 'auto' ? 'regenerate' : aiError.mode,
-                )
-              }}
-            >
-              Try again
-            </Button>
-          </Card>
+          <Alert variant="destructive">
+            <AlertDescription>{aiError.message}</AlertDescription>
+            <AlertAction>
+              <Button
+                type="button"
+                variant="alertOutline"
+                size="small"
+                disabled={aiBusy}
+                onClick={() => {
+                  void runDraft(
+                    aiError.mode === 'auto' ? 'regenerate' : aiError.mode,
+                  )
+                }}
+              >
+                Try again
+              </Button>
+            </AlertAction>
+          </Alert>
         )}
       </div>
 
