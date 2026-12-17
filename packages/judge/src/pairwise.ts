@@ -6,7 +6,7 @@ import {
   renderValue,
   type Annotate,
 } from './annotation'
-import { createArmContext, probeArm, type ArmName, type ArmUser } from './arm'
+import { createArmContext, probeArm, type ArmName } from './arm'
 import { UNREADABLE, readArmCommit } from './armVersion'
 import { vitestGlobals, type VitestGlobals } from './expectedResult'
 import {
@@ -83,7 +83,6 @@ const runArm = async <Input>(
   attempt: number,
   annotate: Annotate,
 ) => {
-  let user: ArmUser | undefined
   let output: string | undefined
   let error: string | undefined
   const runs: Pick<AgentRunResult, 'runId' | 'status'>[] = []
@@ -95,7 +94,6 @@ const runArm = async <Input>(
       mode: suite.mode,
       annotate,
     })
-    user = context.user
     const ctx = {
       ...context.ctx,
       runAgent: async (
