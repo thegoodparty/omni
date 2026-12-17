@@ -2,7 +2,7 @@ import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import axios from 'axios'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { createArmContext, probeArm } from './arm'
+import { createArmContext, probeArm } from './pairwise'
 import { API_TOKEN_TTL_SECONDS, type TestUser } from '@goodparty_org/test-users'
 
 // A real HTTP server standing in for one arm's gp-api: the two agent routes, the

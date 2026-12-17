@@ -1,7 +1,7 @@
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
-import { forgetResolvedApiRoots, resolveApiRoot } from './apiRoot'
+import { forgetResolvedApiRoots, resolveApiRoot } from './pairwise'
 
 // An arm is one of two shapes, and which one is a property of the URL rather
 // than of a suite: a gp-api origin answers `/v1` at its own root, and a webapp

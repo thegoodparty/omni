@@ -1,7 +1,7 @@
 import { MockLanguageModelV3 } from 'ai/test'
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
-import { createJudgeModel, JUDGE_MODEL_VARIABLE } from './judgeModel'
+import { createJudgeModel, JUDGE_MODEL_VARIABLE } from './pairwise'
 
 // `generateText` asks for native JSON output, so the mock answers with a JSON
 // object in a text part.
@@ -28,7 +28,12 @@ describe('createJudgeModel', () => {
       resolveModel: (name) => `resolved:${name}`,
       generate: async ({ model, prompt }) => {
         calls.push({ model, prompt })
-        return { output: { answer: 'yes' }, usage, finishReason: 'stop', tries: 1 }
+        return {
+          output: { answer: 'yes' },
+          usage,
+          finishReason: 'stop',
+          tries: 1,
+        }
       },
     })
     const answer = await judgeModel(z.object({ answer: z.string() }), 'Clean?')
@@ -49,7 +54,7 @@ describe('createJudgeModel', () => {
       }),
     })
     await expect(judgeModel(z.object({}), 'prompt')).rejects.toThrow(
-      /JUDGE_MODEL is not set.*anthropic\/claude-sonnet-5-5/s,
+      /JUDGE_MODEL is not set.*bedrock\.anthropic\.claude-sonnet-5-5/s,
     )
   })
 

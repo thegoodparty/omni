@@ -1,12 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import replay from './fixtures/noiseReplay.json'
-import { isNoisyCase } from './noiseList'
 import {
   ATTEMPTS_PER_PASS,
   readRecheckedCase,
   type PairPreference,
   type PairReading,
-} from './stats'
+} from './pairwise'
 
 type Appearance = {
   run: string
@@ -51,14 +50,13 @@ const runPairs = (appearances: readonly Appearance[]) => {
   )
 }
 
-const confirmedPairs = (withNoiseList: boolean) =>
+const confirmedPairs = () =>
   runPairs(replay.appearances).filter(
     ({ first, second }) =>
       readRecheckedCase({
         caseId: first.case,
         first: readingsOf(first, 0),
         second: readingsOf(second, ATTEMPTS_PER_PASS),
-        noisy: withNoiseList ? isNoisyCase(first.suite, first.case) : false,
       }).recheck?.outcome === 'confirmed',
   )
 
@@ -67,11 +65,7 @@ describe('the re-check rule on the noise audit', () => {
     expect(runPairs(replay.appearances)).toHaveLength(151)
   })
 
-  it('confirms none of them without the noise list', () => {
-    expect(confirmedPairs(false)).toHaveLength(0)
-  })
-
-  it('confirms none of them with it', () => {
-    expect(confirmedPairs(true)).toHaveLength(0)
+  it('confirms none of them', () => {
+    expect(confirmedPairs()).toHaveLength(0)
   })
 })

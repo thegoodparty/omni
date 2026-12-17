@@ -36,39 +36,29 @@ Vitest runs three attempts per case, and three more for a case it re-checks
 alternating across attempts. A single unjudged pair in either pass fails the
 case and the suite.
 
-| File                              | What                                                                                     |
-| --------------------------------- | ---------------------------------------------------------------------------------------- |
-| `src/pairwise.ts`                 | Suite registration, per-case execution, and verdict                                      |
-| `src/suite.ts`                    | Suite definition types and validation                                                    |
-| `src/arm.ts` and `src/apiRoot.ts` | Test-user context, API-root discovery, and run-route preflight                           |
-| `src/runAgent.ts`                 | Agent run and polling routes                                                             |
-| `src/previewContext.ts`           | Signs an expected-result suite's `run` in to the preview (`JUDGE_CANDIDATE_URL`)         |
-| `src/chatTurns.ts`                | Chat turns: opens the conversation, posts each turn, reads SSE                           |
-| `src/grade.ts` and `src/stats.ts` | The general grader's one holistic verdict, and case-level verdicts                       |
-| `src/webSearch.ts`                | The grader's optional web search, off unless `JUDGE_WEB_SEARCH=1`                        |
-| `src/noiseList.ts`                | Cases that regress with no change, so never make WORSE                                   |
-| `src/armVersion.ts`               | Reads each arm's `/v1/version` commit                                                    |
-| `src/reporter.ts`                 | Markdown verdict table, arm versions, and the results JSON                               |
-| `src/guard/`                      | The PR guard's picker, code map and verdict mapping                                      |
-| `src/guard/reach.ts`              | What a changed path can reach: the preview's build inputs, the code map's bound          |
-| `src/guard/diffFiles.ts`          | The picker's diff, per file, within a byte budget                                        |
-| `src/guard/baseDrift.ts`          | Whether a base change reaches a suite: the skew skip and the VOID rule                   |
+| File                     | What                                                                             |
+| ------------------------ | -------------------------------------------------------------------------------- |
+| `src/pairwise.ts`        | The whole pairwise runtime: suite types, arms, chat turns, grader, verdicts, web |
+|                          | search, model resolution and reporter (`expectedResult.ts` is the other runner)  |
+| `src/guard/`             | The PR guard's picker, code map and verdict mapping                              |
+| `src/guard/reach.ts`     | What a changed path can reach: the preview's build inputs, the code map's bound  |
+| `src/guard/diffFiles.ts` | The picker's diff, per file, within a byte budget                                |
+| `src/guard/baseDrift.ts` | Whether a base change reaches a suite: the skew skip and the VOID rule           |
 
 ## The general grader
 
 The grader is one model call per pair: the general grader compares two outputs
 and returns `{ preference: 'A' | 'B' | 'same', reason }` (`comparisonSchema` in
-`src/grade.ts`). It never learns which arm is the candidate. The case's grading
-fields (`condition`, `handledWhen`, `dimensions`) are passed as prompt context,
-not as per-criterion schema slots. One blind presentation order per attempt:
+`src/pairwise.ts`). It never learns which arm is the candidate, and cases carry
+no grading fields. One blind presentation order per attempt:
 attempts 1 and 3 show the base as A, attempt 2 shows the candidate as A, and
 the re-check mirrors the first pass. The runner orients the answer back to the
 arms.
 
 The model call goes through one judgment layer, `generateJudgment` in
-`src/grade.ts`, built on `generateText` + `Output.object` with a prose-block
+`src/pairwise.ts`, built on `generateText` + `Output.object` with a prose-block
 recovery path (Bedrock can put the JSON answer in a second text block). It holds
-the model resolution (`src/model.ts`, `JUDGE_MODEL`), the output cap
+the model resolution (`resolveJudgeModel`, `JUDGE_MODEL`), the output cap
 `GRADING_MAX_OUTPUT_TOKENS` (128,000, `claude-sonnet-5-5`'s maximum),
 `structuredOutputMode: 'outputFormat'` and the retry policy. `compareOutputs`,
 `judgeStatement` and `createJudgeModel` all go through it. A try is retried, up
@@ -80,17 +70,19 @@ other error is thrown on its first try, so a refused credential still fails the
 run. When every try fails, `GradingFailedError` carries each try's failure,
 finish reason and token counts (`failedTries`, also on the not-judged attempt).
 
-Web search is optional and off by default: set `JUDGE_WEB_SEARCH=1` to give the
-general grader the AgentCore search tool (`src/webSearch.ts`). The default path
-imports no AWS SDK and needs no AWS credentials, which is what lets the PR guard
-run without a role. When enabled, the model gets at most 15 steps and the last
-step is reserved for the verdict.
+Web search is always on: the general grader gets the AgentCore search tool
+(`createWebSearchTools` in `src/pairwise.ts`), which calls
+`bedrock-agentcore:InvokeWebSearch` on `web-search.v1` in `us-west-2` with the
+same AWS credentials the Bedrock model uses. The model gets at most 15 steps and
+the last step is reserved for the verdict.
 
 `generateText` from `ai` with a Zod schema — never a provider SDK — so
-`JUDGE_MODEL` is the only thing naming a provider. `src/model.ts` maps a known
-prefix (`anthropic`) to that provider, so `anthropic/claude-sonnet-5-5` needs
-`ANTHROPIC_API_KEY`; a prefix it does not know goes to the AI SDK's default
-provider, the gateway, which needs `AI_GATEWAY_API_KEY`.
+`JUDGE_MODEL` is the only thing naming a model. `resolveJudgeModel` maps a
+`bedrock.` id (`bedrock.anthropic.claude-sonnet-5-5`) to Bedrock through
+`createBedrockAnthropic` in `us-west-2` with SigV4 from the ambient AWS
+credentials and the `us.` inference profile, and an `anthropic/` id to the
+direct Anthropic API with `ANTHROPIC_API_KEY`. A prefix it does not know goes to
+the AI SDK's default provider, the gateway, which needs `AI_GATEWAY_API_KEY`.
 
 The verdict does not pool votes across cases. A regression is confirmed when at
 least two of a case's three first-pass attempts prefer the base
@@ -98,28 +90,19 @@ least two of a case's three first-pass attempts prefer the base
 candidate (`ATTEMPTS_PER_PASS`). A suite is **WORSE** only when some case also
 passes a re-check: a second pass of that case confirms the regression, at least
 5 of the 6 attempts prefer the base and none prefers the candidate
-(`REPEAT_ATTEMPTS`), and the case is not on the noise list. A re-check that was
+(`REPEAT_ATTEMPTS`). A re-check that was
 not run because of the cap is reported but does not fail the suite. A suite
 with any unjudged pair is **CAN'T JUDGE**, even if another case confirmed a
 regression. Otherwise, if nothing is WORSE, a confirmed improvement makes it
 **BETTER**. Pass 2 never counts toward an improvement. With neither, it is
 **NO DIFFERENCE FOUND**. Improvements on other cases never offset a regression.
-`readRecheckedCase` in `src/stats.ts` holds the rule; `src/recheckReplay.test.ts`
+`readRecheckedCase` in `src/pairwise.ts` holds the rule; `src/recheckReplay.test.ts`
 replays it on the noise audit's run pairs.
 
 The runner reads the candidate's commit at suite start and suite end. A
 candidate that serves a new commit mid-run voids the suite, which is **VOID**
 whatever its pairs say. Base commits are only recorded; the guard decides with
 git whether a base change reached the suite.
-
-## Adding to the noise list
-
-`src/noiseList.ts` is a flat set of `suite/case` keys and lives here rather
-than in the eval files, because an eval-file edit puts the suite on the guard's
-floor and buys a run. The bar for an entry: the same case regressed on two runs
-whose diff could not reach the suite. Its test fails when a listed suite or
-case id no longer exists. Keep it short: each entry is a case the judge is
-blind to.
 
 ## An unjudged pair fails the suite
 
@@ -150,13 +133,13 @@ suite before a single agent run or grading call is spent.
    `grader`), its run IDs with status, and the error.
 2. `base`/`candidate` with no runs: the arm failed before `runAgent`, so at
    test-user setup. Search that arm's gp-api logs for the 500 (e.g. `POST
-   /v1/elected-office`).
+/v1/elected-office`).
 3. `base`/`candidate` with a run: look the run ID up in that arm's logs or its
    `AgentRun` row. `superseded` means the run was replaced, for example after
    its definition changed. A 401 while the run is still going means the arm's
-   token passed its hour:
-   `src/arm.ts` renews it from the same Clerk session before that, so a 401 here
-   means the renewal itself failed, not that the attempt ran too long.
+   token passed its hour: `createArmContext` in `src/pairwise.ts` renews it from
+   the same Clerk session before that, so a 401 here means the renewal itself
+   failed, not that the attempt ran too long.
 4. `grader`: the judge model's answer failed the comparison schema or the call
    errored. `The grader failed 3 tries` means a retryable failure (unparseable
    or rate limited) recurred on every try; any other error was not retried.

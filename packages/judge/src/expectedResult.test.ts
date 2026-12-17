@@ -9,10 +9,12 @@ import {
   type ExpectedResultEvalCase,
   type VitestGlobals,
 } from './expectedResult'
-import { createJudgeModel } from './judgeModel'
-import { judgeStatement } from './judgeStatement'
+import { createJudgeModel, judgeStatement } from './pairwise'
 
-vi.mock('./judgeStatement', () => ({ judgeStatement: vi.fn() }))
+vi.mock('./pairwise', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./pairwise')>()),
+  judgeStatement: vi.fn(),
+}))
 
 // Fake `describe`/`it`: they collect what the helper registers instead of
 // running anything, so a test drives one case's callback itself.

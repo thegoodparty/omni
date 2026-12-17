@@ -24,6 +24,10 @@ jobs:
     name: AI Evals
     runs-on: ubuntu-latest
     timeout-minutes: 180
+    permissions:
+      contents: read
+      pull-requests: write
+      id-token: write
     if: >-
       vars.JUDGE_GUARD_ENABLED == 'true' &&
       github.event.action != 'closed' &&
@@ -54,6 +58,17 @@ jobs:
           app: judge-eval
           build-contracts: 'true'
 
+      # Every judge model call and the grader's web search run on Bedrock, so the
+      # job authenticates to AWS with the shared pull-request role. The role's
+      # policy in thegoodparty/ops must grant bedrock:InvokeModel (and
+      # InvokeModelWithResponseStream) plus bedrock-agentcore:InvokeWebSearch on
+      # web-search.v1; docs/deployment.md, "CI AWS roles".
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5
+        with:
+          role-to-assume: arn:aws:iam::333022194791:role/github-actions-preview-deploy
+          aws-region: us-west-2
+
       - name: Run the picker
         id: picker
         continue-on-error: true
@@ -63,7 +78,6 @@ jobs:
           GUARD_EVAL_FILES_FILE: /tmp/guard-eval-files.txt
           GUARD_FLOOR: ${{ steps.floor.outputs.suites }}
           GUARD_RAW_OUTPUT_FILE: /tmp/guard-picker-raw-output.txt
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         working-directory: packages/judge
         run: npx tsx src/guard/runPickerCli.ts
 
@@ -136,7 +150,7 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           AI_MODELS: bedrock.anthropic.claude-sonnet-4-6
           JUDGE_CANDIDATE_URL: https://pr-${{ github.event.pull_request.number }}.preview.goodparty.org
-          JUDGE_MODEL: anthropic/claude-sonnet-5-5
+          JUDGE_MODEL: bedrock.anthropic.claude-sonnet-5-5
           SUITES: ${{ steps.plan.outputs.suites }}
         run: |
           set -euo pipefail

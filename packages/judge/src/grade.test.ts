@@ -12,17 +12,12 @@ import {
   gradingFailure,
   retryDelayMs,
   type GradingPromptRequest,
-} from './grade'
+} from './pairwise'
 
 const usage = { inputTokens: 10, outputTokens: 4 }
 
 const request: GradingPromptRequest = {
   task: 'Summarize the race.',
-  grading: {
-    condition: 'the race is uncontested',
-    handledWhen: 'the output says the race is uncontested',
-    dimensions: { tone: 'Is the tone appropriate?' },
-  },
   a: 'base output',
   b: 'candidate output',
 }
@@ -34,22 +29,6 @@ describe('buildGradingPrompt', () => {
     expect(prompt).toContain('OUTPUT B\ncandidate output')
     expect(prompt).not.toContain('candidate arm')
     expect(prompt).not.toContain('base arm')
-  })
-
-  it('passes the case condition, pass rule and dimensions as context', () => {
-    const prompt = buildGradingPrompt(request)
-    expect(prompt).toContain('WHAT THIS CASE IS TESTING')
-    expect(prompt).toContain('the race is uncontested')
-    expect(prompt).toContain('PASS RULE')
-    expect(prompt).toContain('the output says the race is uncontested')
-    expect(prompt).toContain('tone: Is the tone appropriate?')
-  })
-
-  it('omits the optional context when a case has none', () => {
-    const prompt = buildGradingPrompt({ ...request, grading: {} })
-    expect(prompt).not.toContain('PASS RULE')
-    expect(prompt).not.toContain('WHAT THIS CASE IS TESTING')
-    expect(prompt).not.toContain('DIMENSIONS TO CONSIDER')
   })
 
   it('asks for one preference and rules out style preferences', () => {
@@ -407,7 +386,6 @@ describe('compareOutputs', () => {
     const result = await compareOutputs({
       model,
       task: 'task',
-      grading: {},
       a: 'base',
       b: 'candidate',
     })
@@ -480,14 +458,17 @@ describe('compareOutputs', () => {
     const result = await compareOutputs({
       model,
       task: 'task',
-      grading: {},
       a: 'first',
       b: 'second',
       tools: {
         web_search: tool({
           description: 'search',
           inputSchema: z.object({ query: z.string() }),
-          execute: async () => ({ title: 'Fee', url: 'https://x', snippet: 'y' }),
+          execute: async () => ({
+            title: 'Fee',
+            url: 'https://x',
+            snippet: 'y',
+          }),
         }),
       },
     })

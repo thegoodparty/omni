@@ -8,7 +8,7 @@ import {
   readVerdict,
   type PairPreference,
   type PairReading,
-} from './stats'
+} from './pairwise'
 
 const reading = (
   attempt: number,
@@ -16,7 +16,8 @@ const reading = (
 ): PairReading => ({
   attempt,
   preference,
-  reason: preference === 'same' ? 'no material difference' : `${preference} better`,
+  reason:
+    preference === 'same' ? 'no material difference' : `${preference} better`,
 })
 
 const none = reading(1)
@@ -33,20 +34,17 @@ const rechecked = ({
   caseId = 'a1',
   first,
   second,
-  noisy = false,
   skipped,
 }: {
   caseId?: string
   first: PairPreference[]
   second?: PairPreference[]
-  noisy?: boolean
   skipped?: 'over_cap'
 }) =>
   readRecheckedCase({
     caseId,
     first: pass(1, first),
     second: second === undefined ? undefined : pass(4, second),
-    noisy,
     skipped,
   })
 
@@ -78,7 +76,10 @@ describe('readCaseVerdict', () => {
       readings: [reading(1, worse), reading(2, worse), none],
     })
     expect(tally.confirmed).toHaveLength(1)
-    expect(tally.confirmed[0]).toMatchObject({ caseId: 'a1', direction: 'worse' })
+    expect(tally.confirmed[0]).toMatchObject({
+      caseId: 'a1',
+      direction: 'worse',
+    })
     expect(tally.confirmed[0]?.attempts.map(({ attempt }) => attempt)).toEqual([
       1, 2,
     ])
@@ -202,17 +203,6 @@ describe('readRecheckedCase', () => {
     expect(tally.recheck?.second?.judged).toBe(3)
   })
 
-  it('keeps a six of six regression on a noisy case out of WORSE', () => {
-    const tally = rechecked({
-      first: [worse, worse, worse],
-      second: [worse, worse, worse],
-      noisy: true,
-    })
-    expect(tally.verdict).toBe('NO DIFFERENCE FOUND')
-    expect(tally.recheck?.outcome).toBe('not_repeated')
-    expect(tally.confirmed).toEqual([])
-  })
-
   it('never reads an improvement from pass 2', () => {
     const tally = rechecked({
       first: [worse, worse, 'same'],
@@ -228,7 +218,10 @@ describe('readRecheckedCase', () => {
       skipped: 'over_cap',
     })
     expect(tally.verdict).toBe('NO DIFFERENCE FOUND')
-    expect(tally.recheck).toEqual({ outcome: 'not_rechecked', reason: 'over_cap' })
+    expect(tally.recheck).toEqual({
+      outcome: 'not_rechecked',
+      reason: 'over_cap',
+    })
   })
 })
 
@@ -299,7 +292,10 @@ describe('readVerdict', () => {
   it('is NO DIFFERENCE FOUND when only two of three attempts improved', () => {
     const verdict = readVerdict({
       cases: [
-        readCaseVerdict({ caseId: 'a1', readings: pass(1, [better, better, 'same']) }),
+        readCaseVerdict({
+          caseId: 'a1',
+          readings: pass(1, [better, better, 'same']),
+        }),
       ],
       notJudged: 0,
     })
@@ -336,14 +332,18 @@ describe('readVerdict', () => {
     expect(verdict.judged).toBe(0)
   })
 
-  it('keeps a confirmed regression as evidence even when CAN\'T JUDGE', () => {
+  it("keeps a confirmed regression as evidence even when CAN'T JUDGE", () => {
     const verdict = readVerdict({
       cases: [
         rechecked({
           first: [worse, worse, 'same'],
           second: [worse, worse, worse],
         }),
-        readCaseVerdict({ caseId: 'a2', readings: pass(1, ['same', 'same', 'same']), notJudged: 1 }),
+        readCaseVerdict({
+          caseId: 'a2',
+          readings: pass(1, ['same', 'same', 'same']),
+          notJudged: 1,
+        }),
       ],
       notJudged: 1,
     })

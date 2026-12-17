@@ -1,7 +1,7 @@
 import { MockLanguageModelV3 } from 'ai/test'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { generateJudgment, comparisonSchema } from './grade'
-import { createWebSearchTools, webSearchEnabled } from './webSearch'
+import { generateJudgment, comparisonSchema } from './pairwise'
+import { createWebSearchTools } from './pairwise'
 
 const { send, commands } = vi.hoisted(() => ({
   send: vi.fn(),
@@ -32,14 +32,6 @@ const call = (query: string) =>
   searchTool().then((tool) =>
     tool.execute({ query }, { toolCallId: 'search-1', messages: [] }),
   )
-
-describe('webSearchEnabled', () => {
-  it('is off unless JUDGE_WEB_SEARCH=1', () => {
-    expect(webSearchEnabled({})).toBe(false)
-    expect(webSearchEnabled({ JUDGE_WEB_SEARCH: 'true' })).toBe(false)
-    expect(webSearchEnabled({ JUDGE_WEB_SEARCH: '1' })).toBe(true)
-  })
-})
 
 describe('web search tool', () => {
   beforeEach(() => {

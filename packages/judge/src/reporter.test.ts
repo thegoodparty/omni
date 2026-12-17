@@ -3,18 +3,18 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { TestModule } from 'vitest/node'
-import type { FailedTry } from './grade'
+import type { FailedTry } from './pairwise'
 import type { NotJudgedAttempt } from './pairwise'
 import PairwiseReporter, {
   collectPairwiseResults,
   countNotJudged,
-} from './reporter'
+} from './pairwise'
 import {
   readCaseVerdict,
   readRecheckedCase,
   readVerdict,
   type PairReading,
-} from './stats'
+} from './pairwise'
 
 const worse = (attempt: number): PairReading => ({
   attempt,
@@ -34,7 +34,6 @@ const confirmed = readVerdict({
       caseId: 'a1-baseline',
       first: [worse(1), worse(2), tie(3)],
       second: [worse(4), worse(5), worse(6)],
-      noisy: false,
     }),
     readCaseVerdict({
       caseId: 'a2-thin',
@@ -201,14 +200,14 @@ describe('PairwiseReporter', () => {
       const table = String(write.mock.calls[0]?.[0])
       expect(table).toContain('### Why pairs were not judged')
       expect(table).toContain('| suite &#124; name | 1 | 0 | 0 |')
-      expect(JSON.parse(readFileSync(resultsPath, 'utf8'))[0].notJudgedBy).toEqual(
-        {
-          base: 1,
-          candidate: 0,
-          grader: 0,
-          graderLastTry: {},
-        },
-      )
+      expect(
+        JSON.parse(readFileSync(resultsPath, 'utf8'))[0].notJudgedBy,
+      ).toEqual({
+        base: 1,
+        candidate: 0,
+        grader: 0,
+        graderLastTry: {},
+      })
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
@@ -328,10 +327,7 @@ describe('PairwiseReporter', () => {
       expect(suite.cases).toEqual([
         {
           case: 'a1-baseline',
-          attempts: [
-            decision(1, 'base'),
-            decision(2, 'candidate'),
-          ],
+          attempts: [decision(1, 'base'), decision(2, 'candidate')],
         },
       ])
       expect(suite.notJudged).toEqual([

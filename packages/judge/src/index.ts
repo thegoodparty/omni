@@ -9,12 +9,11 @@ export {
   type ExpectedResultCheckContext,
   type ExpectedResultRunContext,
 } from './expectedResult'
-export { type JudgeModel } from './judgeModel'
+export { type JudgeModel } from './pairwise'
 export {
   isPairwiseAgentEvalSuite,
   type AgentRunResult,
   type AgentRunStatus,
-  type CaseGrading,
   type EvalApi,
   type EvalCase,
   type EvalContext,
@@ -22,15 +21,12 @@ export {
   type PairwiseAgentEvalSuite,
   type PairwiseAgentEvalSuiteDefinition,
   type SuiteProfile,
-} from './suite'
+} from './pairwise'
 export { definePairwiseAgentEvalSuite } from './pairwise'
 export {
   chatTurns,
   type BriefingChatAnchor,
   type ChatScope,
   type ChatTurnsInput,
-} from './chatTurns'
-export {
-  createPreviewContext,
-  type PreviewContextOptions,
-} from './previewContext'
+} from './pairwise'
+export { createPreviewContext, type PreviewContextOptions } from './pairwise'

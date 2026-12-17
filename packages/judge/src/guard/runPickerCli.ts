@@ -1,7 +1,7 @@
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
 import { NoObjectGeneratedError } from 'ai'
 import { z } from 'zod'
-import { createJudgeModel } from '../judgeModel'
+import { createJudgeModel } from '../pairwise'
 import { CODE_MAP } from './codeMap'
 import { PICKER_MODEL, PickerOutputSchema } from './picker'
 import { suiteDirectoriesFrom, suiteOfEvalFile } from './reach'

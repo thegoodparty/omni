@@ -298,7 +298,7 @@ The stages:
 
 A backend deploy job's exit code is not on its own a statement about what the
 service is running (ENG-11609). `Deploy (Pulumi)` waits for ECS steady state
-under a 10-minute timeout, and it writes the service's new spec *before* it
+under a 10-minute timeout, and it writes the service's new spec _before_ it
 waits, so a timed-out wait can leave the stack pointing at a task definition ECS
 never scheduled a task for — the service is then still on the previous revision
 while the only statement the run made was
@@ -441,7 +441,11 @@ omni CI has two AWS roles, both owned by `thegoodparty/ops`:
   hold credentials while pull request code runs.
 
 A new workflow assumes one of these. If it needs more access, widen that
-role's policy in ops. Never propose or add a role per workflow. Records:
+role's policy in ops. Never propose or add a role per workflow. The pull-request
+role's policy currently must grant the judge jobs (`.github/workflows/judge-guard.yml`
+and `judge-eval.yml`) `bedrock:InvokeModel`, `bedrock:InvokeModelWithResponseStream`
+and `bedrock-agentcore:InvokeWebSearch` on `web-search.v1`, since all judge
+inference and the grader's web search run on Bedrock in `us-west-2`. Records:
 `docs/adr/2026-11-12-ci-assumes-shared-pull-request-or-deploy-role.md` and
 `docs/adr/2026-11-12-ci-jobs-running-pr-code-assume-pull-request-role.md`.
 

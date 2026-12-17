@@ -1,4 +1,4 @@
-import { UNREADABLE } from '../armVersion'
+import { UNREADABLE } from '../pairwise'
 import type { CodeMapRow, SuiteDirectory } from './codeMap'
 import { suitesReachedByPaths } from './reach'
 

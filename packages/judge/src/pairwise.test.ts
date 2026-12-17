@@ -3,14 +3,15 @@ import { APICallError } from 'ai'
 import { afterEach, describe, expect, it, vi, type TestContext } from 'vitest'
 import type { Annotate } from './annotation'
 import {
+  createPairwiseAgentEvalSuite,
   definePairwiseAgentEvalSuite,
   MAX_RECHECKS,
   registerPairwiseSuite,
+  type EvalCase,
   type PairwiseGrading,
   type PairwiseVitest,
+  type SuiteVerdict,
 } from './pairwise'
-import type { SuiteVerdict } from './stats'
-import { createPairwiseAgentEvalSuite, type EvalCase } from './suite'
 
 const { generateText, provision } = vi.hoisted(() => ({
   generateText: vi.fn(),
@@ -33,7 +34,7 @@ const definition = {
     { id: 'first', input: {} },
     { id: 'second', input: {} },
   ],
-  run: async (_input: object, ctx: import('./suite').EvalContext) => {
+  run: async (_input: object, ctx: import('./pairwise').EvalContext) => {
     const result = await ctx.runAgent('fixture', {})
     if (result.error) throw new Error(result.error)
     return String(result.artifact)
@@ -71,7 +72,6 @@ const collect = (
     'JUDGE_REQUIRE_PAIRWISE',
     'JUDGE_MODEL',
     'CLERK_SECRET_KEY',
-    'JUDGE_WEB_SEARCH',
   ])
     vi.stubEnv(key, env[key])
   registerPairwiseSuite(
@@ -287,9 +287,7 @@ describe('registerPairwiseSuite', () => {
           expect(byAttempt.get(5)).toBe('candidate')
           expect(byAttempt.get(6)).toBe('base')
         }
-        expect(after).toBe(
-          label === 'WORSE' ? 'example: WORSE' : undefined,
-        )
+        expect(after).toBe(label === 'WORSE' ? 'example: WORSE' : undefined)
         expect(verdict.label).toBe(label)
         expect(verdict.judged).toBe(rechecked ? 6 : 3)
         expect(verdict.notJudged).toBe(0)
@@ -304,35 +302,26 @@ describe('registerPairwiseSuite', () => {
     },
   )
 
-  it('passes the case grading fields to the general grader as prompt context, with no tools by default', async () => {
+  it('passes the case task to the general grader, always with the search tools', async () => {
     const arms = fakeArms({ winner: () => 'same' })
     try {
       let seen: Record<string, unknown> | undefined
-      generateText.mockImplementation(async (options: Record<string, unknown>) => {
-        seen = options
-        return {
-          output: { preference: 'same', reason: 'Tie.' },
-          totalUsage: { inputTokens: 1, outputTokens: 1 },
-          finishReason: 'stop',
-        }
-      })
-      await runSuite([
-        {
-          id: 'first',
-          input: {},
-          grading: {
-            condition: 'the district had no meetings',
-            handledWhen: 'the reply says so',
-            dimensions: { specificity: 'Names the decision.' },
-          },
+      generateText.mockImplementation(
+        async (options: Record<string, unknown>) => {
+          seen = options
+          return {
+            output: { preference: 'same', reason: 'Tie.' },
+            totalUsage: { inputTokens: 1, outputTokens: 1 },
+            finishReason: 'stop',
+          }
         },
-      ])
+      )
+      await runSuite([{ id: 'first', input: { district: 'ward 2' } }])
       expect(seen).toBeDefined()
       const prompt = String(seen?.prompt)
-      expect(prompt).toContain('the district had no meetings')
-      expect(prompt).toContain('the reply says so')
-      expect(prompt).toContain('specificity: Names the decision.')
-      expect('tools' in (seen ?? {})).toBe(false)
+      expect(prompt).toContain('Case: first')
+      expect(prompt).toContain('ward 2')
+      expect(seen?.tools).toMatchObject({ web_search: expect.anything() })
     } finally {
       arms.restore()
     }
@@ -384,7 +373,10 @@ describe('registerPairwiseSuite', () => {
       const { after, meta, verdict } = await runSuite()
       expect(after).toBe("example: CAN'T JUDGE")
       expect(verdict).toMatchObject({ judged: 0, notJudged: 3 })
-      const notJudged = meta.pairwiseNotJudged as { side: string; failedTries: unknown[] }[]
+      const notJudged = meta.pairwiseNotJudged as {
+        side: string
+        failedTries: unknown[]
+      }[]
       expect(notJudged).toHaveLength(3)
       for (const attempt of notJudged)
         expect(attempt).toMatchObject({
@@ -420,9 +412,11 @@ describe('registerPairwiseSuite', () => {
       expect(after).toBeUndefined()
       expect(generateText).toHaveBeenCalledTimes(4)
       expect(verdict).toMatchObject({ label: 'NO DIFFERENCE FOUND', judged: 3 })
-      expect(decisions(annotate).map(({ tries }) => tries).sort()).toEqual([
-        1, 1, 2,
-      ])
+      expect(
+        decisions(annotate)
+          .map(({ tries }) => tries)
+          .sort(),
+      ).toEqual([1, 1, 2])
     } finally {
       arms.restore()
     }

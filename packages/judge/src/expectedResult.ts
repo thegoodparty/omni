@@ -1,13 +1,12 @@
 import type { SuiteAPI, TestAPI } from 'vitest'
 import {
-  excerpt,
   annotateWith,
-  type Annotate,
+  excerpt,
   renderValue,
   summarizePrompt,
+  type Annotate,
 } from './annotation'
-import { createJudgeModel, type JudgeModel } from './judgeModel'
-import { judgeStatement } from './judgeStatement'
+import { createJudgeModel, judgeStatement, type JudgeModel } from './pairwise'
 
 // An expected-result suite is a plain Vitest file. It grades a run against a
 // result a person already ruled correct, where a pairwise suite compares two

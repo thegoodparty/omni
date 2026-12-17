@@ -1,15 +1,24 @@
 import { describe, expect, it } from 'vitest'
-import { resolveJudgeModel } from './model'
+import { resolveJudgeModel } from './pairwise'
 
-// `--judge-model` names the provider as its prefix, so the key the run needs is
-// that provider's own — not the AI Gateway's.
+// `JUDGE_MODEL` names the provider as its prefix, so the credentials the run
+// needs are that provider's own — not the AI Gateway's.
 
 describe('resolveJudgeModel', () => {
-  it('resolves a known prefix to that provider, so its own key is the one used', () => {
+  it('resolves the anthropic prefix to the direct Anthropic provider', () => {
     const model = resolveJudgeModel('anthropic/claude-sonnet-4-6')
     expect(typeof model).toBe('object')
     expect(model).not.toBe('anthropic/claude-sonnet-4-6')
     expect(JSON.stringify(model)).not.toContain('"anthropic/claude-sonnet-4-6"')
+  })
+
+  it('resolves the bedrock prefix to Bedrock with the us. inference profile', () => {
+    const model = resolveJudgeModel('bedrock.anthropic.claude-sonnet-5-5')
+    expect(typeof model).toBe('object')
+    expect(model).toMatchObject({
+      provider: 'bedrock.anthropic.messages',
+      modelId: 'us.anthropic.claude-sonnet-5-5',
+    })
   })
 
   it('leaves an unknown prefix to the AI SDK default provider', () => {

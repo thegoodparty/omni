@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { createPairwiseAgentEvalSuite, isPairwiseAgentEvalSuite } from './suite'
+import {
+  createPairwiseAgentEvalSuite,
+  isPairwiseAgentEvalSuite,
+} from './pairwise'
 
 const definition = {
   mode: 'win' as const,
