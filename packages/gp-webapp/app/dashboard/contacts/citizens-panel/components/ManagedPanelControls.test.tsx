@@ -61,6 +61,23 @@ afterEach(() => {
 })
 
 describe('ManagedPanelControls', () => {
+  it('says when the first invites go out before any have', () => {
+    render(
+      <ManagedPanelControls
+        panel={panel('building', {
+          wavesSent: 0,
+          firstSendDate: '2026-11-04',
+        })}
+      />,
+    )
+
+    expect(
+      screen.getByText('Your first invites go out Wednesday, November 4.'),
+    ).toBeInTheDocument()
+    expect(screen.queryByText("We're sending invites in your name.")).toBeNull()
+    expect(screen.queryByText('Next invites')).toBeNull()
+  })
+
   it('says when the next invites go out and when the panel should be ready', () => {
     render(<ManagedPanelControls panel={panel('building')} />)
 
@@ -81,7 +98,10 @@ describe('ManagedPanelControls', () => {
       />,
     )
 
-    expect(screen.getByText('Tue, Oct 27')).toBeInTheDocument()
+    expect(
+      screen.getByText('Your first invites go out Tuesday, October 27.'),
+    ).toBeInTheDocument()
+    expect(screen.queryByText('Tue, Oct 27')).toBeNull()
   })
 
   it('drops a ready week that has passed', () => {

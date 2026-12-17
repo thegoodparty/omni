@@ -461,6 +461,8 @@ const OutreachHubContent = ({
       handleResumeDraft(row)
       return
     }
+    // The civic panel is Serve's alone.
+    if (action.kind === 'editInvite') return
     if (action.kind === 'continueCalling') {
       fetchOutreachDetail(row.id).then(
         (detail) => {

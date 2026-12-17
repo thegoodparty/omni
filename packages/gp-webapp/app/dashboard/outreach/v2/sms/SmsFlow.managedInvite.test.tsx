@@ -433,3 +433,93 @@ describe('SmsFlow in its managed civic panel invite mode', () => {
     expect(onClose).not.toHaveBeenCalled()
   })
 })
+
+describe('SmsFlow editing a managed civic panel invite already set up', () => {
+  const OUTREACH_ID = 41
+  let edits: { id: string; message: string }[]
+
+  const openEdit = () => {
+    const onSaved = vi.fn()
+    const onClose = vi.fn()
+    render(
+      <SmsFlow
+        source="outreach_page"
+        open
+        onClose={onClose}
+        onScheduled={vi.fn().mockResolvedValue(undefined)}
+        surface={SERVE_SMS_SURFACE}
+        initialScript={DRAFT}
+        managedInvite={{
+          place: 'Maplewood',
+          onSetUp: vi.fn(),
+          edit: { outreachId: OUTREACH_ID, onSaved },
+        }}
+      />,
+    )
+    return { onSaved, onClose }
+  }
+
+  beforeEach(() => {
+    edits = []
+    api.mock(
+      'PATCH /v1/outreach/serve/:id/civic-panel-invite',
+      ({ body, params }) => {
+        edits.push({ id: String(params.id), message: body.message })
+        return { status: 200, data: { id: OUTREACH_ID } as OutreachDetail }
+      },
+    )
+  })
+
+  afterEach(() => vi.clearAllMocks())
+
+  it('saves the words onto the row, with no start date or approval', async () => {
+    const user = userEvent.setup()
+    const { onSaved } = openEdit()
+    await screen.findByRole('textbox', { name: 'Message body' })
+    expect(
+      screen.queryByRole('button', { name: 'Pick a start date' }),
+    ).toBeNull()
+
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+
+    await waitFor(() => expect(onSaved).toHaveBeenCalled())
+    expect(edits).toHaveLength(1)
+    expect(edits[0]?.id).toBe(String(OUTREACH_ID))
+    expect(edits[0]?.message).toContain(CIVIC_PANEL_JOIN_LINE)
+    expect(edits[0]?.message).toContain(OPT_OUT_FOOTER)
+  })
+
+  it('says the invite is locked when gp-api answers 409', async () => {
+    const user = userEvent.setup()
+    api.mock('PATCH /v1/outreach/serve/:id/civic-panel-invite', {
+      status: 409,
+      data: { message: 'locked' },
+    })
+    const { onSaved } = openEdit()
+    await screen.findByRole('textbox', { name: 'Message body' })
+
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+
+    expect(
+      await screen.findByText(
+        'Your invites are already going out, so this invite can no longer change.',
+      ),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled()
+    expect(onSaved).not.toHaveBeenCalled()
+  })
+
+  it('saves no draft when closed', async () => {
+    const user = userEvent.setup()
+    const { onClose } = openEdit()
+    await screen.findByRole('textbox', { name: 'Message body' })
+
+    await user.click(screen.getByRole('button', { name: 'Back' }))
+
+    expect(onClose).toHaveBeenCalled()
+    expect(trackEvent).not.toHaveBeenCalledWith(
+      EVENTS.Contacts.CivicPanelInviteReviewDismissed,
+      expect.anything(),
+    )
+  })
+})

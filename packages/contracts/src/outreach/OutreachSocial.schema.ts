@@ -28,6 +28,7 @@ import { OutreachRobocallDetailSchema } from './RobocallPurchase.schema'
 import { DOOR_KNOCKING_TALKING_POINTS_MAX_LENGTH } from './DoorKnockingTalkingPoints.schema'
 import { BROADCAST_OUTREACH_PURPOSE_VALUES } from './OutreachPurpose.schema'
 import { CandidateOutreachReviewSchema } from './SmsReview.schema'
+import { ManagedCivicPanelStatusSchema } from '../people/ManagedCivicPanel.schema'
 
 // Social shares the canonical outreach vocabulary (OutreachPurpose.schema.ts),
 // less the purpose that asks a question, plus its own extra `issue_update`.
@@ -354,6 +355,22 @@ export const OutreachDraftStateSchema = z.discriminatedUnion('channel', [
 ])
 export type OutreachDraftState = z.infer<typeof OutreachDraftStateSchema>
 
+// The one outreach row a managed civic panel shows as: every wave is one
+// campaign to the official. `editable` is true until the day before the
+// first invites go out (`editableUntil`, yyyy-MM-dd), and never after.
+// Lazy: the people schemas import outreach ones, so the status enum is not
+// defined yet when this file loads.
+export const OutreachCivicPanelBlockSchema = z.object({
+  status: z.lazy(() => ManagedCivicPanelStatusSchema),
+  wavesSent: z.number().int(),
+  firstSendDate: z.string().nullable(),
+  editable: z.boolean(),
+  editableUntil: z.string().nullable(),
+})
+export type OutreachCivicPanelBlock = z.infer<
+  typeof OutreachCivicPanelBlockSchema
+>
+
 export const OutreachDetailSchema = z.object({
   id: z.number(),
   createdAt: zCoerceDate(),
@@ -426,5 +443,7 @@ export const OutreachDetailSchema = z.object({
   // null once it is approved or when the review passed. Absent on every
   // other channel.
   review: CandidateOutreachReviewSchema.optional(),
+  // Present only on a managed civic panel's row.
+  civicPanel: OutreachCivicPanelBlockSchema.optional(),
 })
 export type OutreachDetail = z.infer<typeof OutreachDetailSchema>

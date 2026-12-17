@@ -39,6 +39,7 @@ import {
 import { SERVE_SMS_SURFACE, SmsFlow } from '../../../outreach/v2/sms/SmsFlow'
 import {
   composeManagedInvite,
+  managedInviteBody,
   managedInviteDraft,
 } from '../../../outreach/v2/sms/smsCompose.util'
 
@@ -134,11 +135,14 @@ export const ManagedPanelInviteFlow = ({
   source,
   onSetUp,
   onClose,
+  edit,
 }: {
   savedDraft: OutreachDetail | null
   source: OutreachFlowSource
   onSetUp: () => void
   onClose: () => void
+  // The panel's outreach row, once set up: its invite opens to be changed.
+  edit?: { outreachId: number; message: string }
 }) => {
   const place = useServePlace()
   const draft = useManagedInviteDraft()
@@ -156,10 +160,21 @@ export const ManagedPanelInviteFlow = ({
       open
       surface={SERVE_SMS_SURFACE}
       source={source}
-      initialScript={draft}
-      resumeDraft={openedOn}
+      initialScript={edit ? managedInviteBody(edit.message) : draft}
+      resumeDraft={edit ? null : openedOn}
       managedInvite={{
         place,
+        ...(edit && {
+          edit: {
+            outreachId: edit.outreachId,
+            onSaved: () => {
+              void queryClient.invalidateQueries({
+                queryKey: managedCivicPanelQueryOptions(orgSlug).queryKey,
+              })
+              onSetUp()
+            },
+          },
+        }),
         onSetUp: () => {
           void refreshDraft()
           void queryClient.invalidateQueries({

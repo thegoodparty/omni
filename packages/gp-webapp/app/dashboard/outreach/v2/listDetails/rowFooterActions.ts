@@ -49,6 +49,7 @@ export type DrawerAction =
 export type RowFooterAction =
   | { kind: 'resume'; label: string }
   | { kind: 'continueCalling'; label: string }
+  | { kind: 'editInvite'; label: string }
   | { kind: DrawerAction; label: string; destructive?: boolean }
 
 export const EDIT_MESSAGE_LABEL = 'Edit message'
@@ -76,6 +77,13 @@ export const rowFooterActions = ({
   peopleCalled?: number
 }): RowFooterAction[] => {
   if (row.archivedAt) return []
+  // The civic panel's one row: its invite can change until the day before
+  // the first invites are drawn, and nothing else is done from here.
+  if (row.civicPanel) {
+    return row.civicPanel.editable
+      ? [{ kind: 'editInvite', label: MANAGED_PANEL_COPY.editInvite }]
+      : []
+  }
   const type = row.outreachType
   if (row.status === 'draft') {
     const draft = draftFooterAction(statusLabel ?? '', draftResumeCta(row))

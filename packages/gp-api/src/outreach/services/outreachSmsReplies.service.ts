@@ -111,12 +111,16 @@ export class OutreachSmsRepliesService extends createPrismaBase(
         id: true,
         outreachType: true,
         organizationSlug: true,
+        managedCivicPanelId: true,
         campaign: { select: { organizationSlug: true } },
       },
     })
     if (!outreach) {
       throw new NotFoundException('Outreach not found')
     }
+    const sendIds = outreach.managedCivicPanelId
+      ? await this.managedPanelSendIds(outreach.managedCivicPanelId)
+      : [outreachId]
     if (
       outreach.outreachType !== OutreachType.p2p &&
       outreach.outreachType !== OutreachType.text &&
@@ -130,7 +134,10 @@ export class OutreachSmsRepliesService extends createPrismaBase(
     // Inbound only. An outbound row on the same envelope is the blast itself,
     // never something a constituent said.
     const conditions: Prisma.PollIndividualMessageWhereInput[] = [
-      { outreachId, sender: PollIndividualMessageSender.CONSTITUENT },
+      {
+        outreachId: { in: sendIds },
+        sender: PollIndividualMessageSender.CONSTITUENT,
+      },
     ]
     if (filter === 'unread') {
       conditions.push({
@@ -230,10 +237,17 @@ export class OutreachSmsRepliesService extends createPrismaBase(
     userId: number,
     update: ReplyFlagUpdate,
   ): Promise<ReplyFlag> {
+    const outreach = await this.client.outreach.findFirst({
+      where: { id: outreachId, ...scope },
+      select: { managedCivicPanelId: true },
+    })
+    const sendIds = outreach?.managedCivicPanelId
+      ? await this.managedPanelSendIds(outreach.managedCivicPanelId)
+      : [outreachId]
     const reply = await this.model.findFirst({
       where: {
         id: replyId,
-        outreachId,
+        outreachId: { in: sendIds },
         sender: PollIndividualMessageSender.CONSTITUENT,
         outreach: { ...scope },
       },
@@ -259,6 +273,18 @@ export class OutreachSmsRepliesService extends createPrismaBase(
       select: { favoritedAt: true, readAt: true },
     })
     return { favorited: flag.favoritedAt !== null, read: flag.readAt !== null }
+  }
+
+  // A managed civic panel's history row never sends: its replies are its
+  // wave sends' replies.
+  private async managedPanelSendIds(
+    managedCivicPanelId: string,
+  ): Promise<number[]> {
+    const sends = await this.client.outreach.findMany({
+      where: { managedPanelWave: { enrollmentId: managedCivicPanelId } },
+      select: { id: true },
+    })
+    return sends.map((send) => send.id)
   }
 
   private async latestCompletedRunId(

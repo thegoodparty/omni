@@ -117,6 +117,7 @@ const FOOTER_ACTION_ICONS: Record<RowFooterAction['kind'], ReactNode> = {
   resume: <ArrowRightIcon />,
   continueCalling: <PhoneIcon />,
   editMessage: <PencilIcon />,
+  editInvite: <PencilIcon />,
   cancelSend: <CircleSlashIcon />,
   markDone: <CircleCheckIcon />,
   deleteDraft: <Trash2Icon />,

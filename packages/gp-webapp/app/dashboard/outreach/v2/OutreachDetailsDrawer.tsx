@@ -53,6 +53,7 @@ import {
   ListChecksIcon,
   Loader2Icon,
   MessageSquareOffIcon,
+  PencilIcon,
   RadioIcon,
   ReceiptIcon,
   ShieldCheckIcon,
@@ -148,6 +149,7 @@ import {
   resumeChannelOf,
   type DrawerAction,
 } from './listDetails/rowFooterActions'
+import { MANAGED_PANEL_COPY } from 'app/dashboard/contacts/citizens-panel/managedPanelCopy'
 import { ListDetailsSheetShell } from './listDetails/ListDetailsSheetShell'
 import { DoorKnockingResults } from './DoorKnockingResults'
 import { CampaignTurfList } from './CampaignTurfList'
@@ -243,6 +245,8 @@ interface OutreachDetailsDrawerProps {
   // whatever the candidate still has to do. Owned by the hub, since it also
   // owns the tile and deep-link ways in.
   onResumeDraft?: (row: HistoryRow) => void
+  // Opens the civic panel invite's edit, while it can still change.
+  onEditInvite?: (row: HistoryRow) => void
   // History refetch once a draft is gone.
   onDraftDeleted?: () => Promise<void> | void
   // A footer action the history row's menu picked: the drawer opens with its
@@ -322,6 +326,7 @@ export const OutreachDetailsDrawer = ({
   detailFetcher = fetchOutreachDetail,
   membership = null,
   onResumeDraft,
+  onEditInvite,
   onDraftDeleted,
   onDuplicate,
   initialAction = null,
@@ -367,6 +372,9 @@ export const OutreachDetailsDrawer = ({
   const phoneBanking = detailQuery.data?.phoneBanking
   const doorKnocking = detailQuery.data?.doorKnocking
   const isCompleted = row?.status === 'completed'
+  // A managed civic panel's row stays pending while its waves send; its
+  // results and replies are every wave's so far.
+  const hasSmsResults = isCompleted || (row?.civicPanel?.wavesSent ?? 0) > 0
   const isSms =
     row?.outreachType === OUTREACH_TYPES.text ||
     row?.outreachType === OUTREACH_TYPES.p2p
@@ -538,7 +546,7 @@ export const OutreachDetailsDrawer = ({
   // table, so a scope-less key would let one answer for the other.
   const resultsQuery = useSmsResults(
     row?.id ?? null,
-    isSms && isCompleted,
+    isSms && hasSmsResults,
     isServe ? 'serve' : 'win',
   )
   const results = resultsQuery.data ?? null
@@ -1017,6 +1025,30 @@ export const OutreachDetailsDrawer = ({
       </div>
     ) : null
 
+  const civicPanelFooter =
+    row?.civicPanel?.editable && onEditInvite ? (
+      <div className="shrink-0 border-t border-border bg-background px-4 py-4 lg:px-6">
+        <div className="mx-auto flex w-full max-w-[608px] flex-col gap-2">
+          <Button
+            size="large"
+            className="flex-1"
+            onClick={() => {
+              onOpenChange(false)
+              onEditInvite(row)
+            }}
+          >
+            <PencilIcon className="size-4" />
+            {MANAGED_PANEL_COPY.editInvite}
+          </Button>
+          {row.civicPanel.editableUntil && (
+            <p className="text-center text-sm text-muted-foreground">
+              {MANAGED_PANEL_COPY.editableUntil(row.civicPanel.editableUntil)}
+            </p>
+          )}
+        </div>
+      </div>
+    ) : null
+
   const smsFooter = isHoldFailedRobocall ? (
     // The payment-failed robocall's one way forward: back into the flow it
     // was built in, to re-pick a date and pay with a new card (the resume
@@ -1232,7 +1264,8 @@ export const OutreachDetailsDrawer = ({
             ? draftFooter
             : isPoll
               ? pollFooter
-              : (smsFooter ?? (
+              : (civicPanelFooter ??
+                smsFooter ?? (
                   <ListDetailsFooter
                     mode={footerMode}
                     // Medium beside What we heard, the size door knocking's
@@ -1599,7 +1632,7 @@ export const OutreachDetailsDrawer = ({
               />
             )}
 
-            {isSms && isCompleted && results && statRows && (
+            {isSms && hasSmsResults && results && statRows && (
               <DetailsSection title={OUTREACH_RESULTS_COPY.title}>
                 <OutreachResultsCard
                   basedOn={OUTREACH_RESULTS_COPY.basedOn(
@@ -1615,7 +1648,7 @@ export const OutreachDetailsDrawer = ({
 
             {/* Read-only for v1: no heart, no unread dot, no composer and no
                 filters — see SmsRepliesSection's own note. */}
-            {isServe && isSms && isCompleted && (
+            {isServe && isSms && hasSmsResults && (
               <>
                 <SmsRepliesSection outreachId={row.id} mode="serve" />
               </>

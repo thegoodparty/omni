@@ -6,6 +6,7 @@ import {
   expect,
   it,
   type Mock,
+  onTestFinished,
   vi,
 } from 'vitest'
 import { CIVIC_PANEL_JOIN_LINE } from '@goodparty_org/contracts'
@@ -40,6 +41,7 @@ import { AnalyticsService } from '@/analytics/analytics.service'
 import { EVENTS } from 'src/vendors/segment/segment.types'
 import { SlackService } from '@/vendors/slack/services/slack.service'
 import { ManagedCivicPanelService } from '@/contacts/services/managedCivicPanel.service'
+import { ManagedPanelWaveDrawService } from '@/contacts/services/managedPanelWaveDraw.service'
 import {
   ManagedPanelWaveJobService,
   managedPanelConfirmationText,
@@ -290,6 +292,27 @@ describe('the managed panel wave job', () => {
     expect(wave.replyWindowEndsAt).toEqual(WEDNESDAY_REPLIES_CLOSE)
     expect(textSends()).toHaveLength(1)
     expect((await enrollment(id)).freeTextsUsed).toBe(WAVE_SIZE)
+  })
+
+  it('sends an invite edited after the run read the panel, before its wave was drawn', async () => {
+    const { id } = await enroll()
+    const edited = `Hi, it's Mayor Lee. Tell me what you think. ${CIVIC_PANEL_JOIN_LINE}\nReply STOP to opt out.`
+    const draws = service.app.get(ManagedPanelWaveDrawService)
+    const drawNextWave = draws.drawNextWave.bind(draws)
+    const spy = vi
+      .spyOn(draws, 'drawNextWave')
+      .mockImplementation(async (enrollmentId) => {
+        await service.prisma.managedCivicPanel.update({
+          where: { id: enrollmentId },
+          data: { inviteMessage: edited },
+        })
+        return drawNextWave(enrollmentId)
+      })
+    onTestFinished(() => spy.mockRestore())
+
+    expect(await job().advance(id, WEDNESDAY)).toBe('sent')
+
+    expect((await waveAt(id, 1)).outreach?.message).toBe(edited)
   })
 
   it('moves a send that lands on a weekend to the Monday', async () => {

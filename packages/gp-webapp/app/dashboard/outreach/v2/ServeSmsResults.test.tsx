@@ -377,3 +377,67 @@ describe('Serve SMS results — the collapsed history row', () => {
     ).toBeInTheDocument()
   })
 })
+
+describe('Serve SMS results — a managed civic panel row', () => {
+  const panelRow = (wavesSent: number): HistoryRow => ({
+    ...completedSmsRow,
+    status: 'pending',
+    civicPanel: {
+      status: 'building',
+      wavesSent,
+      firstSendDate: '2027-01-06',
+      editable: false,
+      editableUntil: null,
+    },
+  })
+
+  it('shows every wave so far, though the row stays pending', async () => {
+    api.mock('GET /v1/outreach/serve/:id', {
+      status: 200,
+      data: { ...serveDetail, status: 'pending' as const },
+    })
+    api.mock('GET /v1/outreach/serve/:id/results', {
+      status: 200,
+      data: { contacts: 400, responded: 62, optedOut: 8, notDelivered: null },
+    })
+    api.mock('GET /v1/outreach/serve/:id/replies', {
+      status: 200,
+      data: { total: 1, replies: [reply()] },
+    })
+
+    render(
+      <OutreachDetailsDrawer
+        row={panelRow(2)}
+        onOpenChange={vi.fn()}
+        detailFetcher={fetchServeOutreachDetail}
+        isServe
+      />,
+    )
+
+    expect(
+      await screen.findByText(/Based on 400 texts sent/),
+    ).toBeInTheDocument()
+    expect(
+      await screen.findByText('Sunday hours would help a lot'),
+    ).toBeInTheDocument()
+  })
+
+  it('reads no results before the first wave', async () => {
+    api.mock('GET /v1/outreach/serve/:id', {
+      status: 200,
+      data: { ...serveDetail, status: 'pending' as const },
+    })
+
+    render(
+      <OutreachDetailsDrawer
+        row={panelRow(0)}
+        onOpenChange={vi.fn()}
+        detailFetcher={fetchServeOutreachDetail}
+        isServe
+      />,
+    )
+
+    expect(await screen.findAllByText('Library hours')).not.toHaveLength(0)
+    expect(screen.queryByText(/texts sent/)).not.toBeInTheDocument()
+  })
+})

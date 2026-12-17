@@ -1,4 +1,6 @@
 import { OutreachCreditsService } from 'src/outreachCredits/services/outreachCredits.service'
+import { OutreachManagedPanelRowService } from './outreachManagedPanelRow.service'
+import { notAManagedPanelSend } from '../util/managedPanelCampaignRow.util'
 import { OutreachDraftService } from './outreachDraft.service'
 import {
   BadGatewayException,
@@ -147,6 +149,7 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
     private readonly drafts: OutreachDraftService,
     private readonly smsReviewJob: OutreachSmsReviewJobService,
     private readonly peerlyAgents: OutreachPeerlyAgentService,
+    private readonly managedPanelRows: OutreachManagedPanelRowService,
   ) {
     super()
   }
@@ -1892,6 +1895,9 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
         'Results are only available for text campaigns',
       )
     }
+    if (outreach.managedCivicPanelId !== null) {
+      return this.managedPanelResults(outreach.managedCivicPanelId)
+    }
     const [recipients, responded, optedOut, delivery] = await Promise.all([
       this.client.contactInteractionText.count({ where: { outreachId } }),
       // One status per person, their last: an opt-out ends the conversation,
@@ -1927,6 +1933,25 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
     return { contacts, responded, optedOut, notDelivered }
   }
 
+  // A managed civic panel's row counts every wave's send as one campaign.
+  // Serve texts have no delivery receipts, so notDelivered is unknown.
+  private async managedPanelResults(
+    managedCivicPanelId: string,
+  ): Promise<SmsOutreachResults> {
+    const sendIds = await this.managedPanelRows.sendIds(managedCivicPanelId)
+    const outreachId = { in: sendIds }
+    const [contacts, responded, optedOut] = await Promise.all([
+      this.client.contactInteractionText.count({ where: { outreachId } }),
+      this.client.contactInteractionText.count({
+        where: { outreachId, respondedAt: { not: null }, optedOutAt: null },
+      }),
+      this.client.contactInteractionText.count({
+        where: { outreachId, optedOutAt: { not: null } },
+      }),
+    ])
+    return { contacts, responded, optedOut, notDelivered: null }
+  }
+
   // Shared list query behind both scoped list readers below. Win rows carry
   // BOTH campaignId and organizationSlug (createRecord copies the campaign
   // org's slug), so the Serve scope must pin campaignId: null — an org that
@@ -1943,6 +1968,7 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
     const rows = await this.findMany({
       where: {
         ...scope,
+        ...notAManagedPanelSend,
         // Unpaid drafts are an implementation detail of the purchase flow.
         // Prisma's `not` also excludes NULL, so nullable legacy rows need the
         // explicit OR branch. The hold_failed branch is the one exception: a
@@ -2006,8 +2032,10 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
     // Prisma yields `null` for a row with no robocall or email satellite; the
     // list contract carries both blocks as optional, so normalize null to
     // undefined.
+    const panelViews = await this.managedPanelRows.views(rows)
     const withRobocall = rows.map(({ robocall, email, ...row }) => ({
       ...row,
+      ...panelViews.get(row.id),
       firstReplyAt: firstReplyAt.get(row.id) ?? null,
       robocall: robocall ?? undefined,
       email: email ?? undefined,

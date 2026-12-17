@@ -115,6 +115,7 @@ import type {
   OutreachArchiveRequest,
   OutreachArchiveResponse,
   OutreachDetail,
+  EditManagedCivicPanelInviteRequest,
   OutreachReceipt,
   PlanReceipt,
   ProReceipt,
@@ -845,6 +846,13 @@ export type APIEndpoints = {
 
   'GET /v1/outreach/serve/:id': {
     Request: {}
+    Response: OutreachDetail
+  }
+
+  // The official's edit of their managed civic panel's invite, on its
+  // outreach row. 409 once the first invites are being drawn.
+  'PATCH /v1/outreach/serve/:id/civic-panel-invite': {
+    Request: EditManagedCivicPanelInviteRequest
     Response: OutreachDetail
   }
 

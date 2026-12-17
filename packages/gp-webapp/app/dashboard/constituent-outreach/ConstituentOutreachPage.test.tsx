@@ -1654,6 +1654,40 @@ describe('ConstituentOutreachPage — the row menu', () => {
     }
   })
 
+  it("offers no Duplicate on the civic panel's row while texting is on", async () => {
+    serveSmsFlag.enabled = true
+    try {
+      render(
+        <ConstituentOutreachPage
+          outreaches={rows({
+            id: 92,
+            createdAt: '2026-08-30T00:00:00Z',
+            outreachType: 'text',
+            name: 'Civic panel',
+            status: 'pending',
+            civicPanel: {
+              status: 'stopped',
+              wavesSent: 2,
+              firstSendDate: '2026-08-31',
+              editable: false,
+              editableUntil: null,
+            },
+          })}
+        />,
+      )
+
+      await openRowMenu('Civic panel')
+      expect(
+        await screen.findByRole('menuitem', { name: 'Move to archive' }),
+      ).toBeInTheDocument()
+      expect(
+        screen.queryByRole('menuitem', { name: 'Duplicate' }),
+      ).not.toBeInTheDocument()
+    } finally {
+      serveSmsFlag.enabled = false
+    }
+  })
+
   it('does not bring a dismissed confirm back on the next row opened', async () => {
     mockPhoneBankingAudience()
     const draftRow = (id: number, name: string): HistoryRow => ({

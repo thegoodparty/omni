@@ -250,6 +250,8 @@ export class TestModeService {
     const inFlight = await this.organizations.client.outreach.findFirst({
       where: {
         status: { in: IN_FLIGHT_OUTREACH_STATUSES },
+        // A civic panel's history row stays pending and never sends.
+        managedCivicPanelId: null,
         OR: [
           { organizationSlug: org.slug },
           ...(campaign ? [{ campaignId: campaign.id }] : []),

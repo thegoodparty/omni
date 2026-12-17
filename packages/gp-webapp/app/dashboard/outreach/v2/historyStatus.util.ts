@@ -235,6 +235,24 @@ const sendStartMs = (row: HistoryRow): number | null => {
   return null
 }
 
+// The managed civic panel's row stays `pending` for its whole life, so its
+// label is the panel's: Scheduled until the first wave goes out.
+const civicPanelStatusLabel = (
+  panel: NonNullable<HistoryRow['civicPanel']>,
+): string => {
+  switch (panel.status) {
+    case 'building':
+      return panel.wavesSent === 0 ? 'Scheduled' : 'In progress'
+    case 'paused':
+      return 'Paused'
+    case 'stopped':
+      return 'Canceled'
+    case 'ready':
+    case 'exhausted':
+      return 'Done'
+  }
+}
+
 // `membership` (Win, milestone 2) names the next step for a `draft` row;
 // `isServe` (Serve) picks the Serve SMS vocabulary. Both default off so every
 // existing caller and test behaves exactly as it did.
@@ -243,6 +261,7 @@ export const getHistoryStatusLabel = (
   membership: MembershipState | null = null,
   isServe = false,
 ): string | null => {
+  if (row.civicPanel) return civicPanelStatusLabel(row.civicPanel)
   if (row.status === 'draft') {
     // Serve passes no membership: an office's email, text or poll draft has
     // no Pro or verification step, only its send.

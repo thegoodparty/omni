@@ -39,6 +39,7 @@ import { FeaturesService } from '@/features/services/features.service'
 import { OutreachCreditsService } from 'src/outreachCredits/services/outreachCredits.service'
 import { EVENTS } from '@/vendors/segment/segment.types'
 import { OutreachPeerlyAgentService } from './outreachPeerlyAgent.service'
+import { OutreachManagedPanelRowService } from './outreachManagedPanelRow.service'
 
 const mockOutreachCreate = vi.fn()
 const mockOutreachFindMany = vi.fn()
@@ -255,6 +256,10 @@ describe('OutreachService', () => {
         {
           provide: OutreachPeerlyAgentService,
           useValue: { agentIdsForCampaign: mockAgentIdsForCampaign },
+        },
+        {
+          provide: OutreachManagedPanelRowService,
+          useValue: { views: vi.fn().mockResolvedValue(new Map()) },
         },
         OutreachService,
       ],
@@ -1270,6 +1275,8 @@ describe('OutreachService', () => {
       expect(mockOutreachFindMany).toHaveBeenCalledWith({
         where: {
           campaignId: 1,
+          managedPanelWaveId: null,
+          managedPanelConfirmationForId: null,
           OR: [
             { status: { not: OutreachStatus.pending_payment } },
             { status: null },
