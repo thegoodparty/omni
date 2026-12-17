@@ -169,11 +169,15 @@ describe('a managed civic panel in the outreach history', () => {
     })
   })
 
-  it('takes the new words when a stopped panel is approved again', async () => {
+  it('takes the new words, off the shelf, when a stopped panel is approved again', async () => {
     const { slug, panel, row } = await approvedPanel()
     await service.prisma.managedCivicPanel.update({
       where: { id: panel.id },
       data: { status: 'stopped', stoppedAt: new Date() },
+    })
+    await service.prisma.outreach.update({
+      where: { id: row.id },
+      data: { archivedAt: new Date() },
     })
 
     const res = await service.client.post(
@@ -186,7 +190,11 @@ describe('a managed civic panel in the outreach history', () => {
     const after = await service.prisma.outreach.findUniqueOrThrow({
       where: { managedCivicPanelId: panel.id },
     })
-    expect(after).toMatchObject({ id: row.id, message: EDITED })
+    expect(after).toMatchObject({
+      id: row.id,
+      message: EDITED,
+      archivedAt: null,
+    })
   })
 
   it("lists every wave's replies under the row", async () => {

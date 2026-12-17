@@ -509,7 +509,8 @@ const ConstituentOutreachContent = () => {
       row.status !== 'draft') ||
     (smsMounted &&
       row.outreachType === OUTREACH_TYPES.text &&
-      !isManagedInviteRow(row)) ||
+      !isManagedInviteRow(row) &&
+      !row.civicPanel) ||
     (pollsMounted && row.outreachType === 'poll' && row.status !== 'draft') ||
     (emailMounted && isEmailRow(row))
   const handleDuplicate = (row: HistoryRow) => {

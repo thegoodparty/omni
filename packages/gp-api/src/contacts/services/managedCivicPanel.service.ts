@@ -170,7 +170,7 @@ export class ManagedCivicPanelService extends createPrismaBase(
             ),
             managedCivicPanelId: existing.id,
           },
-          update: { message: input.inviteMessage },
+          update: { message: input.inviteMessage, archivedAt: null },
         })
         await tx.managedCivicPanelPlan.deleteMany({
           where: { organizationSlug: organization.slug },
