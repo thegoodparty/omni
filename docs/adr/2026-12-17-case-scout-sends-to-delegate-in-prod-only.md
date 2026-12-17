@@ -3,7 +3,7 @@ title: The case scout sends its nightly batch to Delegate in prod only
 status: active
 decided_by: [swain]
 date: 2026-12-17
-code: []
+code: ['#4639']
 scope:
   - packages/gp-api/src/caseScout/**
   - packages/gp-api/deploy/index.ts
