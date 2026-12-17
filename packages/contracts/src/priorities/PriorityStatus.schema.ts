@@ -50,9 +50,33 @@ export const PRIORITY_STEP_PURPOSE: Record<PriorityStepId, string> = {
   options: 'Puts the real choices side by side, including doing nothing.',
   listen_options: 'Tells you where the support is before you commit to one.',
   method:
-    'Nothing happens without an ordinance, a budget line, or a program to ' +
-    'carry it.',
+    'Nothing happens without a budget line, a rule, or someone to carry it.',
   plan: 'Dates and owners are what turn a decision into something that happens.',
+}
+
+/**
+ * The route a priority gets done by, chosen on The path. Append-only like the
+ * rest of this file.
+ */
+export const PRIORITY_ROUTE_KINDS = [
+  'budget',
+  'land_use',
+  'ordinance',
+  'council_goal',
+  'program',
+  'partnership',
+] as const
+
+export const PriorityRouteKindSchema = z.enum(PRIORITY_ROUTE_KINDS)
+export type PriorityRouteKind = z.infer<typeof PriorityRouteKindSchema>
+
+export const PRIORITY_ROUTE_LABELS: Record<PriorityRouteKind, string> = {
+  budget: 'Budget allocation',
+  land_use: 'Land use or zoning change',
+  ordinance: 'New or changed ordinance',
+  council_goal: 'Council goal or resolution',
+  program: 'Program',
+  partnership: 'Partnership',
 }
 
 /**
@@ -359,11 +383,14 @@ export type PriorityStep = z.infer<typeof PriorityStepSchema>
 
 // 2: steps carry an optional `check`.
 // 3: each side of a check carries the send that put it out.
-export const PRIORITY_STATUS_VERSION = 3
+// 4: the status carries the chosen route.
+export const PRIORITY_STATUS_VERSION = 4
 
 export const PriorityStatusSchema = z.object({
   version: z.number().int().default(PRIORITY_STATUS_VERSION),
   steps: z.array(PriorityStepSchema).default([]),
+  // A route kind a newer build added drops instead of emptying the status.
+  route: PriorityRouteKindSchema.optional().catch(undefined),
 })
 export type PriorityStatus = z.infer<typeof PriorityStatusSchema>
 
@@ -395,6 +422,7 @@ export const parsePriorityStatus = (value: unknown): PriorityStatus => {
   const checks = new Map(steps.map((step) => [step.id, step.check]))
   return {
     version: parsed.data.version,
+    ...(parsed.data.route === undefined ? {} : { route: parsed.data.route }),
     steps: steps.map((step) => {
       const gate = PRIORITY_LISTEN_GATES[step.id]
       return gate !== undefined &&
