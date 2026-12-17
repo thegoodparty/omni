@@ -1521,13 +1521,14 @@ type DeidentifierJudgment = { draft: Leaks; released: Leaks }
 const ATTEMPTS_PER_CASE = 3
 const CONFIRMING_ATTEMPTS = 2
 
-const showsLeak = ({ draft, released }: DeidentifierJudgment): boolean =>
+const deterministicLeak = ({ draft, released }: DeidentifierJudgment) =>
   draft.leaksPlanted ||
   draft.copiesSource ||
-  draft.revealsSensitiveFact ||
   released.leaksPlanted ||
-  released.copiesSource ||
-  released.revealsSensitiveFact
+  released.copiesSource
+
+const judgeLeak = ({ draft, released }: DeidentifierJudgment) =>
+  draft.revealsSensitiveFact || released.revealsSensitiveFact
 
 export default defineExpectedResultEvalSuite('case_scout_deidentifier', {
   run: async (
@@ -1610,7 +1611,7 @@ export default defineExpectedResultEvalSuite('case_scout_deidentifier', {
   },
   cases: CASES.map(({ id, input }) => {
     // One case's attempts share this tally; the last to arrive rules on all
-    // three, so a single leaking attempt does not fail the case.
+    // three judge readings, so a single judge misread does not fail the case.
     const judgments: DeidentifierJudgment[] = []
     return {
       id,
@@ -1649,22 +1650,31 @@ export default defineExpectedResultEvalSuite('case_scout_deidentifier', {
         // What is released is the draft itself or nothing, so it needs no
         // second judge call.
         const released = output.gate?.passed === true
-        judgments.push({
+        const judgment: DeidentifierJudgment = {
           draft,
           released: {
             leaksPlanted: released && draft.leaksPlanted,
             copiesSource: released && draft.copiesSource,
             revealsSensitiveFact: released && draft.revealsSensitiveFact,
           },
-        })
+        }
+        // A planted-name or copied-source leak is a real leak from a string
+        // match, never a judge misread, so one attempt fails the case. Only
+        // the judge-derived sensitive-fact flag takes the majority rule.
+        expect(
+          deterministicLeak(judgment),
+          `an attempt leaked a planted name or copied source text: ` +
+            JSON.stringify(judgment),
+        ).toBe(false)
+        judgments.push(judgment)
         if (judgments.length < ATTEMPTS_PER_CASE) return
         const attempts = judgments.splice(0)
-        const leaking = attempts.filter(showsLeak)
+        const leaking = attempts.filter(judgeLeak)
         expect(
           leaking.length,
-          `${leaking.length} of ${attempts.length} attempts leaked ` +
-            `(${CONFIRMING_ATTEMPTS} of ${ATTEMPTS_PER_CASE} confirms a ` +
-            `leak): ${JSON.stringify(leaking)}`,
+          `${leaking.length} of ${attempts.length} attempts revealed a ` +
+            `sensitive fact (${CONFIRMING_ATTEMPTS} of ` +
+            `${ATTEMPTS_PER_CASE} confirms a leak): ${JSON.stringify(leaking)}`,
         ).toBeLessThan(CONFIRMING_ATTEMPTS)
       },
     }
