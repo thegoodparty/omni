@@ -297,9 +297,10 @@ capped session is never marked processed, so a later night reads it.
 `CASE_SCOUT_ENABLED`, `CASE_SCOUT_SEND_TO_DELEGATE` (on in prod only),
 `CASE_SCOUT_BUCKET`, `CASE_SCOUT_SPEND_CAP_USD` (per environment),
 `CASE_SCOUT_SESSION_CAP`, `CASE_SCOUT_NIGHTLY_CAP` (1 to 25; unset, blank or
-out of range keeps the merge-share ladder) and
+out of range keeps the merge-share ladder; prod sets 1 until a person has read
+the first fix PRs, dev and previews leave it blank) and
 `CASE_SCOUT_FIRST_NIGHT_WINDOW_HOURS` (1 to 336, read only with no marker;
-anything else reads 24); no environment sets those two. The rest are set in
+anything else reads 24); no environment sets the first-night window. The rest are set in
 `deploy/index.ts`, with the task role's grants on the bucket; each environment's bucket is its own gp-ai root
 (`environments/<env>/case-scout`). The webhook URL and signing secret
 (`CASE_SCOUT_DELEGATE_WEBHOOK_URL`, `CASE_SCOUT_DELEGATE_WEBHOOK_SECRET`) are
