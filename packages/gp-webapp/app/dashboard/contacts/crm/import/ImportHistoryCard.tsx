@@ -28,7 +28,7 @@ export const ImportHistoryCard = ({
           {COPY.historySection.caption}
         </p>
       </div>
-      <Card className="w-full gap-0 overflow-hidden rounded-lg py-0">
+      <Card className="w-full gap-0 overflow-hidden py-0">
         <Link
           href={UPLOAD_HISTORY_PATH}
           className="flex w-full items-center justify-between gap-4 px-4 py-3 transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-primary-focus focus-visible:outline-none focus-visible:ring-inset"

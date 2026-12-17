@@ -10,7 +10,7 @@ import { TurfAssigneeMenu } from 'app/dashboard/outreach/v2/TurfAssigneeMenu'
 // it is the one thing it offers, through the same menu as the drawer's card,
 // writing straight to that envelope.
 export const SavedTurfCard = ({ turf }: { turf: DoorKnockingTurf }) => (
-  <Card className="flex-row items-center gap-3 rounded-lg px-3 py-3">
+  <Card className="flex-row items-center gap-3 px-3 py-3">
     <span
       aria-hidden="true"
       className="size-3 shrink-0 rounded-full"

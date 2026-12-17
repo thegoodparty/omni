@@ -31,7 +31,7 @@ export const Metric = ({
   // report a quantity with no denominator to be a fraction of.
   progress?: number
 }) => (
-  <Card className="flex min-w-0 flex-row items-start gap-2 rounded-lg p-3">
+  <Card className="flex min-w-0 flex-row items-start gap-2 p-3">
     {/* Decorative on purpose: the label beside it already names the figure,
         and a screen reader repeating "door" adds nothing. */}
     <span

@@ -29,7 +29,7 @@ export const CitizensPanelListCard = () => {
   if (!show || members === 0) return null
 
   return (
-    <Card className="w-full gap-2 rounded-2xl p-4 shadow-xs">
+    <Card className="w-full gap-2 p-4">
       <h3 className="text-base font-semibold">{COPY.listTitle}</h3>
       <p className="text-[13px] text-muted-foreground">
         {lastOutreachAt

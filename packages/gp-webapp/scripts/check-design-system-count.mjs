@@ -104,7 +104,9 @@ const BASELINES = {
   // IconButton as they ship (the win number cards keep their gradient).
   // -41: the outreach writing steps use ghostMuted tools, ghostPrimary
   // Regenerate, Undo and Add it back, and Alert for a failed call or check.
-  restyledComponents: 330,
+  // -22: list cards and stat tiles use Card and Button small as they ship
+  // (the suggested plan card keeps its tint).
+  restyledComponents: 308,
 }
 
 const PACKAGE_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')

@@ -41,10 +41,7 @@ export default function RecommendedVoterListCard({
 
   return (
     <Card
-      className={cn(
-        'w-full gap-2 rounded-2xl p-4 shadow-xs',
-        isFreeOffer && FREE_OFFER_CARD_CLASS,
-      )}
+      className={cn('w-full gap-2 p-4', isFreeOffer && FREE_OFFER_CARD_CLASS)}
       data-testid="recommended-voter-list-card"
     >
       <p
@@ -70,17 +67,17 @@ export default function RecommendedVoterListCard({
         {copy.criteriaSummary}
       </p>
 
-      <div className="mt-1 flex items-center justify-between gap-2">
+      <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
         <span className="flex items-center gap-1 text-xs text-muted-foreground">
           <UserCheckIcon className="size-3.5" aria-hidden />
           {count.toLocaleString()}
         </span>
-        <div className="flex items-center gap-2">
+        <div className="ml-auto flex items-center gap-2">
           <Button variant="ghostPrimary" size="small" onClick={onDetails}>
             Details
           </Button>
           {isFreeOffer ? (
-            <Button size="small" className="h-8 px-3.5 text-xs" asChild>
+            <Button size="small" asChild>
               <Link
                 href={freeOfferHref('voter_data')}
                 onClick={() =>
@@ -96,7 +93,6 @@ export default function RecommendedVoterListCard({
           ) : (
             <Button
               size="small"
-              className="h-8 px-3.5 text-xs"
               onClick={() => {
                 trackRecommendedSendOutreach(recommendation, 'recommendedCard')
                 openChannelPicker({ kind: 'recommended', recommendation })

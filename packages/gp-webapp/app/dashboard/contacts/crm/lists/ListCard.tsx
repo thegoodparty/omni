@@ -71,7 +71,7 @@ export default function ListCard({ segment }: ListCardProps) {
   }
 
   return (
-    <Card className="w-full gap-2 rounded-2xl p-4 shadow-xs">
+    <Card className="w-full gap-2 p-4">
       <div className="flex items-start justify-between gap-2">
         <h3 className="text-base font-semibold">
           {segment.name || 'Untitled list'}
@@ -131,7 +131,7 @@ export default function ListCard({ segment }: ListCardProps) {
                 : 'No outreach yet'}
       </p>
 
-      <div className="mt-1 flex items-center justify-between gap-2">
+      <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
         <span className="flex items-center gap-1 text-xs text-muted-foreground">
           {isGated ? (
             <LockIcon className="size-3.5" aria-hidden />
@@ -148,7 +148,7 @@ export default function ListCard({ segment }: ListCardProps) {
                   ? peopleCount.toLocaleString()
                   : '—'}
         </span>
-        <div className="flex items-center gap-2">
+        <div className="ml-auto flex items-center gap-2">
           <Button
             variant="ghostPrimary"
             size="small"
@@ -162,7 +162,6 @@ export default function ListCard({ segment }: ListCardProps) {
           {isWinContextReady && isWinContext && (
             <Button
               size="small"
-              className="h-8 px-3.5 text-xs"
               onClick={() => {
                 trackEvent(EVENTS.VoterData.SendOutreachClicked, {
                   listId: segment.id,

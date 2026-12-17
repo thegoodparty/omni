@@ -321,8 +321,14 @@ Rule 86 came from the hydrate-to-load-details naming review on 2026-12-14.
     full width on phone. Decided by Eugene 2026-12-17. (earned)
 85. A field's example placeholder ("e.g. …") is upright muted text, as
     Input and Textarea ship it, never italic. A Card keeps its own border,
-    corners and shadow; a hero card may add a tint (the win number's blue
-    gradient) but nothing else. Decided by Eugene 2026-12-17. (earned)
+    corners and shadow (12px, 1px border, no shadow); a hero card may add a
+    tint (the win number's blue gradient, the suggested plan's light blue)
+    but nothing else. Decided by Eugene 2026-12-17. (earned)
+87. A card's action row (a count or label on the left, buttons on the right)
+    may wrap: `flex-wrap` on the row and `ml-auto` on the button group, so on
+    a narrow phone the buttons move together under the label, side by side
+    and inside the card. Buttons keep their size (`small`: 14px text), never
+    shrunk to fit. Decided by Eugene 2026-12-17. (earned)
 86. In a step where someone writes a message, the tools under the field
     (Improve with AI, the mic, Add first name, Add photo) are
     `ghostMuted`, and Regenerate and Undo are `ghostPrimary size="small"`.

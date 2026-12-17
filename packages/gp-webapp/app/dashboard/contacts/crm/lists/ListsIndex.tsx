@@ -56,13 +56,13 @@ const AllContactsCard = ({
   }
 
   return (
-    <Card className="w-full gap-2 rounded-2xl p-4 shadow-xs">
+    <Card className="w-full gap-2 p-4">
       <h3 className="text-base font-semibold">
         {newContactsCount > 0
           ? WIN_NEW_CONTACTS_LABELS.allContactsTitle
           : title}
       </h3>
-      <div className="mt-1 flex items-center justify-between gap-2">
+      <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
         <span className="flex items-center gap-1 text-xs text-muted-foreground">
           <UserIcon className="size-3.5" aria-hidden />
           {query.status !== 'success' ? (
@@ -82,7 +82,7 @@ const AllContactsCard = ({
             query.data.totalConstituents.toLocaleString()
           )}
         </span>
-        <div className="flex items-center gap-2">
+        <div className="ml-auto flex items-center gap-2">
           <Button
             variant="ghostPrimary"
             size="small"
@@ -93,7 +93,6 @@ const AllContactsCard = ({
           {showSendOutreach && (
             <Button
               size="small"
-              className="h-8 px-3.5 text-xs"
               onClick={() => {
                 // No listId: there is no saved segment behind the unfiltered
                 // universe, so the picker opens on the whole district.

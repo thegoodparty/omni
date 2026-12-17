@@ -32,7 +32,7 @@ const VoterDataUnavailableState = ({
   )}&body=${encodeURIComponent(body)}`
 
   return (
-    <Card className="w-full items-center gap-3 rounded-2xl p-8 text-center">
+    <Card className="w-full items-center gap-3 p-8 text-center">
       <MapPinIcon className="size-8 text-muted-foreground" aria-hidden />
       <h2 className="text-lg font-semibold">{labels.unavailableTitle}</h2>
       <p className="max-w-[420px] text-sm text-muted-foreground">
