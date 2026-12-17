@@ -21,6 +21,7 @@ import {
 } from '@/generated/prisma'
 import { EVENTS } from '@/vendors/segment/segment.types'
 import { firstOrThrow } from '@/shared/test-utils/arrays.util'
+import { WIN_PLAN_SALES_TAX_FLAG } from '@/shared/util/planSalesTax.util'
 
 const service = useTestService()
 
@@ -81,6 +82,7 @@ type PaidSession = {
   campaignId: number
   plan: CampaignPlanLevel
   subtotalCents: number
+  taxCents?: number
   paymentIntentId?: string
   customerId?: string
 }
@@ -118,7 +120,8 @@ const stubPaidSessions = (sessions: PaidSession[]) => {
       return {
         id: s.sessionId,
         amount_subtotal: s.subtotalCents,
-        amount_total: s.subtotalCents,
+        amount_total: s.subtotalCents + (s.taxCents ?? 0),
+        total_details: { amount_tax: s.taxCents ?? 0 },
         customer: s.customerId ?? null,
         payment_intent: s.paymentIntentId
           ? {
@@ -184,7 +187,29 @@ describe('PLAN checkout creation', () => {
       amount: PLAN_PRICING.proCents,
       productName: 'Pro plan',
       metadata: { campaignId: campaign.id, plan: CampaignPlanLevel.pro },
+      collectSalesTax: true,
     })
+    expect(res.data.collectsSalesTax).toBe(true)
+  })
+
+  it('collects no sales tax with the sales tax flag off', async () => {
+    const campaign = await seedCampaign()
+    vi.spyOn(
+      service.app.get(FeaturesService),
+      'isFeatureEnabled',
+    ).mockImplementation(
+      async ({ feature }) => feature !== WIN_PLAN_SALES_TAX_FLAG,
+    )
+    const create = spyOnSessionCreate()
+
+    const res = await createCheckout(
+      campaign.organizationSlug,
+      CampaignPlanLevel.pro,
+    )
+
+    expect(res.status).toBe(201)
+    expect(firstOrThrow(create.mock.calls)[1].collectSalesTax).toBe(false)
+    expect(res.data.collectsSalesTax).toBe(false)
   })
 
   it('prices Team from Pro at the difference', async () => {
@@ -401,6 +426,31 @@ describe('PLAN checkout completion', () => {
     expect(portalRes.status).toBe(201)
     expect(portalRes.data.redirectUrl).toBe('https://stripe.test/portal')
     expect(portal).toHaveBeenCalledWith('cus_new_buyer')
+  })
+
+  it('records the sales tax Stripe added apart from the plan price', async () => {
+    const campaign = await seedCampaign()
+    stubPaidSessions([
+      {
+        sessionId: 'cs_taxed',
+        campaignId: campaign.id,
+        plan: CampaignPlanLevel.pro,
+        subtotalCents: PLAN_PRICING.proCents,
+        taxCents: 2691,
+        paymentIntentId: 'pi_taxed',
+      },
+    ])
+
+    const res = await complete('cs_taxed')
+
+    expect(res.status).toBe(201)
+    const purchases = await readPurchases(campaign.id)
+    expect(purchases).toHaveLength(1)
+    expect(purchases[0]).toMatchObject({
+      kind: CampaignPlanPurchaseKind.plan,
+      amountCents: PLAN_PRICING.proCents + 2691,
+      taxCents: 2691,
+    })
   })
 
   it('fulfils Pro from Free: plan, isPro, credit and one paid row', async () => {

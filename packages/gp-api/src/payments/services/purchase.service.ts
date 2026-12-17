@@ -18,6 +18,7 @@ import { CustomCheckoutSessionPayload, PaymentType } from '../payments.types'
 import { StripeService } from 'src/vendors/stripe/services/stripe.service'
 import { PinoLogger } from 'nestjs-pino'
 import { WIN_SMS_HOLD_BILLING_FLAG } from 'src/shared/util/winSmsHold.util'
+import { WIN_PLAN_SALES_TAX_FLAG } from '@/shared/util/planSalesTax.util'
 import { WebhookRedeliveryRequestedException } from '@/exceptions/webhookRedelivery.exception'
 import { FeaturesService } from '@/features/services/features.service'
 import Stripe from 'stripe'
@@ -140,6 +141,7 @@ export class PurchaseService {
     clientSecret: string
     amount: number
     isHold: boolean
+    collectsSalesTax?: boolean
   }> {
     this.logger.info({
       user: user.id,
@@ -245,6 +247,13 @@ export class PurchaseService {
     // discount when this is on), so the later capture can never exceed it.
     const manualCapture = winSmsHoldBillingEnabled
 
+    const collectSalesTax =
+      dto.type === PurchaseType.PLAN &&
+      (await this.features.isFeatureEnabled({
+        user,
+        feature: WIN_PLAN_SALES_TAX_FLAG,
+      }))
+
     const checkoutPayload: CustomCheckoutSessionPayload = {
       type: this.getPaymentType(dto.type),
       purchaseType: dto.type,
@@ -260,6 +269,7 @@ export class PurchaseService {
       allowPromoCodes: true,
       returnUrl,
       manualCapture,
+      collectSalesTax,
       metadata: {
         // Stripe SDK uses broad union types — metadata and IDs are string | null | Stripe.* unions
         // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
@@ -284,7 +294,12 @@ export class PurchaseService {
     // The webapp's review step reads this to know the amount is the
     // undiscounted hold, so it can take the free texts off the total it
     // shows the way capture will — never its own read of the flag.
-    return { ...session, isHold: manualCapture }
+    // The webapp renders the billing address form only when this is true.
+    return {
+      ...session,
+      isHold: manualCapture,
+      collectsSalesTax: collectSalesTax,
+    }
   }
 
   /**

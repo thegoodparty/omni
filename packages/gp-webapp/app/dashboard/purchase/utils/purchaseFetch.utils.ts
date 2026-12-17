@@ -20,6 +20,8 @@ export interface CheckoutSessionResponse {
   // A Win SMS authorization hold prices the count before the free texts
   // come off; capture takes them off later. Absent on the Pro session.
   isHold?: boolean
+  // The session needs a billing address so Stripe Tax can place the buyer.
+  collectsSalesTax?: boolean
 }
 
 export function createCheckoutSession(
