@@ -152,5 +152,5 @@ export const PLANS_COPY = {
   included: 'Included',
   notIncluded: 'Not included',
   expertQuestion: 'Have questions?',
-  expertLink: 'Talk to a campaign expert',
+  expertLink: 'Talk to our team',
 } as const

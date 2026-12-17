@@ -399,12 +399,12 @@ describe('PlansPage', () => {
     expect(screen.queryAllByRole('link', { name: /Join/ })).toHaveLength(0)
   })
 
-  it('links to a campaign expert in a new tab and records the click', () => {
+  it('links to our team in a new tab and records the click', () => {
     render(<PlansPage highlightTeam={false} backTo={null} />)
     vi.mocked(trackEvent).mockClear()
 
     const link = screen.getByRole('link', {
-      name: 'Talk to a campaign expert',
+      name: 'Talk to our team',
     })
     expect(link.getAttribute('href')).toMatch(/\/get-a-demo$/)
     expect(link.getAttribute('target')).toBe('_blank')
