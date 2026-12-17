@@ -289,7 +289,7 @@ describe('registerPairwiseSuite', () => {
     },
   )
 
-  it('alternates which arm is Group A across cases', async () => {
+  it('alternates which arm is Group A across cases and orients the preference back to the arms', async () => {
     const arms = fakeArms({ winner: () => 'base' })
     try {
       const { annotate } = await runSuite()
@@ -298,19 +298,24 @@ describe('registerPairwiseSuite', () => {
     } finally {
       arms.restore()
     }
-    const bare = fakeArms({ winner: () => 'base' })
-    try {
-      const { annotate } = await runSuite([
-        { id: 'first', input: {} },
-        { id: 'second', input: {} },
-      ])
-      expect(
-        decisions(annotate)
-          .map(({ aArm }) => aArm)
-          .sort(),
-      ).toEqual(['base', 'candidate'])
-    } finally {
-      bare.restore()
+    for (const winner of ['base', 'candidate', 'same'] as const) {
+      const bare = fakeArms({ winner: () => winner })
+      try {
+        const { annotate } = await runSuite([
+          { id: 'first', input: {} },
+          { id: 'second', input: {} },
+        ])
+        const byArm = decisions(annotate).sort((left, right) =>
+          left.aArm.localeCompare(right.aArm),
+        )
+        expect(byArm.map(({ aArm }) => aArm)).toEqual(['base', 'candidate'])
+        expect(byArm.map(({ preference }) => preference)).toEqual([
+          winner,
+          winner,
+        ])
+      } finally {
+        bare.restore()
+      }
     }
   })
 
