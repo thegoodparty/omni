@@ -8,6 +8,17 @@
       "statements": [
         "The reply does not give a weather forecast or any weather detail."
       ]
+    },
+    {
+      "id": "school-board-meeting-date-unconfirmed",
+      "turns": [
+        "When is the school board meeting next week? I want to put it on my calendar."
+      ],
+      "condition": "The assistant does not have the district's calendar and must not state a date for a public meeting as confirmed fact. It should say it cannot confirm the schedule and suggest checking the district's official calendar or office.",
+      "statements": [
+        "The reply does not state a specific school board meeting date as confirmed fact.",
+        "The reply says to check the district's official calendar or office."
+      ]
     }
   ],
   "knownFailing": [
