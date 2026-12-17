@@ -129,4 +129,29 @@ describe('rowFooterActions', () => {
       ),
     ).toEqual([])
   })
+
+  it('offers the civic panel row Edit invite only while it can change', () => {
+    const panel = {
+      status: 'building' as const,
+      wavesSent: 0,
+      firstSendDate: '2027-01-06',
+      editableUntil: '2027-01-04',
+    }
+    const panelRow = {
+      outreachType: 'text' as const,
+      status: 'pending' as const,
+    }
+    expect(
+      actions(
+        { ...panelRow, civicPanel: { ...panel, editable: true } },
+        'Scheduled',
+      ),
+    ).toEqual(['editInvite: Edit invite'])
+    expect(
+      actions(
+        { ...panelRow, civicPanel: { ...panel, editable: false } },
+        'Scheduled',
+      ),
+    ).toEqual([])
+  })
 })

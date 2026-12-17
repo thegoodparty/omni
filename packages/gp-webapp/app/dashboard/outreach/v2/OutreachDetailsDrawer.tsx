@@ -53,6 +53,7 @@ import {
   ListChecksIcon,
   Loader2Icon,
   MessageSquareOffIcon,
+  PencilIcon,
   RadioIcon,
   ReceiptIcon,
   ShieldCheckIcon,
@@ -148,6 +149,7 @@ import {
   resumeChannelOf,
   type DrawerAction,
 } from './listDetails/rowFooterActions'
+import { MANAGED_PANEL_COPY } from 'app/dashboard/contacts/citizens-panel/managedPanelCopy'
 import { ListDetailsSheetShell } from './listDetails/ListDetailsSheetShell'
 import { DoorKnockingResults } from './DoorKnockingResults'
 import { CampaignTurfList } from './CampaignTurfList'
@@ -243,6 +245,8 @@ interface OutreachDetailsDrawerProps {
   // whatever the candidate still has to do. Owned by the hub, since it also
   // owns the tile and deep-link ways in.
   onResumeDraft?: (row: HistoryRow) => void
+  // Opens the civic panel invite's edit, while it can still change.
+  onEditInvite?: (row: HistoryRow) => void
   // History refetch once a draft is gone.
   onDraftDeleted?: () => Promise<void> | void
   // A footer action the history row's menu picked: the drawer opens with its
@@ -322,6 +326,7 @@ export const OutreachDetailsDrawer = ({
   detailFetcher = fetchOutreachDetail,
   membership = null,
   onResumeDraft,
+  onEditInvite,
   onDraftDeleted,
   onDuplicate,
   initialAction = null,
@@ -1017,6 +1022,30 @@ export const OutreachDetailsDrawer = ({
       </div>
     ) : null
 
+  const civicPanelFooter =
+    row?.civicPanel?.editable && onEditInvite ? (
+      <div className="shrink-0 border-t border-border bg-background px-4 py-4 lg:px-6">
+        <div className="mx-auto flex w-full max-w-[608px] flex-col gap-2">
+          <Button
+            size="large"
+            className="flex-1"
+            onClick={() => {
+              onOpenChange(false)
+              onEditInvite(row)
+            }}
+          >
+            <PencilIcon className="size-4" />
+            {MANAGED_PANEL_COPY.editInvite}
+          </Button>
+          {row.civicPanel.editableUntil && (
+            <p className="text-center text-sm text-muted-foreground">
+              {MANAGED_PANEL_COPY.editableUntil(row.civicPanel.editableUntil)}
+            </p>
+          )}
+        </div>
+      </div>
+    ) : null
+
   const smsFooter = isHoldFailedRobocall ? (
     // The payment-failed robocall's one way forward: back into the flow it
     // was built in, to re-pick a date and pay with a new card (the resume
@@ -1232,7 +1261,8 @@ export const OutreachDetailsDrawer = ({
             ? draftFooter
             : isPoll
               ? pollFooter
-              : (smsFooter ?? (
+              : (civicPanelFooter ??
+                smsFooter ?? (
                   <ListDetailsFooter
                     mode={footerMode}
                     // Medium beside What we heard, the size door knocking's

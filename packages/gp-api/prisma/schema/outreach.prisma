@@ -299,7 +299,14 @@ model Outreach {
   // The managed civic panel this send thanks for joining; unique, one
   // confirmation per panel. NoAction for the same reason as the wave link.
   managedPanelConfirmationForId     String?                            @unique @map("managed_panel_confirmation_for_id")
-  managedPanelConfirmationFor       ManagedCivicPanel?                 @relation(fields: [managedPanelConfirmationForId], references: [id], onDelete: NoAction)
+  managedPanelConfirmationFor       ManagedCivicPanel?                 @relation("ManagedPanelConfirmation", fields: [managedPanelConfirmationForId], references: [id], onDelete: NoAction)
+  // Set only on the one row that stands for a managed civic panel in the
+  // official's outreach history, written at approval. It is never sent:
+  // every wave is its own send, linked through managedPanelWaveId, and those
+  // sends are left out of the history. Cascade: the panel row is kept for
+  // good, so this only goes with the org.
+  managedCivicPanelId               String?                            @unique @map("managed_civic_panel_id")
+  managedCivicPanel                 ManagedCivicPanel?                 @relation("ManagedCivicPanelCampaign", fields: [managedCivicPanelId], references: [id], onDelete: Cascade)
   priorityAnswers                   PriorityAnswer[]
   textHandoffs                      OutreachTextHandoff[]
   creditReservedCents               Int                                @default(0) @map("credit_reserved_cents")

@@ -511,3 +511,40 @@ describe('getHistoryStatusLabel — a priority text follow-up', () => {
     )
   })
 })
+
+describe('getHistoryStatusLabel for the civic panel row', () => {
+  const panelRow = (
+    status: 'building' | 'paused' | 'ready' | 'exhausted' | 'stopped',
+    wavesSent: number,
+  ): HistoryRow => ({
+    id: 9,
+    outreachType: 'text',
+    status: 'pending',
+    civicPanel: {
+      status,
+      wavesSent,
+      firstSendDate: '2027-01-06',
+      editable: false,
+      editableUntil: '2027-01-04',
+    },
+  })
+
+  it('reads Scheduled until the first wave goes out, whatever the row says', () => {
+    expect(getHistoryStatusLabel(panelRow('building', 0), null, true)).toBe(
+      'Scheduled',
+    )
+    expect(getHistoryStatusLabel(panelRow('building', 2), null, true)).toBe(
+      'In progress',
+    )
+    expect(getHistoryStatusLabel(panelRow('paused', 1), null, true)).toBe(
+      'Paused',
+    )
+    expect(getHistoryStatusLabel(panelRow('ready', 4), null, true)).toBe('Done')
+    expect(getHistoryStatusLabel(panelRow('exhausted', 4), null, true)).toBe(
+      'Done',
+    )
+    expect(getHistoryStatusLabel(panelRow('stopped', 1), null, true)).toBe(
+      'Canceled',
+    )
+  })
+})

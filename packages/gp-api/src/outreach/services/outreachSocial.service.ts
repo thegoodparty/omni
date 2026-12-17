@@ -4,6 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common'
+import { OutreachManagedPanelRowService } from './outreachManagedPanelRow.service'
 import { PriorityStatusService } from '@/priorities/services/priorityStatus.service'
 import {
   resolveProposalLink,
@@ -114,6 +115,7 @@ export class OutreachSocialService extends createPrismaBase(
     private readonly analytics: AnalyticsService,
     private readonly priorityStatus: PriorityStatusService,
     private readonly reviews: OutreachReviewService,
+    private readonly managedPanelRows: OutreachManagedPanelRowService,
   ) {
     super()
   }
@@ -328,7 +330,11 @@ export class OutreachSocialService extends createPrismaBase(
       outreach.outreachType === OutreachType.p2p
         ? await this.candidateReview(outreach)
         : undefined
-    return toOutreachDetail(outreach, phoneBanking, doorKnocking, review)
+    const panelView = (await this.managedPanelRows.views([outreach])).get(id)
+    return {
+      ...toOutreachDetail(outreach, phoneBanking, doorKnocking, review),
+      ...panelView,
+    }
   }
 
   // What the candidate may be told about a held text. Shadow reviews and

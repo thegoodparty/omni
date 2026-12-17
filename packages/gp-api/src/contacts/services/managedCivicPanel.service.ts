@@ -49,6 +49,7 @@ import {
   managedPanelSchedule,
 } from '../utils/managedPanelSchedule.util'
 import { managedInviteDraftWhere } from '@/outreach/util/managedInviteDraft.util'
+import { managedPanelCampaignRowData } from '@/outreach/util/managedPanelCampaignRow.util'
 
 const WAVES_INCLUDE = {
   waves: {
@@ -161,13 +162,23 @@ export class ManagedCivicPanelService extends createPrismaBase(
         this.deleteInviteDraft(organization.slug),
       ])
       if (count === 0) return this.read(organization)
+      await this.upsertCampaignRow(organization.slug, input.inviteMessage)
       this.nameDistrictTracts(organization)
       return this.approved(organization, true)
     }
     try {
       await this.client.$transaction([
         this.model.create({
-          data: { ...approval, organizationSlug: organization.slug },
+          data: {
+            ...approval,
+            organizationSlug: organization.slug,
+            campaignRow: {
+              create: managedPanelCampaignRowData(
+                organization.slug,
+                input.inviteMessage,
+              ),
+            },
+          },
         }),
         this.deletePlan(organization.slug),
         this.deleteInviteDraft(organization.slug),
@@ -186,6 +197,26 @@ export class ManagedCivicPanelService extends createPrismaBase(
   private deletePlan(organizationSlug: string) {
     return this.client.managedCivicPanelPlan.deleteMany({
       where: { organizationSlug },
+    })
+  }
+
+  // A panel approved again after a stop keeps its one outreach row, now
+  // holding the words approved this time.
+  private async upsertCampaignRow(
+    organizationSlug: string,
+    inviteMessage: string,
+  ) {
+    const { id } = await this.model.findUniqueOrThrow({
+      where: { organizationSlug },
+      select: { id: true },
+    })
+    await this.client.outreach.upsert({
+      where: { managedCivicPanelId: id },
+      create: {
+        ...managedPanelCampaignRowData(organizationSlug, inviteMessage),
+        managedCivicPanelId: id,
+      },
+      update: { message: inviteMessage },
     })
   }
 

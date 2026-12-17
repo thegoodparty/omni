@@ -56,6 +56,7 @@ import { OutreachInboundSweepService } from './services/outreachInboundSweep.ser
 import { OutreachMaterializationService } from './services/outreachMaterialization.service'
 import { OutreachAssignmentService } from './services/outreachAssignment.service'
 import { OutreachReviewService } from './services/outreachReview.service'
+import { OutreachManagedPanelRowService } from './services/outreachManagedPanelRow.service'
 import { OutreachService } from './services/outreach.service'
 import { OutreachDraftService } from './services/outreachDraft.service'
 import { OutreachDraftExpiryService } from './services/outreachDraftExpiry.service'
@@ -201,6 +202,7 @@ import { CrmModule } from '@/crm/crmModule'
   ],
   providers: [
     OutreachService,
+    OutreachManagedPanelRowService,
     OutreachPeerlyAgentService,
     OutreachDraftService,
     OutreachDraftExpiryService,

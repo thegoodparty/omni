@@ -55,7 +55,8 @@ model User {
   outreachAssignments         OutreachAssignment[]
   assignedOutreachAssignments OutreachAssignment[]             @relation("OutreachAssignmentAssignedBy")
   feedbackSynthesisRunsRequested FeedbackSynthesisRun[]
-  managedCivicPanelApprovals     ManagedCivicPanel[]
+  managedCivicPanelApprovals     ManagedCivicPanel[]              @relation("ManagedCivicPanelApprovedBy")
+  managedCivicPanelEdits         ManagedCivicPanel[]              @relation("ManagedCivicPanelEditedBy")
   managedCivicPanelPlans         ManagedCivicPanelPlan[]
 
   @@index([firstName])

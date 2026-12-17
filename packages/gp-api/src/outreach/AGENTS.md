@@ -477,6 +477,12 @@ and no session, and nothing else may
 `fundedBy` or `managedPanelWaveId`, and checkout metadata cannot carry them
 through.
 
+The panel itself is one more `text` row (`managedCivicPanelId`), the one the
+history shows for every wave; it never sends and no sweep reads it. Its
+invite is edited on `PATCH /outreach/serve/:id/civic-panel-invite` until the
+day before the first wave (`OutreachManagedPanelRowService`, contacts
+`docs/flows-managed-civic-panel.md`).
+
 ## Text delivery layer (shared: Serve SMS now, polls later)
 
 Moved to [`docs/text-delivery.md`](docs/text-delivery.md) (~9 KB). Grep it for the file, class, or route you are working on; do not read it whole.

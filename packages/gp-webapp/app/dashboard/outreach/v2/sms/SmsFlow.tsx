@@ -57,6 +57,7 @@ import {
   MessagesSquareIcon,
 } from '@styleguide/components/ui/icons'
 import { clientRequest } from 'gpApi/typed-request'
+import { FetchError } from 'ofetch'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import {
   outreachEventProps,
@@ -505,8 +506,13 @@ interface SmsFlowProps {
   // (the managed panel), with `initialScript` as its body. Only the message
   // step: no audience, date, checkout or payment, and no Outreach row. Its
   // button approves the invite (POST /v1/contacts/civic-panel/managed) and
-  // then calls `onSetUp`.
-  managedInvite?: { place: string | null; onSetUp: () => void }
+  // then calls `onSetUp`. With `edit`, the panel is already set up: the one
+  // step saves the words onto its outreach row, with no date or approval.
+  managedInvite?: {
+    place: string | null
+    onSetUp: () => void
+    edit?: { outreachId: number; onSaved: () => void }
+  }
 }
 
 const successDate = (d: Date) =>
@@ -791,6 +797,19 @@ export const SmsFlow = ({
 }: SmsFlowProps) => {
   const managed = managedInvite !== undefined && surface.isServe
   const [managedError, setManagedError] = useState(false)
+  const managedEdit = managed ? managedInvite?.edit : undefined
+  const [managedEditError, setManagedEditError] = useState<
+    'locked' | 'failed' | null
+  >(null)
+  const managedEditSave = useMutation({
+    mutationFn: async (message: string) => {
+      const { data } = await clientRequest(
+        'PATCH /v1/outreach/serve/:id/civic-panel-invite',
+        { id: String(managedEdit?.outreachId ?? ''), message },
+      )
+      return data
+    },
+  })
   const managedApprove = useMutation({
     mutationFn: async ({
       inviteMessage,
@@ -1058,7 +1077,7 @@ export const SmsFlow = ({
   // The managed invite saves as it is written too, under its own slot: an
   // office has one, so the chat card and the hub open the same words. Once
   // set up, the panel holds the invite and gp-api clears the draft.
-  const managedSaves = managed && !managedApprove.isSuccess
+  const managedSaves = managed && !managedEdit && !managedApprove.isSuccess
   const autosave = useDraftAutosave({
     enabled: autosavesDraft || managedSaves,
     open,
@@ -1219,7 +1238,9 @@ export const SmsFlow = ({
   })
   const opensOnMessage = landing === 'message' && !resumeDraft
   const stepOrder: StepId[] = managed
-    ? ['compose', 'schedule']
+    ? managedEdit
+      ? ['compose']
+      : ['compose', 'schedule']
     : isEventInvite(purpose)
       ? baseStepOrder.flatMap((id) =>
           id === 'purpose' ? ['purpose', 'details'] : [id],
@@ -2162,6 +2183,28 @@ export const SmsFlow = ({
     setStepId('schedule')
   }
 
+  const handleManagedEditSave = () => {
+    const ready =
+      hasWrittenBody &&
+      standards.passed &&
+      bracketsToFill.length === 0 &&
+      composedLength <= SMS_COMPOSED_MAX_LENGTH
+    if (!ready) {
+      setComposeContinueAttempts((n) => n + 1)
+      return
+    }
+    setManagedEditError(null)
+    managedEditSave.mutate(composedMessage, {
+      onSuccess: () => managedEdit?.onSaved(),
+      onError: (error) =>
+        setManagedEditError(
+          error instanceof FetchError && error.status === 409
+            ? 'locked'
+            : 'failed',
+        ),
+    })
+  }
+
   const handleManagedSetUp = () => {
     if (!kickoffDate) return
     // A flow left open past midnight can hold a day that is now today, which
@@ -2876,7 +2919,7 @@ export const SmsFlow = ({
           toast(DRAFT_AUTOSAVE_COPY.saved)
           await onDraftSaved?.().catch(() => undefined)
         }
-        if (!managedApprove.isSuccess) {
+        if (!managedEdit && !managedApprove.isSuccess) {
           trackEvent(EVENTS.Contacts.CivicPanelInviteReviewDismissed, {
             edited: message !== (initialScript ?? ''),
           })
@@ -3152,18 +3195,25 @@ export const SmsFlow = ({
   ])
 
   const cta: FlowShellCta | null = managed
-    ? stepId === 'compose'
+    ? managedEdit
       ? {
-          label: MANAGED_PANEL_COPY.flow.next,
-          onClick: handleManagedContinue,
-          disabled: draftMutation.isPending,
+          label: MANAGED_PANEL_COPY.flow.save,
+          onClick: handleManagedEditSave,
+          disabled: managedEditError === 'locked',
+          loading: managedEditSave.isPending,
         }
-      : {
-          label: MANAGED_PANEL_COPY.flow.submit,
-          onClick: handleManagedSetUp,
-          disabled: !kickoffDate,
-          loading: managedApprove.isPending,
-        }
+      : stepId === 'compose'
+        ? {
+            label: MANAGED_PANEL_COPY.flow.next,
+            onClick: handleManagedContinue,
+            disabled: draftMutation.isPending,
+          }
+        : {
+            label: MANAGED_PANEL_COPY.flow.submit,
+            onClick: handleManagedSetUp,
+            disabled: !kickoffDate,
+            loading: managedApprove.isPending,
+          }
     : stepId === 'details' && !scheduled && !gateOpen
       ? {
           label: 'Continue',
@@ -3301,7 +3351,15 @@ export const SmsFlow = ({
         // The managed invite's agreement sits right above the button, so
         // pressing it is the consent.
         managed ? (
-          autosave.failed || stepId === 'schedule' ? (
+          managedEditError ? (
+            <Alert variant="destructive">
+              <AlertDescription>
+                {managedEditError === 'locked'
+                  ? MANAGED_PANEL_COPY.flow.locked
+                  : MANAGED_PANEL_COPY.flow.saveError}
+              </AlertDescription>
+            </Alert>
+          ) : autosave.failed || stepId === 'schedule' ? (
             <>
               {autosave.failed ? (
                 <Alert variant="destructive">

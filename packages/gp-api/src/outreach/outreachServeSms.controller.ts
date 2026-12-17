@@ -6,13 +6,18 @@ import {
   NotFoundException,
   Param,
   ParseIntPipe,
+  Patch,
   Post,
   Query,
   UseInterceptors,
 } from '@nestjs/common'
 import {
   BUILD_CITIZENS_PANEL_PURPOSE,
+  EditManagedCivicPanelInviteRequest,
+  EditManagedCivicPanelInviteRequestSchema,
   findCivicPanelLeaveLine,
+  OutreachDetail,
+  OutreachDetailSchema,
   REPORT_BACK_PURPOSE,
   ServeSmsCreateRequest,
   ServeSmsCreateRequestSchema,
@@ -42,7 +47,9 @@ import { OrganizationsService } from '@/organizations/services/organizations.ser
 import { ResponseSchema } from '@/shared/decorators/ResponseSchema.decorator'
 import { ZodResponseInterceptor } from '@/shared/interceptors/ZodResponse.interceptor'
 import { ElectedOffice, User } from '../generated/prisma'
+import { OutreachManagedPanelRowService } from './services/outreachManagedPanelRow.service'
 import { OutreachService } from './services/outreach.service'
+import { OutreachSocialService } from './services/outreachSocial.service'
 import { OutreachSmsGenerationService } from './services/outreachSmsGeneration.service'
 import { OutreachSmsRepliesService } from './services/outreachSmsReplies.service'
 import { OutreachServeComposeContextService } from './services/outreachServeComposeContext.service'
@@ -102,6 +109,8 @@ export class OutreachServeSmsController {
     private readonly outreachService: OutreachService,
     private readonly repliesService: OutreachSmsRepliesService,
     private readonly features: FeaturesService,
+    private readonly managedPanelRows: OutreachManagedPanelRowService,
+    private readonly socialService: OutreachSocialService,
     private readonly logger: PinoLogger,
   ) {
     this.logger.setContext(OutreachServeSmsController.name)
@@ -268,6 +277,30 @@ export class OutreachServeSmsController {
       electedOffice.organizationSlug,
       draft,
       link,
+    )
+  }
+
+  // The official's edit of their managed civic panel's invite, on the
+  // panel's outreach row. 409 once the first invites are being drawn.
+  @Patch(':id/civic-panel-invite')
+  @ResponseSchema(OutreachDetailSchema)
+  async editCivicPanelInvite(
+    @ReqUser() user: User,
+    @ReqElectedOffice() electedOffice: ElectedOffice,
+    @Param('id', ParseIntPipe) id: number,
+    @Body(new ZodValidationPipe(EditManagedCivicPanelInviteRequestSchema))
+    body: EditManagedCivicPanelInviteRequest,
+  ): Promise<OutreachDetail> {
+    await this.assertFeatureEnabled(user, SERVE_CITIZEN_PANELS_FLAG)
+    await this.managedPanelRows.editInvite(
+      electedOffice.organizationSlug,
+      id,
+      body.message,
+      user.id,
+    )
+    return this.socialService.findDetail(
+      { organizationSlug: electedOffice.organizationSlug, campaignId: null },
+      id,
     )
   }
 

@@ -172,3 +172,13 @@ export const MANAGED_CIVIC_PANEL_BACKED_OUT_MESSAGE =
 // the short groups at the door or on a call.
 export const MANAGED_CIVIC_PANEL_EXHAUSTED_MARKER = '[Civic panel invites done]'
 export const MANAGED_CIVIC_PANEL_EXHAUSTED_MESSAGE = `${MANAGED_CIVIC_PANEL_EXHAUSTED_MARKER} Help me fill the rest of my civic panel.`
+
+// The official's edit of an approved invite, on the panel's outreach row
+// (PATCH /v1/outreach/serve/:id/civic-panel-invite). Recorded on the panel,
+// not a fresh approval.
+export const EditManagedCivicPanelInviteRequestSchema = z.object({
+  message: z.string().trim().min(1).max(SMS_COMPOSED_MAX_LENGTH),
+})
+export type EditManagedCivicPanelInviteRequest = z.infer<
+  typeof EditManagedCivicPanelInviteRequestSchema
+>

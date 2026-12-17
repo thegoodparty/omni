@@ -273,6 +273,17 @@ SMS segments, since the invite goes out as MMS. It posts
 and calls `onSetUp`. The first wave goes out that day (gp-api
 `docs/adr/2026-11-17-managed-panel-first-wave-on-the-chosen-day.md`).
 
+Once set up, the panel is one history row (`row.civicPanel`, from gp-api):
+every wave reads as that row, labelled from the panel
+(`historyStatus.util.ts`: Scheduled until a wave has sent, then In progress,
+Paused, Done or Canceled). While `civicPanel.editable`, its row menu and
+drawer footer offer Edit invite (`editInvite` in `rowFooterActions.ts`,
+`onEditInvite` on the drawer), which the Serve hub opens as
+`ManagedPanelInviteFlow` with `edit`: `SmsFlow`'s `managedInvite.edit` is
+the message step alone, Save changes posts
+`PATCH /v1/outreach/serve/:id/civic-panel-invite`, nothing autosaves, and a
+409 says the invite can no longer change.
+
 A text to civic panel members alone carries no LEAVE line either: STOP
 already takes a member off the civic panel, so it ends like any other text.
 

@@ -226,6 +226,8 @@ const ConstituentOutreachContent = () => {
   )
   // The civic panel invite reopens in its own review, never the text flow.
   const [inviteDraft, setInviteDraft] = useState<OutreachDetail | null>(null)
+  // The civic panel's own row, opened to change its invite.
+  const [inviteEdit, setInviteEdit] = useState<HistoryRow | null>(null)
   const resumeFlowDraft = async (row: HistoryRow) => {
     try {
       const detail = await fetchServeOutreachDetail(row.id)
@@ -599,6 +601,10 @@ const ConstituentOutreachContent = () => {
       void resumeDraftRow(row)
       return
     }
+    if (action.kind === 'editInvite') {
+      setInviteEdit(row)
+      return
+    }
     if (action.kind === 'continueCalling') {
       fetchServeOutreachDetail(row.id).then(
         (detail) => {
@@ -757,6 +763,22 @@ const ConstituentOutreachContent = () => {
           }}
         />
       )}
+      {inviteEdit && (
+        <ManagedPanelInviteFlow
+          key={`edit-${inviteEdit.id}`}
+          savedDraft={null}
+          source="outreach_page"
+          edit={{
+            outreachId: inviteEdit.id,
+            message: inviteEdit.message ?? '',
+          }}
+          onSetUp={() => {
+            setInviteEdit(null)
+            void refetchOutreaches()
+          }}
+          onClose={() => setInviteEdit(null)}
+        />
+      )}
       {emailMounted && (
         <EmailFlow
           open={emailFlowOpen}
@@ -840,6 +862,7 @@ const ConstituentOutreachContent = () => {
         detailFetcher={fetchServeOutreachDetail}
         isServe
         onResumeDraft={(row) => void resumeDraftRow(row)}
+        onEditInvite={setInviteEdit}
         onDraftDeleted={refetchOutreaches}
         onCallFollowUpList={(listId) => {
           // Close the drawer first: the flow is a full-screen sheet, and two

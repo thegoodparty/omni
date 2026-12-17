@@ -32,6 +32,11 @@ export const MANAGED_PANEL_COPY = {
   inviteCardTitle: 'Your civic panel invite',
   inviteCardSubtitle: (place: string | null) => `Text to ${residentsOf(place)}`,
   reviewInvite: 'Review the invite',
+  editInvite: 'Edit invite',
+  // The last day the official can change the invite: the day before the
+  // first invites are drawn.
+  editableUntil: (day: string) =>
+    `You can change it through ${new Date(`${day}T00:00:00`).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}.`,
   // The Who gets the mic video on the answer to How does it work?. Its text
   // alternative is the video's own on-screen lines.
   video: {
@@ -91,6 +96,10 @@ export const MANAGED_PANEL_COPY = {
     next: 'Pick a start date',
     submit: 'Set up my civic panel',
     error: "We couldn't set up your civic panel. Try again.",
+    save: 'Save changes',
+    saveError: "We couldn't save your invite. Try again.",
+    locked:
+      'Your invites are already going out, so this invite can no longer change.',
     // The second step: when the first invites go out. An official elected
     // but not yet sworn in starts it after they take office.
     schedule: {

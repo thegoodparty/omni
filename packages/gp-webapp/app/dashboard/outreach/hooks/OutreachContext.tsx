@@ -6,7 +6,10 @@ import {
   type ReactNode,
   type SetStateAction,
 } from 'react'
-import type { OutreachRobocallDetail } from '@goodparty_org/contracts'
+import type {
+  OutreachCivicPanelBlock,
+  OutreachRobocallDetail,
+} from '@goodparty_org/contracts'
 
 type OutreachType =
   | 'text'
@@ -80,6 +83,9 @@ export interface Outreach {
   plannedSendAt?: Date | string | null
   // A saved flow's state; the civic panel invite's is `managed_invite`.
   draftState?: { channel: string } | null
+  // Present on the managed civic panel's one row: every wave of its invite,
+  // read as one campaign. Its status and date come from here, not the row.
+  civicPanel?: OutreachCivicPanelBlock
   archivedAt?: Date | string | null
   // For a door-knocking sibling: the id of the anchor Outreach whose
   // campaign it belongs to. Null on an anchor and on every non-door-knocking

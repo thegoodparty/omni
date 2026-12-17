@@ -275,6 +275,8 @@ export {
   MANAGED_CIVIC_PANEL_BACKED_OUT_MESSAGE,
   MANAGED_CIVIC_PANEL_EXHAUSTED_MARKER,
   MANAGED_CIVIC_PANEL_EXHAUSTED_MESSAGE,
+  EditManagedCivicPanelInviteRequestSchema,
+  type EditManagedCivicPanelInviteRequest,
 } from './people/ManagedCivicPanel.schema'
 export {
   MANAGED_CIVIC_PANEL_HOW_IT_WORKS,
@@ -1480,6 +1482,8 @@ export {
   type OutreachDraftState,
   OutreachDetailSchema,
   type OutreachDetail,
+  OutreachCivicPanelBlockSchema,
+  type OutreachCivicPanelBlock,
 } from './outreach/OutreachSocial.schema'
 export {
   OutreachAssigneeSchema,

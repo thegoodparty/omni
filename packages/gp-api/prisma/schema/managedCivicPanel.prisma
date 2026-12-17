@@ -29,7 +29,12 @@ model ManagedCivicPanel {
   firstSendDate    String?                 @map("first_send_date")
   /// SetNull so the approval record survives the approver's deletion.
   approvedByUserId Int?                    @map("approved_by_user_id")
-  approvedBy       User?                   @relation(fields: [approvedByUserId], references: [id], onDelete: SetNull)
+  approvedBy       User?                   @relation("ManagedCivicPanelApprovedBy", fields: [approvedByUserId], references: [id], onDelete: SetNull)
+  /// The official's last edit of the invite after approval. An edit is
+  /// recorded, not a fresh approval: consentVersion and approvedAt stay.
+  editedAt         DateTime?               @map("invite_edited_at")
+  editedById       Int?                    @map("invite_edited_by_user_id")
+  editedBy         User?                   @relation("ManagedCivicPanelEditedBy", fields: [editedById], references: [id], onDelete: SetNull)
   goalMembers      Int                     @map("goal_members")
   freeTextCap      Int                     @default(15000) @map("free_text_cap")
   freeTextsUsed    Int                     @default(0) @map("free_texts_used")
@@ -42,7 +47,10 @@ model ManagedCivicPanel {
   stoppedAt        DateTime?               @map("stopped_at")
   waves            ManagedPanelWave[]
   milestones       ManagedPanelMilestone[]
-  confirmation     Outreach?
+  confirmation     Outreach?               @relation("ManagedPanelConfirmation")
+  /// The one outreach row the official sees for the whole panel, made at
+  /// approval. Its waves' own sends stay out of the outreach history.
+  campaignRow      Outreach?               @relation("ManagedCivicPanelCampaign")
   members          CivicPanelMembership[]
 
   @@map("managed_civic_panel")

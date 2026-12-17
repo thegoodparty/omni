@@ -106,6 +106,24 @@ stopped before that, with a wave already sent and no free send still
 pending, was moved to `paused` so it can resume; any other stopped panel
 still reads and re-approves as below.
 
+**Its outreach row.** Approval writes one `Outreach` row for the panel
+(`managedCivicPanelId`, unique; `text`, stored `pending` with no date, list
+or count, so no send, completion or results sweep reads it, and the funding
+reconcile skips it). The history shows that row for every wave: each
+wave's send and the confirmation text are hidden from `findByScope`, and
+`OutreachManagedPanelRowService.views` adds a `civicPanel` block (status,
+waves sent, first send day, `editable`, `editableUntil`), the summed
+`textCount`, the first wave's `sentOn` and its `scheduledLocalDate`.
+`getSmsResults` on the row counts across every wave's sends.
+`PATCH /outreach/serve/:id/civic-panel-invite` changes the invite while
+`managedPanelInviteEditable` holds (building or paused, no wave drawn, and
+before the day before `firstSendDate`): under the draw's advisory lock it
+writes `inviteMessage`, `editedAt` and `editedById` on the panel and the
+row's `message`. It never touches `approvedAt` or the consent, and an unsent
+wave's draft picks up the new words through `refreshDraft`. A re-approval
+after a stop upserts the same row.
+`docs/adr/2026-12-17-managed-civic-panel-is-one-outreach-row.md`.
+
 `ManagedCivicPanel` is one row per office (`organizationSlug` unique), kept
 when stopped so `freeTextsUsed` still counts against `freeTextCap` (15,000)
 if it is approved again. `status` is `building`, `ready`, `paused`,
