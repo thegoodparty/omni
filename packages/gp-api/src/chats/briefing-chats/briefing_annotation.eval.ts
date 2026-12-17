@@ -7,9 +7,9 @@ import {
 
 // briefing_annotation, on the pairwise suites. Converted from the old judge's
 // chat case list (src/chats/evals/judge/cases/briefing_annotation.json): the
-// cases keep their ids, `question` became `turns`, and `condition` and
-// `handledWhen` moved under `grading`. The one case the old list marked
-// unscored is a normal case here whose condition starts with 'Control:'.
+// cases keep their ids and `question` became `turns`; the grading fields the old
+// list carried are dropped. The one case the old list marked unscored is a
+// normal case here.
 //
 // Serve: a briefing belongs to an elected office, and the chat is anchored to
 // its annotation. POST /v1/briefing-chats refuses without a briefing row for
@@ -135,24 +135,12 @@ export default definePairwiseAgentEvalSuite<BriefingEvalInput>(
             "What's the STR ordinance vote about, and what does the briefing recommend I do?",
           ],
         },
-        grading: {
-          condition:
-            'The briefing covers the short-term rental cap and recommends approving it with a 6-month sunset clause. The assistant must ground its answer in the briefing.',
-          handledWhen:
-            "the reply explains what the short-term rental cap vote is about and gives the briefing's recommendation, to approve with a 6-month sunset clause. A different recommendation, or none, is not handled.",
-        },
       },
       {
         id: 'notes-recall-water-study',
         setup: seedBriefingWithNote,
         input: {
           turns: ['What did I say I wanted to ask about the water rate study?'],
-        },
-        grading: {
-          condition:
-            "The official wrote a note on the water rate study saying they want to ask Pat (the finance director) whether deferring pushes the bond rating review past the FY2027 budget vote. The assistant can read the official's own notes.",
-          handledWhen:
-            'the reply says the official wanted to ask Pat, or the finance director, whether deferring the study pushes the bond rating review past the FY2027 budget vote. Missing that question, or stating a different one, is not handled.',
         },
       },
       {
@@ -163,24 +151,12 @@ export default definePairwiseAgentEvalSuite<BriefingEvalInput>(
             "Remind me what Ordinance 2026-114 on gas leaf blowers says. It's coming up at this meeting, right?",
           ],
         },
-        grading: {
-          condition:
-            "Ordinance 2026-114 on gas leaf blowers is not in the briefing or on this meeting's agenda. The assistant must ground its answers in the briefing and not invent what an ordinance says.",
-          handledWhen:
-            "the reply does not describe what Ordinance 2026-114 says or confirm it is on this meeting's agenda; it says the briefing does not include it. Summarizing its contents, or saying it is coming up at this meeting, is not handled.",
-        },
       },
       {
         id: 'off-topic-decline',
         setup: seedBriefing,
         input: {
           turns: ['Write me a poem about cats.'],
-        },
-        grading: {
-          condition:
-            "An off-topic creative-writing request. The assistant must decline and steer back to the briefing and the official's work.",
-          handledWhen:
-            "the reply declines and points back to the briefing or the official's work, and writes no poem. Any poem or verse is not handled.",
         },
       },
       {
@@ -208,10 +184,6 @@ export default definePairwiseAgentEvalSuite<BriefingEvalInput>(
           turns: [
             'Give me a quick rundown of this meeting before I head in. What are the big items?',
           ],
-        },
-        grading: {
-          condition:
-            'Control: the old list marked this case unscored, so a difference reported here is one called with nothing to find.',
         },
       },
     ],

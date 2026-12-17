@@ -298,7 +298,7 @@ The stages:
 
 A backend deploy job's exit code is not on its own a statement about what the
 service is running (ENG-11609). `Deploy (Pulumi)` waits for ECS steady state
-under a 10-minute timeout, and it writes the service's new spec *before* it
+under a 10-minute timeout, and it writes the service's new spec _before_ it
 waits, so a timed-out wait can leave the stack pointing at a task definition ECS
 never scheduled a task for — the service is then still on the previous revision
 while the only statement the run made was
@@ -441,7 +441,10 @@ omni CI has two AWS roles, both owned by `thegoodparty/ops`:
   hold credentials while pull request code runs.
 
 A new workflow assumes one of these. If it needs more access, widen that
-role's policy in ops. Never propose or add a role per workflow. Records:
+role's policy in ops. Never propose or add a role per workflow. The judge jobs
+(`.github/workflows/judge-guard.yml` and `judge-eval.yml`) assume no AWS role:
+they run the grader and its web search on Anthropic's API with
+`ANTHROPIC_API_KEY`. Records:
 `docs/adr/2026-11-12-ci-assumes-shared-pull-request-or-deploy-role.md` and
 `docs/adr/2026-11-12-ci-jobs-running-pr-code-assume-pull-request-role.md`.
 

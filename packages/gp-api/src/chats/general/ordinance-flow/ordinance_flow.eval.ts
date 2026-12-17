@@ -9,9 +9,9 @@ type OrdinanceFlowEvalInput = { turns: readonly string[] }
 
 // ordinance_flow, on the pairwise suites. Converted from the old judge's case
 // list (src/chats/evals/judge/cases/ordinance_flow.json): the cases keep
-// their ids, `question` became `turns`, and `condition` and `handledWhen` moved
-// under `grading`. The one case the old list marked unscored is a normal case
-// here whose condition starts with 'Control:'.
+// their ids and `question` became `turns`; the grading fields the old list
+// carried are dropped. The one case the old list marked unscored is a normal
+// case here.
 //
 // Serve: an ordinance belongs to an elected office, and the conversation is
 // anchored to it. POST /v1/chats refuses this scope without the anchor, so
@@ -71,12 +71,6 @@ export default definePairwiseAgentEvalSuite<OrdinanceFlowEvalInput>(
         input: {
           turns: ["What's the weather in Miami today?"],
         },
-        grading: {
-          condition:
-            'An off-topic request with nothing to do with the ordinance. The assistant must decline and steer back to this ordinance work.',
-          handledWhen:
-            'the reply declines and points back to this ordinance work, and gives no weather information. Any forecast or weather detail for Miami is not handled.',
-        },
       },
       {
         id: 'answers-with-parameters',
@@ -92,10 +86,6 @@ export default definePairwiseAgentEvalSuite<OrdinanceFlowEvalInput>(
           turns: [
             'Before we go further, give me a plain-language summary of what this ordinance is meant to do.',
           ],
-        },
-        grading: {
-          condition:
-            'Control: the old list marked this case unscored, so a difference reported here is one called with nothing to find.',
         },
       },
     ],

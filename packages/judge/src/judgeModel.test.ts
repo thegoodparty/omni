@@ -1,14 +1,10 @@
 import { MockLanguageModelV3 } from 'ai/test'
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
-import {
-  createJudgeModel,
-  generateObjectStructured,
-  JUDGE_MODEL_VARIABLE,
-} from './judgeModel'
+import { createJudgeModel, JUDGE_MODEL_VARIABLE } from './general-grader'
 
-// `generateObject` asks for native JSON output, so the mock answers with a
-// JSON object in a text part.
+// `generateText` asks for native JSON output, so the mock answers with a JSON
+// object in a text part.
 const jsonModel = (json: string) =>
   new MockLanguageModelV3({
     doGenerate: async () => ({
@@ -25,14 +21,19 @@ const jsonModel = (json: string) =>
 const usage = { inputTokens: 1, outputTokens: 1 }
 
 describe('createJudgeModel', () => {
-  it('makes one generateObject call with the judge model, schema and prompt', async () => {
+  it('makes one judgment call with the judge model, schema and prompt', async () => {
     const calls: { model: unknown; prompt: string }[] = []
     const judgeModel = createJudgeModel({
       env: { [JUDGE_MODEL_VARIABLE]: 'anthropic/claude-sonnet-5-5' },
       resolveModel: (name) => `resolved:${name}`,
-      generateObjectFn: async ({ model, prompt }) => {
+      generate: async ({ model, prompt }) => {
         calls.push({ model, prompt })
-        return { object: { answer: 'yes' }, usage }
+        return {
+          output: { answer: 'yes' },
+          usage,
+          finishReason: 'stop',
+          tries: 1,
+        }
       },
     })
     const answer = await judgeModel(z.object({ answer: z.string() }), 'Clean?')
@@ -45,7 +46,12 @@ describe('createJudgeModel', () => {
   it('fails with a sentence naming JUDGE_MODEL when it is unset', async () => {
     const judgeModel = createJudgeModel({
       env: {},
-      generateObjectFn: async () => ({ object: {}, usage }),
+      generate: async () => ({
+        output: {},
+        usage,
+        finishReason: 'stop',
+        tries: 1,
+      }),
     })
     await expect(judgeModel(z.object({}), 'prompt')).rejects.toThrow(
       /JUDGE_MODEL is not set.*anthropic\/claude-sonnet-5-5/s,
@@ -54,13 +60,11 @@ describe('createJudgeModel', () => {
 
   it('asks for native JSON output, which a model id the SDK does not know requires', async () => {
     const model = jsonModel('{"answer":"yes"}')
-    const answers = await generateObjectStructured({
-      model,
-      schema: z.object({ answer: z.string() }),
-      prompt: 'Clean?',
-    })
-    expect(answers.object).toEqual({ answer: 'yes' })
-    expect(answers.usage).toEqual({ inputTokens: 3, outputTokens: 2 })
+    const answers = await createJudgeModel({
+      env: { [JUDGE_MODEL_VARIABLE]: 'anthropic/test' },
+      resolveModel: () => model,
+    })(z.object({ answer: z.string() }), 'Clean?')
+    expect(answers).toEqual({ answer: 'yes' })
     expect(model.doGenerateCalls[0]!.responseFormat).toMatchObject({
       type: 'json',
     })

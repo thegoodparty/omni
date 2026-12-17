@@ -1,12 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import replay from './fixtures/noiseReplay.json'
-import { noisyCriteria } from './noiseList'
 import {
   ATTEMPTS_PER_PASS,
   readRecheckedCase,
-  type ChangeDirection,
+  type PairPreference,
   type PairReading,
-} from './stats'
+} from './pairwise'
 
 type Appearance = {
   run: string
@@ -18,19 +17,23 @@ type Appearance = {
 
 // The audit kept, per confirmed change, how many attempts read it, not which.
 // The first `attempts` of the judged attempts read it, which is all the rule
-// looks at.
+// looks at. Under the holistic grader a case reads one preference per attempt,
+// so a change on any criterion orients that attempt: worse wins when both.
 const readingsOf = (appearance: Appearance, offset: number): PairReading[] =>
-  Array.from({ length: appearance.judged }, (_, index) => ({
-    attempt: offset + index + 1,
-    changes: appearance.changes
-      .filter(({ attempts }) => index < attempts)
-      .map(({ criterion, direction }) => ({
-        criterion,
-        direction: direction as ChangeDirection,
-        evidence: [],
-      })),
-    disagreements: [],
-  }))
+  Array.from({ length: appearance.judged }, (_, index) => {
+    const worse = appearance.changes.some(
+      ({ direction, attempts }) => direction === 'worse' && index < attempts,
+    )
+    const better = appearance.changes.some(
+      ({ direction, attempts }) => direction === 'better' && index < attempts,
+    )
+    const preference: PairPreference = worse
+      ? 'base'
+      : better
+        ? 'candidate'
+        : 'same'
+    return { attempt: offset + index + 1, preference }
+  })
 
 // Every unordered pair of one case's appearances on two no-change runs: the
 // stand-in for a re-check the design's published false rate was replayed on.
@@ -47,14 +50,13 @@ const runPairs = (appearances: readonly Appearance[]) => {
   )
 }
 
-const confirmedPairs = (withNoiseList: boolean) =>
+const confirmedPairs = () =>
   runPairs(replay.appearances).filter(
     ({ first, second }) =>
       readRecheckedCase({
         caseId: first.case,
         first: readingsOf(first, 0),
         second: readingsOf(second, ATTEMPTS_PER_PASS),
-        noisy: withNoiseList ? noisyCriteria(first.suite, first.case) : [],
       }).recheck?.outcome === 'confirmed',
   )
 
@@ -63,11 +65,7 @@ describe('the re-check rule on the noise audit', () => {
     expect(runPairs(replay.appearances)).toHaveLength(151)
   })
 
-  it('confirms none of them without the noise list', () => {
-    expect(confirmedPairs(false)).toHaveLength(0)
-  })
-
-  it('confirms none of them with it', () => {
-    expect(confirmedPairs(true)).toHaveLength(0)
+  it('confirms none of them', () => {
+    expect(confirmedPairs()).toHaveLength(0)
   })
 })

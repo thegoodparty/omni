@@ -1,9 +1,9 @@
 import { MockLanguageModelV3 } from 'ai/test'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { judgeStatement } from './judgeStatement'
-import { resolveJudgeModel } from './model'
+import { judgeStatement } from './general-grader'
 
-vi.mock('./model', () => ({ resolveJudgeModel: vi.fn() }))
+const { anthropic } = vi.hoisted(() => ({ anthropic: vi.fn() }))
+vi.mock('@ai-sdk/anthropic', () => ({ anthropic }))
 
 const answerWith = (text: string) => {
   const model = new MockLanguageModelV3({
@@ -17,13 +17,13 @@ const answerWith = (text: string) => {
       warnings: [],
     },
   })
-  vi.mocked(resolveJudgeModel).mockReturnValue(model)
+  anthropic.mockReturnValue(model)
   return model
 }
 
 beforeEach(() => {
   vi.stubEnv('JUDGE_MODEL', 'anthropic/test')
-  vi.mocked(resolveJudgeModel).mockReset()
+  anthropic.mockReset()
 })
 
 afterEach(() => vi.unstubAllEnvs())
@@ -37,7 +37,7 @@ it('judges one statement about the supplied text without tools', async () => {
     holds: true,
     reason: 'It names a $125 fee.',
   })
-  expect(resolveJudgeModel).toHaveBeenCalledWith('anthropic/test')
+  expect(anthropic).toHaveBeenCalledWith('test')
   expect(model.doGenerateCalls).toHaveLength(1)
   expect(model.doGenerateCalls[0]).toMatchObject({
     maxOutputTokens: 128_000,
@@ -63,10 +63,18 @@ it('returns a negative finding as a judgment, not an error', async () => {
 })
 
 it('does not turn an invalid model answer into a negative finding', async () => {
-  answerWith('{"holds":"false","reason":"It does not give a fee."}')
-  await expect(
-    judgeStatement('States the permit fee.', { on: 'No fee listed.' }),
-  ).rejects.toMatchObject({
-    name: 'AI_NoObjectGeneratedError',
-  })
+  vi.useFakeTimers()
+  try {
+    answerWith('{"holds":"false","reason":"It does not give a fee."}')
+    const result = judgeStatement('States the permit fee.', {
+      on: 'No fee listed.',
+    }).then(
+      () => undefined,
+      (error: unknown) => error,
+    )
+    await vi.runAllTimersAsync()
+    expect(await result).toMatchObject({ name: 'GradingFailedError' })
+  } finally {
+    vi.useRealTimers()
+  }
 })

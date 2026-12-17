@@ -9,10 +9,12 @@ import {
   type ExpectedResultEvalCase,
   type VitestGlobals,
 } from './expectedResult'
-import { createJudgeModel } from './judgeModel'
-import { judgeStatement } from './judgeStatement'
+import { createJudgeModel, judgeStatement } from './general-grader'
 
-vi.mock('./judgeStatement', () => ({ judgeStatement: vi.fn() }))
+vi.mock('./general-grader', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./general-grader')>()),
+  judgeStatement: vi.fn(),
+}))
 
 // Fake `describe`/`it`: they collect what the helper registers instead of
 // running anything, so a test drives one case's callback itself.
@@ -243,9 +245,11 @@ describe('registerSuite', () => {
       createJudgeModel({
         env: { JUDGE_MODEL: 'anthropic/test' },
         resolveModel: () => 'judge-model',
-        generateObjectFn: async () => ({
-          object: { answer: 'clean' },
-          usage: {},
+        generate: async () => ({
+          output: { answer: 'clean' },
+          usage: { inputTokens: 1, outputTokens: 1 },
+          finishReason: 'stop',
+          tries: 1,
         }),
       }),
     )
