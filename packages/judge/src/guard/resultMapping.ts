@@ -4,7 +4,6 @@ export const GuardOutcomes = [
   'NO DIFFERENCE FOUND',
   'WORSE',
   'VOID',
-  "CAN'T JUDGE",
   'preview not ready',
   'judge crashed',
 ] as const
@@ -30,10 +29,6 @@ export const mapGuardOutcome = (outcome: GuardOutcome): GuardCheckResult => {
       return {
         note: 'VOID: an arm changed under this suite while it ran, so nothing was compared.',
       }
-    case "CAN'T JUDGE":
-      return {
-        note: "CAN'T JUDGE: not every pair the suite needed was judged.",
-      }
     case 'preview not ready':
       return {
         note: "The PR's preview did not serve this commit within 10 minutes, so nothing was judged.",
@@ -56,8 +51,8 @@ export const worseSteps = (runId: string, resultsUploaded: boolean): string =>
   ].join('\n')
 
 // A required guard blocks a PR on a regression a case repeated, never on a run
-// that could not compare: CAN'T JUDGE, VOID, a crash or a slow preview is about
-// the run, not the PR. Read per suite, so the headline cannot hide a WORSE.
+// that could not compare: VOID, a crash or a slow preview is about the run,
+// not the PR. Read per suite, so the headline cannot hide a WORSE.
 export const failsCheck = (outcome: GuardOutcome): boolean =>
   outcome === 'WORSE'
 
@@ -68,7 +63,6 @@ const SEVERITY: readonly GuardOutcome[] = [
   'preview not ready',
   'WORSE',
   'VOID',
-  "CAN'T JUDGE",
   'NO DIFFERENCE FOUND',
   'BETTER',
   'no_suite_reached',

@@ -34,8 +34,8 @@ skipped; the comparison runner below is retained for when they resume.
 
 Vitest runs three runs per arm per case, six agent runs in parallel, then one
 judge call for the case. Any arm run that produces no usable output, or a
-judge call that still fails after its retries, leaves the case unjudged and
-fails the suite as **CAN'T JUDGE**.
+judge call that still fails after its retries, fails the case loudly: the test
+throws, naming the case, the failed side(s) and the error.
 
 | File                     | What                                                                            |
 | ------------------------ | ------------------------------------------------------------------------------- |
@@ -44,7 +44,7 @@ fails the suite as **CAN'T JUDGE**.
 | `src/pairwise.ts`        | The pairwise eval: suite definition, arm runs and verdict tallying              |
 | `src/arm.ts`             | Arm reaching: test-user context, API-root probe, commit read, preview context   |
 | `src/chatTurns.ts`       | The agent driver (`runAgentThroughRoutes`) and the chat turn helpers            |
-| `src/reporter.ts`        | The verdict tables, `NotJudgedBy` counts, results file and `PairwiseReporter`   |
+| `src/reporter.ts`        | The verdict tables, results file and `PairwiseReporter`                         |
 | `src/expectedResult.ts`  | The expected-result runner                                                      |
 | `src/guard/`             | The PR guard's picker, code map and verdict mapping                             |
 | `src/guard/reach.ts`     | What a changed path can reach: the preview's build inputs, the code map's bound |
@@ -82,7 +82,7 @@ clear; the wait is the 429's `retry-after-ms` or `retry-after` header, capped
 at a minute, else backoff (2 s and 4 s; 15 s and 30 s for a rate limit). Every
 other error is thrown on its first try, so a refused credential still fails the
 run. When every try fails, `GradingFailedError` carries each try's failure,
-finish reason and token counts (`failedTries`, also on the not-judged case).
+finish reason and token counts (`failedTries`).
 
 Web search is always on: the general grader gets Anthropic's server-side web
 search tool (`createWebSearchTools` in `src/general-grader.ts`,
@@ -96,45 +96,40 @@ search.
 
 The verdict does not pool runs across cases. One case's judgment is its
 verdict: a preference for the base is **WORSE**, for the candidate is
-**BETTER**, and `same` is **NO DIFFERENCE FOUND**. A suite with any unjudged
-case is **CAN'T JUDGE**, even if another case read WORSE. Otherwise, any case
-WORSE makes the suite **WORSE**; else any case BETTER makes it **BETTER**;
-else it is **NO DIFFERENCE FOUND**. Improvements on other cases never offset a
-regression. `readCaseVerdict` and `readVerdict` in `src/pairwise.ts` hold the
-rule.
+**BETTER**, and `same` is **NO DIFFERENCE FOUND**. Any case WORSE makes the
+suite **WORSE**; else any case BETTER makes it **BETTER**; else it is **NO
+DIFFERENCE FOUND**. Improvements on other cases never offset a regression.
+`readCaseVerdict` and `readVerdict` in `src/pairwise.ts` hold the rule.
 
 The runner reads the candidate's commit at suite start and suite end. A
 candidate that serves a new commit mid-run voids the suite, which is **VOID**
 whatever its pairs say. Base commits are only recorded; the guard decides with
 git whether a base change reached the suite.
 
-## An unjudged case fails the suite
+## A missing arm output or grader failure fails the case
 
 The judge compares two usable groups of runs. A thrown run, a completed agent
 run with no artifact, or a blank or non-string output never reaches the
-grader; a case missing any of its six runs is not judged. Do not substitute
-`[the run failed: ...]`:
+grader. Do not substitute `[the run failed: ...]`:
 that lets the grader reward the arm that happened to run (PR #3926).
 
-If either arm cannot produce all three outputs, or the grader's call still
-fails after its retries, the case goes unjudged and the suite reports **CAN'T
-JUDGE**. A judged `same` counts as a judged case. The report keeps partial
-evidence and lists the case, side, run IDs and error for every failure. If
-both arms fail on one case, that is one unjudged case.
+If either arm cannot produce all three outputs, the case throws, naming the
+case, the failed side(s) and the error excerpt. If the grader's call still
+fails after its retries, the case throws, naming the case and keeping the
+`GradingFailedError` detail (each try's finish reason and token counts). The
+thrown error fails the test and the suite. A `same` reading is a verdict like
+any other: **NO DIFFERENCE FOUND**.
 
 The preflight asks each arm for a run ID no arm can hold
 (`GET .../v1/agents/runs/<random uuid>`). Its guard answers 401, or its handler
 answers 404 for the missing run. Nest's `Cannot GET ...` 404 instead fails the
 suite before a single agent run or grading call is spent.
 
-## Debugging a CAN'T JUDGE
+## Debugging a failed case
 
-1. Read the job summary's **Why cases were not judged** table first: per
-   suite, cases the base or candidate failed to answer and cases the grader
-   failed to grade. An arm that failed to answer is about that build; a grader
-   failure is about the judge. Then the **Not judged cases** table: each row
-   names the case, which side failed (`base`, `candidate`, or `grader`), its
-   run IDs with status, and the error.
+1. Read the failed test's error: a missing arm output names the case, the
+   failed side(s) (`base` or `candidate`) and the error excerpt; a grader
+   failure names the case and carries the grader's error.
 2. `base`/`candidate` with no runs: the arm failed before `runAgent`, so at
    test-user setup. Search that arm's gp-api logs for the 500 (e.g. `POST
 /v1/elected-office`).
@@ -151,11 +146,9 @@ suite before a single agent run or grading call is spent.
    input/output tokens: `length` is an answer cut off at the output cap (or,
    rarely, the context window), `content-filter` a refusal, `stop` a finished
    answer that still failed the schema, and `rate limited` a try that got no
-   answer. The guard comment counts how the last try ended across the cases the
-   judge failed to grade, with `other error` for one never retried. Rerun one
-   case locally (`-t <case>`) with base and candidate both set to the same URL
-   to separate the grader from the arms, and catch `NoObjectGeneratedError` for
-   `.text` and `.cause` to see the raw answer.
+   answer. Rerun one case locally (`-t <case>`) with base and candidate both
+   set to the same URL to separate the grader from the arms, and catch
+   `NoObjectGeneratedError` for `.text` and `.cause` to see the raw answer.
 5. Full per-run records are the `pairwise-run` annotations, one per run per arm
    (`run` 1 to 3). Vitest's default reporter prints them only for a failed test
    (`--reporter=verbose` prints them for every test), and CI keeps none of
@@ -164,8 +157,8 @@ suite before a single agent run or grading call is spent.
 
 ## Debugging a VOID
 
-1. Read the job summary's **Arm versions** table: the commits each arm served
-   at the start and end of the run.
+1. Read the results file's `arms`: the commits each arm served at the start
+   and end of the run.
 2. Two candidate commits: a push or a merge reached the preview mid-run. Run
    again once the preview is still.
 3. Two base commits, from the guard: dev deployed a change that reaches the

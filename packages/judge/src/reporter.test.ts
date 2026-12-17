@@ -3,12 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { TestModule } from 'vitest/node'
-import type { FailedTry } from './general-grader'
-import type { NotJudgedCase } from './pairwise'
-import PairwiseReporter, {
-  collectPairwiseResults,
-  countNotJudged,
-} from './reporter'
+import PairwiseReporter, { collectPairwiseResults } from './reporter'
 import { readCaseVerdict, readVerdict } from './pairwise'
 
 const verdict = readVerdict({
@@ -20,7 +15,10 @@ const verdict = readVerdict({
         reason: 'base cited a source, candidate did not',
       },
     }),
-    readCaseVerdict({ caseId: 'a2-thin' }),
+    readCaseVerdict({
+      caseId: 'a2-thin',
+      reading: { preference: 'same', reason: 'both groups cited no source' },
+    }),
   ],
 })
 
@@ -55,19 +53,6 @@ const modules = [
           fullName: 'suite | name',
           meta: () => ({
             pairwiseVerdict: verdict,
-            pairwiseNotJudged: [
-              {
-                caseId: 'a2-thin',
-                side: 'base',
-                runs: [
-                  {
-                    runId: 'b5474767-7a55-4029-8b43-e720f85e53b8',
-                    status: 'superseded',
-                  },
-                ],
-                error: 'the run failed: run superseded',
-              },
-            ] satisfies NotJudgedCase[],
             pairwiseArms: {
               base: ['1111111aaaa', '2222222bbbb'],
               candidate: ['3333333cccc'],
@@ -95,37 +80,22 @@ describe('PairwiseReporter', () => {
       const write = vi.spyOn(process.stdout, 'write').mockReturnValue(true)
       new PairwiseReporter().onTestRunEnd(modules, [], 'failed')
       const summary = readFileSync(path, 'utf8')
-      expect(summary).toContain(
-        "| suite &#124; name | CAN'T JUDGE | 1 | 1 | 1 | 0 |",
-      )
+      expect(summary).toContain('| suite &#124; name | WORSE | 2 | 1 | 0 |')
       expect(summary).toContain(
         '| suite &#124; name | a1-baseline | regression | base cited a source, candidate did not |',
       )
       expect(summary).toContain(
-        '| suite &#124; name | a1-baseline | WORSE | 1 | 0 | base cited a source, candidate did not |',
+        '| suite &#124; name | a1-baseline | WORSE | base cited a source, candidate did not |',
       )
       expect(summary).toContain(
-        "| suite &#124; name | a2-thin | CAN'T JUDGE | 0 | 1 | none |",
+        '| suite &#124; name | a2-thin | NO DIFFERENCE FOUND | both groups cited no source |',
       )
-      expect(summary).toContain(
-        '| suite &#124; name | a2-thin | base | b5474767-7a55-4029-8b43-e720f85e53b8 (superseded) | the run failed: run superseded |',
-      )
+      expect(summary).not.toContain('Not judged')
+      expect(summary).not.toContain("CAN'T JUDGE")
       expect(write).toHaveBeenCalledWith(summary)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
-  })
-
-  it('lists the commits each arm served', () => {
-    vi.stubEnv('GITHUB_STEP_SUMMARY', undefined)
-    const write = vi.spyOn(process.stdout, 'write').mockReturnValue(true)
-    new PairwiseReporter().onTestRunEnd(modules, [], 'failed')
-    const table = String(write.mock.calls[0]?.[0])
-    expect(table).toContain('### Arm versions')
-    expect(table).toContain(
-      '| suite &#124; name | 1111111 → 2222222 | 3333333 |',
-    )
-    expect(table).not.toContain('VOID')
   })
 
   it('shows VOID in the verdict column and the results file', () => {
@@ -161,83 +131,6 @@ describe('PairwiseReporter', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
-  })
-
-  it('says which side left cases unjudged, in the summary and the results file', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'pairwise-reporter-'))
-    try {
-      const resultsPath = join(dir, 'results.json')
-      vi.stubEnv('JUDGE_RESULTS_FILE', resultsPath)
-      vi.stubEnv('GITHUB_STEP_SUMMARY', undefined)
-      const write = vi.spyOn(process.stdout, 'write').mockReturnValue(true)
-      new PairwiseReporter().onTestRunEnd(modules, [], 'failed')
-      const table = String(write.mock.calls[0]?.[0])
-      expect(table).toContain('### Why cases were not judged')
-      expect(table).toContain('| suite &#124; name | 1 | 0 | 0 |')
-      expect(
-        JSON.parse(readFileSync(resultsPath, 'utf8'))[0].notJudgedBy,
-      ).toEqual({
-        base: 1,
-        candidate: 0,
-        grader: 0,
-        graderLastTry: {},
-      })
-    } finally {
-      rmSync(dir, { recursive: true, force: true })
-    }
-  })
-
-  it('counts the cases each side failed', () => {
-    expect(
-      countNotJudged([
-        {
-          caseId: 'a',
-          side: 'base',
-          runs: [],
-          error: 'x',
-        },
-        {
-          caseId: 'a',
-          side: 'candidate',
-          runs: [],
-          error: 'y',
-        },
-        {
-          caseId: 'b',
-          side: 'grader',
-          runs: [],
-          error: 'z',
-        },
-      ]),
-    ).toEqual({
-      base: 1,
-      candidate: 1,
-      grader: 1,
-      graderLastTry: { 'other error': 1 },
-    })
-  })
-
-  it("counts how the grader's last try ended on each pair it could not grade", () => {
-    const grader = (caseId: string, failedTries: FailedTry[]) => ({
-      caseId,
-      side: 'grader' as const,
-      runs: [],
-      error: 'The grader failed 3 tries',
-      failedTries,
-    })
-    const cut: FailedTry = {
-      failure: 'unparseable',
-      finishReason: 'length',
-      usage: { inputTokens: 9_000, outputTokens: 128_000 },
-    }
-    const limited: FailedTry = { failure: 'rate_limited' }
-    expect(
-      countNotJudged([
-        grader('a', [cut, cut, cut]),
-        grader('b', [limited, limited, cut]),
-        grader('c', [cut, cut, limited]),
-      ]).graderLastTry,
-    ).toEqual({ length: 2, 'rate limited': 1 })
   })
 
   it('prints model evidence as the grader wrote it, newline and all', () => {
@@ -289,8 +182,8 @@ describe('PairwiseReporter', () => {
       vi.spyOn(process.stdout, 'write').mockReturnValue(true)
       new PairwiseReporter().onTestRunEnd(modules, [], 'failed')
       const [suite] = JSON.parse(readFileSync(path, 'utf8'))
-      expect(suite.verdict.label).toBe("CAN'T JUDGE")
-      expect(suite.label).toBe("CAN'T JUDGE")
+      expect(suite.verdict.label).toBe('WORSE')
+      expect(suite.label).toBe('WORSE')
       expect(suite.arms.candidate).toEqual(['3333333cccc'])
       expect(suite.verdict.confirmed).toEqual([
         {
@@ -305,28 +198,28 @@ describe('PairwiseReporter', () => {
           grading: decision('base'),
         },
       ])
-      expect(suite.notJudged).toEqual([
-        {
-          caseId: 'a2-thin',
-          side: 'base',
-          runs: [
-            {
-              runId: 'b5474767-7a55-4029-8b43-e720f85e53b8',
-              status: 'superseded',
-            },
-          ],
-          error: 'the run failed: run superseded',
-        },
-      ])
+      expect(JSON.stringify(suite)).not.toContain('notJudged')
       expect(JSON.stringify(suite)).not.toMatch(/pBetter|pWorse|sign|alpha/)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
   })
 
-  it('neutralises mentions, links and references in a not-judged error', () => {
+  it('neutralises mentions, links and references in a reason', () => {
     vi.stubEnv('GITHUB_STEP_SUMMARY', undefined)
     const write = vi.spyOn(process.stdout, 'write').mockReturnValue(true)
+    const hostileVerdict = readVerdict({
+      cases: [
+        readCaseVerdict({
+          caseId: 'a1-baseline',
+          reading: {
+            preference: 'base',
+            reason:
+              '@octocat see https://example.test/x and #123 `code` and www.example.test',
+          },
+        }),
+      ],
+    })
     const [suite] = [...modules[0]!.children.allSuites()] as unknown as {
       fullName: string
       meta: () => object
@@ -340,15 +233,7 @@ describe('PairwiseReporter', () => {
               fullName: suite!.fullName,
               meta: () => ({
                 ...suite!.meta(),
-                pairwiseNotJudged: [
-                  {
-                    caseId: 'a1-baseline',
-                    side: 'base',
-                    runs: [],
-                    error:
-                      '@octocat see https://example.test/x and #123 `code` and www.example.test',
-                  },
-                ],
+                pairwiseVerdict: hostileVerdict,
               }),
               children: suite!.children,
             },
@@ -363,7 +248,9 @@ describe('PairwiseReporter', () => {
     )
     expect(table).not.toContain('@octocat')
     expect(table).not.toContain('www.example.test')
-    expect(collectPairwiseResults(hostile)[0]?.notJudged).toHaveLength(1)
+    expect(
+      collectPairwiseResults(hostile)[0]?.verdict.cases[0]?.reason,
+    ).toContain('@octocat')
   })
 
   it('writes to stdout locally and stays quiet without verdicts', () => {

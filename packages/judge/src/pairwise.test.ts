@@ -278,7 +278,6 @@ describe('registerPairwiseSuite', () => {
         expect(after).toBe(label === 'WORSE' ? 'example: WORSE' : undefined)
         expect(verdict.label).toBe(label)
         expect(verdict.judged).toBe(1)
-        expect(verdict.notJudged).toBe(0)
         expect(meta.pairwiseVoid).toBe(false)
         expect(meta.pairwiseArms).toEqual({
           base: ['base.invalid-sha'],
@@ -346,39 +345,50 @@ describe('registerPairwiseSuite', () => {
     }
   })
 
-  it("fails the case as CAN'T JUDGE when any arm run is missing", async () => {
+  it('fails the case when any arm run is missing', async () => {
     const arms = fakeArms({
       winner: () => 'same',
       failed: (run, host) => host === 'candidate.invalid' && run === 2,
     })
     try {
-      const { after, verdict, meta, results } = await runSuite()
-      expect(after).toBe("example: CAN'T JUDGE")
+      const { results, annotate } = await runSuite()
       expect(generateText).not.toHaveBeenCalled()
-      expect(verdict).toMatchObject({
-        label: "CAN'T JUDGE",
-        judged: 0,
-        notJudged: 1,
-      })
       expect(results[0]).toMatchObject({
         status: 'rejected',
         reason: expect.objectContaining({
-          message: expect.stringContaining("CAN'T JUDGE case first"),
+          message: expect.stringContaining(
+            'case first: no output from candidate',
+          ),
         }),
       })
-      expect(meta.pairwiseNotJudged).toEqual([
-        expect.objectContaining({
-          caseId: 'first',
-          side: 'candidate',
-          error: 'run failed',
-        }),
-      ])
+      expect(
+        results[0]?.status === 'rejected' ? String(results[0].reason) : '',
+      ).toContain('run failed')
+      expect(annotate.mock.calls.map(([, type]) => type)).not.toContain(
+        'pairwise-not-judged',
+      )
     } finally {
       arms.restore()
     }
   })
 
-  it('keeps the grader failed tries when a grader call never recovers', async () => {
+  it('fails the case when both arms fail to produce output', async () => {
+    const arms = fakeArms({
+      winner: () => 'same',
+      failed: () => true,
+    })
+    try {
+      const { results } = await runSuite()
+      expect(generateText).not.toHaveBeenCalled()
+      const message =
+        results[0]?.status === 'rejected' ? String(results[0].reason) : ''
+      expect(message).toContain('no output from base, candidate')
+    } finally {
+      arms.restore()
+    }
+  })
+
+  it('fails the case when the grader call never recovers, keeping the grader detail', async () => {
     const arms = fakeArms({ winner: () => 'same' })
     generateText.mockImplementation(async () => {
       throw new APICallError({
@@ -390,18 +400,21 @@ describe('registerPairwiseSuite', () => {
       })
     })
     try {
-      const { after, meta, verdict } = await runSuite()
-      expect(after).toBe("example: CAN'T JUDGE")
-      expect(verdict).toMatchObject({ judged: 0, notJudged: 1 })
-      const notJudged = meta.pairwiseNotJudged as {
-        side: string
-        failedTries: unknown[]
-      }[]
-      expect(notJudged).toHaveLength(1)
-      expect(notJudged[0]).toMatchObject({
-        side: 'grader',
-        failedTries: Array(3).fill({ failure: 'rate_limited' }),
+      const { results, annotate } = await runSuite()
+      expect(results[0]).toMatchObject({
+        status: 'rejected',
+        reason: expect.objectContaining({
+          message: expect.stringContaining(
+            'case first: grader failed: The grader failed 3 tries',
+          ),
+        }),
       })
+      expect(
+        results[0]?.status === 'rejected' ? String(results[0].reason) : '',
+      ).toContain('rate limited')
+      expect(annotate.mock.calls.map(([, type]) => type)).not.toContain(
+        'pairwise-not-judged',
+      )
     } finally {
       arms.restore()
     }

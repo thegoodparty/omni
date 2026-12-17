@@ -31,10 +31,8 @@ for the candidate **BETTER**, and `same` **NO DIFFERENCE FOUND**. Suite
 aggregation: any case WORSE makes the suite WORSE; otherwise any case BETTER
 makes it BETTER; else NO DIFFERENCE FOUND. Any arm run missing (fewer than
 three outputs for an arm) or a grader call that still fails after its retries
-leaves the case unjudged, and any unjudged case makes the suite **CAN'T JUDGE**
-(the rule of
-[ADR 2026-12-04](2026-12-04-every-pairwise-attempt-must-be-judged.md), now per
-case). VOID stays as it was.
+fails the case loudly: the test throws, naming the case and the failed side(s)
+or the grader error. There is no other verdict state. VOID stays as it was.
 
 There are no re-checks, no confirm-in-2-of-3 and no repeat-attempts rule: the
 per-attempt tally, `CONFIRMING_ATTEMPTS`, `ATTEMPTS_PER_PASS` (as a pass rule),

@@ -27,8 +27,6 @@ describe('readCaseVerdict', () => {
     expect(tally).toEqual({
       caseId: 'a1',
       verdict: 'WORSE',
-      judged: 1,
-      notJudged: 0,
       reason: 'base cited a source',
     })
   })
@@ -47,17 +45,6 @@ describe('readCaseVerdict', () => {
       reading: reading('same'),
     })
     expect(tally.verdict).toBe('NO DIFFERENCE FOUND')
-  })
-
-  it("is CAN'T JUDGE when the case has no judgment", () => {
-    const tally = readCaseVerdict({ caseId: 'a1' })
-    expect(tally).toEqual({
-      caseId: 'a1',
-      verdict: "CAN'T JUDGE",
-      judged: 0,
-      notJudged: 1,
-      reason: '',
-    })
   })
 })
 
@@ -92,23 +79,21 @@ describe('readVerdict', () => {
     })
     expect(verdict.label).toBe('NO DIFFERENCE FOUND')
     expect(verdict.judged).toBe(1)
-    expect(verdict.notJudged).toBe(0)
   })
 
-  it("is CAN'T JUDGE when any case went unjudged", () => {
+  it('judges every case it was given', () => {
     const verdict = readVerdict({
       cases: [
         readCaseVerdict({ caseId: 'a1', reading: reading('base') }),
-        readCaseVerdict({ caseId: 'a2' }),
+        readCaseVerdict({ caseId: 'a2', reading: reading('same') }),
       ],
     })
-    expect(verdict.label).toBe("CAN'T JUDGE")
-    expect(verdict.confirmed[0]?.direction).toBe('worse')
+    expect(verdict.judged).toBe(2)
   })
 
-  it("is CAN'T JUDGE when no case was judged", () => {
+  it('is NO DIFFERENCE FOUND when there are no cases', () => {
     const verdict = readVerdict({ cases: [] })
-    expect(verdict.label).toBe("CAN'T JUDGE")
+    expect(verdict.label).toBe('NO DIFFERENCE FOUND')
     expect(verdict.judged).toBe(0)
   })
 })

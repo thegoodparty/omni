@@ -312,7 +312,7 @@ jobs:
               ? fs.readFileSync(process.env.TABLE_FILE, 'utf8').trim()
               : ''
             // GitHub caps a comment body at 65536 characters, and a run with
-            // many not-judged cases gets there. A truncated table would
+            // many cases gets there. A truncated table would
             // misread, so an oversized one leaves the summary to say it.
             const table =
               full.length > 60000

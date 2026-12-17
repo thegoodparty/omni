@@ -7,8 +7,6 @@ import { vitestGlobals, type VitestGlobals } from './expectedResult'
 import {
   compareOutputs,
   createWebSearchTools,
-  GradingFailedError,
-  type FailedTry,
   type TokenUsage,
 } from './general-grader'
 import {
@@ -62,15 +60,6 @@ export type EvalCase<Input> = {
   // State the case needs before the agent runs. Through public routes, or by
   // running another agent: never by writing rows.
   setup?: (ctx: EvalContext) => Promise<void>
-}
-
-export type NotJudgedCase = {
-  caseId: string
-  side: ArmName | 'grader'
-  runs: Pick<AgentRunResult, 'runId' | 'status'>[]
-  error: string
-  // The grader's tries, when every one of them failed a retryable way.
-  failedTries?: FailedTry[]
 }
 
 export type PairwiseGrading = {
@@ -157,62 +146,34 @@ export type ConfirmedChange = {
 // and one judge call reads the two groups of three.
 export const RUNS_PER_ARM = 3
 
-export type CaseVerdictLabel =
-  | 'BETTER'
-  | 'WORSE'
-  | 'NO DIFFERENCE FOUND'
-  | "CAN'T JUDGE"
+export type CaseVerdictLabel = 'BETTER' | 'WORSE' | 'NO DIFFERENCE FOUND'
 
 export type CaseTally = {
   caseId: string
   verdict: CaseVerdictLabel
-  // Judged and unjudged pairs of this case: one judgment per case, so each is
-  // 0 or 1.
-  judged: number
-  notJudged: number
-  // The judge's reason, empty when the case went unjudged.
+  // The judge's reason.
   reason: string
 }
 
-// A case's verdict, from its one judgment. A missing arm run or a grader
-// failure leaves the case unjudged, which is CAN'T JUDGE rather than a quality
-// reading. A regression wins outright: an improvement in the same case, or in
-// any other, does not cancel it.
+// A case's verdict, from its one judgment. A regression wins outright: an
+// improvement in the same case, or in any other, does not cancel it.
 export const readCaseVerdict = ({
   caseId,
   reading,
 }: {
   caseId: string
-  reading?: PairReading
+  reading: PairReading
 }): CaseTally => {
-  if (reading === undefined)
-    return {
-      caseId,
-      verdict: "CAN'T JUDGE",
-      judged: 0,
-      notJudged: 1,
-      reason: '',
-    }
   const verdict: CaseVerdictLabel =
     reading.preference === 'base'
       ? 'WORSE'
       : reading.preference === 'candidate'
         ? 'BETTER'
         : 'NO DIFFERENCE FOUND'
-  return {
-    caseId,
-    verdict,
-    judged: 1,
-    notJudged: 0,
-    reason: reading.reason,
-  }
+  return { caseId, verdict, reason: reading.reason }
 }
 
-export type SuiteVerdictLabel =
-  | 'BETTER'
-  | 'WORSE'
-  | 'NO DIFFERENCE FOUND'
-  | "CAN'T JUDGE"
+export type SuiteVerdictLabel = 'BETTER' | 'WORSE' | 'NO DIFFERENCE FOUND'
 
 export type SuiteVerdict = {
   label: SuiteVerdictLabel
@@ -221,8 +182,6 @@ export type SuiteVerdict = {
   confirmed: ConfirmedChange[]
   cases: CaseTally[]
   judged: number
-  // Cases whose pair did not receive a grade.
-  notJudged: number
 }
 
 const bySeverity = (left: ConfirmedChange, right: ConfirmedChange) =>
@@ -232,20 +191,14 @@ const bySeverity = (left: ConfirmedChange, right: ConfirmedChange) =>
       ? -1
       : 1
 
-// A suite with any unjudged case is CAN'T JUDGE before it considers quality.
-// The report keeps the evidence but the suite is incomplete. That is an
-// execution status about the run, never a statement about quality.
-//
-// Otherwise WORSE if any case read a regression, BETTER if no case read one and
-// some case read an improvement, and NO DIFFERENCE FOUND when nothing was
-// confirmed. Neither direction pools votes across cases.
+// WORSE if any case read a regression, BETTER if no case read one and some case
+// read an improvement, and NO DIFFERENCE FOUND when nothing was confirmed.
+// Neither direction pools votes across cases.
 export const readVerdict = ({
   cases,
 }: {
   cases: readonly CaseTally[]
 }): SuiteVerdict => {
-  const judged = cases.filter(({ judged }) => judged > 0).length
-  const notJudged = cases.filter(({ notJudged }) => notJudged > 0).length
   const confirmed = cases
     .flatMap(({ caseId, verdict, reason }): ConfirmedChange[] =>
       verdict === 'WORSE'
@@ -255,20 +208,18 @@ export const readVerdict = ({
           : [],
     )
     .sort(bySeverity)
-  const label: SuiteVerdictLabel =
-    notJudged > 0 || judged === 0
-      ? "CAN'T JUDGE"
-      : confirmed.some(({ direction }) => direction === 'worse')
-        ? 'WORSE'
-        : confirmed.some(({ direction }) => direction === 'better')
-          ? 'BETTER'
-          : 'NO DIFFERENCE FOUND'
+  const label: SuiteVerdictLabel = confirmed.some(
+    ({ direction }) => direction === 'worse',
+  )
+    ? 'WORSE'
+    : confirmed.some(({ direction }) => direction === 'better')
+      ? 'BETTER'
+      : 'NO DIFFERENCE FOUND'
   return {
     label,
     confirmed,
     cases: [...cases],
-    judged,
-    notJudged,
+    judged: cases.length,
   }
 }
 
@@ -364,7 +315,6 @@ export const registerPairwiseSuite = <Input>(
     let tools: ToolSet | undefined
     let candidateStart: string | undefined
     const cases: CaseTally[] = []
-    const notJudged: NotJudgedCase[] = []
     const arms: PairwiseArmVersions = { base: [], candidate: [] }
     vitest.beforeAll(async () => {
       if (!urls.base || !urls.candidate) throw new Error(message)
@@ -392,7 +342,6 @@ export const registerPairwiseSuite = <Input>(
         async (context) => {
           const annotate = annotateWith(context)
           const task = `Suite: ${suite.name}\nCase: ${theCase.id}\nInput: ${JSON.stringify(theCase.input)}`
-          const missed: NotJudgedCase[] = []
           const runs = await Promise.all(
             ARMS.flatMap((arm) =>
               Array.from({ length: RUNS_PER_ARM }, (_, index) =>
@@ -415,18 +364,19 @@ export const registerPairwiseSuite = <Input>(
             runsOf('base'),
             runsOf('candidate'),
           ]
-          for (const [side, armRuns] of [
-            ['base', baseRuns],
-            ['candidate', candidateRuns],
-          ] as const)
-            for (const { output, error, runs: runIds } of armRuns)
-              if (output === undefined)
-                missed.push({
-                  caseId: theCase.id,
-                  side,
-                  runs: runIds,
-                  error: error ?? 'no output',
-                })
+          const missed = runs.flatMap(({ arm, result }) =>
+            result.output === undefined
+              ? [{ side: arm, error: result.error ?? 'no output' }]
+              : [],
+          )
+          if (missed.length > 0)
+            throw new Error(
+              `${suite.name}: case ${theCase.id}: no output from ${[
+                ...new Set(missed.map(({ side }) => side)),
+              ].join(', ')}. ${missed
+                .map(({ side, error }) => `${side}: ${error}`)
+                .join('; ')}`,
+            )
           const outputs = (armRuns: typeof baseRuns) =>
             armRuns.flatMap(({ output }) =>
               output === undefined ? [] : [output],
@@ -435,73 +385,44 @@ export const registerPairwiseSuite = <Input>(
             outputs(baseRuns),
             outputs(candidateRuns),
           ]
-          let reading: PairReading | undefined
-          if (missed.length === 0) {
-            // Alternating presentation order across cases: the first case shows
-            // the base as Group A, the second the candidate, and so on, so
-            // position bias is not systematic.
-            const candidateIsA = caseIndex % 2 === 1
-            const aArm: ArmName = candidateIsA ? 'candidate' : 'base'
-            try {
-              const result = await compareOutputs({
-                tools,
-                task,
-                a: candidateIsA ? candidateOutputs : baseOutputs,
-                b: candidateIsA ? baseOutputs : candidateOutputs,
-              })
-              const { preference, reason } = result.output
-              const oriented: PairPreference =
-                preference === 'same'
-                  ? 'same'
-                  : (preference === 'A') === candidateIsA
-                    ? 'candidate'
-                    : 'base'
-              reading = { preference: oriented, reason }
-              const decision: PairwiseGrading = {
-                aArm,
-                preference: oriented,
-                reason,
-                usage: result.usage,
-                finishReason: result.finishReason,
-                tries: result.tries,
-              }
-              await annotate(JSON.stringify(decision), 'pairwise-decision')
-            } catch (error) {
-              missed.push({
-                caseId: theCase.id,
-                side: 'grader',
-                runs: [...baseRuns, ...candidateRuns].flatMap(
-                  ({ runs: runIds }) => runIds,
-                ),
-                error: excerpt(String(error)),
-                ...(error instanceof GradingFailedError
-                  ? { failedTries: error.failedTries }
-                  : {}),
-              })
-              await annotate(
-                `Case ${theCase.id}: ${excerpt(String(error))}`,
-                'pairwise-not-judged',
-              )
-            }
-          } else {
-            await annotate(
-              `Case ${theCase.id}: an arm produced no output (${[
-                ...new Set(missed.map(({ side }) => side)),
-              ].join(', ')})`,
-              'pairwise-not-judged',
-            )
-          }
-          const tally = readCaseVerdict({ caseId: theCase.id, reading })
-          cases.push(tally)
-          notJudged.push(...missed)
-          if (missed.length > 0) {
-            const sides = [...new Set(missed.map(({ side }) => side))].join(
-              ', ',
-            )
+          // Alternating presentation order across cases: the first case shows
+          // the base as Group A, the second the candidate, and so on, so
+          // position bias is not systematic.
+          const candidateIsA = caseIndex % 2 === 1
+          const aArm: ArmName = candidateIsA ? 'candidate' : 'base'
+          const result = await compareOutputs({
+            tools,
+            task,
+            a: candidateIsA ? candidateOutputs : baseOutputs,
+            b: candidateIsA ? baseOutputs : candidateOutputs,
+          }).catch((error: unknown) => {
             throw new Error(
-              `${suite.name}: CAN'T JUDGE case ${theCase.id}: ${sides} failed. See Not judged cases.`,
+              `${suite.name}: case ${theCase.id}: grader failed: ${error instanceof Error ? error.message : String(error)}`,
+              { cause: error },
             )
+          })
+          const { preference, reason } = result.output
+          const oriented: PairPreference =
+            preference === 'same'
+              ? 'same'
+              : (preference === 'A') === candidateIsA
+                ? 'candidate'
+                : 'base'
+          const decision: PairwiseGrading = {
+            aArm,
+            preference: oriented,
+            reason,
+            usage: result.usage,
+            finishReason: result.finishReason,
+            tries: result.tries,
           }
+          await annotate(JSON.stringify(decision), 'pairwise-decision')
+          cases.push(
+            readCaseVerdict({
+              caseId: theCase.id,
+              reading: { preference: oriented, reason },
+            }),
+          )
         },
         140 * 60_000,
       )
@@ -523,7 +444,6 @@ export const registerPairwiseSuite = <Input>(
       const verdict = readVerdict({ cases })
       Object.assign(task.meta, {
         pairwiseVerdict: verdict,
-        pairwiseNotJudged: notJudged,
         pairwiseArms: arms,
         pairwiseVoid: voided,
       })
@@ -531,7 +451,7 @@ export const registerPairwiseSuite = <Input>(
       // A candidate that changed mid-run means the pairs compare more than
       // one candidate, so no label read from them stands.
       if (voided) throw new Error(`${suite.name}: VOID`)
-      if (verdict.label === 'WORSE' || verdict.label === "CAN'T JUDGE")
+      if (verdict.label === 'WORSE')
         throw new Error(`${suite.name}: ${verdict.label}`)
     }, 90_000)
   })

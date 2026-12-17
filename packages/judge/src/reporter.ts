@@ -1,8 +1,6 @@
 import { appendFileSync, writeFileSync } from 'node:fs'
 import type { Reporter, TestModule } from 'vitest/node'
-import type { FailedTry } from './general-grader'
 import type {
-  NotJudgedCase,
   PairwiseArmVersions,
   PairwiseGrading,
   SuiteVerdict,
@@ -41,7 +39,6 @@ const shorten = (value: string, limit = 300) =>
 
 type SuiteMeta = {
   pairwiseVerdict?: SuiteVerdict
-  pairwiseNotJudged?: NotJudgedCase[]
   pairwiseArms?: PairwiseArmVersions
   pairwiseVoid?: boolean
 }
@@ -50,107 +47,20 @@ export const VOID_LABEL = 'VOID'
 
 const NO_ARMS: PairwiseArmVersions = { base: [], candidate: [] }
 
-const shortCommits = (commits: readonly string[]): string =>
-  commits.length > 0
-    ? commits.map((commit) => escapeCell(commit.slice(0, 7))).join(' → ')
-    : 'not read'
-
-export type NotJudgedBy = {
-  // Cases on which that arm produced no usable output.
-  base: number
-  candidate: number
-  // Cases both arms answered that the grader could not grade.
-  grader: number
-  // How the grader's last try ended on each pair it could not grade, counted:
-  // the AI SDK's finish reason (`length` is the output cap), `rate limited`, or
-  // `other error` when the call threw an error that is never retried.
-  graderLastTry: Record<string, number>
-}
-
-const lastTryEnding = (failedTries: readonly FailedTry[] | undefined) => {
-  const last = failedTries?.at(-1)
-  if (last === undefined) return 'other error'
-  if (last.failure === 'rate_limited') return 'rate limited'
-  return last.finishReason ?? 'no finish reason'
-}
-
-export const countNotJudged = (
-  missedCases: readonly NotJudgedCase[],
-): NotJudgedBy => {
-  const cases = (side?: NotJudgedCase['side']) =>
-    new Set(
-      missedCases
-        .filter((missed) => side === undefined || missed.side === side)
-        .map(({ caseId }) => caseId),
-    ).size
-  const graderLastTry: Record<string, number> = {}
-  const counted = new Set<string>()
-  for (const missed of missedCases) {
-    if (missed.side !== 'grader') continue
-    if (counted.has(missed.caseId)) continue
-    counted.add(missed.caseId)
-    const ending = lastTryEnding(missed.failedTries)
-    graderLastTry[ending] = (graderLastTry[ending] ?? 0) + 1
-  }
-  return {
-    base: cases('base'),
-    candidate: cases('candidate'),
-    grader: cases('grader'),
-    graderLastTry,
-  }
-}
-
 export const renderPairwiseVerdicts = (
   modules: ReadonlyArray<TestModule>,
 ): string => {
   const rows: string[] = []
   const changeRows: string[] = []
   const caseRows: string[] = []
-  const notJudgedRows: string[] = []
-  const armRows: string[] = []
-  const causeRows: string[] = []
   let anyVoid = false
   for (const module of modules) {
     for (const suite of module.children.allSuites()) {
-      const { pairwiseVerdict, pairwiseNotJudged, pairwiseArms, pairwiseVoid } =
-        suite.meta() as SuiteMeta
-      const missed = pairwiseNotJudged ?? []
-      for (const { caseId, side, runs, error } of missed)
-        notJudgedRows.push(
-          [
-            escapeCell(suite.fullName),
-            escapeCell(caseId),
-            side,
-            runs.length
-              ? escapeCell(
-                  runs
-                    .map(({ runId, status }) => `${runId} (${status})`)
-                    .join(', '),
-                )
-              : 'none',
-            escapeCell(shorten(error)),
-          ].join(' | '),
-        )
+      const { pairwiseVerdict, pairwiseVoid } = suite.meta() as SuiteMeta
       if (!pairwiseVerdict) continue
-      const { confirmed, cases, judged, notJudged } = pairwiseVerdict
-      if (notJudged > 0) {
-        const by = countNotJudged(missed)
-        causeRows.push(
-          [escapeCell(suite.fullName), by.base, by.candidate, by.grader].join(
-            ' | ',
-          ),
-        )
-      }
+      const { confirmed, cases, judged } = pairwiseVerdict
       const label = pairwiseVoid ? VOID_LABEL : pairwiseVerdict.label
       if (pairwiseVoid) anyVoid = true
-      const arms = pairwiseArms ?? NO_ARMS
-      armRows.push(
-        [
-          escapeCell(suite.fullName),
-          shortCommits(arms.base),
-          shortCommits(arms.candidate),
-        ].join(' | '),
-      )
       const regressions = confirmed.filter(
         ({ direction }) => direction === 'worse',
       ).length
@@ -160,7 +70,6 @@ export const renderPairwiseVerdicts = (
           escapeCell(suite.fullName),
           label,
           judged,
-          notJudged,
           regressions,
           improvements,
         ].join(' | '),
@@ -180,8 +89,6 @@ export const renderPairwiseVerdicts = (
             escapeCell(suite.fullName),
             escapeCell(tally.caseId),
             tally.verdict,
-            tally.judged,
-            tally.notJudged,
             tally.reason.length > 0
               ? escapeCell(shorten(tally.reason))
               : 'none',
@@ -194,8 +101,8 @@ export const renderPairwiseVerdicts = (
     '',
     '## Pairwise eval verdicts',
     '',
-    '| Suite | Verdict | Judged cases | Not judged | Confirmed regressions | Confirmed improvements |',
-    '| --- | --- | ---: | ---: | ---: | ---: |',
+    '| Suite | Verdict | Judged cases | Confirmed regressions | Confirmed improvements |',
+    '| --- | --- | ---: | ---: | ---: |',
     ...rows.sort().map((row) => `| ${row} |`),
     '',
     ...(anyVoid
@@ -204,26 +111,6 @@ export const renderPairwiseVerdicts = (
           '',
         ]
       : []),
-    ...(causeRows.length
-      ? [
-          '### Why cases were not judged',
-          '',
-          'A base or candidate that failed to answer is about that build: on a PR, the candidate is its preview and the base is dev. A grader that failed to grade, after its retries, is about the judge and says nothing about either build. Each error is in **Not judged cases**.',
-          '',
-          '| Suite | Base failed to answer | Candidate failed to answer | Judge failed to grade |',
-          '| --- | ---: | ---: | ---: |',
-          ...causeRows.sort().map((row) => `| ${row} |`),
-          '',
-        ]
-      : []),
-    '### Arm versions',
-    '',
-    'The commit each arm served at the start and end of the run.',
-    '',
-    '| Suite | Base | Candidate |',
-    '| --- | --- | --- |',
-    ...armRows.sort().map((row) => `| ${row} |`),
-    '',
     ...(changeRows.length
       ? [
           '### Confirmed changes',
@@ -240,19 +127,9 @@ export const renderPairwiseVerdicts = (
       ? [
           '### Cases',
           '',
-          '| Suite | Case | Verdict | Judged | Not judged | Reason |',
-          '| --- | --- | --- | ---: | ---: | --- |',
+          '| Suite | Case | Verdict | Reason |',
+          '| --- | --- | --- | --- |',
           ...caseRows.map((row) => `| ${row} |`),
-          '',
-        ]
-      : []),
-    ...(notJudgedRows.length
-      ? [
-          '## Not judged cases',
-          '',
-          '| Suite | Case | Failed at | Runs | Error |',
-          '| --- | --- | --- | --- | --- |',
-          ...notJudgedRows.map((row) => `| ${row} |`),
           '',
         ]
       : []),
@@ -261,7 +138,7 @@ export const renderPairwiseVerdicts = (
 
 export type PairwiseCaseResult = {
   case: string
-  // The case's one judgment, absent when it went unjudged.
+  // The case's one judgment.
   grading?: PairwiseGrading
 }
 
@@ -272,8 +149,6 @@ export type PairwiseSuiteResult = {
   arms: PairwiseArmVersions
   verdict: SuiteVerdict
   cases: PairwiseCaseResult[]
-  notJudged: NotJudgedCase[]
-  notJudgedBy: NotJudgedBy
 }
 
 const readGrading = (test: {
@@ -297,10 +172,9 @@ export const collectPairwiseResults = (
   const results: PairwiseSuiteResult[] = []
   for (const module of modules)
     for (const suite of module.children.allSuites()) {
-      const { pairwiseVerdict, pairwiseNotJudged, pairwiseArms, pairwiseVoid } =
+      const { pairwiseVerdict, pairwiseArms, pairwiseVoid } =
         suite.meta() as SuiteMeta
       if (!pairwiseVerdict) continue
-      const notJudged = pairwiseNotJudged ?? []
       results.push({
         suite: suite.fullName,
         label: pairwiseVoid ? VOID_LABEL : pairwiseVerdict.label,
@@ -313,8 +187,6 @@ export const collectPairwiseResults = (
             ...(grading === undefined ? {} : { grading }),
           }
         }),
-        notJudged,
-        notJudgedBy: countNotJudged(notJudged),
       })
     }
   return results.sort((left, right) => left.suite.localeCompare(right.suite))
