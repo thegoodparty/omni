@@ -55,6 +55,7 @@ engine identity today; annotations say `not reported` when it is missing.
 | `src/guard/baseDrift.ts`          | Whether a base change reaches a suite: the skew skip and the VOID rule                   |
 | `src/stability/`                  | The case stability check: one new case run until it settles (stable, flaky or unchecked) |
 | `src/caseConsistencyCli.ts`       | How consistently each case's replies meet its pass rule, read from saved results files   |
+| `labeling/`                       | Client-only page for collecting human pairwise labels on a corpus; see its README        |
 
 ## The grader
 

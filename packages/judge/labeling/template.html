@@ -1,0 +1,1093 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Grader output labeling</title>
+<style>
+  :root {
+    --bg: #f4f6f7;
+    --surface: #ffffff;
+    --surface-2: #eef1f3;
+    --ink: #14181b;
+    --ink-2: #4b555d;
+    --ink-3: #78848c;
+    --line: #dde3e6;
+    --line-2: #c6d0d5;
+    --accent: #0f5f61;
+    --accent-ink: #ffffff;
+    --good: #1c6b45;
+    --good-bg: #dff0e6;
+    --crit: #a32c22;
+    --crit-bg: #fadedb;
+    --shadow: 0 1px 2px rgba(20, 24, 27, 0.06), 0 1px 1px rgba(20, 24, 27, 0.04);
+    --sans: 'Public Sans', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+    --mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+
+  * {
+    box-sizing: border-box;
+  }
+
+  html,
+  body {
+    margin: 0;
+  }
+
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--sans);
+    font-size: 14px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .app {
+    min-height: calc(100vh - 32px);
+    display: flex;
+    flex-direction: column;
+  }
+
+  .hidden {
+    display: none !important;
+  }
+
+  button {
+    font: inherit;
+    color: inherit;
+    cursor: pointer;
+  }
+
+  button:disabled {
+    cursor: not-allowed;
+  }
+
+  button:focus-visible,
+  input:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  /* --- name screen --- */
+
+  .name-wrap {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px 16px 48px;
+  }
+
+  .name-card {
+    width: 100%;
+    max-width: 520px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    box-shadow: var(--shadow);
+    padding: 24px;
+  }
+
+  .name-card h1 {
+    margin: 0 0 6px;
+    font-size: 20px;
+    letter-spacing: -0.01em;
+  }
+
+  .name-card p {
+    margin: 0 0 18px;
+    color: var(--ink-2);
+  }
+
+  .field-label {
+    display: block;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--ink-2);
+    margin-bottom: 6px;
+  }
+
+  #name-input {
+    width: 100%;
+    padding: 10px 12px;
+    font: inherit;
+    font-size: 15px;
+    color: var(--ink);
+    background: var(--surface);
+    border: 1px solid var(--line-2);
+    border-radius: 8px;
+  }
+
+  .primary-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 9px 18px;
+    font-weight: 600;
+    background: var(--accent);
+    color: var(--accent-ink);
+    border: 1px solid var(--accent);
+    border-radius: 8px;
+  }
+
+  .primary-btn:disabled {
+    opacity: 0.45;
+  }
+
+  .secondary-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 9px 14px;
+    font-weight: 500;
+    color: var(--ink);
+    background: var(--surface);
+    border: 1px solid var(--line-2);
+    border-radius: 8px;
+  }
+
+  .secondary-btn:disabled {
+    opacity: 0.45;
+  }
+
+  .linkish {
+    background: none;
+    border: 0;
+    padding: 0;
+    color: var(--accent);
+    text-decoration: underline;
+    font-size: 13px;
+  }
+
+  .hint {
+    margin-top: 10px;
+    font-size: 12.5px;
+    color: var(--ink-3);
+  }
+
+  .name-actions {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 16px;
+  }
+
+  /* --- header --- */
+
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    background: color-mix(in srgb, var(--bg) 94%, transparent);
+    backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--line);
+  }
+
+  .topbar-inner {
+    max-width: 1440px;
+    margin: 0 auto;
+    padding: 10px 20px;
+    display: flex;
+    align-items: center;
+    gap: 8px 18px;
+    flex-wrap: wrap;
+  }
+
+  .topbar h1 {
+    margin: 0;
+    font-size: 16px;
+    letter-spacing: -0.01em;
+  }
+
+  .progress {
+    font-family: var(--mono);
+    font-size: 12.5px;
+    color: var(--ink-2);
+  }
+
+  .topbar .spacer {
+    flex: 1;
+  }
+
+  .labeler-tag {
+    font-size: 12.5px;
+    color: var(--ink-2);
+  }
+
+  .progress-track {
+    height: 3px;
+    background: var(--line);
+  }
+
+  .progress-fill {
+    height: 100%;
+    width: 0;
+    background: var(--accent);
+    transition: width 140ms ease;
+  }
+
+  /* --- pair view --- */
+
+  #pair-view {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .pair-wrap {
+    flex: 1;
+    width: 100%;
+    max-width: 1440px;
+    margin: 0 auto;
+    padding: 16px 20px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-height: 0;
+  }
+
+  .task-card {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    box-shadow: var(--shadow);
+    padding: 12px 16px;
+  }
+
+  .task-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 12px;
+    margin-bottom: 4px;
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--ink-3);
+  }
+
+  .task-meta .agent {
+    color: var(--accent);
+    font-weight: 500;
+  }
+
+  .task-text {
+    margin: 0;
+    font-size: 14.5px;
+    font-weight: 500;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .pair-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 12px;
+    flex: 1;
+    min-height: 0;
+  }
+
+  .pane {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    box-shadow: var(--shadow);
+    overflow: hidden;
+  }
+
+  .pane-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 14px;
+    border-bottom: 1px solid var(--line);
+    background: var(--surface-2);
+  }
+
+  .pane-key {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    background: var(--accent);
+    color: var(--accent-ink);
+    font-family: var(--mono);
+    font-size: 12px;
+    font-weight: 600;
+  }
+
+  .pane-title {
+    font-size: 12.5px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+  }
+
+  .pane-sub {
+    margin-left: auto;
+    font-family: var(--mono);
+    font-size: 11.5px;
+    color: var(--ink-3);
+  }
+
+  .pane-body {
+    margin: 0;
+    padding: 12px 14px;
+    font-family: var(--mono);
+    font-size: 12.5px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    tab-size: 2;
+    overflow: auto;
+    max-height: calc(100vh - 300px);
+    min-height: 160px;
+  }
+
+  /* --- vote bar --- */
+
+  .vote-bar {
+    position: sticky;
+    bottom: 0;
+    z-index: 15;
+    background: color-mix(in srgb, var(--bg) 96%, transparent);
+    backdrop-filter: blur(8px);
+    border-top: 1px solid var(--line);
+  }
+
+  .vote-inner {
+    max-width: 1440px;
+    margin: 0 auto;
+    padding: 12px 20px 14px;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas: 'choices reasoning nav';
+    gap: 10px 16px;
+    align-items: end;
+  }
+
+  .choice-group {
+    grid-area: choices;
+    display: flex;
+    gap: 8px;
+  }
+
+  .choice-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 14px;
+    border: 1px solid var(--line-2);
+    border-radius: 8px;
+    background: var(--surface);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .choice-btn .key {
+    font-family: var(--mono);
+    font-size: 11.5px;
+    color: var(--ink-3);
+    font-weight: 500;
+  }
+
+  .choice-btn[aria-pressed='true'] {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-ink);
+  }
+
+  .choice-btn[aria-pressed='true'] .key {
+    color: var(--accent-ink);
+    opacity: 0.8;
+  }
+
+  .reasoning-wrap {
+    grid-area: reasoning;
+    min-width: 0;
+  }
+
+  .reasoning-wrap label {
+    display: block;
+    font-size: 11.5px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--ink-2);
+    margin-bottom: 4px;
+  }
+
+  #reasoning {
+    width: 100%;
+    min-height: 38px;
+    max-height: 120px;
+    resize: vertical;
+    padding: 8px 10px;
+    font: inherit;
+    font-size: 14px;
+    color: var(--ink);
+    background: var(--surface);
+    border: 1px solid var(--line-2);
+    border-radius: 8px;
+  }
+
+  .nav-group {
+    grid-area: nav;
+    display: flex;
+    gap: 8px;
+    align-self: end;
+  }
+
+  .gate-note {
+    grid-column: 1 / -1;
+    font-size: 12px;
+    color: var(--ink-3);
+    margin: 0;
+  }
+
+  /* --- summary view --- */
+
+  .summary-wrap {
+    flex: 1;
+    width: 100%;
+    max-width: 1080px;
+    margin: 0 auto;
+    padding: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .summary-card {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    box-shadow: var(--shadow);
+    padding: 16px 18px;
+  }
+
+  .summary-card h2 {
+    margin: 0 0 4px;
+    font-size: 16px;
+  }
+
+  .summary-card p {
+    margin: 0 0 10px;
+    color: var(--ink-2);
+  }
+
+  .stat-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 20px;
+    font-family: var(--mono);
+    font-size: 12.5px;
+    color: var(--ink-2);
+  }
+
+  .stat-row b {
+    color: var(--ink);
+  }
+
+  .warn {
+    margin-top: 10px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: var(--crit-bg);
+    color: var(--crit);
+    font-size: 13px;
+  }
+
+  .labeler-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+  }
+
+  .labeler-row input {
+    padding: 7px 10px;
+    font: inherit;
+    color: var(--ink);
+    background: var(--surface);
+    border: 1px solid var(--line-2);
+    border-radius: 8px;
+    min-width: 220px;
+  }
+
+  .summary-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+  }
+
+  .copied-note {
+    font-size: 12.5px;
+    color: var(--good);
+  }
+
+  #json-output {
+    margin: 0;
+    padding: 12px 14px;
+    font-family: var(--mono);
+    font-size: 12px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    max-height: 46vh;
+    overflow: auto;
+    background: var(--surface-2);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+  }
+
+  @media (max-width: 900px) {
+    .vote-inner {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-areas: 'choices' 'reasoning' 'nav';
+    }
+
+    .choice-group {
+      flex-wrap: wrap;
+    }
+
+    .nav-group {
+      justify-content: space-between;
+    }
+
+    .pane-body {
+      max-height: 44vh;
+    }
+  }
+
+  @media (max-width: 760px) {
+    .pair-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <section id="name-view" class="name-wrap hidden" aria-labelledby="name-title">
+    <form id="name-form" class="name-card" autocomplete="off">
+      <h1 id="name-title">Label the grader pairs</h1>
+      <p>Two outputs from the same task sit side by side: <strong>A</strong> is the base output, <strong>B</strong> is the candidate. Pick the better one, or Tie, and write one sentence on why. Your progress stays in this browser, so you can close the tab and come back.</p>
+      <label class="field-label" for="name-input">Your name</label>
+      <input id="name-input" name="name" type="text" maxlength="80" placeholder="e.g. Swain" autofocus />
+      <div class="name-actions">
+        <button id="start-btn" class="primary-btn" type="submit" disabled>Start labeling</button>
+      </div>
+      <p class="hint">Your name goes into every label you export.</p>
+    </form>
+  </section>
+
+  <section id="pair-view" class="hidden" aria-label="Labeling">
+    <header class="topbar">
+      <div class="topbar-inner">
+        <h1>Grader output labeling</h1>
+        <span id="progress-text" class="progress">0 / 0</span>
+        <span class="spacer"></span>
+        <span class="labeler-tag">Labeler: <strong id="labeler-name"></strong></span>
+        <button id="finish-btn" class="linkish" type="button">Finish and export</button>
+        <button id="reset-btn" class="linkish" type="button">Start over</button>
+      </div>
+      <div class="progress-track"><div id="progress-fill" class="progress-fill"></div></div>
+    </header>
+
+    <div class="pair-wrap">
+      <div class="task-card">
+        <div class="task-meta">
+          <span id="pair-id" class="task-id"></span>
+          <span id="pair-agent" class="agent"></span>
+        </div>
+        <p id="pair-task" class="task-text"></p>
+      </div>
+
+      <div class="pair-grid">
+        <article id="option-a" class="pane" aria-label="Output A, base">
+          <div class="pane-head">
+            <span class="pane-key">A</span>
+            <span class="pane-title">Base output</span>
+            <span id="a-meta" class="pane-sub"></span>
+          </div>
+          <pre id="a-body" class="pane-body"></pre>
+        </article>
+        <article id="option-b" class="pane" aria-label="Output B, candidate">
+          <div class="pane-head">
+            <span class="pane-key">B</span>
+            <span class="pane-title">Candidate output</span>
+            <span id="b-meta" class="pane-sub"></span>
+          </div>
+          <pre id="b-body" class="pane-body"></pre>
+        </article>
+      </div>
+    </div>
+
+    <footer class="vote-bar">
+      <div class="vote-inner">
+        <div class="choice-group" role="group" aria-label="Which output is better">
+          <button id="choice-a" class="choice-btn" type="button" data-verdict="A" aria-pressed="false">
+            <span class="key">A</span> A is better
+          </button>
+          <button id="choice-b" class="choice-btn" type="button" data-verdict="B" aria-pressed="false">
+            <span class="key">B</span> B is better
+          </button>
+          <button id="choice-tie" class="choice-btn" type="button" data-verdict="Tie" aria-pressed="false">
+            <span class="key">T</span> Tie
+          </button>
+        </div>
+
+        <div class="reasoning-wrap">
+          <label for="reasoning">Why? One sentence</label>
+          <textarea id="reasoning" rows="2" placeholder="Say what made the difference, or why they are equally good."></textarea>
+        </div>
+
+        <div class="nav-group">
+          <button id="prev-btn" class="secondary-btn" type="button">Back</button>
+          <button id="next-btn" class="primary-btn" type="button" disabled>Next</button>
+        </div>
+
+        <p id="gate-note" class="gate-note">Pick A, B or Tie and type a sentence to continue.</p>
+      </div>
+    </footer>
+  </section>
+
+  <section id="summary-view" class="summary-wrap hidden" aria-labelledby="summary-title">
+    <div class="summary-card">
+      <h2 id="summary-title">Labels ready</h2>
+      <p>Copy the JSON and send it back, or download it as a file.</p>
+      <div class="stat-row">
+        <span>Labeled: <b id="stat-labeled">0</b></span>
+        <span>Total pairs: <b id="stat-total">0</b></span>
+        <span>Unlabeled: <b id="stat-unlabeled">0</b></span>
+      </div>
+      <div id="unlabeled-warning" class="warn hidden"></div>
+      <div style="margin-top: 14px" class="labeler-row">
+        <label class="field-label" for="labeler-input" style="margin: 0">Labeler</label>
+        <input id="labeler-input" type="text" maxlength="80" />
+        <button id="change-name-btn" class="secondary-btn" type="button">Update name</button>
+      </div>
+    </div>
+
+    <div class="summary-card">
+      <div class="summary-actions">
+        <button id="copy-json" class="primary-btn" type="button">Copy JSON</button>
+        <button id="download-json" class="secondary-btn" type="button">Download JSON</button>
+        <span id="copied-note" class="copied-note" role="status" aria-live="polite"></span>
+      </div>
+    </div>
+
+    <pre id="json-output" aria-label="Labels JSON"></pre>
+
+    <div class="summary-actions">
+      <button id="back-to-pairs" class="secondary-btn" type="button">Back to pairs</button>
+      <button id="first-unlabeled-btn" class="secondary-btn hidden" type="button">Go to first unlabeled pair</button>
+      <button id="reset-btn-2" class="linkish" type="button">Start over</button>
+    </div>
+  </section>
+</div>
+
+<script>
+  const PAIRS = __PAIRS_JSON__
+
+  const VERDICT_TO_EXPECTED = { A: 'base', B: 'candidate', Tie: 'tie' }
+  const STORAGE_PREFIX = 'gp-grader-labeling:v1:'
+
+  const $ = (id) => document.getElementById(id)
+
+  const fingerprint = () => {
+    let hash = 5381
+    const text = PAIRS.map(
+      (pair) =>
+        pair.id + pair.agent + pair.baseArtifact.length + ':' + pair.candidateArtifact.length,
+    ).join('|')
+    for (let i = 0; i < text.length; i += 1) {
+      hash = ((hash << 5) + hash + text.charCodeAt(i)) >>> 0
+    }
+    return hash.toString(36) + '-' + PAIRS.length
+  }
+
+  const storageKey = STORAGE_PREFIX + fingerprint()
+
+  const emptyState = () => ({
+    labeler: '',
+    index: 0,
+    finished: false,
+    labels: {},
+  })
+
+  const state = emptyState()
+
+  const saveState = () => {
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(state))
+    } catch (error) {
+      // Storage can be unavailable (private mode, file://); the page still works in memory.
+    }
+  }
+
+  const loadState = () => {
+    let saved
+    try {
+      saved = JSON.parse(localStorage.getItem(storageKey) || 'null')
+    } catch (error) {
+      return false
+    }
+    if (!saved || typeof saved !== 'object') return false
+    if (typeof saved.labeler !== 'string' || !saved.labeler.trim()) return false
+    state.labeler = saved.labeler.trim().slice(0, 80)
+    state.index = Number.isInteger(saved.index) ? saved.index : 0
+    if (state.index < 0 || state.index >= PAIRS.length) state.index = 0
+    state.finished = Boolean(saved.finished)
+    const labels = saved.labels && typeof saved.labels === 'object' ? saved.labels : {}
+    for (const pair of PAIRS) {
+      const entry = labels[pair.id]
+      if (!entry || typeof entry !== 'object') continue
+      const verdict = typeof entry.verdict === 'string' ? entry.verdict : ''
+      const reasoning = typeof entry.reasoning === 'string' ? entry.reasoning : ''
+      if (!VERDICT_TO_EXPECTED[verdict] && reasoning === '') continue
+      state.labels[pair.id] = { verdict, reasoning }
+    }
+    return true
+  }
+
+  const labelFor = (id) => {
+    const existing = state.labels[id]
+    if (existing) return existing
+    const created = { verdict: '', reasoning: '' }
+    state.labels[id] = created
+    return created
+  }
+
+  const isComplete = (pair) => {
+    const entry = state.labels[pair.id]
+    return Boolean(entry && VERDICT_TO_EXPECTED[entry.verdict] && entry.reasoning.trim())
+  }
+
+  const completeCount = () => PAIRS.filter(isComplete).length
+
+  const formatArtifact = (raw) => {
+    const trimmed = String(raw ?? '')
+    try {
+      const parsed = JSON.parse(trimmed)
+      if (parsed && typeof parsed === 'object') return JSON.stringify(parsed, null, 2)
+    } catch (error) {
+      // Not JSON: show the text as it came.
+    }
+    return trimmed
+  }
+
+  const lineCount = (text) => text.split('\n').length
+
+  const showView = (viewId) => {
+    for (const id of ['name-view', 'pair-view', 'summary-view']) {
+      $(id).classList.toggle('hidden', id !== viewId)
+    }
+  }
+
+  const renderPair = () => {
+    const pair = PAIRS[state.index]
+    const entry = labelFor(pair.id)
+
+    $('pair-id').textContent = pair.id
+    $('pair-agent').textContent = pair.agent
+    $('pair-task').textContent = pair.task
+
+    const baseText = formatArtifact(pair.baseArtifact)
+    const candidateText = formatArtifact(pair.candidateArtifact)
+    $('a-body').textContent = baseText
+    $('b-body').textContent = candidateText
+    $('a-meta').textContent = lineCount(baseText) + ' lines'
+    $('b-meta').textContent = lineCount(candidateText) + ' lines'
+
+    $('reasoning').value = entry.reasoning
+
+    for (const verdict of ['A', 'B', 'Tie']) {
+      const id = verdict === 'A' ? 'choice-a' : verdict === 'B' ? 'choice-b' : 'choice-tie'
+      $(id).setAttribute('aria-pressed', String(entry.verdict === verdict))
+    }
+
+    const labeled = completeCount()
+    $('progress-text').textContent =
+      'Pair ' + (state.index + 1) + ' / ' + PAIRS.length + ' · ' + labeled + ' labeled'
+    $('progress-fill').style.width =
+      PAIRS.length === 0 ? '0%' : ((state.index / PAIRS.length) * 100).toFixed(1) + '%'
+
+    $('prev-btn').disabled = state.index === 0
+    $('next-btn').textContent = state.index === PAIRS.length - 1 ? 'Finish' : 'Next'
+    updateGate()
+  }
+
+  const updateGate = () => {
+    const pair = PAIRS[state.index]
+    const entry = state.labels[pair.id]
+    const ready = Boolean(entry && VERDICT_TO_EXPECTED[entry.verdict] && entry.reasoning.trim())
+    $('next-btn').disabled = !ready
+    const note = $('gate-note')
+    if (ready) {
+      note.textContent =
+        state.index === PAIRS.length - 1
+          ? 'Ready. Finish to build your JSON.'
+          : 'Ready for the next pair.'
+    } else if (!entry || !VERDICT_TO_EXPECTED[entry.verdict]) {
+      note.textContent = 'Pick A, B or Tie and type a sentence to continue.'
+    } else {
+      note.textContent = 'Add one sentence of reasoning to continue.'
+    }
+  }
+
+  const selectVerdict = (verdict) => {
+    const pair = PAIRS[state.index]
+    const entry = labelFor(pair.id)
+    entry.verdict = entry.verdict === verdict ? '' : verdict
+    for (const candidate of ['A', 'B', 'Tie']) {
+      const id = candidate === 'A' ? 'choice-a' : candidate === 'B' ? 'choice-b' : 'choice-tie'
+      $(id).setAttribute('aria-pressed', String(entry.verdict === candidate))
+    }
+    saveState()
+    renderPair()
+  }
+
+  const buildOutput = () => ({
+    labeler: state.labeler.trim(),
+    labels: PAIRS.filter(isComplete).map((pair) => {
+      const entry = state.labels[pair.id]
+      return {
+        id: pair.id,
+        agent: pair.agent,
+        task: pair.task,
+        expectedVerdict: VERDICT_TO_EXPECTED[entry.verdict],
+        reasoning: entry.reasoning.trim(),
+      }
+    }),
+  })
+
+  const renderSummary = () => {
+    const labeled = completeCount()
+    const total = PAIRS.length
+    const unlabeled = total - labeled
+
+    $('stat-labeled').textContent = String(labeled)
+    $('stat-total').textContent = String(total)
+    $('stat-unlabeled').textContent = String(unlabeled)
+
+    const warning = $('unlabeled-warning')
+    if (unlabeled > 0) {
+      warning.classList.remove('hidden')
+      warning.textContent =
+        unlabeled +
+        (unlabeled === 1 ? ' pair is' : ' pairs are') +
+        ' still unlabeled. The JSON below only carries the ' +
+        labeled +
+        ' completed ' +
+        (labeled === 1 ? 'label' : 'labels') +
+        '.'
+    } else {
+      warning.classList.add('hidden')
+    }
+    $('first-unlabeled-btn').classList.toggle('hidden', unlabeled === 0)
+
+    $('labeler-input').value = state.labeler
+    $('copied-note').textContent = ''
+    $('json-output').textContent = JSON.stringify(buildOutput(), null, 2)
+  }
+
+  const showSummary = () => {
+    state.finished = true
+    saveState()
+    showView('summary-view')
+    renderSummary()
+  }
+
+  const showPair = () => {
+    state.finished = false
+    saveState()
+    showView('pair-view')
+    renderPair()
+  }
+
+  const copyJson = async () => {
+    const text = JSON.stringify(buildOutput(), null, 2)
+    const note = $('copied-note')
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text)
+      } else {
+        const helper = document.createElement('textarea')
+        helper.value = text
+        helper.setAttribute('readonly', '')
+        helper.style.position = 'fixed'
+        helper.style.opacity = '0'
+        document.body.appendChild(helper)
+        helper.select()
+        const copied = document.execCommand('copy')
+        document.body.removeChild(helper)
+        if (!copied) throw new Error('copy command refused')
+      }
+      note.textContent = 'Copied to clipboard.'
+    } catch (error) {
+      note.textContent = 'Clipboard unavailable. Select the JSON below and copy it.'
+    }
+  }
+
+  const downloadJson = () => {
+    const text = JSON.stringify(buildOutput(), null, 2)
+    const slug =
+      state.labeler
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '') || 'labeler'
+    const date = new Date().toISOString().slice(0, 10)
+    const blob = new Blob([text + '\n'], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = 'grader-labels-' + slug + '-' + date + '.json'
+    document.body.appendChild(anchor)
+    anchor.click()
+    document.body.removeChild(anchor)
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
+
+  const resetAll = () => {
+    if (!confirm('Clear your name and every label saved in this browser?')) return
+    try {
+      localStorage.removeItem(storageKey)
+      for (let i = localStorage.length - 1; i >= 0; i -= 1) {
+        const key = localStorage.key(i)
+        if (key && key.startsWith(STORAGE_PREFIX)) localStorage.removeItem(key)
+      }
+    } catch (error) {
+      // Nothing persisted to clear.
+    }
+    Object.assign(state, emptyState())
+    $('name-input').value = ''
+    $('start-btn').disabled = true
+    showView('name-view')
+    $('name-input').focus()
+  }
+
+  $('name-input').addEventListener('input', () => {
+    $('start-btn').disabled = !$('name-input').value.trim()
+  })
+
+  $('name-form').addEventListener('submit', (event) => {
+    event.preventDefault()
+    const name = $('name-input').value.trim()
+    if (!name) return
+    state.labeler = name.slice(0, 80)
+    state.index = 0
+    state.finished = false
+    state.labels = {}
+    saveState()
+    showView('pair-view')
+    renderPair()
+  })
+
+  for (const [id, verdict] of [
+    ['choice-a', 'A'],
+    ['choice-b', 'B'],
+    ['choice-tie', 'Tie'],
+  ]) {
+    $(id).addEventListener('click', () => selectVerdict(verdict))
+  }
+
+  $('reasoning').addEventListener('input', (event) => {
+    const pair = PAIRS[state.index]
+    const entry = labelFor(pair.id)
+    entry.reasoning = event.target.value
+    saveState()
+    updateGate()
+  })
+
+  $('prev-btn').addEventListener('click', () => {
+    if (state.index === 0) return
+    state.index -= 1
+    saveState()
+    renderPair()
+  })
+
+  $('next-btn').addEventListener('click', () => {
+    if ($('next-btn').disabled) return
+    if (state.index === PAIRS.length - 1) {
+      showSummary()
+      return
+    }
+    state.index += 1
+    saveState()
+    renderPair()
+  })
+
+  $('back-to-pairs').addEventListener('click', () => {
+    showPair()
+  })
+
+  $('first-unlabeled-btn').addEventListener('click', () => {
+    const firstUnlabeled = PAIRS.findIndex((pair) => !isComplete(pair))
+    if (firstUnlabeled === -1) return
+    state.index = firstUnlabeled
+    showPair()
+  })
+
+  $('labeler-input').addEventListener('input', (event) => {
+    state.labeler = event.target.value.trim().slice(0, 80)
+    saveState()
+    $('json-output').textContent = JSON.stringify(buildOutput(), null, 2)
+  })
+
+  $('change-name-btn').addEventListener('click', () => {
+    state.labeler = $('labeler-input').value.trim().slice(0, 80)
+    if (!state.labeler) {
+      $('labeler-input').value = ''
+      $('labeler-input').focus()
+      return
+    }
+    saveState()
+    $('labeler-name').textContent = state.labeler
+    $('json-output').textContent = JSON.stringify(buildOutput(), null, 2)
+  })
+
+  $('copy-json').addEventListener('click', () => {
+    copyJson()
+  })
+
+  $('download-json').addEventListener('click', () => {
+    downloadJson()
+  })
+
+  $('finish-btn').addEventListener('click', () => {
+    showSummary()
+  })
+
+  $('reset-btn').addEventListener('click', resetAll)
+  $('reset-btn-2').addEventListener('click', resetAll)
+
+  if (loadState()) {
+    $('labeler-name').textContent = state.labeler
+    if (state.finished) {
+      showView('summary-view')
+      renderSummary()
+    } else {
+      showView('pair-view')
+      renderPair()
+    }
+  } else {
+    showView('name-view')
+    $('name-input').focus()
+  }
+</script>
+</body>
+</html>
