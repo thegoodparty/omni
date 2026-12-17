@@ -237,11 +237,15 @@ const refusalFor = (
       'working on it: keep it active, and say plainly what it is waiting on.'
     )
   }
-  const settlesPath = update.steps.some(
-    (step) =>
-      step.id === PriorityStepIdSchema.enum.method &&
-      step.state === STEP_STATE.settled,
-  )
+  // Only a move into settled needs a route, so a path settled before routes
+  // existed can still have its summary edited.
+  const pathId = PriorityStepIdSchema.enum.method
+  const settlesPath =
+    current.steps.find((step) => step.id === pathId)?.state !==
+      STEP_STATE.settled &&
+    update.steps.some(
+      (step) => step.id === pathId && step.state === STEP_STATE.settled,
+    )
   if (settlesPath && (update.route ?? current.route) === undefined) {
     return (
       'The path needs a route before it settles: budget, land_use, ' +

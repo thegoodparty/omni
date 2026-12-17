@@ -723,6 +723,10 @@ describe('update_priority_status holds the check to being offered', () => {
       route: 'budget',
       nextAction: 'Find when budget priorities are set',
     })
+    await tool.execute({
+      steps: [{ id: 'method', state: 'stale', caveat: 'Budget moved' }],
+      nextAction: 'Find when budget priorities are set',
+    })
     const resettled = await tool.execute({
       steps: [{ id: 'method', state: 'settled', summary: 'Fund it in FY27' }],
       nextAction: 'Find when budget priorities are set',
@@ -733,6 +737,25 @@ describe('update_priority_status holds the check to being offered', () => {
     const status = await statusService.read(id)
     expect(stepOf(status, 'method').state).toBe('settled')
     expect(status.route).toBe('budget')
+  })
+
+  it('lets a path settled before routes keep its summary edits', async () => {
+    const id = await createPriority()
+    await settleThroughOptions(id)
+    await statusService.applyUpdate(id, {
+      steps: [{ id: 'method', state: 'settled', summary: 'Fund it' }],
+      nextAction: 'Draft the plan',
+    })
+
+    const result = await toolFor(id, () => false).execute({
+      steps: [{ id: 'method', state: 'settled', summary: 'Fund it in FY27' }],
+      nextAction: 'Draft the plan',
+    })
+
+    expect(result).not.toHaveProperty('error')
+    const status = await statusService.read(id)
+    expect(stepOf(status, 'method').summary).toBe('Fund it in FY27')
+    expect(status.route).toBeUndefined()
   })
 
   it('asks what is missing when a gate settles without a check', async () => {

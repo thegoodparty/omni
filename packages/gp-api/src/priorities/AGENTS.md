@@ -29,8 +29,9 @@ priority), `themesShared` (its top themes, at most `MAX_THEMES`) and
 The Path step settles on one route, `PriorityStatus.route` (contracts
 `PRIORITY_ROUTE_KINDS`): `budget`, `land_use`, `ordinance`, `council_goal`,
 `program` or `partnership`. The agent passes `route` to
-`update_priority_status`; `refusalFor` refuses to settle The path without one
-stored or passed, after every listening refusal. An omitted route keeps what
+`update_priority_status`; `refusalFor` refuses to move The path into settled
+without one stored or passed, after every listening refusal. A path that was
+already settled (one settled before routes) can still be edited without one. An omitted route keeps what
 is stored. The agent sees it as a `Route:` line in `<status>`, and the prompt's
 routes block names each route's decisive moments. `Priorities - Plan
 Completed` carries it as `route` (null for a plan finished before routes).
