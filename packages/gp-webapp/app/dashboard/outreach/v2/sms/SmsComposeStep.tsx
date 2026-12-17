@@ -499,14 +499,16 @@ export const SmsComposeStep = ({
               )}
               {/* The editor carries its own Remove image beside Crop. */}
               {isEdit || imageEditor ? null : (
-                <button
+                <IconButton
                   type="button"
+                  variant="neutral"
+                  size="small"
                   aria-label="Remove image"
                   onClick={() => onImageChange(null)}
-                  className="absolute right-2 top-2 flex size-7 items-center justify-center rounded-full bg-foreground/80 text-background hover:bg-foreground"
+                  className="absolute right-2 top-2"
                 >
-                  <XMarkIcon className="size-3.5" />
-                </button>
+                  <XMarkIcon className="size-4" />
+                </IconButton>
               )}
             </div>
           ) : isEdit ? null : (

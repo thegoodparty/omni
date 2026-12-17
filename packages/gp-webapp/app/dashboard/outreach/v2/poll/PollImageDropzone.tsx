@@ -5,7 +5,7 @@ import Image from 'next/image'
 import { useMutation } from '@tanstack/react-query'
 import imageCompression from 'browser-image-compression'
 import { SMS_IMAGE_MAX_BYTES } from '@goodparty_org/contracts'
-import { cn } from '@styleguide'
+import { cn, IconButton } from '@styleguide'
 import {
   ImageIcon,
   Loader2Icon,
@@ -66,14 +66,16 @@ export const PollImageDropzone = ({
             height={450}
             className="max-h-56 w-full rounded-xl border border-border object-cover"
           />
-          <button
+          <IconButton
             type="button"
+            variant="neutral"
+            size="small"
             aria-label="Remove image"
             onClick={() => onImageChange(undefined)}
-            className="absolute right-2 top-2 flex size-7 items-center justify-center rounded-full bg-foreground/80 text-background hover:bg-foreground"
+            className="absolute right-2 top-2"
           >
-            <XMarkIcon className="size-3.5" />
-          </button>
+            <XMarkIcon className="size-4" />
+          </IconButton>
         </div>
       ) : (
         // globals.css forces flex-row on data-slot-less flex buttons (legacy
