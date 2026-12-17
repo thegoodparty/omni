@@ -404,7 +404,7 @@ workflow that runs on every PR.
 Not required, on purpose: the Vercel preview `Deploy` jobs (`E2E` already fails
 when the webapp preview fails, and Dependabot PRs cannot deploy), path-filtered
 workflows (infra diffs, setup-smoke, `@dev-only` drift, `judge.yml`'s judge
-unit tests), and Cursor Bugbot.
+unit tests), Cursor Bugbot, and the [advisory design system review](design-review.md).
 
 ### PRs with no app code
 
@@ -447,6 +447,11 @@ they run the grader and its web search on Anthropic's API with
 `ANTHROPIC_API_KEY`. Records:
 `docs/adr/2026-11-12-ci-assumes-shared-pull-request-or-deploy-role.md` and
 `docs/adr/2026-11-12-ci-jobs-running-pr-code-assume-pull-request-role.md`.
+
+The [advisory design system review](design-review.md) runs trusted `main`
+code and uses the deploy role via GitHub OIDC. Its session policy grants only
+Bedrock invocation through US Claude profiles, and only the inference step
+receives the temporary AWS credentials.
 
 ### Credentials and the `production` environment
 
