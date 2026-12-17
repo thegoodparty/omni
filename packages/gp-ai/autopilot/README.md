@@ -93,8 +93,8 @@ human answering the question (or moving the card back) re-dispatches a fresh
 top-level task, a story is a subtask of its feature card — parenthood is how
 the conductor tells them apart (`router.derive_card_type`), not list
 membership. Real ClickUp deliveries carry no list, status, or parent, so the
-async worker hydrates all three with one task read before routing
-(`handler._hydrate_from_clickup`); the fast-ack edge stays fetch-free.
+async worker loads all three with one task read before routing
+(`handler._fetch_details_from_clickup`); the fast-ack edge stays fetch-free.
 
 **Status spec** (`router.py`'s `STATUS_*` constants are the source of
 truth — a board relabel without a matching code change breaks routing):

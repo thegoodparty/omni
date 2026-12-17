@@ -6032,7 +6032,7 @@ export interface OpponentResearchInputParams {
     website_url?: string | null
   }
   /**
-   * The race the opponent is running in, hydrated by gp-api before dispatch. Disambiguates the right person/page during discovery (same office, jurisdiction, cycle).
+   * The race the opponent is running in, loaded by gp-api before dispatch. Disambiguates the right person/page during discovery (same office, jurisdiction, cycle).
    */
   race_context: {
     /**
@@ -6117,7 +6117,7 @@ export interface OpportunitiesAndChallengesInputParams {
     }[]
   } | null
   /**
-   * The candidate's own campaign story, captured on the Campaign Story page and hydrated by gp-api before dispatch: why they're running, their background, and the issues they'll fight for. First-person positioning context for the candidate ('you'). A field is null when the candidate hasn't written it yet - treat null or empty as 'not provided' and never invent content.
+   * The candidate's own campaign story, captured on the Campaign Story page and loaded by gp-api before dispatch: why they're running, their background, and the issues they'll fight for. First-person positioning context for the candidate ('you'). A field is null when the candidate hasn't written it yet - treat null or empty as 'not provided' and never invent content.
    */
   campaign_story?: {
     /**
@@ -6134,7 +6134,7 @@ export interface OpportunitiesAndChallengesInputParams {
     why: string | null
   }
   /**
-   * The election-api campaign-strategy-context result, hydrated by gp-api before dispatch. The agent does NOT call election-api; this is the source of the race numbers the opportunities/challenges are derived from. This object reflects the GENERAL election stage; the primary stage (when one exists) is in campaign_primary_strategy_context.
+   * The election-api campaign-strategy-context result, loaded by gp-api before dispatch. The agent does NOT call election-api; this is the source of the race numbers the opportunities/challenges are derived from. This object reflects the GENERAL election stage; the primary stage (when one exists) is in campaign_primary_strategy_context.
    */
   campaign_strategy_context: {
     candidate_count: number
@@ -6233,7 +6233,7 @@ export interface OppositionResearchInputParams {
     }[]
   } | null
   /**
-   * The candidate's own campaign story, captured on the Campaign Story page and hydrated by gp-api before dispatch: why they're running, their background, and the issues they'll fight for. First-person positioning context for the candidate ('you'). A field is null when the candidate hasn't written it yet - treat null or empty as 'not provided' and never invent content. This is the candidate's own framing, NOT opponent data.
+   * The candidate's own campaign story, captured on the Campaign Story page and loaded by gp-api before dispatch: why they're running, their background, and the issues they'll fight for. First-person positioning context for the candidate ('you'). A field is null when the candidate hasn't written it yet - treat null or empty as 'not provided' and never invent content. This is the candidate's own framing, NOT opponent data.
    */
   campaign_story?: {
     /**
@@ -6250,7 +6250,7 @@ export interface OppositionResearchInputParams {
     why: string | null
   }
   /**
-   * The election-api campaign-strategy-context result, hydrated by gp-api before dispatch. The agent does NOT call election-api; this is its only roster source besides web search. This object reflects the GENERAL election stage; the primary stage (when one exists) is in campaign_primary_strategy_context.
+   * The election-api campaign-strategy-context result, loaded by gp-api before dispatch. The agent does NOT call election-api; this is its only roster source besides web search. This object reflects the GENERAL election stage; the primary stage (when one exists) is in campaign_primary_strategy_context.
    */
   campaign_strategy_context: {
     candidate_count: number
@@ -6330,7 +6330,7 @@ export interface OppositionResearchArtifact {
 }
 export interface OpponentActionsInputParams {
   /**
-   * The candidate's own platform, hydrated by gp-api from Website.content.about (same shape race_opponent_summary consumes). Candidate-side claims on cards come only from here. Absent or thin means fewer cards.
+   * The candidate's own platform, loaded by gp-api from Website.content.about (same shape race_opponent_summary consumes). Candidate-side claims on cards come only from here. Absent or thin means fewer cards.
    */
   candidate_platform?: {
     /**
@@ -6360,7 +6360,7 @@ export interface OpponentActionsInputParams {
    */
   l2_district_type?: string
   /**
-   * The persisted race_opponent_summary sections per opponent, as plain text, hydrated by gp-api. NOT raw collected pages. This text plus candidate_platform is the ONLY factual source for card copy.
+   * The persisted race_opponent_summary sections per opponent, as plain text, loaded by gp-api. NOT raw collected pages. This text plus candidate_platform is the ONLY factual source for card copy.
    *
    * @minItems 1
    */
@@ -6411,7 +6411,7 @@ export interface OpponentActionsInputParams {
     }[],
   ]
   /**
-   * The race the opponents are running in, hydrated by gp-api. Light context for phrasing only (office / jurisdiction / election date). The agent does NOT reason over it to add facts.
+   * The race the opponents are running in, loaded by gp-api. Light context for phrasing only (office / jurisdiction / election date). The agent does NOT reason over it to add facts.
    */
   race_context: {
     /**
@@ -7384,7 +7384,7 @@ export interface OpponentDataCollectionInputParams {
     }[],
   ]
   /**
-   * The race the opponents are running in, hydrated by gp-api before dispatch. Used only to disambiguate the right person/page during discovery (same office, jurisdiction, cycle). The agent does NOT reason over it beyond that.
+   * The race the opponents are running in, loaded by gp-api before dispatch. Used only to disambiguate the right person/page during discovery (same office, jurisdiction, cycle). The agent does NOT reason over it beyond that.
    */
   race_context: {
     /**
@@ -7437,7 +7437,7 @@ export interface OpponentDataCollectionArtifact {
 }
 export interface OpponentSummaryInputParams {
   /**
-   * The candidate's own platform, hydrated by gp-api from Website.content.about (NOT CampaignStory). Used to rank threat tiers relative to the candidate and to pair each issue contrast against the candidate's own stance. Absent when the campaign has no website bio yet, in which case issue_contrasts are omitted (empty array).
+   * The candidate's own platform, loaded by gp-api from Website.content.about (NOT CampaignStory). Used to rank threat tiers relative to the candidate and to pair each issue contrast against the candidate's own stance. Absent when the campaign has no website bio yet, in which case issue_contrasts are omitted (empty array).
    */
   candidate_platform?: {
     /**
@@ -7459,7 +7459,7 @@ export interface OpponentSummaryInputParams {
     }[]
   }
   /**
-   * The opponents to structure, with the already-collected per-source text gp-api hydrated from race_opponent.content.text (Phase 0). This is the ONLY text the agent works from — there is no fetching or discovery.
+   * The opponents to structure, with the already-collected per-source text gp-api loaded from race_opponent.content.text (Phase 0). This is the ONLY text the agent works from — there is no fetching or discovery.
    *
    * @minItems 1
    */
@@ -7512,7 +7512,7 @@ export interface OpponentSummaryInputParams {
     }[],
   ]
   /**
-   * The race the opponents are running in, hydrated by gp-api. Light context for phrasing only (office / jurisdiction). The agent does NOT reason over it to add facts and never cites it.
+   * The race the opponents are running in, loaded by gp-api. Light context for phrasing only (office / jurisdiction). The agent does NOT reason over it to add facts and never cites it.
    */
   race_context: {
     /**

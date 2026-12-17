@@ -287,7 +287,7 @@ export default function AnnotationsScope({
     }
     // Resolve the title element so we can capture its current text
     // length as the anchor end. If the element is missing (briefing
-    // hasn't hydrated yet, schema mismatch), fall back to opening the
+    // hasn't loaded yet, schema mismatch), fall back to opening the
     // generic chats surface — better than throwing.
     const el = findAnchorEl(titlePath)
     const titleLen = el?.textContent?.length ?? 0

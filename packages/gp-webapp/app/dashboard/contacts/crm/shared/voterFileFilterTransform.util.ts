@@ -143,7 +143,7 @@ export const transformVoterFileFiltersForBackend = (
   return result
 }
 
-// Inverse of transformVoterFileFiltersForBackend: rehydrates a saved list's
+// Inverse of transformVoterFileFiltersForBackend: reloads a saved list's
 // persisted columns into the wizard's pill state so Edit opens on the
 // selection the list was built from. Only `true` seeds a pill — the persisted
 // shape writes an explicit `false` for every unselected key, and a segment

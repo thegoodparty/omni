@@ -15,7 +15,7 @@ import { CampaignStrategyContextService } from '@/electionDb/campaignStrategyCon
 import { AgentJobContracts } from '@/generated/agent-job-contracts'
 
 // Both CAP experiments share one input contract; the campaign_strategy_context
-// slice is the experiment-facing shape the election data layer hydrates.
+// slice is the experiment-facing shape the election data layer loads.
 type StrategyContext =
   AgentJobContracts['opposition_research']['Input']['campaign_strategy_context']
 

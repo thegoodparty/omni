@@ -381,9 +381,9 @@ def test_unset_list_ids_env_drops_all_events_and_logs(monkeypatch, fake_lambda, 
     assert "ERROR: No AUTOPILOT_LIST_IDS configured" in capsys.readouterr().out
 
 
-def test_missing_list_id_still_enqueues_for_hydration(fake_lambda):
+def test_missing_list_id_still_enqueues_for_details_fetch(fake_lambda):
     # Real ClickUp deliveries never carry a list_id — the edge must pass them
-    # through to the async worker (whose hydration read decides scope), not
+    # through to the async worker (whose details read decides scope), not
     # drop them. Dropping here would silently no-op the whole pipeline.
     event = make_event(status_updated_body(list_id=None))
 
@@ -410,7 +410,7 @@ def test_unrecognized_event_kind_is_acked_and_dropped(fake_lambda):
 def test_task_created_is_acked_at_the_edge_without_enqueueing(fake_lambda):
     # The webhook subscribes to taskCreated for future use, but nothing
     # routes on it — it must be dropped at the edge, never enqueued, or every
-    # created story pays a hydration task read just to no-op.
+    # created story pays a task read just to fetch details.
     body = status_updated_body()
     body["event"] = "taskCreated"
     event = make_event(body)
@@ -513,11 +513,11 @@ def test_route_event_exception_returns_500_not_a_crash(monkeypatch, fake_lambda)
 
 
 # ---------------------------------------------------------------------------
-# Async-worker hydration — real deliveries carry no list/status/parent
+# Async-worker details fetch — real deliveries carry no list/status/parent
 # ---------------------------------------------------------------------------
 
 
-def _unhydrated_payload(task_id="task-abc123"):
+def _payload_without_details(task_id="task-abc123"):
     return handler.AutopilotEvent(
         kind="statusUpdated",
         task_id=task_id,
@@ -530,7 +530,7 @@ def _unhydrated_payload(task_id="task-abc123"):
     ).to_payload()
 
 
-def test_async_worker_hydrates_list_status_and_parent_from_one_task_read(monkeypatch, fake_lambda):
+def test_async_worker_fills_list_status_and_parent_from_one_task_read(monkeypatch, fake_lambda):
     routed = []
     monkeypatch.setattr(handler, "route_event", lambda e: routed.append(e))
     reads = []
@@ -546,7 +546,7 @@ def test_async_worker_hydrates_list_status_and_parent_from_one_task_read(monkeyp
 
     monkeypatch.setattr(handler.supervisor, "get_task", fake_get_task)
 
-    resp = handler.handler(_unhydrated_payload(), None)
+    resp = handler.handler(_payload_without_details(), None)
 
     assert resp["statusCode"] == 200
     assert reads == ["task-abc123"]
@@ -556,7 +556,7 @@ def test_async_worker_hydrates_list_status_and_parent_from_one_task_read(monkeyp
     assert routed[0].epic_task_id == "epic-9"
 
 
-def test_async_worker_drops_hydrated_event_outside_scope(monkeypatch, fake_lambda):
+def test_async_worker_drops_event_with_loaded_details_outside_scope(monkeypatch, fake_lambda):
     routed = []
     monkeypatch.setattr(handler, "route_event", lambda e: routed.append(e))
     monkeypatch.setattr(
@@ -565,18 +565,19 @@ def test_async_worker_drops_hydrated_event_outside_scope(monkeypatch, fake_lambd
         lambda task_id: {"id": task_id, "list": {"id": OUT_OF_SCOPE_LIST_ID}, "status": {"status": "in progress"}},
     )
 
-    resp = handler.handler(_unhydrated_payload(), None)
+    resp = handler.handler(_payload_without_details(), None)
 
     assert resp["statusCode"] == 200
     assert response_body(resp)["skipped"] == "list not in scope"
     assert routed == []
 
 
-def test_async_worker_raises_when_hydration_read_fails(monkeypatch, fake_lambda, capsys):
-    # Routing an unhydrated event would misclassify a story (unknown parent)
-    # as a feature card, and swallowing the failure would lose the event for
-    # good (ClickUp already got its fast-ack 200; commentPosted has no sweep
-    # reconstruction). Raising is what makes Lambda's async delivery retry —
+def test_async_worker_raises_when_details_read_fails(monkeypatch, fake_lambda, capsys):
+    # Routing a payload whose details were never fetched would misclassify a
+    # story (unknown parent) as a feature card, and swallowing the failure
+    # would lose the event for good (ClickUp already got its fast-ack 200;
+    # commentPosted has no sweep reconstruction). Raising is what makes
+    # Lambda's async delivery retry —
     # a returned 500 would not (async invokes discard the return value).
     routed = []
     monkeypatch.setattr(handler, "route_event", lambda e: routed.append(e))
@@ -587,16 +588,16 @@ def test_async_worker_raises_when_hydration_read_fails(monkeypatch, fake_lambda,
     monkeypatch.setattr(handler.supervisor, "get_task", boom)
 
     with pytest.raises(RuntimeError, match="clickup down"):
-        handler.handler(_unhydrated_payload(), None)
+        handler.handler(_payload_without_details(), None)
 
     assert routed == []
-    assert "ERROR: failed to hydrate task" in capsys.readouterr().out
+    assert "ERROR: failed to fetch details for task" in capsys.readouterr().out
 
 
-def test_async_worker_hydrates_comment_posted_current_status_from_live_read(monkeypatch, fake_lambda):
+def test_async_worker_loads_comment_posted_current_status_from_live_read(monkeypatch, fake_lambda):
     # commentPosted is the only kind with no transitions — it routes entirely
     # on current_status, which real deliveries never carry: it must come from
-    # the hydration read, and the parent must make the event a story.
+    # the details read, and the parent must make the event a story.
     routed = []
     monkeypatch.setattr(handler, "route_event", lambda e: routed.append(e))
     monkeypatch.setattr(
@@ -626,18 +627,18 @@ def test_async_worker_hydrates_comment_posted_current_status_from_live_read(monk
     assert routed[0].current_status == "feedback needed"
     assert routed[0].epic_task_id == "epic-9"
     # The delivery timestamp is the resume dedup key's only source — it must
-    # survive hydration, not be replaced by anything from the task read.
+    # survive the details fetch, not be replaced by anything from the task read.
     assert routed[0].event_ts == "1700000099000"
     # And the delivery's actor must survive it too: every real delivery
-    # hydrates, so an actor dropped here reaches the comment-resume bot
+    # fetches details, so an actor dropped here reaches the comment-resume bot
     # filter as None and the park self-resume loop comes back.
     assert routed[0].event_actor_id == "150125283"
 
 
-def test_comment_posted_without_parent_hydrates_even_when_list_and_status_are_set(monkeypatch, fake_lambda):
+def test_comment_posted_without_parent_fetches_details_even_when_list_and_status_are_set(monkeypatch, fake_lambda):
     # epic_task_id None on a commentPosted payload is ambiguous — feature
     # card, or a story whose synthetic payload skipped the parent — so the
-    # worker must hydrate rather than misclassify the story and drop its
+    # worker must fetch details rather than misclassify the story and drop its
     # resume trigger.
     routed = []
     monkeypatch.setattr(handler, "route_event", lambda e: routed.append(e))
@@ -666,7 +667,7 @@ def test_comment_posted_without_parent_hydrates_even_when_list_and_status_are_se
     assert routed[0].epic_task_id == "epic-9"
 
 
-def test_hydration_reads_latest_comment_for_bot_authored_comment_posted(monkeypatch, fake_lambda):
+def test_details_fetch_reads_latest_comment_for_bot_authored_comment_posted(monkeypatch, fake_lambda):
     # The self-resume guard's Slack-relay exemption (router.is_slack_relay_comment)
     # is the ONLY consumer of latest_comment_text — it only matters when the
     # actor IS the bot, so this is the one case that pays the extra read.
@@ -701,7 +702,7 @@ def test_hydration_reads_latest_comment_for_bot_authored_comment_posted(monkeypa
     assert routed[0].latest_comment_text == "[autopilot:slack-answer from U123] fix it"
 
 
-def test_hydration_skips_the_comment_read_for_a_human_actor(monkeypatch, fake_lambda):
+def test_details_fetch_skips_the_comment_read_for_a_human_actor(monkeypatch, fake_lambda):
     routed = []
     monkeypatch.setattr(handler, "route_event", lambda e: routed.append(e))
     monkeypatch.setattr(
@@ -731,7 +732,7 @@ def test_hydration_skips_the_comment_read_for_a_human_actor(monkeypatch, fake_la
     assert routed[0].latest_comment_text is None
 
 
-def test_hydration_raises_when_the_comment_read_fails_for_a_bot_actor(monkeypatch, fake_lambda, capsys):
+def test_details_fetch_raises_when_the_comment_read_fails_for_a_bot_actor(monkeypatch, fake_lambda, capsys):
     # Same retry contract as the task read: silently dropping this would
     # permanently drop a real relayed Slack answer with no retry path.
     routed = []
@@ -762,7 +763,7 @@ def test_hydration_raises_when_the_comment_read_fails_for_a_bot_actor(monkeypatc
     assert routed == []
 
 
-def test_async_worker_raises_when_hydrated_task_has_no_readable_list(monkeypatch, fake_lambda, capsys):
+def test_async_worker_raises_when_task_with_fetched_details_has_no_readable_list(monkeypatch, fake_lambda, capsys):
     # A successful read whose list field is unreadable must not fall through
     # to the scope gate — None reads as "not in scope" and the event would be
     # silently lost with a misleading log. Same contract as a failed read.
@@ -775,13 +776,13 @@ def test_async_worker_raises_when_hydrated_task_has_no_readable_list(monkeypatch
     )
 
     with pytest.raises(RuntimeError, match="no list id"):
-        handler.handler(_unhydrated_payload(), None)
+        handler.handler(_payload_without_details(), None)
 
     assert routed == []
     assert "has no readable list id" in capsys.readouterr().out
 
 
-def test_async_worker_scope_gate_applies_to_prehydrated_payloads(monkeypatch, fake_lambda):
+def test_async_worker_scope_gate_applies_to_payloads_that_already_carry_details(monkeypatch, fake_lambda):
     # A payload that already names its list (console invoke, test) must not
     # bypass the scope gate the edge applies to ALB-routed requests.
     routed = []
@@ -797,12 +798,12 @@ def test_async_worker_scope_gate_applies_to_prehydrated_payloads(monkeypatch, fa
     assert routed == []
 
 
-def test_async_worker_skips_hydration_when_payload_carries_list_id(monkeypatch, fake_lambda):
+def test_async_worker_skips_the_details_fetch_when_payload_carries_list_id(monkeypatch, fake_lambda):
     routed = []
     monkeypatch.setattr(handler, "route_event", lambda e: routed.append(e))
 
     def boom(task_id):
-        raise AssertionError("hydration read must not happen for a payload that names its list")
+        raise AssertionError("details read must not happen for a payload that names its list")
 
     monkeypatch.setattr(handler.supervisor, "get_task", boom)
     payload = handler.AutopilotEvent(

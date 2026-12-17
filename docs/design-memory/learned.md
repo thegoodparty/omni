@@ -32,6 +32,7 @@ Rules 67 to 73 came from the texting opt-out list design on 2026-12-10
 (16 corrections, 7 kept); the same review widened rule 64.
 Rule 78 came from the priority results "Who answered" redesign on
 2026-12-16 (8 corrections, 7 kept); the same review widened rule 63.
+Rule 86 came from the hydrate-to-load-details naming review on 2026-12-14.
 
 ---
 
@@ -159,6 +160,13 @@ Rule 78 came from the priority results "Who answered" redesign on
     bottom: what was picked, how many, what it costs, then any secondary
     action on its own row. A secondary action never shares a row with a
     number it doesn't change. (earned)
+
+## Naming
+
+86. An internal step that reads a record's full details is "loading details":
+    `loadDetails`/`fetchDetails` in code, "load details" in prose. Never
+    "hydrate", which in a React app already means the browser taking over the
+    server-rendered markup. (earned)
 
 ## Form
 

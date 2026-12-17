@@ -910,7 +910,7 @@ describe('GET /v1/outreach/assignments/mine', () => {
     expect(result.status).toBe(HttpStatus.OK)
   })
 
-  it('hydrates the phoneBankingListId pointer for a nativePhoneBanking assignment', async () => {
+  it('loads the phoneBankingListId pointer for a nativePhoneBanking assignment', async () => {
     const filter = await service.prisma.voterFileFilter.create({
       data: { organizationSlug: ORG_SLUG, name: 'PB audience' },
     })
@@ -967,7 +967,7 @@ describe('GET /v1/outreach/assignments/mine', () => {
     ])
   })
 
-  it('hydrates the turf-id pointer for a nativeDoorKnocking assignment', async () => {
+  it('loads the turf-id pointer for a nativeDoorKnocking assignment', async () => {
     const filter = await service.prisma.voterFileFilter.create({
       data: { organizationSlug: ORG_SLUG, name: 'DK audience' },
     })

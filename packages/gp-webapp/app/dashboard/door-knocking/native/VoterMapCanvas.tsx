@@ -1483,7 +1483,7 @@ export default function VoterMapCanvas({
     onPolygonChangeRef.current(null)
   }, [startDrawToken, armDrawing])
 
-  // Nothing to rehydrate: leaving the draw step never took the canvas out of
+  // Nothing to reload: leaving the draw step never took the canvas out of
   // drawing mode, so the handlers and `drawPointsRef` are still live and the
   // vertices are still on screen. This re-arms the mode and deliberately
   // touches neither the points nor the undo stack.
