@@ -70,8 +70,11 @@ export default defineExpectedResultEvalSuite<
     }
 
     const result = await runReview(designReviewer, refs, model)
+    const diagnostics = result.outputDiagnostics
+      ? ` · ${JSON.stringify(result.outputDiagnostics)}`
+      : ''
     await annotate(
-      `bedrock/${modelId} · ${head} · ${result.reason ?? result.verdict} · ${result.durationMs}ms · ${JSON.stringify(result.usage ?? {})}`,
+      `bedrock/${modelId} · ${head} · ${result.reason ?? result.verdict}${diagnostics} · ${result.durationMs}ms · ${JSON.stringify(result.usage ?? {})}`,
       'review-run',
     )
     const filesByPath = new Map(files.map((file) => [file.path, file]))

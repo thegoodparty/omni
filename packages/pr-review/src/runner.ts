@@ -1,7 +1,11 @@
 import {
   generateText,
+  JSONParseError,
   NoObjectGeneratedError,
+  NoOutputGeneratedError,
   Output,
+  TypeValidationError,
+  type FinishReason,
   type LanguageModel,
   type LanguageModelUsage,
 } from 'ai'
@@ -56,9 +60,26 @@ export type ReviewReason =
 
 type Verdict = 'would_block' | 'would_allow' | 'out_of_scope' | 'not_evaluated'
 
+type FindingRejection =
+  | 'unknown_kind'
+  | 'path_not_in_diff'
+  | 'line_not_added'
+  | 'evidence_mismatch'
+
+type OutputDiagnostics = {
+  finishReason?: FinishReason
+  structuredOutput?:
+    | 'invalid_json'
+    | 'schema_mismatch'
+    | 'missing_output'
+    | 'unclassified'
+  rejectedFindings?: FindingRejection[]
+}
+
 export type ReviewResult = {
   verdict: Verdict
   reason?: ReviewReason
+  outputDiagnostics?: OutputDiagnostics
   findings: Finding[]
   filesReviewed: number
   durationMs: number
@@ -85,9 +106,11 @@ export const runReview = async (
     verdict: Verdict,
     findings: Finding[],
     reason?: ReviewReason,
+    outputDiagnostics?: OutputDiagnostics,
   ): ReviewResult => ({
     verdict,
     reason,
+    outputDiagnostics,
     findings,
     filesReviewed,
     durationMs: Date.now() - started,
@@ -123,6 +146,7 @@ export const runReview = async (
   }
 
   const abortSignal = AbortSignal.timeout(120_000)
+  let finishReason: FinishReason | undefined
   try {
     const response = await generateText({
       ...model,
@@ -134,19 +158,32 @@ export const runReview = async (
       maxOutputTokens: 6_000,
     })
     recordUsage(response.totalUsage)
+    finishReason = response.finishReason
 
     const { complete, findings } = response.output
     const fileByPath = new Map(files.map((file) => [file.path, file]))
-    const verified = findings.filter(
-      ({ path, line, kind, evidence }) =>
-        reviewer.kinds.includes(kind) &&
-        fileByPath.get(path)?.added.get(line)?.includes(evidence),
-    )
-    if (
-      response.finishReason !== 'stop' ||
-      verified.length !== findings.length
-    ) {
-      return result('not_evaluated', verified, 'invalid_output')
+    const verified: Finding[] = []
+    const rejectedFindings: FindingRejection[] = []
+    for (const finding of findings) {
+      const file = fileByPath.get(finding.path)
+      const source = file?.added.get(finding.line)
+      if (!reviewer.kinds.includes(finding.kind)) {
+        rejectedFindings.push('unknown_kind')
+      } else if (!file) {
+        rejectedFindings.push('path_not_in_diff')
+      } else if (source === undefined) {
+        rejectedFindings.push('line_not_added')
+      } else if (!source.includes(finding.evidence)) {
+        rejectedFindings.push('evidence_mismatch')
+      } else {
+        verified.push(finding)
+      }
+    }
+    if (finishReason !== 'stop' || rejectedFindings.length) {
+      return result('not_evaluated', verified, 'invalid_output', {
+        finishReason,
+        rejectedFindings,
+      })
     }
     if (!complete || findings.length === FINDING_LIMIT) {
       return result('not_evaluated', verified, 'incomplete_review')
@@ -156,7 +193,23 @@ export const runReview = async (
     if (abortSignal.aborted) return result('not_evaluated', [], 'timeout')
     if (NoObjectGeneratedError.isInstance(error)) {
       recordUsage(error.usage)
-      return result('not_evaluated', [], 'invalid_output')
+      let structuredOutput: OutputDiagnostics['structuredOutput'] =
+        'unclassified'
+      if (JSONParseError.isInstance(error.cause)) {
+        structuredOutput = 'invalid_json'
+      } else if (TypeValidationError.isInstance(error.cause)) {
+        structuredOutput = 'schema_mismatch'
+      }
+      return result('not_evaluated', [], 'invalid_output', {
+        finishReason: error.finishReason,
+        structuredOutput,
+      })
+    }
+    if (NoOutputGeneratedError.isInstance(error)) {
+      return result('not_evaluated', [], 'invalid_output', {
+        finishReason,
+        structuredOutput: 'missing_output',
+      })
     }
     return result('not_evaluated', [], 'inference_failed')
   }
