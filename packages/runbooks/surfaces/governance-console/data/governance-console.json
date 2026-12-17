@@ -1,28 +1,23 @@
 {
  "changes": {
-  "escalated": [
-   "AI Assistant - Response Completed",
-   "AI Assistant - Response Failed",
-   "Pro Upgrade - SMS Cutoff Notice Viewed"
-  ],
+  "escalated": [],
   "new": [
-   "Contacts - Segment Created",
-   "Contacts - Segment Updated",
-   "Voter Data - Contact Status Changed",
-   "Voter Outreach - 10DLC Compliance Rejected"
+   "Campaign Manager - Prompt Card Action Taken",
+   "Chief Of Staff - Task Completed",
+   "Community Issues - Prioritize Clicked",
+   "Community Issues - Run Poll Clicked",
+   "Dashboard - Campaign Plan: Plan Downloaded"
   ],
   "resolved": [
-   "Contacts - Import Failed",
-   "Contacts - Import Undone",
-   "Email - Send Completed",
-   "Outreach - SMS Cutoff Notice Viewed",
-   "Pro Upgrade - Committee Check Page: Hover \"EIN number\" help",
-   "Robocall - Hold Placed",
-   "Settings - Delete Account: Cancel Delete",
-   "Voter Data - Contact Searched"
+   "Issue Capture - Synthesis Requested",
+   "Issue Capture - Theme Viewed",
+   "Priorities - Get Answers Clicked",
+   "Robocall - Receipt"
   ],
   "still_open": [
    "10DLC - Compliance Submission Blocked",
+   "AI Assistant - Response Completed",
+   "AI Assistant - Response Failed",
    "Account - Pro Subscription Confirmed",
    "Briefing Assistant - Agenda Submission Failed",
    "Briefing Assistant - Attachment Clicked",
@@ -38,10 +33,10 @@
    "Constituent Feedback - Issue Confirmed",
    "Constituent Feedback - Issue Skipped",
    "Contacts - Match Changed",
+   "Contacts - Segment Created",
+   "Contacts - Segment Updated",
    "Dashboard - Campaign Plan: Plan Shared",
    "Issue Capture - Memo Transcription Failed",
-   "Issue Capture - Synthesis Requested",
-   "Issue Capture - Theme Viewed",
    "Onboarding - Magic Link Sent",
    "Ordinances - Bug Report Errored",
    "Ordinances - Bug Report Submitted",
@@ -89,7 +84,6 @@
    "Polls - Poll Results Overview Viewed",
    "Polls - Schedule Poll Completed",
    "Polls - Schedule Poll Viewed",
-   "Priorities - Get Answers Clicked",
    "Priorities - Plan Completed",
    "Priorities - Priority Archived",
    "Priorities - Report Back Sent",
@@ -98,6 +92,7 @@
    "Pro Upgrade - Candidate Profile Viewed",
    "Pro Upgrade - EIN: Hover help",
    "Pro Upgrade - SMS Cutoff Notice Completed",
+   "Pro Upgrade - SMS Cutoff Notice Viewed",
    "Pro Upgrade - Texting Setup Banner Viewed",
    "Pro Upgrade - Texting Setup Banner: Click Start",
    "Pro Upgrade - Value Prop Viewed",
@@ -119,7 +114,6 @@
    "Questions - Past Experience Viewed",
    "Robocall - Canceled",
    "Robocall - Hold Failed",
-   "Robocall - Receipt",
    "Robocall - Reminder",
    "Robocall - Send Failed",
    "Serve Onboarding - Add Image Viewed",
@@ -138,8 +132,10 @@
    "Serve Onboarding - Sworn In Viewed",
    "Team - Member Removed",
    "Voter Data - Activity List Created",
+   "Voter Data - Contact Status Changed",
    "Voter Guide - Claim Profile Clicked",
    "Voter Outreach - 10DLC Compliance PIN Resent",
+   "Voter Outreach - 10DLC Compliance Rejected",
    "Voter Outreach - Campaign Scheduled",
    "Voter Outreach - Free Texts Offer Redeemed",
    "Voter Outreach - Recommended List Failed",
@@ -408,7 +404,7 @@
    "call_site_count": 1,
    "call_site_retired_date": null,
    "code_source": null,
-   "count_30d": 1,
+   "count_30d": 0,
    "count_total": 33,
    "declared_intent": "",
    "description": "",
@@ -429,7 +425,7 @@
    },
    "questions": [],
    "series": [
-    8,
+    6,
     0,
     1,
     5,
@@ -439,7 +435,7 @@
     0,
     0
    ],
-   "status": "active",
+   "status": "dormant",
    "supersession": "",
    "tags": [
     "[]"
@@ -513,7 +509,7 @@
    },
    "questions": [],
    "series": [
-    2,
+    1,
     0,
     0,
     0,
@@ -579,6 +575,55 @@
    "used_by": [],
    "watchlist_status": "\u2014"
   },
+  "Chief Of Staff - Task Completed": {
+   "anchor_confidence": "",
+   "anchor_flag_reason": "",
+   "area": "Chief Of Staff",
+   "call_site_count": 1,
+   "call_site_retired_date": null,
+   "code_source": null,
+   "count_30d": 0,
+   "count_total": 6,
+   "declared_intent": "in use",
+   "description": "How often do officials finish the front task on the Chief of Staff home, by card type?",
+   "display_name": "Chief Of Staff - Task Completed",
+   "fires_on": "Chief of Staff home, Mark done on the front card of the task stack.",
+   "fires_on_source": "govern",
+   "first_seen": "2026-10-16",
+   "last_seen": "2026-11-15",
+   "okr": "",
+   "okr_metrics": [],
+   "provenance": {
+    "instrumented_author_email": "bryan@goodparty.org",
+    "instrumented_date": "2026-10-12",
+    "instrumented_pr": "https://github.com/thegoodparty/omni/pull/2692",
+    "retired_author_email": "",
+    "retired_date": "",
+    "retired_pr": ""
+   },
+   "questions": [
+    "Which Chief of Staff tasks get acted on, and which get skipped?"
+   ],
+   "series": [
+    1,
+    2,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0
+   ],
+   "status": "dormant",
+   "supersession": "",
+   "tags": [
+    "[\"surface:chief-of-staff\",\"product:serve\"]"
+   ],
+   "url": "/dashboard/chief-of-staff",
+   "used_by": [],
+   "watchlist_status": "tracked"
+  },
   "Chief Of Staff - Task Viewed": {
    "anchor_confidence": "",
    "anchor_flag_reason": "",
@@ -586,15 +631,15 @@
    "call_site_count": 1,
    "call_site_retired_date": null,
    "code_source": null,
-   "count_30d": 641,
-   "count_total": 1031,
+   "count_30d": 680,
+   "count_total": 1134,
    "declared_intent": "",
    "description": "",
    "display_name": "Chief Of Staff - Task Viewed",
    "fires_on": "",
    "fires_on_source": "",
    "first_seen": "2026-10-25",
-   "last_seen": "2026-12-12",
+   "last_seen": "2026-12-15",
    "okr": "",
    "okr_metrics": [],
    "provenance": {
@@ -675,6 +720,100 @@
    "url": "/dashboard/community-issues/:issueId",
    "used_by": [],
    "watchlist_status": "tracked"
+  },
+  "Community Issues - Prioritize Clicked": {
+   "anchor_confidence": "high",
+   "anchor_flag_reason": "",
+   "area": "Community Issues",
+   "call_site_count": 1,
+   "call_site_retired_date": null,
+   "code_source": null,
+   "count_30d": 0,
+   "count_total": 15,
+   "declared_intent": "",
+   "description": "",
+   "display_name": "Community Issues - Prioritize Clicked",
+   "fires_on": "Community Issues dashboard, clicking 'Add to my priorities' on an issue.",
+   "fires_on_source": "govern",
+   "first_seen": "2026-07-13",
+   "last_seen": "2026-11-16",
+   "okr": "",
+   "okr_metrics": [],
+   "provenance": {
+    "instrumented_author_email": "swain.molster@gmail.com",
+    "instrumented_date": "2026-06-19",
+    "instrumented_pr": "https://github.com/thegoodparty/omni/pull/246",
+    "retired_author_email": "",
+    "retired_date": "",
+    "retired_pr": ""
+   },
+   "questions": [],
+   "series": [
+    0,
+    0,
+    0,
+    2,
+    0,
+    1,
+    0,
+    0,
+    0
+   ],
+   "status": "dormant",
+   "supersession": "",
+   "tags": [
+    "[]"
+   ],
+   "url": "/dashboard/community-issues",
+   "used_by": [],
+   "watchlist_status": "dismissed"
+  },
+  "Community Issues - Run Poll Clicked": {
+   "anchor_confidence": "high",
+   "anchor_flag_reason": "",
+   "area": "Community Issues",
+   "call_site_count": 1,
+   "call_site_retired_date": null,
+   "code_source": null,
+   "count_30d": 0,
+   "count_total": 26,
+   "declared_intent": "",
+   "description": "",
+   "display_name": "Community Issues - Run Poll Clicked",
+   "fires_on": "Community Issues detail page, clicking \"Run a poll on this issue\" next-step card",
+   "fires_on_source": "govern",
+   "first_seen": "2026-07-07",
+   "last_seen": "2026-11-16",
+   "okr": "",
+   "okr_metrics": [],
+   "provenance": {
+    "instrumented_author_email": "swain.molster@gmail.com",
+    "instrumented_date": "2026-06-19",
+    "instrumented_pr": "https://github.com/thegoodparty/omni/pull/246",
+    "retired_author_email": "",
+    "retired_date": "",
+    "retired_pr": ""
+   },
+   "questions": [],
+   "series": [
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0
+   ],
+   "status": "dormant",
+   "supersession": "",
+   "tags": [
+    "[]"
+   ],
+   "url": "/dashboard/community-issues",
+   "used_by": [],
+   "watchlist_status": "dismissed"
   },
   "Constituent Data - Follow Up Changed": {
    "anchor_confidence": "",
@@ -972,53 +1111,6 @@
    "used_by": [],
    "watchlist_status": "\u2014"
   },
-  "Contacts - Outreach Channel Selected": {
-   "anchor_confidence": "",
-   "anchor_flag_reason": "",
-   "area": "Contacts",
-   "call_site_count": 1,
-   "call_site_retired_date": null,
-   "code_source": null,
-   "count_30d": 23,
-   "count_total": 49,
-   "declared_intent": "in use",
-   "description": "Which outreach channel does a candidate pick in \"Choose a channel\" after pressing Send outreach on a list or recommendation?",
-   "display_name": "Contacts - Outreach Channel Selected",
-   "fires_on": "",
-   "fires_on_source": "",
-   "first_seen": "2026-11-02",
-   "last_seen": "2026-12-12",
-   "okr": "",
-   "okr_metrics": [],
-   "provenance": {
-    "instrumented_author_email": "5641534+datawithtristan@users.noreply.github.com",
-    "instrumented_date": "2026-11-02",
-    "instrumented_pr": "https://github.com/thegoodparty/omni/pull/3513",
-    "retired_author_email": "",
-    "retired_date": "",
-    "retired_pr": ""
-   },
-   "questions": [],
-   "series": [
-    0,
-    0,
-    0,
-    20,
-    6,
-    4,
-    5,
-    8,
-    6
-   ],
-   "status": "active",
-   "supersession": "",
-   "tags": [
-    "[\"product:shared\",\"surface:voter-data\"]"
-   ],
-   "url": "",
-   "used_by": [],
-   "watchlist_status": "\u2014"
-  },
   "Contacts - Segment Created": {
    "anchor_confidence": "low",
    "anchor_flag_reason": "",
@@ -1094,7 +1186,7 @@
    },
    "questions": [],
    "series": [
-    35,
+    31,
     26,
     21,
     7,
@@ -1112,6 +1204,53 @@
    "url": "/dashboard/contacts",
    "used_by": [],
    "watchlist_status": "\u2014"
+  },
+  "Dashboard - Campaign Plan: Plan Downloaded": {
+   "anchor_confidence": "",
+   "anchor_flag_reason": "",
+   "area": "Campaign Plan",
+   "call_site_count": 2,
+   "call_site_retired_date": null,
+   "code_source": null,
+   "count_30d": 0,
+   "count_total": 275,
+   "declared_intent": "in use",
+   "description": "Fired when user downloads a Dashboard artifact.",
+   "display_name": "Campaign Plan - Plan Downloaded",
+   "fires_on": "",
+   "fires_on_source": "",
+   "first_seen": "2026-06-11",
+   "last_seen": "2026-11-16",
+   "okr": "",
+   "okr_metrics": [],
+   "provenance": {
+    "instrumented_author_email": "6290668+feliksalbright@users.noreply.github.com",
+    "instrumented_date": "2026-06-10",
+    "instrumented_pr": "https://github.com/thegoodparty/omni/pull/54",
+    "retired_author_email": "",
+    "retired_date": "",
+    "retired_pr": ""
+   },
+   "questions": [],
+   "series": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    0,
+    0,
+    0
+   ],
+   "status": "dormant",
+   "supersession": "",
+   "tags": [
+    "[\"product:win\"]"
+   ],
+   "url": "",
+   "used_by": [],
+   "watchlist_status": "dismissed"
   },
   "Dashboard - Campaign Plan: Plan Shared": {
    "anchor_confidence": "",
@@ -1157,15 +1296,15 @@
    "call_site_count": 2,
    "call_site_retired_date": null,
    "code_source": null,
-   "count_30d": 522,
-   "count_total": 4114,
+   "count_30d": 466,
+   "count_total": 4135,
    "declared_intent": "",
    "description": "",
    "display_name": "Dashboard - Campaign Task Completed",
    "fires_on": "",
    "fires_on_source": "",
    "first_seen": "2026-09-29",
-   "last_seen": "2026-12-11",
+   "last_seen": "2026-12-15",
    "okr": "",
    "okr_metrics": [],
    "provenance": {
@@ -1178,7 +1317,7 @@
    },
    "questions": [],
    "series": [
-    1281,
+    608,
     843,
     649,
     295,
@@ -1320,100 +1459,6 @@
    "used_by": [],
    "watchlist_status": "\u2014"
   },
-  "Issue Capture - Notes Downloaded": {
-   "anchor_confidence": "",
-   "anchor_flag_reason": "",
-   "area": "Issue Capture",
-   "call_site_count": 1,
-   "call_site_retired_date": null,
-   "code_source": null,
-   "count_30d": 1,
-   "count_total": 3,
-   "declared_intent": "in use",
-   "description": "How often does someone take an effort's notes out as a CSV?",
-   "display_name": "Issue Capture - Notes Downloaded",
-   "fires_on": "The What we heard report, Download beside the notes list.",
-   "fires_on_source": "govern",
-   "first_seen": "2026-10-25",
-   "last_seen": "2026-11-21",
-   "okr": "",
-   "okr_metrics": [],
-   "provenance": {
-    "instrumented_author_email": "5633757+dealvz@users.noreply.github.com",
-    "instrumented_date": "2026-10-23",
-    "instrumented_pr": "https://github.com/thegoodparty/omni/pull/3232",
-    "retired_author_email": "",
-    "retired_date": "",
-    "retired_pr": ""
-   },
-   "questions": [],
-   "series": [
-    0,
-    1,
-    0,
-    1,
-    0,
-    1,
-    0,
-    0,
-    3
-   ],
-   "status": "active",
-   "supersession": "",
-   "tags": [
-    "[\"product:shared\",\"surface:what-we-heard\"]"
-   ],
-   "url": "/dashboard/issue-capture/:outreachId",
-   "used_by": [],
-   "watchlist_status": "\u2014"
-  },
-  "Issue Capture - Report Viewed": {
-   "anchor_confidence": "",
-   "anchor_flag_reason": "",
-   "area": "Issue Capture",
-   "call_site_count": 1,
-   "call_site_retired_date": null,
-   "code_source": null,
-   "count_30d": 2,
-   "count_total": 10,
-   "declared_intent": "in use",
-   "description": "How often is an effort's What we heard report opened, and with how many themes and confirmed notes?",
-   "display_name": "Issue Capture - Report Viewed",
-   "fires_on": "The What we heard report page for a door-knocking or phone-banking effort, on load.",
-   "fires_on_source": "govern",
-   "first_seen": "2026-10-25",
-   "last_seen": "2026-12-02",
-   "okr": "",
-   "okr_metrics": [],
-   "provenance": {
-    "instrumented_author_email": "5633757+dealvz@users.noreply.github.com",
-    "instrumented_date": "2026-10-02",
-    "instrumented_pr": "https://github.com/thegoodparty/omni/pull/2490",
-    "retired_author_email": "",
-    "retired_date": "",
-    "retired_pr": ""
-   },
-   "questions": [],
-   "series": [
-    0,
-    1,
-    5,
-    2,
-    0,
-    0,
-    1,
-    1,
-    0
-   ],
-   "status": "active",
-   "supersession": "",
-   "tags": [
-    "[\"product:shared\",\"surface:what-we-heard\"]"
-   ],
-   "url": "/dashboard/issue-capture/:outreachId",
-   "used_by": [],
-   "watchlist_status": "\u2014"
-  },
   "Issue Capture - Synthesis Completed": {
    "anchor_confidence": "",
    "anchor_flag_reason": "",
@@ -1421,15 +1466,15 @@
    "call_site_count": 1,
    "call_site_retired_date": null,
    "code_source": null,
-   "count_30d": 21,
-   "count_total": 22,
+   "count_30d": 41,
+   "count_total": 44,
    "declared_intent": "",
    "description": "",
    "display_name": "Issue Capture - Synthesis Completed",
    "fires_on": "",
    "fires_on_source": "",
    "first_seen": "2026-11-12",
-   "last_seen": "2026-12-12",
+   "last_seen": "2026-12-15",
    "okr": "",
    "okr_metrics": [],
    "provenance": {
@@ -1461,88 +1506,6 @@
    "used_by": [],
    "watchlist_status": "\u2014"
   },
-  "Issue Capture - Synthesis Requested": {
-   "anchor_confidence": "",
-   "anchor_flag_reason": "",
-   "area": "Issue Capture",
-   "call_site_count": 1,
-   "call_site_retired_date": null,
-   "code_source": null,
-   "count_30d": 0,
-   "count_total": 1,
-   "declared_intent": "in use",
-   "description": "How often does someone ask for a summary of an effort's notes, and with how many confirmed notes?",
-   "display_name": "Issue Capture - Synthesis Requested",
-   "fires_on": "The What we heard report page, Summarize what we heard.",
-   "fires_on_source": "govern",
-   "first_seen": "2026-10-28",
-   "last_seen": "2026-10-28",
-   "okr": "",
-   "okr_metrics": [],
-   "provenance": {
-    "instrumented_author_email": "5633757+dealvz@users.noreply.github.com",
-    "instrumented_date": "2026-10-02",
-    "instrumented_pr": "https://github.com/thegoodparty/omni/pull/2490",
-    "retired_author_email": "",
-    "retired_date": "",
-    "retired_pr": ""
-   },
-   "questions": [],
-   "series": [
-    0,
-    0,
-    1,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0
-   ],
-   "status": "dormant",
-   "supersession": "",
-   "tags": [
-    "[\"product:shared\",\"surface:what-we-heard\"]"
-   ],
-   "url": "/dashboard/issue-capture/:outreachId",
-   "used_by": [],
-   "watchlist_status": "\u2014"
-  },
-  "Issue Capture - Theme Viewed": {
-   "anchor_confidence": "",
-   "anchor_flag_reason": "",
-   "area": "Issue Capture",
-   "call_site_count": 1,
-   "call_site_retired_date": null,
-   "code_source": null,
-   "count_30d": 0,
-   "count_total": 0,
-   "declared_intent": "",
-   "description": "",
-   "display_name": "Issue Capture - Theme Viewed",
-   "fires_on": "",
-   "fires_on_source": "",
-   "first_seen": "",
-   "last_seen": "",
-   "okr": "",
-   "okr_metrics": [],
-   "provenance": {
-    "instrumented_author_email": "5633757+dealvz@users.noreply.github.com",
-    "instrumented_date": "2026-10-23",
-    "instrumented_pr": "https://github.com/thegoodparty/omni/pull/3232",
-    "retired_author_email": "",
-    "retired_date": "",
-    "retired_pr": ""
-   },
-   "questions": [],
-   "series": [],
-   "status": "instrumented_never_observed",
-   "supersession": "",
-   "tags": [],
-   "url": "",
-   "used_by": [],
-   "watchlist_status": "\u2014"
-  },
   "Onboarding - Magic Link Clicked": {
    "anchor_confidence": "high",
    "anchor_flag_reason": "",
@@ -1550,15 +1513,15 @@
    "call_site_count": 2,
    "call_site_retired_date": null,
    "code_source": null,
-   "count_30d": 1,
-   "count_total": 562,
+   "count_30d": 2,
+   "count_total": 563,
    "declared_intent": "in use",
    "description": "Fired when a user clicks a passwordless magic-link sign-in email during onboarding.",
    "display_name": "Onboarding - Magic Link Clicked",
    "fires_on": "Serve welcome/onboarding landing page, arriving after clicking a magic-link sign-in email",
    "fires_on_source": "govern",
    "first_seen": "2026-06-24",
-   "last_seen": "2026-11-26",
+   "last_seen": "2026-12-15",
    "okr": "",
    "okr_metrics": [],
    "provenance": {
@@ -1571,7 +1534,7 @@
    },
    "questions": [],
    "series": [
-    25,
+    15,
     10,
     17,
     1,
@@ -1618,7 +1581,7 @@
    },
    "questions": [],
    "series": [
-    44,
+    18,
     32,
     30,
     13,
@@ -2158,7 +2121,7 @@
    },
    "questions": [],
    "series": [
-    97,
+    45,
     86,
     51,
     29,
@@ -2204,6 +2167,41 @@
    "questions": [],
    "series": [],
    "status": "instrumented_never_observed",
+   "supersession": "",
+   "tags": [],
+   "url": "",
+   "used_by": [],
+   "watchlist_status": "\u2014"
+  },
+  "Outreach Payment - Receipt": {
+   "anchor_confidence": "",
+   "anchor_flag_reason": "",
+   "area": "Outreach Payment",
+   "call_site_count": null,
+   "call_site_retired_date": null,
+   "code_source": null,
+   "count_30d": 1,
+   "count_total": 1,
+   "declared_intent": "",
+   "description": "",
+   "display_name": "Outreach Payment - Receipt",
+   "fires_on": "",
+   "fires_on_source": "",
+   "first_seen": "2026-12-14",
+   "last_seen": "2026-12-14",
+   "okr": "",
+   "okr_metrics": [],
+   "provenance": {
+    "instrumented_author_email": "",
+    "instrumented_date": "",
+    "instrumented_pr": "",
+    "retired_author_email": "",
+    "retired_date": "",
+    "retired_pr": ""
+   },
+   "questions": [],
+   "series": [],
+   "status": "code_unknown",
    "supersession": "",
    "tags": [],
    "url": "",
@@ -3211,41 +3209,6 @@
    "used_by": [],
    "watchlist_status": "\u2014"
   },
-  "Priorities - Get Answers Clicked": {
-   "anchor_confidence": "",
-   "anchor_flag_reason": "",
-   "area": "Priorities",
-   "call_site_count": 2,
-   "call_site_retired_date": null,
-   "code_source": null,
-   "count_30d": 0,
-   "count_total": 0,
-   "declared_intent": "",
-   "description": "",
-   "display_name": "Priorities - Get Answers Clicked",
-   "fires_on": "",
-   "fires_on_source": "",
-   "first_seen": "",
-   "last_seen": "",
-   "okr": "",
-   "okr_metrics": [],
-   "provenance": {
-    "instrumented_author_email": "bryan@goodparty.org",
-    "instrumented_date": "2026-10-19",
-    "instrumented_pr": "https://github.com/thegoodparty/omni/pull/2928",
-    "retired_author_email": "",
-    "retired_date": "",
-    "retired_pr": ""
-   },
-   "questions": [],
-   "series": [],
-   "status": "instrumented_never_observed",
-   "supersession": "",
-   "tags": [],
-   "url": "",
-   "used_by": [],
-   "watchlist_status": "\u2014"
-  },
   "Priorities - Outreach Proposed": {
    "anchor_confidence": "",
    "anchor_flag_reason": "",
@@ -3253,15 +3216,15 @@
    "call_site_count": 1,
    "call_site_retired_date": null,
    "code_source": null,
-   "count_30d": 8,
-   "count_total": 12,
+   "count_30d": 13,
+   "count_total": 17,
    "declared_intent": "",
    "description": "",
    "display_name": "Priorities - Outreach Proposed",
    "fires_on": "",
    "fires_on_source": "",
    "first_seen": "2026-11-03",
-   "last_seen": "2026-12-10",
+   "last_seen": "2026-12-14",
    "okr": "",
    "okr_metrics": [],
    "provenance": {
@@ -3444,7 +3407,7 @@
    },
    "questions": [],
    "series": [
-    584,
+    284,
     142,
     0,
     0,
@@ -3493,7 +3456,7 @@
     "What share of candidates who see the Pro value prop convert, and at which step do the rest drop?"
    ],
    "series": [
-    57,
+    27,
     10,
     0,
     0,
@@ -4555,53 +4518,6 @@
    "used_by": [],
    "watchlist_status": "tracked"
   },
-  "Robocall - Receipt": {
-   "anchor_confidence": "",
-   "anchor_flag_reason": "",
-   "area": "Robocall",
-   "call_site_count": 3,
-   "call_site_retired_date": null,
-   "code_source": null,
-   "count_30d": 0,
-   "count_total": 104,
-   "declared_intent": "",
-   "description": "",
-   "display_name": "Robocall - Receipt",
-   "fires_on": "",
-   "fires_on_source": "",
-   "first_seen": "2026-09-10",
-   "last_seen": "2026-11-05",
-   "okr": "",
-   "okr_metrics": [],
-   "provenance": {
-    "instrumented_author_email": "stephtea@users.noreply.github.com",
-    "instrumented_date": "2026-08-28",
-    "instrumented_pr": "https://github.com/thegoodparty/omni/pull/1557",
-    "retired_author_email": "",
-    "retired_date": "",
-    "retired_pr": ""
-   },
-   "questions": [],
-   "series": [
-    12,
-    14,
-    21,
-    38,
-    0,
-    0,
-    0,
-    0,
-    0
-   ],
-   "status": "dormant",
-   "supersession": "",
-   "tags": [
-    "[]"
-   ],
-   "url": "",
-   "used_by": [],
-   "watchlist_status": "tracked"
-  },
   "Robocall - Reminder": {
    "anchor_confidence": "",
    "anchor_flag_reason": "",
@@ -4677,7 +4593,7 @@
    },
    "questions": [],
    "series": [
-    3,
+    2,
     0,
     0,
     7,
@@ -5220,6 +5136,41 @@
    "used_by": [],
    "watchlist_status": "\u2014"
   },
+  "Serve Outreach - Results Ready": {
+   "anchor_confidence": "",
+   "anchor_flag_reason": "",
+   "area": "Serve Outreach",
+   "call_site_count": null,
+   "call_site_retired_date": null,
+   "code_source": null,
+   "count_30d": 1,
+   "count_total": 1,
+   "declared_intent": "",
+   "description": "",
+   "display_name": "Serve Outreach - Results Ready",
+   "fires_on": "",
+   "fires_on_source": "",
+   "first_seen": "2026-12-15",
+   "last_seen": "2026-12-15",
+   "okr": "",
+   "okr_metrics": [],
+   "provenance": {
+    "instrumented_author_email": "",
+    "instrumented_date": "",
+    "instrumented_pr": "",
+    "retired_author_email": "",
+    "retired_date": "",
+    "retired_pr": ""
+   },
+   "questions": [],
+   "series": [],
+   "status": "code_unknown",
+   "supersession": "",
+   "tags": [],
+   "url": "",
+   "used_by": [],
+   "watchlist_status": "\u2014"
+  },
   "Team - Member Removed": {
    "anchor_confidence": "",
    "anchor_flag_reason": "",
@@ -5377,7 +5328,7 @@
    },
    "questions": [],
    "series": [
-    82,
+    32,
     236,
     12,
     117,
@@ -5406,15 +5357,15 @@
     "kind": "repo",
     "label": "gp-marketing"
    },
-   "count_30d": 5,
-   "count_total": 522,
+   "count_30d": 6,
+   "count_total": 523,
    "declared_intent": "",
    "description": "",
    "display_name": "Voter Guide - Claim Profile Clicked",
    "fires_on": "",
    "fires_on_source": "",
    "first_seen": "2026-10-16",
-   "last_seen": "2026-12-09",
+   "last_seen": "2026-12-14",
    "okr": "",
    "okr_metrics": [],
    "provenance": {
@@ -5474,7 +5425,7 @@
    },
    "questions": [],
    "series": [
-    7,
+    1,
     1,
     0,
     0,
@@ -5548,14 +5499,14 @@
    "call_site_retired_date": null,
    "code_source": null,
    "count_30d": 32,
-   "count_total": 1307,
+   "count_total": 1309,
    "declared_intent": "",
    "description": "A paid campaign was scheduled with its vendor. Fired server-side by gp-api for text, social and robocall. url: /dashboard/outreach schema: channel, medium, outreachId, recipientCount, platformCount note: `medium` added beside `channel` at the consolidation cutover; build on `medium` \u2014 `channel` spells a text send `sms` and social `social`. `recipientCount` is text and robocall; `platformCount` is social.",
    "display_name": "Voter Outreach - Campaign Scheduled",
    "fires_on": "",
    "fires_on_source": "",
    "first_seen": "2026-09-25",
-   "last_seen": "2026-12-12",
+   "last_seen": "2026-12-14",
    "okr": "win_activated_users",
    "okr_metrics": [
     {
@@ -5578,7 +5529,7 @@
     "Of candidates who start an outreach flow, what share actually send, and where do the rest stop?"
    ],
    "series": [
-    295,
+    171,
     245,
     418,
     49,
@@ -5625,7 +5576,7 @@
    },
    "questions": [],
    "series": [
-    64,
+    43,
     61,
     33,
     1,
@@ -5799,7 +5750,7 @@
    "watchlist_status": "\u2014"
   }
  },
- "generated_at": "2026-12-14T11:09:44+00:00",
+ "generated_at": "2026-12-17T11:13:09+00:00",
  "okr_labels": {
   "activated_serve_users": "Activated Serve Users",
   "serve_users": "Serve Users",
@@ -5949,17 +5900,17 @@
    },
    {
     "counts": {
-     "active": 12,
+     "active": 11,
      "code_unknown": 2,
-     "dormant": 1
+     "dormant": 2
     },
     "name": "Campaign Plan",
     "total": 15
    },
    {
     "counts": {
-     "active": 10,
-     "dormant": 2,
+     "active": 9,
+     "dormant": 3,
      "retired": 1
     },
     "name": "Chief Of Staff",
@@ -5975,9 +5926,9 @@
    },
    {
     "counts": {
-     "active": 9,
+     "active": 7,
      "code_unknown": 1,
-     "dormant": 1,
+     "dormant": 3,
      "retired": 2
     },
     "name": "Community Issues",
@@ -5985,9 +5936,9 @@
    },
    {
     "counts": {
-     "active": 7,
+     "active": 8,
      "dormant": 1,
-     "instrumented_never_observed": 3,
+     "instrumented_never_observed": 2,
      "retired": 1
     },
     "name": "Priorities",
@@ -5995,9 +5946,8 @@
    },
    {
     "counts": {
-     "active": 9,
-     "dormant": 1,
-     "instrumented_never_observed": 2
+     "active": 11,
+     "instrumented_never_observed": 1
     },
     "name": "Issue Capture",
     "total": 12
@@ -6085,8 +6035,8 @@
    },
    {
     "counts": {
-     "active": 2,
-     "dormant": 5
+     "active": 3,
+     "dormant": 4
     },
     "name": "Robocall",
     "total": 7
@@ -6224,7 +6174,7 @@
    },
    {
     "counts": {
-     "active": 1
+     "dormant": 1
     },
     "name": "Campaign Manager",
     "total": 1
@@ -6256,13 +6206,27 @@
     },
     "name": "Poll",
     "total": 1
+   },
+   {
+    "counts": {
+     "code_unknown": 1
+    },
+    "name": "Serve Outreach",
+    "total": 1
+   },
+   {
+    "counts": {
+     "code_unknown": 1
+    },
+    "name": "Outreach Payment",
+    "total": 1
    }
   ],
   "by_status": {
-   "active": 340,
-   "code_unknown": 52,
-   "dormant": 80,
-   "instrumented_never_observed": 32,
+   "active": 339,
+   "code_unknown": 54,
+   "dormant": 83,
+   "instrumented_never_observed": 30,
    "retired": 244,
    "system": 39
   },
@@ -6308,14 +6272,14 @@
     "Voter Outreach - 10DLC Compliance PIN Sent",
     "Voter Outreach - 10DLC Compliance Rejected"
    ],
-   "other_missing_count": 124,
-   "scored": 716,
-   "with_description": 554
+   "other_missing_count": 126,
+   "scored": 720,
+   "with_description": 556
   },
   "totals": {
-   "events": 787,
-   "flagged": 131,
-   "open_decisions": 40
+   "events": 789,
+   "flagged": 132,
+   "open_decisions": 37
   }
  },
  "prior_flagged": {
@@ -6325,10 +6289,14 @@
   "Account - Pro Subscription Confirmed": "active",
   "Briefing Assistant - Agenda Submission Failed": "dormant",
   "Briefing Assistant - Attachment Clicked": "dormant",
+  "Campaign Manager - Prompt Card Action Taken": "dormant",
   "Candidate Website - Purchased domain": "dormant",
   "Chief Of Staff - Citation Opened": "dormant",
   "Chief Of Staff - Link Fetch Failed": "dormant",
+  "Chief Of Staff - Task Completed": "dormant",
   "Community Issues - Ask AI Started": "dormant",
+  "Community Issues - Prioritize Clicked": "dormant",
+  "Community Issues - Run Poll Clicked": "dormant",
   "Constituent Data - Follow Up Changed": "dormant",
   "Constituent Data - Follow Up List Created": "instrumented_never_observed",
   "Constituent Data - List Boundary Saved": "dormant",
@@ -6339,10 +6307,9 @@
   "Contacts - Match Changed": "instrumented_never_observed",
   "Contacts - Segment Created": "dormant",
   "Contacts - Segment Updated": "active",
+  "Dashboard - Campaign Plan: Plan Downloaded": "dormant",
   "Dashboard - Campaign Plan: Plan Shared": "dormant",
   "Issue Capture - Memo Transcription Failed": "instrumented_never_observed",
-  "Issue Capture - Synthesis Requested": "dormant",
-  "Issue Capture - Theme Viewed": "instrumented_never_observed",
   "Onboarding - Magic Link Sent": "dormant",
   "Ordinances - Bug Report Errored": "instrumented_never_observed",
   "Ordinances - Bug Report Submitted": "instrumented_never_observed",
@@ -6390,7 +6357,6 @@
   "Polls - Poll Results Overview Viewed": "dormant",
   "Polls - Schedule Poll Completed": "dormant",
   "Polls - Schedule Poll Viewed": "dormant",
-  "Priorities - Get Answers Clicked": "instrumented_never_observed",
   "Priorities - Plan Completed": "instrumented_never_observed",
   "Priorities - Priority Archived": "dormant",
   "Priorities - Report Back Sent": "instrumented_never_observed",
@@ -6421,7 +6387,6 @@
   "Questions - Past Experience Viewed": "instrumented_never_observed",
   "Robocall - Canceled": "dormant",
   "Robocall - Hold Failed": "dormant",
-  "Robocall - Receipt": "dormant",
   "Robocall - Reminder": "dormant",
   "Robocall - Send Failed": "dormant",
   "Serve Onboarding - Add Image Viewed": "dormant",
@@ -6483,14 +6448,14 @@
      ],
      "evidence": [
       {
-       "days_since_instrumented": 81,
+       "days_since_instrumented": 84,
        "divergence": null,
        "elevated": true,
        "event_count_30d": 32,
        "event_type": "Voter Outreach - Campaign Scheduled",
        "instrumented_date": "2026-09-24",
        "instrumented_pr": "https://github.com/thegoodparty/omni/pull/2124",
-       "last_seen_date": "2026-12-12",
+       "last_seen_date": "2026-12-14",
        "okr": "win_activated_users",
        "provenance": "full",
        "removed_by_pr": null,
@@ -6500,7 +6465,7 @@
        "days_since_instrumented": null,
        "divergence": null,
        "elevated": true,
-       "event_count_30d": 50,
+       "event_count_30d": 39,
        "event_type": "Outreach - Campaign Completed[excluding method=manual, excluding product=serve]",
        "instrumented_date": null,
        "instrumented_pr": null,
@@ -6528,7 +6493,7 @@
        "days_since_instrumented": null,
        "divergence": null,
        "elevated": true,
-       "event_count_30d": 414,
+       "event_count_30d": 412,
        "event_type": "Outreach - Phone Banking Call Logged[excluding product=serve]",
        "instrumented_date": null,
        "instrumented_pr": null,
@@ -6542,7 +6507,7 @@
        "days_since_instrumented": null,
        "divergence": null,
        "elevated": true,
-       "event_count_30d": 10,
+       "event_count_30d": 0,
        "event_type": "Outreach - Phone Banking Call Logged[excluding product=win]",
        "instrumented_date": null,
        "instrumented_pr": null,
@@ -6587,6 +6552,7 @@
      "dismissed": null,
      "elevated": [
       "10DLC - Compliance Submission Blocked",
+      "Chief Of Staff - Task Completed",
       "Community Issues - Ask AI Started",
       "Onboarding - Magic Link Sent",
       "Payment - Completed",
@@ -6596,7 +6562,6 @@
       "Polls - Poll Results Overview Viewed",
       "Polls - Schedule Poll Completed",
       "Robocall - Hold Failed",
-      "Robocall - Receipt",
       "Serve Onboarding - Add Image Viewed",
       "Serve Onboarding - Constituency Profile Viewed",
       "Serve Onboarding - Getting Started Viewed",
@@ -6615,6 +6580,7 @@
      "elevated_note": "25 of 25 elevated: on the curated watchlist, or in an onboarding, activation or compliance family.",
      "events": [
       "10DLC - Compliance Submission Blocked",
+      "Chief Of Staff - Task Completed",
       "Community Issues - Ask AI Started",
       "Onboarding - Magic Link Sent",
       "Payment - Completed",
@@ -6624,7 +6590,6 @@
       "Polls - Poll Results Overview Viewed",
       "Polls - Schedule Poll Completed",
       "Robocall - Hold Failed",
-      "Robocall - Receipt",
       "Serve Onboarding - Add Image Viewed",
       "Serve Onboarding - Constituency Profile Viewed",
       "Serve Onboarding - Getting Started Viewed",
@@ -6642,7 +6607,7 @@
      ],
      "evidence": [
       {
-       "days_since_instrumented": 431,
+       "days_since_instrumented": 434,
        "divergence": null,
        "elevated": true,
        "event_count_30d": 0,
@@ -6656,7 +6621,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 431,
+       "days_since_instrumented": 434,
        "divergence": null,
        "elevated": true,
        "event_count_30d": 0,
@@ -6670,7 +6635,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 431,
+       "days_since_instrumented": 434,
        "divergence": null,
        "elevated": true,
        "event_count_30d": 0,
@@ -6684,7 +6649,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 431,
+       "days_since_instrumented": 434,
        "divergence": null,
        "elevated": true,
        "event_count_30d": 0,
@@ -6698,7 +6663,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 431,
+       "days_since_instrumented": 434,
        "divergence": null,
        "elevated": true,
        "event_count_30d": 0,
@@ -6712,7 +6677,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 431,
+       "days_since_instrumented": 434,
        "divergence": null,
        "elevated": true,
        "event_count_30d": 0,
@@ -6726,7 +6691,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 431,
+       "days_since_instrumented": 434,
        "divergence": null,
        "elevated": true,
        "event_count_30d": 0,
@@ -6740,7 +6705,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 431,
+       "days_since_instrumented": 434,
        "divergence": null,
        "elevated": true,
        "event_count_30d": 0,
@@ -6754,7 +6719,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 431,
+       "days_since_instrumented": 434,
        "divergence": null,
        "elevated": true,
        "event_count_30d": 0,
@@ -6768,7 +6733,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 427,
+       "days_since_instrumented": 430,
        "divergence": null,
        "elevated": true,
        "event_count_30d": 0,
@@ -6782,7 +6747,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 411,
+       "days_since_instrumented": 414,
        "divergence": null,
        "elevated": true,
        "event_count_30d": 0,
@@ -6796,7 +6761,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 411,
+       "days_since_instrumented": 414,
        "divergence": null,
        "elevated": true,
        "event_count_30d": 0,
@@ -6810,7 +6775,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 410,
+       "days_since_instrumented": 413,
        "divergence": null,
        "elevated": true,
        "event_count_30d": 0,
@@ -6824,7 +6789,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 405,
+       "days_since_instrumented": 408,
        "divergence": null,
        "elevated": true,
        "event_count_30d": 0,
@@ -6838,7 +6803,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 398,
+       "days_since_instrumented": 401,
        "divergence": null,
        "elevated": true,
        "event_count_30d": 0,
@@ -6852,7 +6817,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 369,
+       "days_since_instrumented": 372,
        "divergence": null,
        "elevated": true,
        "event_count_30d": 0,
@@ -6866,7 +6831,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 369,
+       "days_since_instrumented": 372,
        "divergence": null,
        "elevated": true,
        "event_count_30d": 0,
@@ -6880,7 +6845,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 369,
+       "days_since_instrumented": 372,
        "divergence": null,
        "elevated": true,
        "event_count_30d": 0,
@@ -6894,7 +6859,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 313,
+       "days_since_instrumented": 316,
        "divergence": null,
        "elevated": true,
        "event_count_30d": 0,
@@ -6908,7 +6873,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 178,
+       "days_since_instrumented": 181,
        "divergence": null,
        "elevated": true,
        "event_count_30d": 0,
@@ -6922,7 +6887,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 173,
+       "days_since_instrumented": 176,
        "divergence": null,
        "elevated": true,
        "event_count_30d": 0,
@@ -6936,7 +6901,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 145,
+       "days_since_instrumented": 148,
        "divergence": null,
        "elevated": true,
        "event_count_30d": 0,
@@ -6950,7 +6915,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 108,
+       "days_since_instrumented": 111,
        "divergence": null,
        "elevated": true,
        "event_count_30d": 0,
@@ -6964,21 +6929,21 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 108,
+       "days_since_instrumented": 66,
        "divergence": null,
        "elevated": true,
        "event_count_30d": 0,
-       "event_type": "Robocall - Receipt",
-       "instrumented_date": "2026-08-28",
-       "instrumented_pr": "https://github.com/thegoodparty/omni/pull/1557",
-       "last_seen_date": "2026-11-05",
+       "event_type": "Chief Of Staff - Task Completed",
+       "instrumented_date": "2026-10-12",
+       "instrumented_pr": "https://github.com/thegoodparty/omni/pull/2692",
+       "last_seen_date": "2026-11-15",
        "okr": null,
        "provenance": "full",
        "removed_by_pr": null,
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 61,
+       "days_since_instrumented": 64,
        "divergence": null,
        "elevated": true,
        "event_count_30d": 0,
@@ -7028,7 +6993,7 @@
      ],
      "evidence": [
       {
-       "days_since_instrumented": 535,
+       "days_since_instrumented": 538,
        "divergence": "declared not-in-use but still firing",
        "elevated": false,
        "event_count_30d": 1,
@@ -7081,7 +7046,7 @@
      ],
      "evidence": [
       {
-       "days_since_instrumented": 462,
+       "days_since_instrumented": 465,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 1,
@@ -7095,7 +7060,7 @@
        "status": "active"
       },
       {
-       "days_since_instrumented": 456,
+       "days_since_instrumented": 459,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 67,
@@ -7109,7 +7074,7 @@
        "status": "active"
       },
       {
-       "days_since_instrumented": 139,
+       "days_since_instrumented": 142,
        "divergence": null,
        "elevated": true,
        "event_count_30d": 1,
@@ -7140,11 +7105,11 @@
        "days_since_instrumented": null,
        "divergence": null,
        "elevated": false,
-       "event_count_30d": 5,
+       "event_count_30d": 6,
        "event_type": "Voter Guide - Claim Profile Clicked",
        "instrumented_date": null,
        "instrumented_pr": "",
-       "last_seen_date": "2026-12-09",
+       "last_seen_date": "2026-12-14",
        "okr": null,
        "provenance": "not found in code",
        "removed_by_pr": null,
@@ -7196,7 +7161,7 @@
      ],
      "evidence": [
       {
-       "days_since_instrumented": 191,
+       "days_since_instrumented": 194,
        "divergence": "declared in-use but code removed + quiet",
        "elevated": false,
        "event_count_30d": 0,
@@ -7210,7 +7175,7 @@
        "status": "retired"
       },
       {
-       "days_since_instrumented": 191,
+       "days_since_instrumented": 194,
        "divergence": "declared in-use but code removed + quiet",
        "elevated": false,
        "event_count_30d": 0,
@@ -7224,7 +7189,7 @@
        "status": "retired"
       },
       {
-       "days_since_instrumented": 191,
+       "days_since_instrumented": 194,
        "divergence": "declared in-use but code removed + quiet",
        "elevated": false,
        "event_count_30d": 0,
@@ -7238,7 +7203,7 @@
        "status": "retired"
       },
       {
-       "days_since_instrumented": 190,
+       "days_since_instrumented": 193,
        "divergence": "declared in-use but code removed + quiet",
        "elevated": false,
        "event_count_30d": 0,
@@ -7252,7 +7217,7 @@
        "status": "retired"
       },
       {
-       "days_since_instrumented": 189,
+       "days_since_instrumented": 192,
        "divergence": "declared in-use but code removed + quiet",
        "elevated": false,
        "event_count_30d": 0,
@@ -7266,7 +7231,7 @@
        "status": "retired"
       },
       {
-       "days_since_instrumented": 189,
+       "days_since_instrumented": 192,
        "divergence": "declared in-use but code removed + quiet",
        "elevated": true,
        "event_count_30d": 0,
@@ -7280,7 +7245,7 @@
        "status": "retired"
       },
       {
-       "days_since_instrumented": 181,
+       "days_since_instrumented": 184,
        "divergence": "declared in-use but code removed + quiet",
        "elevated": false,
        "event_count_30d": 0,
@@ -7294,7 +7259,7 @@
        "status": "retired"
       },
       {
-       "days_since_instrumented": 181,
+       "days_since_instrumented": 184,
        "divergence": "declared in-use but code removed + quiet",
        "elevated": false,
        "event_count_30d": 0,
@@ -7308,7 +7273,7 @@
        "status": "retired"
       },
       {
-       "days_since_instrumented": 136,
+       "days_since_instrumented": 139,
        "divergence": "declared in-use but code removed + quiet",
        "elevated": false,
        "event_count_30d": 0,
@@ -7322,7 +7287,7 @@
        "status": "retired"
       },
       {
-       "days_since_instrumented": 136,
+       "days_since_instrumented": 139,
        "divergence": "declared in-use but code removed + quiet",
        "elevated": true,
        "event_count_30d": 0,
@@ -7359,7 +7324,7 @@
       "reference": "books/analytics-governance-gotchas.md",
       "wrong": "Ruling on some events here does not stop them coming back next run; an event leaves on its own the first time it fires."
      },
-     "count": 30,
+     "count": 28,
      "dismissable": false,
      "dismissed": null,
      "elevated": [
@@ -7367,7 +7332,7 @@
       "Priorities - Report Back Sent",
       "Serve Onboarding - Priorities Errored"
      ],
-     "elevated_note": "3 of 30 elevated: on the curated watchlist, or in an onboarding, activation or compliance family.",
+     "elevated_note": "3 of 28 elevated: on the curated watchlist, or in an onboarding, activation or compliance family.",
      "events": [
       "Constituent Data - Follow Up List Created",
       "Constituent Feedback - Issue Captured",
@@ -7375,7 +7340,6 @@
       "Constituent Feedback - Issue Skipped",
       "Contacts - Match Changed",
       "Issue Capture - Memo Transcription Failed",
-      "Issue Capture - Theme Viewed",
       "Ordinances - Bug Report Errored",
       "Ordinances - Bug Report Submitted",
       "Ordinances - Draft Details Deleted",
@@ -7387,7 +7351,6 @@
       "Outreach - SMS Cutoff Notice Completed",
       "Polls - Gather More Started",
       "Polls - Poll Reply Favorited",
-      "Priorities - Get Answers Clicked",
       "Priorities - Plan Completed",
       "Priorities - Report Back Sent",
       "Questions - Fun Fact Completed",
@@ -7402,7 +7365,7 @@
      ],
      "evidence": [
       {
-       "days_since_instrumented": 169,
+       "days_since_instrumented": 172,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -7416,7 +7379,7 @@
        "status": "instrumented_never_observed"
       },
       {
-       "days_since_instrumented": 169,
+       "days_since_instrumented": 172,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -7430,7 +7393,7 @@
        "status": "instrumented_never_observed"
       },
       {
-       "days_since_instrumented": 140,
+       "days_since_instrumented": 143,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -7444,7 +7407,7 @@
        "status": "instrumented_never_observed"
       },
       {
-       "days_since_instrumented": 87,
+       "days_since_instrumented": 90,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -7458,7 +7421,7 @@
        "status": "instrumented_never_observed"
       },
       {
-       "days_since_instrumented": 81,
+       "days_since_instrumented": 84,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -7472,7 +7435,7 @@
        "status": "instrumented_never_observed"
       },
       {
-       "days_since_instrumented": 81,
+       "days_since_instrumented": 84,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -7486,7 +7449,7 @@
        "status": "instrumented_never_observed"
       },
       {
-       "days_since_instrumented": 81,
+       "days_since_instrumented": 84,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -7500,7 +7463,7 @@
        "status": "instrumented_never_observed"
       },
       {
-       "days_since_instrumented": 81,
+       "days_since_instrumented": 84,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -7514,7 +7477,7 @@
        "status": "instrumented_never_observed"
       },
       {
-       "days_since_instrumented": 81,
+       "days_since_instrumented": 84,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -7528,7 +7491,7 @@
        "status": "instrumented_never_observed"
       },
       {
-       "days_since_instrumented": 81,
+       "days_since_instrumented": 84,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -7542,7 +7505,7 @@
        "status": "instrumented_never_observed"
       },
       {
-       "days_since_instrumented": 81,
+       "days_since_instrumented": 84,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -7556,7 +7519,7 @@
        "status": "instrumented_never_observed"
       },
       {
-       "days_since_instrumented": 81,
+       "days_since_instrumented": 84,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -7570,7 +7533,7 @@
        "status": "instrumented_never_observed"
       },
       {
-       "days_since_instrumented": 81,
+       "days_since_instrumented": 84,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -7584,7 +7547,7 @@
        "status": "instrumented_never_observed"
       },
       {
-       "days_since_instrumented": 76,
+       "days_since_instrumented": 79,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -7598,7 +7561,7 @@
        "status": "instrumented_never_observed"
       },
       {
-       "days_since_instrumented": 76,
+       "days_since_instrumented": 79,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -7612,7 +7575,7 @@
        "status": "instrumented_never_observed"
       },
       {
-       "days_since_instrumented": 76,
+       "days_since_instrumented": 79,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -7626,7 +7589,7 @@
        "status": "instrumented_never_observed"
       },
       {
-       "days_since_instrumented": 76,
+       "days_since_instrumented": 79,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -7640,7 +7603,7 @@
        "status": "instrumented_never_observed"
       },
       {
-       "days_since_instrumented": 73,
+       "days_since_instrumented": 76,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -7654,7 +7617,7 @@
        "status": "instrumented_never_observed"
       },
       {
-       "days_since_instrumented": 73,
+       "days_since_instrumented": 76,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -7668,7 +7631,7 @@
        "status": "instrumented_never_observed"
       },
       {
-       "days_since_instrumented": 73,
+       "days_since_instrumented": 76,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -7682,7 +7645,7 @@
        "status": "instrumented_never_observed"
       },
       {
-       "days_since_instrumented": 68,
+       "days_since_instrumented": 71,
        "divergence": null,
        "elevated": true,
        "event_count_30d": 0,
@@ -7696,7 +7659,7 @@
        "status": "instrumented_never_observed"
       },
       {
-       "days_since_instrumented": 61,
+       "days_since_instrumented": 64,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -7710,7 +7673,7 @@
        "status": "instrumented_never_observed"
       },
       {
-       "days_since_instrumented": 60,
+       "days_since_instrumented": 63,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -7724,21 +7687,7 @@
        "status": "instrumented_never_observed"
       },
       {
-       "days_since_instrumented": 56,
-       "divergence": null,
-       "elevated": false,
-       "event_count_30d": 0,
-       "event_type": "Priorities - Get Answers Clicked",
-       "instrumented_date": "2026-10-19",
-       "instrumented_pr": "https://github.com/thegoodparty/omni/pull/2928",
-       "last_seen_date": null,
-       "okr": null,
-       "provenance": "full",
-       "removed_by_pr": null,
-       "status": "instrumented_never_observed"
-      },
-      {
-       "days_since_instrumented": 52,
+       "days_since_instrumented": 55,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -7752,21 +7701,7 @@
        "status": "instrumented_never_observed"
       },
       {
-       "days_since_instrumented": 52,
-       "divergence": null,
-       "elevated": false,
-       "event_count_30d": 0,
-       "event_type": "Issue Capture - Theme Viewed",
-       "instrumented_date": "2026-10-23",
-       "instrumented_pr": "https://github.com/thegoodparty/omni/pull/3232",
-       "last_seen_date": null,
-       "okr": null,
-       "provenance": "full",
-       "removed_by_pr": null,
-       "status": "instrumented_never_observed"
-      },
-      {
-       "days_since_instrumented": 51,
+       "days_since_instrumented": 54,
        "divergence": null,
        "elevated": true,
        "event_count_30d": 0,
@@ -7780,7 +7715,7 @@
        "status": "instrumented_never_observed"
       },
       {
-       "days_since_instrumented": 51,
+       "days_since_instrumented": 54,
        "divergence": null,
        "elevated": true,
        "event_count_30d": 0,
@@ -7794,7 +7729,7 @@
        "status": "instrumented_never_observed"
       },
       {
-       "days_since_instrumented": 46,
+       "days_since_instrumented": 49,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -7808,7 +7743,7 @@
        "status": "instrumented_never_observed"
       },
       {
-       "days_since_instrumented": 45,
+       "days_since_instrumented": 48,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -7845,23 +7780,26 @@
       "reference": "books/analytics-governance-gotchas.md",
       "wrong": "Thirty days is not a season. We hold no expectation of how often any individual event should fire, so a genuinely infrequent one looks exactly like a broken one."
      },
-     "count": 55,
+     "count": 58,
      "dismissable": false,
      "dismissed": null,
      "elevated": [],
-     "elevated_note": "None of 55 elevated: not on the curated watchlist, and neither the family nor the name matches an onboarding, activation or compliance rule.",
+     "elevated_note": "None of 58 elevated: not on the curated watchlist, and neither the family nor the name matches an onboarding, activation or compliance rule.",
      "events": [
       "Briefing Assistant - Agenda Submission Failed",
       "Briefing Assistant - Attachment Clicked",
+      "Campaign Manager - Prompt Card Action Taken",
       "Candidate Website - Purchased domain",
       "Chief Of Staff - Citation Opened",
       "Chief Of Staff - Link Fetch Failed",
+      "Community Issues - Prioritize Clicked",
+      "Community Issues - Run Poll Clicked",
       "Constituent Data - Follow Up Changed",
       "Constituent Data - List Boundary Saved",
       "Constituent Data - Note Added",
       "Contacts - Segment Created",
+      "Dashboard - Campaign Plan: Plan Downloaded",
       "Dashboard - Campaign Plan: Plan Shared",
-      "Issue Capture - Synthesis Requested",
       "Ordinances - Draft Chat Opened",
       "Ordinances - Draft Details Downloaded",
       "Ordinances - Draft Details Status Updated",
@@ -7909,7 +7847,7 @@
      ],
      "evidence": [
       {
-       "days_since_instrumented": 840,
+       "days_since_instrumented": 843,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -7923,7 +7861,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 656,
+       "days_since_instrumented": 659,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -7937,7 +7875,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 656,
+       "days_since_instrumented": 659,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -7951,7 +7889,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 656,
+       "days_since_instrumented": 659,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -7965,7 +7903,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 656,
+       "days_since_instrumented": 659,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -7979,7 +7917,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 656,
+       "days_since_instrumented": 659,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -7993,7 +7931,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 508,
+       "days_since_instrumented": 511,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -8007,7 +7945,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 461,
+       "days_since_instrumented": 464,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -8021,7 +7959,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 461,
+       "days_since_instrumented": 464,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -8035,7 +7973,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 461,
+       "days_since_instrumented": 464,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -8049,7 +7987,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 456,
+       "days_since_instrumented": 459,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -8063,7 +8001,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 405,
+       "days_since_instrumented": 408,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -8077,7 +8015,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 405,
+       "days_since_instrumented": 408,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -8091,7 +8029,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 405,
+       "days_since_instrumented": 408,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -8105,7 +8043,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 405,
+       "days_since_instrumented": 408,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -8119,7 +8057,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 398,
+       "days_since_instrumented": 401,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -8133,7 +8071,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 369,
+       "days_since_instrumented": 372,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -8147,7 +8085,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 369,
+       "days_since_instrumented": 372,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -8161,7 +8099,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 369,
+       "days_since_instrumented": 372,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -8175,7 +8113,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 369,
+       "days_since_instrumented": 372,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -8189,7 +8127,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 369,
+       "days_since_instrumented": 372,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -8203,7 +8141,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 369,
+       "days_since_instrumented": 372,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -8217,7 +8155,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 369,
+       "days_since_instrumented": 372,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -8231,7 +8169,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 369,
+       "days_since_instrumented": 372,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -8245,7 +8183,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 369,
+       "days_since_instrumented": 372,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -8259,7 +8197,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 280,
+       "days_since_instrumented": 283,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -8273,7 +8211,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 229,
+       "days_since_instrumented": 232,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -8287,7 +8225,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 229,
+       "days_since_instrumented": 232,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -8301,7 +8239,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 229,
+       "days_since_instrumented": 232,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -8315,7 +8253,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 200,
+       "days_since_instrumented": 203,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -8329,7 +8267,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 194,
+       "days_since_instrumented": 197,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -8343,7 +8281,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 188,
+       "days_since_instrumented": 191,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -8357,7 +8295,21 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 181,
+       "days_since_instrumented": 190,
+       "divergence": null,
+       "elevated": false,
+       "event_count_30d": 0,
+       "event_type": "Dashboard - Campaign Plan: Plan Downloaded",
+       "instrumented_date": "2026-06-10",
+       "instrumented_pr": "https://github.com/thegoodparty/omni/pull/54",
+       "last_seen_date": "2026-11-16",
+       "okr": null,
+       "provenance": "full",
+       "removed_by_pr": null,
+       "status": "dormant"
+      },
+      {
+       "days_since_instrumented": 184,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -8371,7 +8323,35 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 151,
+       "days_since_instrumented": 181,
+       "divergence": null,
+       "elevated": false,
+       "event_count_30d": 0,
+       "event_type": "Community Issues - Prioritize Clicked",
+       "instrumented_date": "2026-06-19",
+       "instrumented_pr": "https://github.com/thegoodparty/omni/pull/246",
+       "last_seen_date": "2026-11-16",
+       "okr": null,
+       "provenance": "full",
+       "removed_by_pr": null,
+       "status": "dormant"
+      },
+      {
+       "days_since_instrumented": 181,
+       "divergence": null,
+       "elevated": false,
+       "event_count_30d": 0,
+       "event_type": "Community Issues - Run Poll Clicked",
+       "instrumented_date": "2026-06-19",
+       "instrumented_pr": "https://github.com/thegoodparty/omni/pull/246",
+       "last_seen_date": "2026-11-16",
+       "okr": null,
+       "provenance": "full",
+       "removed_by_pr": null,
+       "status": "dormant"
+      },
+      {
+       "days_since_instrumented": 154,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -8385,7 +8365,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 150,
+       "days_since_instrumented": 153,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -8399,7 +8379,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 150,
+       "days_since_instrumented": 153,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -8413,7 +8393,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 140,
+       "days_since_instrumented": 143,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -8427,7 +8407,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 140,
+       "days_since_instrumented": 143,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -8441,7 +8421,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 119,
+       "days_since_instrumented": 122,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -8455,7 +8435,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 108,
+       "days_since_instrumented": 111,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -8469,7 +8449,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 108,
+       "days_since_instrumented": 111,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -8483,7 +8463,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 105,
+       "days_since_instrumented": 108,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -8497,7 +8477,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 102,
+       "days_since_instrumented": 105,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -8511,7 +8491,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 87,
+       "days_since_instrumented": 90,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -8525,7 +8505,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 86,
+       "days_since_instrumented": 89,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -8539,7 +8519,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 82,
+       "days_since_instrumented": 85,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -8553,7 +8533,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 82,
+       "days_since_instrumented": 85,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -8567,7 +8547,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 81,
+       "days_since_instrumented": 84,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -8581,7 +8561,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 80,
+       "days_since_instrumented": 83,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -8595,7 +8575,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 76,
+       "days_since_instrumented": 79,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -8609,7 +8589,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 76,
+       "days_since_instrumented": 79,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -8623,21 +8603,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 73,
-       "divergence": null,
-       "elevated": false,
-       "event_count_30d": 0,
-       "event_type": "Issue Capture - Synthesis Requested",
-       "instrumented_date": "2026-10-02",
-       "instrumented_pr": "https://github.com/thegoodparty/omni/pull/2490",
-       "last_seen_date": "2026-10-28",
-       "okr": null,
-       "provenance": "full",
-       "removed_by_pr": null,
-       "status": "dormant"
-      },
-      {
-       "days_since_instrumented": 68,
+       "days_since_instrumented": 71,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -8651,7 +8617,21 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 61,
+       "days_since_instrumented": 69,
+       "divergence": null,
+       "elevated": false,
+       "event_count_30d": 0,
+       "event_type": "Campaign Manager - Prompt Card Action Taken",
+       "instrumented_date": "2026-10-09",
+       "instrumented_pr": "https://github.com/thegoodparty/omni/pull/2628",
+       "last_seen_date": "2026-11-16",
+       "okr": null,
+       "provenance": "full",
+       "removed_by_pr": null,
+       "status": "dormant"
+      },
+      {
+       "days_since_instrumented": 64,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -8665,7 +8645,7 @@
        "status": "dormant"
       },
       {
-       "days_since_instrumented": 61,
+       "days_since_instrumented": 64,
        "divergence": null,
        "elevated": false,
        "event_count_30d": 0,
@@ -8781,10 +8761,10 @@
      "evidence": [
       {
        "first_seen": "2026-10-19",
-       "judge_reason": "URL-stable multi-step wizard (size -> when -> paid) wrapped in OutreachFlowShell but no nearby_events exist for this flow's own stages, suggesting Viewed/Completed per stage is missing.",
-       "last_seen": "2026-12-14",
+       "judge_reason": "Multi-stage wizard (size -> when -> created/paid) within OutreachFlowShell with no visible Viewed/Completed events and no nearby events to indicate existing instrumentation.",
+       "last_seen": "2026-12-17",
        "location": "packages/gp-webapp/app/dashboard/outreach/v2/poll/gather/GatherMoreFlow.tsx",
-       "rubric_rule": "multi-step flow stage",
+       "rubric_rule": "multi-step flow stage (URL-stable)",
        "surface_type": "wizard_stage"
       }
      ],
@@ -8792,7 +8772,7 @@
      "label": "Of candidates who start an outreach flow, what share actually send, and where do the rest stop?",
      "queue": "gaps",
      "rank": 1,
-     "recommendation_reason": "URL-stable multi-step wizard (size -> when -> paid) wrapped in OutreachFlowShell but no nearby_events exist for this flow's own stages, suggesting Viewed/Completed per stage is missing.",
+     "recommendation_reason": "Multi-stage wizard (size -> when -> created/paid) within OutreachFlowShell with no visible Viewed/Completed events and no nearby events to indicate existing instrumentation.",
      "recommended": "accept",
      "verbs": {
       "accept": "Accept",
@@ -8895,6 +8875,40 @@
      "queue": "gaps",
      "rank": 1,
      "recommendation_reason": "Shared full-screen stepper chrome used across flows; it is pure chrome (Stepper + footer slot) so tracking likely belongs to the stage content it wraps, but callers should be checked for per-stage Viewed/Completed events.",
+     "recommended": "accept",
+     "verbs": {
+      "accept": "Accept",
+      "defer": "Defer",
+      "dismiss": "Dismiss"
+     }
+    },
+    {
+     "caveat": {
+      "check": "Treat a missing tracking call as weak evidence, not proof. If the snippet shows a helper-shaped call (tryX, emit, log) or a bare event name in quotes, it is probably tracked already. And never read an empty backend queue as coverage.",
+      "means": "This screen looks like it should send an event, and we found no tracking call on it.",
+      "measured": "We scan product screens for places an event ought to fire, such as a form being submitted or a step being completed, and check whether any tracking call sits nearby. An LLM then judges what the scan found.",
+      "names": "has_tracking_call, tracked_in_hook (DATA-2560)",
+      "reference": "books/analytics-governance-gotchas.md",
+      "wrong": "Two ways. The scan recognises only three ways of sending an event, so a screen that sends one through a private helper, or by handing the event name to a local function, reads as untracked when it is not. Separately, three of the five patterns we use to scan backend code match nothing in gp-api at all, so an empty backend queue means we are not looking rather than that there is nothing to find."
+     },
+     "count": 1,
+     "dismissable": true,
+     "dismissed": null,
+     "evidence": [
+      {
+       "first_seen": "2026-12-14",
+       "judge_reason": "A URL-stable two-step resident setup flow (address -> match) with no Viewed/Completed events and no nearby_events present, so per-stage drop-off is invisible.",
+       "last_seen": "2026-12-17",
+       "location": "packages/gp-webapp/app/resident/setup/[officeSlug]/ResidentSetup.tsx",
+       "rubric_rule": "multi-step flow stage (URL-stable)",
+       "surface_type": "wizard_stage"
+      }
+     ],
+     "id": "packages/gp-webapp/app/resident/setup/[officeSlug]/ResidentSetup.tsx#wizard_stage",
+     "label": "Of officials shown the civic panel invite, how many approve it, how many dismiss it, and how long after onboarding?",
+     "queue": "gaps",
+     "rank": 1,
+     "recommendation_reason": "A URL-stable two-step resident setup flow (address -> match) with no Viewed/Completed events and no nearby_events present, so per-stage drop-off is invisible.",
      "recommended": "accept",
      "verbs": {
       "accept": "Accept",
@@ -9154,40 +9168,6 @@
      "dismissed": null,
      "evidence": [
       {
-       "first_seen": "2026-12-14",
-       "judge_reason": "URL-stable stepper-driven setup flow with no nearby_events at all, so stage Viewed/Completed appears entirely uninstrumented, but no listed real question matches resident setup specifically.",
-       "last_seen": "2026-12-14",
-       "location": "packages/gp-webapp/app/resident/setup/[officeSlug]/ResidentSetup.tsx",
-       "rubric_rule": "multi-step flow stage",
-       "surface_type": "wizard_stage"
-      }
-     ],
-     "id": "packages/gp-webapp/app/resident/setup/[officeSlug]/ResidentSetup.tsx#wizard_stage",
-     "label": "Do officials who are shown resident/office setup complete it, and where do the rest stop?",
-     "queue": "gaps",
-     "rank": 2,
-     "recommendation_reason": "URL-stable stepper-driven setup flow with no nearby_events at all, so stage Viewed/Completed appears entirely uninstrumented, but no listed real question matches resident setup specifically.",
-     "recommended": "accept",
-     "verbs": {
-      "accept": "Accept",
-      "defer": "Defer",
-      "dismiss": "Dismiss"
-     }
-    },
-    {
-     "caveat": {
-      "check": "Treat a missing tracking call as weak evidence, not proof. If the snippet shows a helper-shaped call (tryX, emit, log) or a bare event name in quotes, it is probably tracked already. And never read an empty backend queue as coverage.",
-      "means": "This screen looks like it should send an event, and we found no tracking call on it.",
-      "measured": "We scan product screens for places an event ought to fire, such as a form being submitted or a step being completed, and check whether any tracking call sits nearby. An LLM then judges what the scan found.",
-      "names": "has_tracking_call, tracked_in_hook (DATA-2560)",
-      "reference": "books/analytics-governance-gotchas.md",
-      "wrong": "Two ways. The scan recognises only three ways of sending an event, so a screen that sends one through a private helper, or by handing the event name to a local function, reads as untracked when it is not. Separately, three of the five patterns we use to scan backend code match nothing in gp-api at all, so an empty backend queue means we are not looking rather than that there is nothing to find."
-     },
-     "count": 1,
-     "dismissable": true,
-     "dismissed": null,
-     "evidence": [
-      {
        "first_seen": "2026-10-01",
        "judge_reason": "handleSubmit/handleDelete are real form submit actions with error handling, but no nearby bug-report submit/error events exist for this surface (only AttachmentClicked is nearby).",
        "last_seen": "2026-10-22",
@@ -9404,63 +9384,6 @@
      "dismissable": true,
      "dismissed": null,
      "events": [
-      "Contacts - Outreach Channel Selected"
-     ],
-     "evidence": [
-      {
-       "confidence": "proposed",
-       "live_routes": "/dashboard/contacts/[[...attr]]",
-       "okr": false,
-       "page_path_agreement": 0.98,
-       "page_path_coverage": 1.0,
-       "page_path_users": 29,
-       "removal_commit": null,
-       "verdict": "stale_area_name"
-      }
-     ],
-     "id": "Contacts - Outreach Channel Selected",
-     "label": "Contacts - Outreach Channel Selected: labeled Contacts, fires from Voter Data",
-     "queue": "surface",
-     "rank": 45,
-     "recommendation_reason": "",
-     "recommended": "",
-     "relabel": {
-      "now": {
-       "claimed": "Contacts",
-       "claimed_kind": "prefix",
-       "display_name": "Contacts - Outreach Channel Selected"
-      },
-      "options": [],
-      "proposed": {
-       "area": "Voter Data",
-       "display_name": "Voter Data - Outreach Channel Selected",
-       "fires_on": "Voter Data (/dashboard/contacts/[[...attr]])",
-       "surface": "voter-data",
-       "surface_options": [
-        "constituents",
-        "voter-data"
-       ]
-      }
-     },
-     "verbs": {
-      "accept": "Relabel it",
-      "defer": "Defer",
-      "dismiss": "Label is right"
-     }
-    },
-    {
-     "caveat": {
-      "check": "Open the removal commit and the page-path numbers in the evidence. A low coverage figure means most fires could not be placed on a page.",
-      "means": "The event fires somewhere other than where its label says, so anyone filtering by area or reading its name is looking in the wrong place.",
-      "measured": "We traced each event from the code that sends it up to the pages that show that code, and compared those pages with the area its name or surface tag claims. Where we could, we also checked which page people were on when it fired.",
-      "names": "event_reach.py, surface_drift.py, surface_drift.json",
-      "reference": "books/analytics-governance-gotchas.md",
-      "wrong": "Code that is imported is not always shown, and a live page may have no link to it. A suggested relabel is only offered when the page people were on agrees."
-     },
-     "count": 1,
-     "dismissable": true,
-     "dismissed": null,
-     "events": [
       "Dashboard - Campaign Task Completed"
      ],
      "evidence": [
@@ -9469,8 +9392,8 @@
        "live_routes": "/dashboard, /dashboard/campaign-plan",
        "okr": false,
        "page_path_agreement": 0.991,
-       "page_path_coverage": 0.958,
-       "page_path_users": 359,
+       "page_path_coverage": 0.969,
+       "page_path_users": 329,
        "removal_commit": null,
        "verdict": "stale_area_name"
       }
@@ -9524,184 +9447,6 @@
      "dismissable": true,
      "dismissed": null,
      "events": [
-      "Issue Capture - Notes Downloaded"
-     ],
-     "evidence": [
-      {
-       "confidence": "proposed",
-       "live_routes": "/dashboard/constituent-outreach, /dashboard/issue-capture/[outreachId], /dashboard/outreach",
-       "okr": false,
-       "page_path_agreement": 0.667,
-       "page_path_coverage": 1.0,
-       "page_path_users": 4,
-       "removal_commit": null,
-       "verdict": "stale_area_name"
-      }
-     ],
-     "id": "Issue Capture - Notes Downloaded",
-     "label": "Issue Capture - Notes Downloaded: labeled Issue Capture, fires from Outreach, What we heard, Voter Outreach",
-     "queue": "surface",
-     "rank": 45,
-     "recommendation_reason": "",
-     "recommended": "",
-     "relabel": {
-      "now": {
-       "claimed": "Issue Capture",
-       "claimed_kind": "prefix",
-       "display_name": "Issue Capture - Notes Downloaded"
-      },
-      "options": [
-       {
-        "area": "Outreach",
-        "display_name": "Outreach - Notes Downloaded",
-        "fires_on": "Outreach (/dashboard/constituent-outreach)",
-        "surface": "outreach",
-        "url": "/dashboard/constituent-outreach"
-       },
-       {
-        "area": "What we heard",
-        "display_name": "What we heard - Notes Downloaded",
-        "fires_on": "What we heard (/dashboard/issue-capture/[outreachId])",
-        "surface": "what-we-heard",
-        "url": "/dashboard/issue-capture/[outreachId]"
-       },
-       {
-        "area": "Voter Outreach",
-        "display_name": "Voter Outreach - Notes Downloaded",
-        "fires_on": "Voter Outreach (/dashboard/outreach)",
-        "surface": "voter-outreach",
-        "url": "/dashboard/outreach"
-       }
-      ],
-      "proposed": null
-     },
-     "verbs": {
-      "accept": "Relabel it",
-      "defer": "Defer",
-      "dismiss": "Label is right"
-     }
-    },
-    {
-     "caveat": {
-      "check": "Open the removal commit and the page-path numbers in the evidence. A low coverage figure means most fires could not be placed on a page.",
-      "means": "The event fires somewhere other than where its label says, so anyone filtering by area or reading its name is looking in the wrong place.",
-      "measured": "We traced each event from the code that sends it up to the pages that show that code, and compared those pages with the area its name or surface tag claims. Where we could, we also checked which page people were on when it fired.",
-      "names": "event_reach.py, surface_drift.py, surface_drift.json",
-      "reference": "books/analytics-governance-gotchas.md",
-      "wrong": "Code that is imported is not always shown, and a live page may have no link to it. A suggested relabel is only offered when the page people were on agrees."
-     },
-     "count": 1,
-     "dismissable": true,
-     "dismissed": null,
-     "events": [
-      "Issue Capture - Report Viewed"
-     ],
-     "evidence": [
-      {
-       "confidence": "proposed",
-       "live_routes": "/dashboard/issue-capture/[outreachId]",
-       "okr": false,
-       "page_path_agreement": 0.0,
-       "page_path_coverage": 1.0,
-       "page_path_users": 5,
-       "removal_commit": null,
-       "verdict": "stale_area_name"
-      }
-     ],
-     "id": "Issue Capture - Report Viewed",
-     "label": "Issue Capture - Report Viewed: labeled Issue Capture, fires from What we heard",
-     "queue": "surface",
-     "rank": 45,
-     "recommendation_reason": "",
-     "recommended": "",
-     "relabel": {
-      "now": {
-       "claimed": "Issue Capture",
-       "claimed_kind": "prefix",
-       "display_name": "Issue Capture - Report Viewed"
-      },
-      "options": [],
-      "proposed": {
-       "area": "What we heard",
-       "display_name": "What we heard - Report Viewed",
-       "fires_on": "What we heard (/dashboard/issue-capture/[outreachId])",
-       "surface": "what-we-heard",
-       "surface_options": []
-      }
-     },
-     "verbs": {
-      "accept": "Relabel it",
-      "defer": "Defer",
-      "dismiss": "Label is right"
-     }
-    },
-    {
-     "caveat": {
-      "check": "Open the removal commit and the page-path numbers in the evidence. A low coverage figure means most fires could not be placed on a page.",
-      "means": "The event fires somewhere other than where its label says, so anyone filtering by area or reading its name is looking in the wrong place.",
-      "measured": "We traced each event from the code that sends it up to the pages that show that code, and compared those pages with the area its name or surface tag claims. Where we could, we also checked which page people were on when it fired.",
-      "names": "event_reach.py, surface_drift.py, surface_drift.json",
-      "reference": "books/analytics-governance-gotchas.md",
-      "wrong": "Code that is imported is not always shown, and a live page may have no link to it. A suggested relabel is only offered when the page people were on agrees."
-     },
-     "count": 1,
-     "dismissable": true,
-     "dismissed": null,
-     "events": [
-      "Issue Capture - Synthesis Requested"
-     ],
-     "evidence": [
-      {
-       "confidence": "proposed",
-       "live_routes": "/dashboard/issue-capture/[outreachId]",
-       "okr": false,
-       "page_path_agreement": 0.0,
-       "page_path_coverage": 1.0,
-       "page_path_users": 1,
-       "removal_commit": null,
-       "verdict": "stale_area_name"
-      }
-     ],
-     "id": "Issue Capture - Synthesis Requested",
-     "label": "Issue Capture - Synthesis Requested: labeled Issue Capture, fires from What we heard",
-     "queue": "surface",
-     "rank": 45,
-     "recommendation_reason": "",
-     "recommended": "",
-     "relabel": {
-      "now": {
-       "claimed": "Issue Capture",
-       "claimed_kind": "prefix",
-       "display_name": "Issue Capture - Synthesis Requested"
-      },
-      "options": [],
-      "proposed": {
-       "area": "What we heard",
-       "display_name": "What we heard - Synthesis Requested",
-       "fires_on": "What we heard (/dashboard/issue-capture/[outreachId])",
-       "surface": "what-we-heard",
-       "surface_options": []
-      }
-     },
-     "verbs": {
-      "accept": "Relabel it",
-      "defer": "Defer",
-      "dismiss": "Label is right"
-     }
-    },
-    {
-     "caveat": {
-      "check": "Open the removal commit and the page-path numbers in the evidence. A low coverage figure means most fires could not be placed on a page.",
-      "means": "The event fires somewhere other than where its label says, so anyone filtering by area or reading its name is looking in the wrong place.",
-      "measured": "We traced each event from the code that sends it up to the pages that show that code, and compared those pages with the area its name or surface tag claims. Where we could, we also checked which page people were on when it fired.",
-      "names": "event_reach.py, surface_drift.py, surface_drift.json",
-      "reference": "books/analytics-governance-gotchas.md",
-      "wrong": "Code that is imported is not always shown, and a live page may have no link to it. A suggested relabel is only offered when the page people were on agrees."
-     },
-     "count": 1,
-     "dismissable": true,
-     "dismissed": null,
-     "events": [
       "Onboarding - Magic Link Clicked"
      ],
      "evidence": [
@@ -9709,9 +9454,9 @@
        "confidence": "proposed",
        "live_routes": "/serve/welcome, /win/welcome",
        "okr": false,
-       "page_path_agreement": 0.8,
-       "page_path_coverage": 0.833,
-       "page_path_users": 5,
+       "page_path_agreement": 0.5,
+       "page_path_coverage": 0.667,
+       "page_path_users": 3,
        "removal_commit": null,
        "verdict": "moved"
       }
@@ -9757,6 +9502,72 @@
   },
   {
    "items": [
+    {
+     "caveat": {
+      "check": "For a disagreement, check which product the screen that sends the event belongs to before choosing which side to correct.",
+      "means": "Either nobody said which product this event belongs to, so filtering by Win or Serve misses it, or two signals name different products.",
+      "measured": "We read the product tag each event carries in Amplitude, and compare it with the product its name places it in. We list new, firing events that carry no tag and that no naming rule places, and any event, of any age, whose tags disagree.",
+      "names": "label_findings, govern_product, product_label_conflict (DATA-2685)",
+      "reference": "books/monitor-analytics-event-health.md",
+      "wrong": "Only events first seen in the last 90 days are checked for a missing tag, so an older event with no tag is not listed."
+     },
+     "count": 1,
+     "dismissable": true,
+     "dismissed": null,
+     "events": [
+      "Serve Outreach - Results Ready"
+     ],
+     "evidence": [
+      {
+       "family": "other",
+       "finding": "no label",
+       "first_seen_date": "2026-12-15"
+      }
+     ],
+     "id": "Serve Outreach - Results Ready",
+     "label": "Serve Outreach - Results Ready: no product label",
+     "queue": "labels",
+     "rank": 48,
+     "recommendation_reason": "A new event that is firing, and nothing says which product it belongs to.",
+     "recommended": "label",
+     "verbs": {
+      "dismiss": "Dismiss",
+      "label": "Label it"
+     }
+    },
+    {
+     "caveat": {
+      "check": "For a disagreement, check which product the screen that sends the event belongs to before choosing which side to correct.",
+      "means": "Either nobody said which product this event belongs to, so filtering by Win or Serve misses it, or two signals name different products.",
+      "measured": "We read the product tag each event carries in Amplitude, and compare it with the product its name places it in. We list new, firing events that carry no tag and that no naming rule places, and any event, of any age, whose tags disagree.",
+      "names": "label_findings, govern_product, product_label_conflict (DATA-2685)",
+      "reference": "books/monitor-analytics-event-health.md",
+      "wrong": "Only events first seen in the last 90 days are checked for a missing tag, so an older event with no tag is not listed."
+     },
+     "count": 1,
+     "dismissable": true,
+     "dismissed": null,
+     "events": [
+      "Outreach Payment - Receipt"
+     ],
+     "evidence": [
+      {
+       "family": "other",
+       "finding": "no label",
+       "first_seen_date": "2026-12-14"
+      }
+     ],
+     "id": "Outreach Payment - Receipt",
+     "label": "Outreach Payment - Receipt: no product label",
+     "queue": "labels",
+     "rank": 48,
+     "recommendation_reason": "A new event that is firing, and nothing says which product it belongs to.",
+     "recommended": "label",
+     "verbs": {
+      "dismiss": "Dismiss",
+      "label": "Label it"
+     }
+    },
     {
      "caveat": {
       "check": "For a disagreement, check which product the screen that sends the event belongs to before choosing which side to correct.",
@@ -9954,45 +9765,12 @@
       "dismiss": "Dismiss",
       "label": "Label it"
      }
-    },
-    {
-     "caveat": {
-      "check": "For a disagreement, check which product the screen that sends the event belongs to before choosing which side to correct.",
-      "means": "Either nobody said which product this event belongs to, so filtering by Win or Serve misses it, or two signals name different products.",
-      "measured": "We read the product tag each event carries in Amplitude, and compare it with the product its name places it in. We list new, firing events that carry no tag and that no naming rule places, and any event, of any age, whose tags disagree.",
-      "names": "label_findings, govern_product, product_label_conflict (DATA-2685)",
-      "reference": "books/monitor-analytics-event-health.md",
-      "wrong": "Only events first seen in the last 90 days are checked for a missing tag, so an older event with no tag is not listed."
-     },
-     "count": 1,
-     "dismissable": true,
-     "dismissed": null,
-     "events": [
-      "Campaign Manager - Prompt Card Action Taken"
-     ],
-     "evidence": [
-      {
-       "family": "other",
-       "finding": "no label",
-       "first_seen_date": "2026-10-09"
-      }
-     ],
-     "id": "Campaign Manager - Prompt Card Action Taken",
-     "label": "Campaign Manager - Prompt Card Action Taken: no product label",
-     "queue": "labels",
-     "rank": 48,
-     "recommendation_reason": "A new event that is firing, and nothing says which product it belongs to.",
-     "recommended": "label",
-     "verbs": {
-      "dismiss": "Dismiss",
-      "label": "Label it"
-     }
     }
    ],
    "queue": "labels"
   }
  ],
- "run_date": "2026-12-14",
+ "run_date": "2026-12-17",
  "series_weeks": [
   "2026-10-12",
   "2026-10-19",
