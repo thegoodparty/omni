@@ -21,6 +21,10 @@ jobs:
     name: ${{ matrix.reviewer }} (advisory)
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # PR-triggered runs need the main-only environment to match the role's OIDC trust.
+    environment:
+      name: production
+      deployment: false
     concurrency:
       group: pr-review-${{ github.event.pull_request.number || 'smoke' }}-${{ matrix.reviewer }}
       cancel-in-progress: false

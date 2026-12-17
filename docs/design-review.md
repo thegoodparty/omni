@@ -47,7 +47,7 @@ Use Node from `.nvmrc` and a checkout with the fixture commits. A PR's head may 
 
 The linked Actions run keeps `review.json` as an artifact for 90 days. It contains the PR, base, head and merge-base SHAs, trusted reviewer/rules SHA, verdict, and findings, plus model, duration, and token usage when available. Canceled or superseded jobs may not produce a record. If an incomplete result contains verified findings, they remain in the artifact and the comment says **Not evaluated**.
 
-GitHub OIDC uses the existing `AWS_ROLE_ARN` with a short-lived session scoped to Bedrock inference through US Claude profiles. The job passes those credentials only to the review or eval step. No provider API key is needed.
+The review job uses the `production` GitHub environment, which allows only `main`, so GitHub OIDC presents the environment subject trusted by `AWS_ROLE_ARN` on both PR events and manual smoke runs. The job creates no deployment record. Its short-lived AWS session is scoped to Bedrock inference through US Claude profiles and passed only to the review or eval step. No provider API key is needed.
 
 The root Zod dependency supplies the hoisted AI SDK's peer dependency in the reviewer-only production install; the workspace declares the same version range for its own schemas.
 
