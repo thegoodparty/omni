@@ -363,11 +363,12 @@ export const ENV_VAR_CONTRACT: Record<string, EnvVarSpec> = {
   // table or column that is not there fails every joined read.
   PEOPLE_DBX_RESIDENT_LAYER: { tier: 'optional', default: 'false' },
   // Resident comments for the Serve welcome's map, as catalog.schema.table.
-  // A sandbox table until the data team publishes it; the read answers
-  // empty while the people identity cannot select from it.
+  // The default is the data team's published table; set this only to read
+  // another one.
   RESIDENT_VOICES_TABLE: {
     tier: 'optional',
-    default: 'goodparty_data_catalog.sandbox.pro_district_resident_voices',
+    default:
+      'goodparty_data_catalog.mart_gp_api.gp_api_district_resident_voices',
   },
   // How long that read may take before the welcome goes on without the map.
   RESIDENT_VOICES_TIMEOUT_MS: { tier: 'optional', default: '4000' },
