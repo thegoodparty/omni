@@ -479,6 +479,7 @@ through.
 
 The panel itself is one more `text` row (`managedCivicPanelId`), the one the
 history shows for every wave; it never sends and no sweep reads it. Its
+results and replies reads go across its wave sends. Its
 invite is edited on `PATCH /outreach/serve/:id/civic-panel-invite` until the
 day before the first wave (`OutreachManagedPanelRowService`, contacts
 `docs/flows-managed-civic-panel.md`).

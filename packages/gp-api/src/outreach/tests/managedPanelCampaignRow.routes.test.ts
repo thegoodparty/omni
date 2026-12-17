@@ -5,6 +5,7 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
   CIVIC_PANEL_JOIN_LINE,
   type OutreachDetail,
+  type SmsOutreachReplies,
   type SmsOutreachResults,
 } from '@goodparty_org/contracts'
 import { useTestService } from '@/test-service'
@@ -12,6 +13,7 @@ import {
   OutreachFunding,
   OutreachStatus,
   OutreachType,
+  PollIndividualMessageSender,
 } from '@/generated/prisma'
 import { FeaturesService } from '@/features/services/features.service'
 import {
@@ -185,6 +187,29 @@ describe('a managed civic panel in the outreach history', () => {
       where: { managedCivicPanelId: panel.id },
     })
     expect(after).toMatchObject({ id: row.id, message: EDITED })
+  })
+
+  it("lists every wave's replies under the row", async () => {
+    const { slug, panel, row } = await approvedPanel()
+    const send = await addWaveSend(panel.id, slug, true)
+    const reply = await service.prisma.pollIndividualMessage.create({
+      data: {
+        id: randomUUID(),
+        personId: randomUUID(),
+        sentAt: new Date(),
+        sender: PollIndividualMessageSender.CONSTITUENT,
+        content: 'JOIN',
+        outreachId: send.id,
+      },
+    })
+
+    const res = await service.client.get<SmsOutreachReplies>(
+      `/v1/outreach/serve/${row.id}/replies`,
+      { headers: headers(slug) },
+    )
+
+    expect(res.data.total).toBe(1)
+    expect(res.data.replies.map((r) => r.id)).toEqual([reply.id])
   })
 
   it('is never read as an unfunded send by the funding reconcile', async () => {

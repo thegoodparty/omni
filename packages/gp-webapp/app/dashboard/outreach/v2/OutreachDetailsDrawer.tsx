@@ -372,6 +372,9 @@ export const OutreachDetailsDrawer = ({
   const phoneBanking = detailQuery.data?.phoneBanking
   const doorKnocking = detailQuery.data?.doorKnocking
   const isCompleted = row?.status === 'completed'
+  // A managed civic panel's row stays pending while its waves send; its
+  // results and replies are every wave's so far.
+  const hasSmsResults = isCompleted || (row?.civicPanel?.wavesSent ?? 0) > 0
   const isSms =
     row?.outreachType === OUTREACH_TYPES.text ||
     row?.outreachType === OUTREACH_TYPES.p2p
@@ -543,7 +546,7 @@ export const OutreachDetailsDrawer = ({
   // table, so a scope-less key would let one answer for the other.
   const resultsQuery = useSmsResults(
     row?.id ?? null,
-    isSms && isCompleted,
+    isSms && hasSmsResults,
     isServe ? 'serve' : 'win',
   )
   const results = resultsQuery.data ?? null
@@ -1629,7 +1632,7 @@ export const OutreachDetailsDrawer = ({
               />
             )}
 
-            {isSms && isCompleted && results && statRows && (
+            {isSms && hasSmsResults && results && statRows && (
               <DetailsSection title={OUTREACH_RESULTS_COPY.title}>
                 <OutreachResultsCard
                   basedOn={OUTREACH_RESULTS_COPY.basedOn(
@@ -1645,7 +1648,7 @@ export const OutreachDetailsDrawer = ({
 
             {/* Read-only for v1: no heart, no unread dot, no composer and no
                 filters — see SmsRepliesSection's own note. */}
-            {isServe && isSms && isCompleted && (
+            {isServe && isSms && hasSmsResults && (
               <>
                 <SmsRepliesSection outreachId={row.id} mode="serve" />
               </>

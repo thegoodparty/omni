@@ -276,7 +276,8 @@ and calls `onSetUp`. The first wave goes out that day (gp-api
 Once set up, the panel is one history row (`row.civicPanel`, from gp-api):
 every wave reads as that row, labelled from the panel
 (`historyStatus.util.ts`: Scheduled until a wave has sent, then In progress,
-Paused, Done or Canceled). While `civicPanel.editable`, its row menu and
+Paused, Done or Canceled). Once a wave has sent, its drawer shows the
+results and replies of every wave so far, though the row stays `pending`. While `civicPanel.editable`, its row menu and
 drawer footer offer Edit invite (`editInvite` in `rowFooterActions.ts`,
 `onEditInvite` on the drawer), which the Serve hub opens as
 `ManagedPanelInviteFlow` with `edit`: `SmsFlow`'s `managedInvite.edit` is
