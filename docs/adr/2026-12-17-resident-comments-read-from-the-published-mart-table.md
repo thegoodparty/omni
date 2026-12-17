@@ -3,7 +3,7 @@ title: Resident comments are read live from the data team's mart_gp_api table, n
 status: active
 decided_by: [agent]
 date: 2026-12-17
-code: ['#PR_NUMBER']
+code: ['#4644']
 scope:
   - packages/gp-api/src/residentVoices/**
   - packages/gp-api/src/peopleDb/databricks/residentVoicesSql.util.ts
