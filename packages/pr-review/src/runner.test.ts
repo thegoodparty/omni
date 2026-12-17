@@ -13,20 +13,24 @@ const refsFor = (head: string) => ({
 const badgeChange = refsFor('eea740eb4a7c79344e53f3ce634c432519e98742')
 const evidence = 'h-[30px] w-[85px]'
 const { roots, includesPath, scopePatch } = designReviewer
-const files = snapshot(badgeChange, roots, includesPath, scopePatch)
-const badgeFile = files.find(({ path }) =>
-  path.endsWith('/ProPitchDialog.tsx'),
+const { files, addedLines } = snapshot(
+  badgeChange,
+  roots,
+  includesPath,
+  scopePatch,
+)
+const [badgeLineId, badgeLine] = [...addedLines].find(
+  ([, { path, source }]) =>
+    path.endsWith('/ProPitchDialog.tsx') && source.includes(evidence),
 )!
-const finding = {
-  path: badgeFile.path,
-  line: [...badgeFile.added].find(([, source]) =>
-    source.includes(evidence),
-  )![0],
+const findingDetails = {
   kind: 'restyled_component',
   evidence,
   issue: 'The badge overrides its own sizing.',
   fix: 'Use the badge size prop.',
 }
+const modelFinding = { lineId: badgeLineId, ...findingDetails }
+const finding = { path: badgeLine.path, line: 198, ...findingDetails }
 
 const reply = (
   text: string,
@@ -46,18 +50,21 @@ const reply = (
   return { model }
 }
 
-it('reports a grounded finding and its token usage', async () => {
-  await expect(
-    runReview(
-      designReviewer,
-      badgeChange,
-      reply(JSON.stringify({ complete: true, findings: [finding] })),
-    ),
-  ).resolves.toMatchObject({
+it('resolves the label on the TeamBadge addition to its exact Git line', async () => {
+  const badgeFile = files.find(({ path }) => path === badgeLine.path)!
+  expect(badgeFile.patch.split('\n')).toContain(
+    `+[${badgeLineId}] ${badgeLine.source}`,
+  )
+  const result = await runReview(
+    designReviewer,
+    badgeChange,
+    reply(JSON.stringify({ complete: true, findings: [modelFinding] })),
+  )
+  expect(result).toMatchObject({
     verdict: 'would_block',
-    findings: [finding],
     usage: { inputTokens: 30, outputTokens: 12, totalTokens: 42 },
   })
+  expect(result.findings).toEqual([finding])
 })
 
 it('uses an AWS-signed Bedrock request for native structured findings', async () => {
@@ -72,7 +79,7 @@ it('uses an AWS-signed Bedrock request for native structured findings', async ()
       content: [
         {
           type: 'text',
-          text: JSON.stringify({ complete: true, findings: [finding] }),
+          text: JSON.stringify({ complete: true, findings: [modelFinding] }),
         },
       ],
       usage: { input_tokens: 30, output_tokens: 12 },
@@ -176,11 +183,10 @@ it('records why findings failed verification without including rejected finding 
     JSON.stringify({
       complete: true,
       findings: [
-        finding,
-        { ...finding, kind: 'unexpected kind' },
-        { ...finding, path: 'packages/styleguide/src/TeamBadge.tsx' },
-        { ...finding, line: 99999 },
-        { ...finding, evidence: 'unrelated evidence' },
+        modelFinding,
+        { ...modelFinding, kind: 'unexpected kind' },
+        { ...modelFinding, lineId: 'L999999' },
+        { ...modelFinding, evidence: 'unrelated evidence' },
       ],
     }),
   )
@@ -192,12 +198,7 @@ it('records why findings failed verification without including rejected finding 
   })
   expect(result.outputDiagnostics).toEqual({
     finishReason: 'stop',
-    rejectedFindings: [
-      'unknown_kind',
-      'path_not_in_diff',
-      'line_not_added',
-      'evidence_mismatch',
-    ],
+    rejectedFindings: ['unknown_kind', 'unknown_line_id', 'evidence_mismatch'],
   })
 })
 
@@ -214,10 +215,10 @@ it('does not call a partial review clean', async () => {
 it.each([
   {
     complete: true,
-    findings: [finding, { ...finding, line: 99999 }],
+    findings: [modelFinding, { ...modelFinding, lineId: 'L999999' }],
     reason: 'invalid_output',
   },
-  { complete: false, findings: [finding], reason: 'incomplete_review' },
+  { complete: false, findings: [modelFinding], reason: 'incomplete_review' },
 ])(
   'keeps verified findings in the record for $reason',
   async ({ complete, findings, reason }) => {
