@@ -102,7 +102,9 @@ const BASELINES = {
   // -2: row menus shrunk to 32px (ListCard, TurfCard) are IconButton.
   // -7: Win onboarding cards and fields use Card, Input, Textarea and
   // IconButton as they ship (the win number cards keep their gradient).
-  restyledComponents: 371,
+  // -41: the outreach writing steps use ghostMuted tools, ghostPrimary
+  // Regenerate, Undo and Add it back, and Alert for a failed call or check.
+  restyledComponents: 330,
 }
 
 const PACKAGE_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')

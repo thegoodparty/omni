@@ -7,6 +7,9 @@ import {
   type PollTone,
 } from '@goodparty_org/contracts'
 import {
+  Alert,
+  AlertAction,
+  AlertDescription,
   Button,
   Card,
   cn,
@@ -173,9 +176,9 @@ export const PollQuestionStep = ({
         </p>
         <Button
           type="button"
-          variant="link"
+          variant="ghostPrimary"
           size="small"
-          className="h-auto shrink-0 gap-1.5 px-0 py-0 no-underline has-[>svg]:px-0"
+          className="shrink-0"
           onClick={onRegenerate}
           disabled={drafting || dictation.active || !canRegenerate}
         >
@@ -190,14 +193,21 @@ export const PollQuestionStep = ({
 
       <div className="space-y-3">
         {improveResult === 'error' && (
-          <Card className="items-start gap-3 border-destructive p-4">
-            <p role="alert" className="text-sm text-foreground">
+          <Alert variant="destructive">
+            <AlertDescription>
               {SERVE_POLL_QUESTION_COPY.improveError}
-            </p>
-            <Button type="button" size="small" onClick={onImprove}>
-              {SERVE_POLL_QUESTION_COPY.tryAgain}
-            </Button>
-          </Card>
+            </AlertDescription>
+            <AlertAction>
+              <Button
+                type="button"
+                variant="alertOutline"
+                size="small"
+                onClick={onImprove}
+              >
+                {SERVE_POLL_QUESTION_COPY.tryAgain}
+              </Button>
+            </AlertAction>
+          </Alert>
         )}
 
         <Card className={cn('gap-0 p-4', seamlessFieldHost)}>
@@ -274,9 +284,8 @@ export const PollQuestionStep = ({
             {canUndo && (
               <Button
                 type="button"
-                variant="link"
+                variant="ghostPrimary"
                 size="small"
-                className="h-auto px-2"
                 onClick={onUndo}
               >
                 {SERVE_POLL_QUESTION_COPY.undo}
@@ -284,9 +293,8 @@ export const PollQuestionStep = ({
             )}
             <Button
               type="button"
-              variant="ghost"
+              variant="ghostMuted"
               size="small"
-              className="text-muted-foreground"
               // A rewrite landing mid-dictation would overwrite the words
               // still being dictated, so the AI actions wait for the mic.
               disabled={
@@ -308,14 +316,13 @@ export const PollQuestionStep = ({
             </Button>
             <IconButton
               type="button"
-              variant={isRecording ? 'destructive' : 'ghost'}
+              variant={isRecording ? 'destructive' : 'ghostMuted'}
               size="small"
               aria-label={isRecording ? 'Stop dictation' : 'Dictate question'}
               disabled={busy || dictation.status === 'stopping'}
               onClick={() => {
                 void dictation.toggle()
               }}
-              className={cn(!isRecording && 'text-muted-foreground')}
             >
               {dictation.busy && !isRecording ? (
                 <Loader2Icon className="size-4 animate-spin" aria-hidden />
@@ -442,33 +449,46 @@ const BiasCheckStatusControl = ({
     }
     const checking = status === 'checking'
     const failed = status === 'error'
+    const variant = failed ? 'ghostDestructive' : 'ghostMuted'
+    const icon = checking ? (
+      <Loader2Icon className="size-4 animate-spin" />
+    ) : failed ? (
+      <RefreshIcon className="size-4" />
+    ) : (
+      <ShieldCheckIcon className="size-4" />
+    )
+    const text = checking
+      ? SERVE_POLL_QUESTION_COPY.checkingBias
+      : failed
+        ? SERVE_POLL_QUESTION_COPY.biasCheckError
+        : SERVE_POLL_QUESTION_COPY.checkBias
+    const isDisabled = disabled || checking || status === 'unavailable'
+    if (iconOnly) {
+      return (
+        <IconButton
+          type="button"
+          variant={variant}
+          size="small"
+          aria-label={text}
+          className={className}
+          disabled={isDisabled}
+          onClick={onCheck}
+        >
+          {icon}
+        </IconButton>
+      )
+    }
     return (
       <Button
         type="button"
-        variant="ghost"
+        variant={variant}
         size="small"
-        className={cn(
-          failed ? 'text-destructive' : 'text-muted-foreground',
-          iconOnly && 'px-2 has-[>svg]:px-2',
-          className,
-        )}
-        disabled={disabled || checking || status === 'unavailable'}
+        className={className}
+        disabled={isDisabled}
         onClick={onCheck}
       >
-        {checking ? (
-          <Loader2Icon className="size-4 animate-spin" />
-        ) : failed ? (
-          <RefreshIcon className="size-4" />
-        ) : (
-          <ShieldCheckIcon className="size-4" />
-        )}
-        {label(
-          checking
-            ? SERVE_POLL_QUESTION_COPY.checkingBias
-            : failed
-              ? SERVE_POLL_QUESTION_COPY.biasCheckError
-              : SERVE_POLL_QUESTION_COPY.checkBias,
-        )}
+        {icon}
+        {text}
       </Button>
     )
   }
