@@ -30,7 +30,7 @@ const ReportCounts = ({
   }
 
   return (
-    <Card className="w-full gap-0 rounded-lg py-0">
+    <Card className="w-full gap-0 py-0">
       <ul aria-label={copy.countsLabel}>
         {rows.map(([label, value]) => (
           <li

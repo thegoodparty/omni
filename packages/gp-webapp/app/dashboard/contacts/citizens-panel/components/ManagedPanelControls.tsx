@@ -77,7 +77,7 @@ export const ManagedPanelControls = ({
 
   return (
     <Card
-      className="flex flex-col gap-4 rounded-xl border-border p-5"
+      className="flex flex-col gap-4 p-5"
       data-testid="managed-panel-controls"
     >
       <div className="flex flex-col gap-1">

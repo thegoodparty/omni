@@ -68,7 +68,7 @@ export default function DistrictStatCard({
       : 0
 
   return (
-    <Card className={cn('w-full gap-0 rounded-lg py-0', className)}>
+    <Card className={cn('w-full gap-0 py-0', className)}>
       {showPopulationRow && (
         <div className="flex items-center justify-between gap-4 px-4 py-3">
           <span className="text-sm font-normal">{populationLabel}</span>

@@ -28,7 +28,7 @@ export const CitizensPanelStats = ({
 }: {
   summary: CivicPanelSummary
 }) => (
-  <Card className="w-full gap-0 rounded-lg py-0">
+  <Card className="w-full gap-0 py-0">
     <Row label={COPY.members} value={summary.members} />
     <Row
       label={COPY.reachedRecently}
@@ -44,7 +44,7 @@ export const CitizensPanelStats = ({
 )
 
 export const CitizensPanelEmpty = () => (
-  <Card className="w-full items-start gap-3 rounded-lg p-4">
+  <Card className="w-full items-start gap-3 p-4">
     <p className="text-sm">{COPY.empty}</p>
   </Card>
 )

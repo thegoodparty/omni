@@ -955,8 +955,8 @@ export const OutreachHistoryTable = ({
       {/* Mobile cards */}
       <div className="space-y-2 lg:hidden">
         {visible.length === 0 ? (
-          <Card className="p-6 text-center text-sm text-muted-foreground">
-            {emptyMessage}
+          <Card className="p-6 text-center">
+            <p className="text-sm text-muted-foreground">{emptyMessage}</p>
           </Card>
         ) : (
           paged.map((row) => {

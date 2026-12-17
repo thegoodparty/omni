@@ -256,7 +256,7 @@ export const UploadDetail = ({
             {/* Voter Data's stat card (DistrictStatCard): the label on the
                 left and the number on the right, the summary first, then what
                 to act on. */}
-            <Card className="w-full gap-0 rounded-lg py-0">
+            <Card className="w-full gap-0 py-0">
               {[...totals, ...toAct].map((count, index) => {
                 const opens = count.opens
                 const className = cn(

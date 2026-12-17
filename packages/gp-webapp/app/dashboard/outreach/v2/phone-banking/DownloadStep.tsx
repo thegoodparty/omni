@@ -94,13 +94,13 @@ export const DownloadStep = ({
         </Alert>
       )}
 
-      <Card className="gap-3 p-4 text-sm">
+      <Card className="gap-3 p-4">
         <div className="flex items-center gap-3">
           <span className="flex size-12 shrink-0 items-center justify-center rounded-full bg-warning/10 text-warning [&_svg]:size-6">
             {CHANNEL_META.phoneBanking.icon}
           </span>
           <div className="min-w-0">
-            <p className="font-medium text-foreground">
+            <p className="text-sm font-medium text-foreground">
               {isZip
                 ? `${sheetCount} phone banking call sheets`
                 : 'Phone banking call sheet'}
@@ -114,13 +114,15 @@ export const DownloadStep = ({
         <div className="border-t border-border pt-3 text-sm text-muted-foreground">
           <p>The PDF includes:</p>
           <ul className="mt-2 list-disc space-y-1 pl-5">
-            <li>Your call script</li>
-            <li>Contacts with name, phone, and status checkboxes</li>
-            <li>
+            <li className="list-item!">Your call script</li>
+            <li className="list-item!">
+              Contacts with name, phone, and status checkboxes
+            </li>
+            <li className="list-item!">
               Statuses: Answered, No answer, Voicemail left, Wrong number,
               Refused
             </li>
-            <li>Support (Y / U / N) and notes column</li>
+            <li className="list-item!">Support (Y / U / N) and notes column</li>
           </ul>
         </div>
       </Card>

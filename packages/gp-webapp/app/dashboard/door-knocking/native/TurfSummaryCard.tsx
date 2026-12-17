@@ -100,7 +100,7 @@ export const TurfSummaryCard = ({
     // not `overflow-hidden`: the CSSOM spec treats hidden as a scrollable
     // box, which makes an ancestor a `scrollIntoView` target and has already
     // cost this feature twice.
-    <Card className="gap-0 overflow-clip rounded-lg p-0">
+    <Card className="gap-0 overflow-clip p-0">
       <div className="flex flex-col gap-2 px-3 py-3">
         <div className="flex flex-row items-center gap-3">
           {/* The turf's colour is the DOT and nothing else. Drawing the bar,

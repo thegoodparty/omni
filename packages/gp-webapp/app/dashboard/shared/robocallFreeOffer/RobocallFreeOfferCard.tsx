@@ -20,10 +20,7 @@ export default function RobocallFreeOfferCard(): React.JSX.Element | null {
 
   return (
     <Card
-      className={cn(
-        'w-full gap-2 rounded-2xl p-4 shadow-xs',
-        FREE_OFFER_CARD_CLASS,
-      )}
+      className={cn('w-full gap-2 p-4', FREE_OFFER_CARD_CLASS)}
       data-testid="robocall-free-offer-card"
     >
       <FreeOfferLabel />
