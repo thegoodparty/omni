@@ -980,12 +980,11 @@ jwIDAQAB
         prod: 'robocall-free-offer-2026-11',
       }),
       // The nightly case scout (src/caseScout/AGENTS.md). On in dev and prod.
-      // The bucket belongs to gp-ai's case-scout module. Dev sends each
-      // night's handoff to Delegate; prod holds it in the bucket until a
-      // checked dev PR shows the version 2 handoff works
-      // (docs/adr/2026-12-13-case-scout-sends-to-delegate-in-dev.md). Dev and
-      // prod keep the webhook keys; previews never run it or send, and hold
-      // none (deploy/gp-api-secret-keys.ts).
+      // The bucket belongs to gp-ai's case-scout module. The scout sends
+      // nightly to Delegate in prod only; dev and previews hold their batch in
+      // the bucket. Dev and prod keep the webhook keys; previews never run it
+      // or send, and hold none (deploy/gp-api-secret-keys.ts). Decision:
+      // docs/adr/2026-12-17-case-scout-sends-to-delegate-in-prod-only.md.
       CASE_SCOUT_ENABLED: select({
         preview: 'false',
         dev: 'true',
@@ -997,8 +996,8 @@ jwIDAQAB
       }),
       CASE_SCOUT_SEND_TO_DELEGATE: select({
         preview: 'false',
-        dev: 'true',
-        prod: 'false',
+        dev: 'false',
+        prod: 'true',
       }),
       CASE_SCOUT_BUCKET: caseScoutName,
       CASE_SCOUT_SPEND_CAP_USD: select({
@@ -1007,6 +1006,13 @@ jwIDAQAB
         prod: '65',
       }),
       CASE_SCOUT_SESSION_CAP: '75',
+      // Production's first nights with sending on: one case per night until a
+      // person has read the first fix PRs. Raise after that.
+      CASE_SCOUT_NIGHTLY_CAP: select({
+        preview: '',
+        dev: '',
+        prod: '1',
+      }),
       // Dev and previews write to prod's HubSpot portal, so the Office Holder
       // sync and its ids are prod only.
       HUBSPOT_OFFICE_HOLDER_SYNC_ENABLED: select({

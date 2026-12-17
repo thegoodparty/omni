@@ -13,14 +13,13 @@ other agent's drafts stay in the bucket. Design: the Universal Judge Case Iterat
 TDD; decision records: `docs/adr/2026-11-19-case-scout-hands-off-to-delegate.md`
 and `docs/adr/2026-12-11-the-case-scout-drafts-assertion-cases.md`.
 
-**On in dev and prod; sending to Delegate is on in dev only.** Nothing runs
+**On in dev and prod; sending to Delegate is on in prod only.** Nothing runs
 unless `CASE_SCOUT_ENABLED=true`, which dev and prod set; previews ship it
 `false`. Nothing is sent to Delegate unless `CASE_SCOUT_SEND_TO_DELEGATE=true`,
-which only dev sets. Prod turns on once a person has checked a real dev PR from
-Delegate's version 2 workflow. With it off, a night's handoff is held at
+which only prod sets. With it off, a night's handoff is held at
 `runs/<runId>/handoff.json` for a person to read, the Slack note still posts,
 and the marker still moves, so a held night is never sent later. Decision
-record: `docs/adr/2026-12-13-case-scout-sends-to-delegate-in-dev.md`.
+record: `docs/adr/2026-12-17-case-scout-sends-to-delegate-in-prod-only.md`.
 
 **gp-api never opens a PR or holds a GitHub key.** It reads transcripts, so
 the one thing that leaves it is the handoff: gated, de-identified strings and
@@ -201,7 +200,7 @@ out. A held draft goes to `held` in `bundle.json` with its reason (`names
 ledger line and record count, and a line in the Slack note. It is never
 repaired and never handed off: a person reads it in the bucket and decides.
 
-In prod every night is held. In dev, sending is a POST
+In dev every night is held. In prod, sending is a POST
 of those bytes to `CASE_SCOUT_DELEGATE_WEBHOOK_URL`, signed
 per Standard Webhooks: `webhook-id` (`case-scout-<env>-<runId>`, the same on
 every retry), `webhook-timestamp` (unix seconds) and `webhook-signature`
@@ -255,8 +254,9 @@ PR per prod case. The PR adds the case to the suite's `active` list and tries
 to fix the agent so the case passes. The PR's "AI Evals" check judges each
 push, with up to 5 fix pushes. If the case still fails, the PR says so and the
 reviewer can move it to `knownFailing` instead. A person reviews and merges
-every case PR; nothing auto-merges. A dev batch opens one draft PR adding its
-cases to `knownFailing`, with no fix attempts. There is no stability step.
+every case PR; nothing auto-merges. A dev batch, were one sent, opens one draft
+PR adding its cases to `knownFailing`, with no fix attempts. There is no
+stability step.
 Decision record:
 `docs/adr/2026-12-11-delegate-adds-each-scout-case-and-tries-to-fix-it.md`.
 
@@ -294,12 +294,13 @@ capped session is never marked processed, so a later night reads it.
 
 ## Config
 
-`CASE_SCOUT_ENABLED`, `CASE_SCOUT_SEND_TO_DELEGATE` (on in dev only),
+`CASE_SCOUT_ENABLED`, `CASE_SCOUT_SEND_TO_DELEGATE` (on in prod only),
 `CASE_SCOUT_BUCKET`, `CASE_SCOUT_SPEND_CAP_USD` (per environment),
 `CASE_SCOUT_SESSION_CAP`, `CASE_SCOUT_NIGHTLY_CAP` (1 to 25; unset, blank or
-out of range keeps the merge-share ladder) and
+out of range keeps the merge-share ladder; prod sets 1 until a person has read
+the first fix PRs, dev and previews leave it blank) and
 `CASE_SCOUT_FIRST_NIGHT_WINDOW_HOURS` (1 to 336, read only with no marker;
-anything else reads 24); no environment sets those two. The rest are set in
+anything else reads 24); no environment sets the first-night window. The rest are set in
 `deploy/index.ts`, with the task role's grants on the bucket; each environment's bucket is its own gp-ai root
 (`environments/<env>/case-scout`). The webhook URL and signing secret
 (`CASE_SCOUT_DELEGATE_WEBHOOK_URL`, `CASE_SCOUT_DELEGATE_WEBHOOK_SECRET`) are
