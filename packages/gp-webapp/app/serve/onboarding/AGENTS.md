@@ -192,8 +192,8 @@ order:
   opens whichever of Priorities and Residents comes last, so in a visit that
   put Residents first it plays on Priorities instead (`tease` on
   `PrioritiesStep`), under the same rule.
-  `GET /v1/resident-voices` (at most six comments; empty
-  until the data team publishes the table) drives a map that flies between
+  `GET /v1/resident-voices` (at most six comments; empty where the
+  district has none or the read fails) drives a map that flies between
   them, zones never pins, with an asterisk note when any are synthesized.
   Then the Civic Panel: the ask and the Recap's row always say 100
   residents (`WELCOME_PANEL_RESIDENTS`; Olly Farshi, Dec 11: "it should

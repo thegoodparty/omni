@@ -1,6 +1,6 @@
 ---
 title: Resident comments are read live from Databricks, from a table named in config, and never fail the welcome
-status: active
+status: superseded
 decided_by: [agent]
 date: 2026-11-25
 code: ['#4066']
@@ -10,7 +10,7 @@ scope:
   - packages/gp-api/src/peopleDb/services/residentVoiceQuery.service.ts
   - packages/contracts/src/residentVoices/**
 supersedes: []
-superseded_by:
+superseded_by: 2026-12-17-resident-comments-read-from-the-published-mart-table.md
 ---
 
 # Resident comments are read live from Databricks, from a table named in config, and never fail the welcome
