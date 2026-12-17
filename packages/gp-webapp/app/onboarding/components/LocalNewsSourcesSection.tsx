@@ -190,7 +190,7 @@ const OutletGroupCard = ({
   const additionalCount = group.outlets.length - COLLAPSED_OUTLETS_VISIBLE
 
   return (
-    <Card className="rounded-xl border-base-border shadow-none">
+    <Card>
       <CardContent className="flex flex-col gap-4 px-4 py-3">
         {visibleOutlets.map((outlet, index) => (
           <OutletRow

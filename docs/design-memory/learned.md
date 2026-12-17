@@ -311,6 +311,10 @@ Rule 78 came from the priority results "Who answered" redesign on
     button sized to its text keeps the size's own padding; a main action
     that should read wider gets `min-w-60` (240px), `md:min-w-60` when it is
     full width on phone. Decided by Eugene 2026-12-17. (earned)
+85. A field's example placeholder ("e.g. …") is upright muted text, as
+    Input and Textarea ship it, never italic. A Card keeps its own border,
+    corners and shadow; a hero card may add a tint (the win number's blue
+    gradient) but nothing else. Decided by Eugene 2026-12-17. (earned)
 
 ---
 
