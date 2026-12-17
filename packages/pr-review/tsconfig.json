@@ -1,0 +1,11 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "noEmit": true,
+    "incremental": false,
+    "types": ["node"]
+  },
+  "include": ["src", "evals", "vitest.eval.config.ts"]
+}

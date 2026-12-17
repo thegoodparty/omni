@@ -1,0 +1,56 @@
+# Advisory design system review
+
+Once enabled for a PR, the advisory design review runs when the PR to `main` opens, reopens, receives a push, becomes ready for review, or is retargeted to `main`. That includes drafts and PRs with no webapp changes. The bot updates one PR comment with the reviewed commit and a link to the run. No verdict changes merge eligibility.
+
+| Verdict           | Meaning                                                                                                         |
+| ----------------- | --------------------------------------------------------------------------------------------------------------- |
+| **Would block**   | The review completed and found at least one new off-system change.                                              |
+| **Would allow**   | The review completed and found no new off-system changes.                                                       |
+| **Out of scope**  | No added lines in eligible files: production `gp-webapp` TSX and TypeScript hunks with styling class constants. |
+| **Not evaluated** | The review could not complete, or the PR came from a fork.                                                      |
+
+The pilot looks for raw visual values, overrides to styleguide components, and hand-built replacements for available components. It uses the [component catalog](../packages/styleguide/COMPONENTS.md), [product rules](product-design.md), [design memory](design-memory/learned.md), [Tailwind tokens](../packages/styleguide/src/tailwind-theme.css), and [component decisions](product-design-gaps.md#part-4-components) from the trusted checkout. Tests, stories, CSS files, and changes inside styleguide, admin, and candidate sites are outside the pilot. The `.ts` filter looks for class identifiers and Tailwind utility patterns in changed hunks; the model decides whether that code is UI styling. Deletions in eligible files may be included as context so a move does not look like an addition.
+
+## Try it before enabling reviews for everyone
+
+Both rollout variables can stay unset when the workflow lands on `main`. With neither set, automatic jobs skip before installing dependencies, calling Bedrock, or posting to any PR.
+
+1. Open [PR review (advisory)](https://github.com/thegoodparty/omni/actions/workflows/pr-review.yml) and choose **Run workflow** on `main`. The manual run replays three historical cases: [#4040](https://github.com/thegoodparty/omni/pull/4040) should catch a `TeamBadge` sizing override, [#4088](https://github.com/thegoodparty/omni/pull/4088) should allow a surface-token fix, and [#4167](https://github.com/thegoodparty/omni/pull/4167) should skip a styleguide-only diff. The run logs show each case's verdict and findings over three attempts. The manual run posts no PR comments.
+2. To test publication, set the `DESIGN_REVIEW_PILOT_PR` repository Actions variable to the number of one same-repository draft PR targeting `main`. Push a commit or mark the PR ready for review. Check the advisory comment, exact head SHA, and linked `review.json`. Delete the variable when you finish.
+3. Review the findings and replay results before setting `DESIGN_REVIEW_INFERENCE_ENABLED` to `true` for all PRs.
+
+## Turn feedback into an eval
+
+1. Reply on the PR with the reviewed SHA, the file and line, what the bot got wrong or missed, and the rule or exception that applies.
+2. A human must confirm the expected verdict and finding in that thread. A bot result or an unconfirmed reply does not become a case.
+3. Edit [the case list](../packages/pr-review/evals/design-review.cases.json) in GitHub. Add the PR number, exact `head`, the `mergeBase` from the run record as `base`, the expected `verdict`, and a `why` with a link to the human confirmation. Use `mustFind` entries like `["Component.tsx", "min-h-[200px]", "raw_value"]` and `mustIgnore` entries like `["Component.tsx", "PHONE_MAX_WIDTH"]`. Each code snippet should identify an added line and each path is a filename or path suffix. Omit `base` for a historical case replayed against the commit's first parent. Do not copy customer data, credentials, or any other private material into a case.
+
+The initial cases come from [the design-check skill's human-labeled PRs](../.claude/skills/design-check/evals.md), scoped to gp-webapp. A replay checks the verdict and required and excluded findings against the current rules. It uses the same reviewer as CI and makes three attempts per case through [Judge](agent-evals.md#expected-result-suites).
+
+```sh
+npm ci --ignore-scripts
+npm run build -w packages/contracts
+npm test -w packages/pr-review
+DESIGN_REVIEW_PREFLIGHT=1 npm run eval -w packages/pr-review
+npm run eval -w packages/pr-review
+```
+
+Use Node from `.nvmrc` and a checkout with the fixture commits. A PR's head may not be in the main branch history after a squash merge. If it is missing locally, fetch `refs/pull/<PR number>/head` from `origin` and verify it supplies the exact fixture commit before replaying. Preflight verifies scope and anchors without calling a model. Live replays use your existing AWS credential chain (for example, `AWS_PROFILE`) with access to invoke the Claude inference profile from `us-west-2`. Run one case with `-- -t <PR number>` before spending on the full suite.
+
+## Change the review model
+
+- **New Actions runs:** `gh variable set DESIGN_REVIEW_MODEL --repo thegoodparty/omni --body us.anthropic.claude-opus-4-7` sets a repository override. Use an available US Bedrock Claude inference profile ID. Removing the variable restores the default.
+- **One local eval:** `PR_REVIEW_MODEL=us.anthropic.claude-opus-4-7 npm run eval -w packages/pr-review -- -t 4040` changes the model for that command.
+- **Versioned default:** edit `modelId` in [`src/model.ts`](../packages/pr-review/src/model.ts). The default is `us.anthropic.claude-sonnet-5-5` and applies when there is no override.
+
+## Run records and pilot measurement
+
+The linked Actions run keeps `review.json` as an artifact for 90 days. It contains the PR, base, head and merge-base SHAs, trusted reviewer/rules SHA, verdict, and findings, plus model, duration, and token usage when available. Canceled or superseded jobs may not produce a record. If an incomplete result contains verified findings, they remain in the artifact and the comment says **Not evaluated**.
+
+GitHub OIDC uses the existing `AWS_ROLE_ARN` with a short-lived session scoped to Bedrock inference through US Claude profiles. The job passes those credentials only to the review or eval step. No provider API key is needed.
+
+Use the newest record per PR head when measuring the pilot. Count human-confirmed false blocks, and have a human review a sample of **Would allow** results for misses. Track incomplete reviews separately. To measure what the reviewer adds, compare each confirmed finding with the [existing design-system ratchet](../packages/gp-webapp/AGENTS.md#styleguide) on the same head. Mark which confirmed findings the ratchet would have caught; a green ratchet alone does not establish that a finding is correct. Save the JSON records before they expire if the pilot runs longer than the retention window.
+
+## Reusing the runner
+
+[`packages/pr-review/src/runner.ts`](../packages/pr-review/src/runner.ts) owns bounded snapshot loading, structured AI SDK output, evidence validation and verdict records. A reviewer supplies its trusted rules, file filters, finding kinds, and verdict rule. Register a new reviewer in `src/cli.ts` and the workflow matrix. Keep privileged jobs pinned to the trusted base; PR commits are fetched as Git objects and never checked out or executed. The publisher checks the live PR head before writing and rejects runs older than the current comment.
