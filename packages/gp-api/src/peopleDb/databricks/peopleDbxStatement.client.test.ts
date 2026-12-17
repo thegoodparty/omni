@@ -42,6 +42,20 @@ const succeeded = (dataArray: Array<Array<string | null>>) => ({
   result: { data_array: dataArray },
 })
 
+const dnsFailure = () =>
+  Object.assign(new TypeError('fetch failed'), {
+    cause: Object.assign(new Error('getaddrinfo EAI_AGAIN warehouse.example'), {
+      code: 'EAI_AGAIN',
+    }),
+  })
+
+const socketFailure = () =>
+  Object.assign(new TypeError('fetch failed'), {
+    cause: Object.assign(new Error('other side closed'), {
+      code: 'UND_ERR_SOCKET',
+    }),
+  })
+
 describe('PeopleDbxStatementClient', () => {
   const original = new Map<string, string | undefined>()
   const logError = vi.fn()
@@ -346,6 +360,141 @@ describe('PeopleDbxStatementClient', () => {
     })
   })
 
+  describe('transport failures', () => {
+    beforeEach(() => {
+      vi.useFakeTimers()
+    })
+
+    afterEach(() => {
+      vi.useRealTimers()
+      vi.unstubAllEnvs()
+    })
+
+    const awaitRetries = async <T>(pending: Promise<T>): Promise<T> => {
+      void pending.catch(() => undefined)
+      await vi.runAllTimersAsync()
+      return pending
+    }
+
+    it('retries a DNS failure and returns rows on the second attempt', async () => {
+      const ids: string[] = []
+      fetchMock
+        .mockRejectedValueOnce(dnsFailure())
+        .mockResolvedValueOnce(jsonResponse(succeeded([['1']])))
+
+      const pending = statementIdCollector.run(ids, () =>
+        client.query(stmt('SELECT 1')),
+      )
+
+      await expect(awaitRetries(pending)).resolves.toEqual({
+        columns: ['count'],
+        rows: [['1']],
+      })
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+      expect(ids).toEqual(['s1'])
+    })
+
+    it('classifies exhausted retries as unreachable with the DNS cause', async () => {
+      fetchMock.mockRejectedValue(dnsFailure())
+
+      const pending = client.query(stmt('SELECT 1'))
+      void pending.catch(() => undefined)
+      await vi.runAllTimersAsync()
+      const error = await pending.catch((caught: unknown) => caught)
+
+      expect(error).toBeInstanceOf(PeopleDbxUnavailableError)
+      expect((error as Error).message).toContain(
+        'getaddrinfo EAI_AGAIN warehouse.example',
+      )
+      expect((error as Error).cause).toBeInstanceOf(TypeError)
+      expect(fetchMock).toHaveBeenCalledTimes(3)
+    })
+
+    it('does not retry a submit after a failure past connect', async () => {
+      fetchMock.mockRejectedValue(socketFailure())
+
+      await expect(client.query(stmt('SELECT 1'))).rejects.toThrow(
+        PeopleDbxUnavailableError,
+      )
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+    })
+
+    it('retries a transport failure on a poll after the submit succeeded', async () => {
+      fetchMock
+        .mockResolvedValueOnce(
+          jsonResponse({ statement_id: 's1', status: { state: 'RUNNING' } }),
+        )
+        .mockRejectedValueOnce(socketFailure())
+        .mockResolvedValueOnce(jsonResponse(succeeded([['1']])))
+
+      const pending = client.query(stmt('SELECT 1'))
+
+      await expect(awaitRetries(pending)).resolves.toEqual({
+        columns: ['count'],
+        rows: [['1']],
+      })
+      expect(fetchMock).toHaveBeenCalledTimes(3)
+    })
+
+    it('keeps a client-abort rejection as 499 without retrying', async () => {
+      const request = new AbortController()
+      request.abort()
+      fetchMock.mockRejectedValueOnce(
+        new DOMException('The operation was aborted', 'AbortError'),
+      )
+
+      const pending = requestAbortSignal.run(request.signal, () =>
+        client.query(stmt('SELECT 1')),
+      )
+
+      await expect(pending).rejects.toThrow(PeopleDbxClientAbortedError)
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+    })
+
+    it('retries a failed cancel after the request aborts', async () => {
+      const aborter = new AbortController()
+      fetchMock.mockImplementation((url: string) => {
+        if (url.endsWith('/cancel')) return Promise.reject(dnsFailure())
+        aborter.abort()
+        return Promise.resolve(
+          jsonResponse({ statement_id: 's1', status: { state: 'RUNNING' } }),
+        )
+      })
+
+      const pending = requestAbortSignal.run(aborter.signal, () =>
+        client.query(stmt('SELECT 1')),
+      )
+
+      await expect(awaitRetries(pending)).rejects.toThrow(
+        PeopleDbxClientAbortedError,
+      )
+      expect(callsMatching('/cancel')).toHaveLength(3)
+    })
+
+    it('retries a DNS failure while minting a token', async () => {
+      vi.stubEnv('PEOPLE_DATABRICKS_API_KEY', undefined)
+      vi.stubEnv('PEOPLE_DATABRICKS_CLIENT_ID', 'client')
+      vi.stubEnv('PEOPLE_DATABRICKS_CLIENT_SECRET', 'secret')
+      fetchMock
+        .mockRejectedValueOnce(dnsFailure())
+        .mockImplementation((url: string) =>
+          Promise.resolve(
+            url.includes('/oidc/v1/token')
+              ? jsonResponse({ access_token: 'minted', expires_in: 3600 })
+              : jsonResponse(succeeded([['1']])),
+          ),
+        )
+
+      const pending = client.query(stmt('SELECT 1'))
+
+      await expect(awaitRetries(pending)).resolves.toEqual({
+        columns: ['count'],
+        rows: [['1']],
+      })
+      expect(callsMatching('/oidc/v1/token')).toHaveLength(2)
+    })
+  })
+
   describe('agent reads', () => {
     const genericFailure = /^People data statement failed$/
 
@@ -601,7 +750,7 @@ describe('PeopleDbxStatementClient', () => {
             status: { state: 'RUNNING' },
           })
         })
-        .mockRejectedValueOnce(new Error('synthetic cancel failure'))
+        .mockRejectedValue(new Error('synthetic cancel failure'))
 
       await expect(
         client.query(stmt('SELECT 1'), {
@@ -609,9 +758,9 @@ describe('PeopleDbxStatementClient', () => {
           signal: caller.signal,
         }),
       ).rejects.toBe(reason)
-      await vi.advanceTimersByTimeAsync(0)
+      await vi.advanceTimersByTimeAsync(750)
 
-      expect(callsMatching('/cancel')).toHaveLength(1)
+      expect(callsMatching('/cancel')).toHaveLength(3)
       expect(logError).not.toHaveBeenCalled()
       expect(logWarn).toHaveBeenCalledExactlyOnceWith(
         'people-db agent statement cleanup failed',

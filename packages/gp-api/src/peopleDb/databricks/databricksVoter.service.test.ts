@@ -286,6 +286,58 @@ describe('DatabricksVoterService', () => {
       ).rejects.toThrow(BadGatewayException)
     })
 
+    it('turns an exhausted DNS failure into a coded 502, not a 500', async () => {
+      vi.stubEnv('PEOPLE_DATABRICKS_WAREHOUSE_ID', 'wh1')
+      vi.stubEnv('PEOPLE_DATABRICKS_API_KEY', 'pat-token')
+      const fetchMock = vi.fn().mockRejectedValue(
+        Object.assign(new TypeError('fetch failed'), {
+          cause: Object.assign(
+            new Error('getaddrinfo EAI_AGAIN warehouse.example'),
+            { code: 'EAI_AGAIN' },
+          ),
+        }),
+      )
+      vi.stubGlobal('fetch', fetchMock)
+      vi.useFakeTimers()
+      try {
+        const client = new PeopleDbxStatementClient({
+          setContext: vi.fn(),
+          info: vi.fn(),
+          warn: logger.warn,
+          error: logger.error,
+          debug: vi.fn(),
+        } as never)
+        const realService = new DatabricksVoterService(
+          {
+            setContext: vi.fn(),
+            info: vi.fn(),
+            warn: logger.warn,
+            error: logger.error,
+            debug: vi.fn(),
+          } as never,
+          client,
+          { findDistrictById } as never,
+        )
+        const pending = realService.getAggregates(
+          aggregatesSchema.parse({ districtId: DISTRICT_ID }),
+          { base: 'voters' },
+        )
+        void pending.catch(() => undefined)
+        await vi.runAllTimersAsync()
+        const failure = await pending.catch((caught: unknown) => caught)
+
+        expect(failure).toBeInstanceOf(BadGatewayException)
+        expect((failure as BadGatewayException).getResponse()).toMatchObject({
+          errorCode: 'VOTER_DATA_UNREACHABLE',
+        })
+        expect(fetchMock).toHaveBeenCalledTimes(3)
+      } finally {
+        vi.useRealTimers()
+        vi.unstubAllGlobals()
+        vi.unstubAllEnvs()
+      }
+    })
+
     // The status says "5xx, wait a bit"; only the code says "this particular
     // 5xx explains itself". Clients drop 5xx messages by default because most
     // of them are written for a log — Geoapify answers 502 with "Route
