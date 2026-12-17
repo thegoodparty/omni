@@ -3,7 +3,7 @@ title: Plan checkout places buyers by billing address and taxes them with Stripe
 status: active
 decided_by: [agent]
 date: 2026-12-17
-code: ['#PRNUMBER']
+code: ['#4648']
 scope:
   - packages/gp-api/src/vendors/stripe/services/stripe.service.ts
   - packages/gp-api/src/payments/services/purchase.service.ts
