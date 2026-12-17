@@ -611,17 +611,24 @@ export class PeopleDbxStatementClient {
     agentRead?: true,
   ): void {
     if (!statementId) return
-    this.request(
-      config,
-      `/api/2.0/sql/statements/${statementId}/cancel`,
-      'POST',
-    ).catch((err: unknown) => {
-      if (agentRead) {
-        this.logger.warn('people-db agent statement cleanup failed')
-        return
-      }
-      this.logger.warn({ err, statementId }, 'Failed to cancel dbx statement')
-    })
+    // Cancel usually runs because the HTTP request was aborted. Run it outside
+    // that request's abort context so a transport failure is retried rather
+    // than read as a client abort, which would leave the statement running.
+    requestAbortSignal
+      .exit(() =>
+        this.request(
+          config,
+          `/api/2.0/sql/statements/${statementId}/cancel`,
+          'POST',
+        ),
+      )
+      .catch((err: unknown) => {
+        if (agentRead) {
+          this.logger.warn('people-db agent statement cleanup failed')
+          return
+        }
+        this.logger.warn({ err, statementId }, 'Failed to cancel dbx statement')
+      })
   }
 
   private async post(

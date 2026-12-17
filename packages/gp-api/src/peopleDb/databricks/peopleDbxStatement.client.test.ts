@@ -451,6 +451,26 @@ describe('PeopleDbxStatementClient', () => {
       expect(fetchMock).toHaveBeenCalledTimes(1)
     })
 
+    it('retries a failed cancel after the request aborts', async () => {
+      const aborter = new AbortController()
+      fetchMock.mockImplementation((url: string) => {
+        if (url.endsWith('/cancel')) return Promise.reject(dnsFailure())
+        aborter.abort()
+        return Promise.resolve(
+          jsonResponse({ statement_id: 's1', status: { state: 'RUNNING' } }),
+        )
+      })
+
+      const pending = requestAbortSignal.run(aborter.signal, () =>
+        client.query(stmt('SELECT 1')),
+      )
+
+      await expect(awaitRetries(pending)).rejects.toThrow(
+        PeopleDbxClientAbortedError,
+      )
+      expect(callsMatching('/cancel')).toHaveLength(3)
+    })
+
     it('retries a DNS failure while minting a token', async () => {
       vi.stubEnv('PEOPLE_DATABRICKS_API_KEY', undefined)
       vi.stubEnv('PEOPLE_DATABRICKS_CLIENT_ID', 'client')
