@@ -287,13 +287,14 @@ describe('DatabricksVoterService', () => {
     })
 
     it('turns an exhausted DNS failure into a coded 502, not a 500', async () => {
-      const originalWarehouse = process.env.PEOPLE_DATABRICKS_WAREHOUSE_ID
-      const originalKey = process.env.PEOPLE_DATABRICKS_API_KEY
-      process.env.PEOPLE_DATABRICKS_WAREHOUSE_ID = 'wh1'
-      process.env.PEOPLE_DATABRICKS_API_KEY = 'pat-token'
+      vi.stubEnv('PEOPLE_DATABRICKS_WAREHOUSE_ID', 'wh1')
+      vi.stubEnv('PEOPLE_DATABRICKS_API_KEY', 'pat-token')
       const fetchMock = vi.fn().mockRejectedValue(
         Object.assign(new TypeError('fetch failed'), {
-          cause: new Error('getaddrinfo EAI_AGAIN warehouse.example'),
+          cause: Object.assign(
+            new Error('getaddrinfo EAI_AGAIN warehouse.example'),
+            { code: 'EAI_AGAIN' },
+          ),
         }),
       )
       vi.stubGlobal('fetch', fetchMock)
@@ -333,16 +334,7 @@ describe('DatabricksVoterService', () => {
       } finally {
         vi.useRealTimers()
         vi.unstubAllGlobals()
-        if (originalWarehouse === undefined) {
-          delete process.env.PEOPLE_DATABRICKS_WAREHOUSE_ID
-        } else {
-          process.env.PEOPLE_DATABRICKS_WAREHOUSE_ID = originalWarehouse
-        }
-        if (originalKey === undefined) {
-          delete process.env.PEOPLE_DATABRICKS_API_KEY
-        } else {
-          process.env.PEOPLE_DATABRICKS_API_KEY = originalKey
-        }
+        vi.unstubAllEnvs()
       }
     })
 

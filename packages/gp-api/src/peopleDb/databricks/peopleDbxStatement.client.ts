@@ -220,6 +220,18 @@ const statementIdSchema = z.guid()
 // that we built a bad route.
 const UNREACHABLE_STATUSES = new Set([401, 403, 404, 429, 502, 503, 504])
 const SUCCEEDED = 'SUCCEEDED'
+const SUBMIT_STATEMENT_PATH = '/api/2.0/sql/statements'
+
+// Failures that happen before a connection exists, so the request never
+// reached the warehouse and retrying it cannot duplicate a statement.
+const PRE_CONNECTION_CODES = new Set([
+  'EAI_AGAIN',
+  'ENOTFOUND',
+  'ECONNREFUSED',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+  'UND_ERR_CONNECT_TIMEOUT',
+])
 
 const delay = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms))
@@ -231,6 +243,12 @@ const describeError = (err: Error): string =>
 
 const isAbortError = (err: Error): boolean =>
   err.name === 'AbortError' || err.name === 'TimeoutError'
+
+const isPreConnectionError = (err: Error): boolean => {
+  const { code } = err as Error & { code?: string }
+  if (code !== undefined && PRE_CONNECTION_CODES.has(code)) return true
+  return err.cause instanceof Error && isPreConnectionError(err.cause)
+}
 
 @Injectable()
 export class PeopleDbxStatementClient {
@@ -622,7 +640,7 @@ export class PeopleDbxStatementClient {
     }
     const response = await this.request(
       config,
-      '/api/2.0/sql/statements',
+      SUBMIT_STATEMENT_PATH,
       'POST',
       body,
       statement.params,
@@ -663,6 +681,12 @@ export class PeopleDbxStatementClient {
     const token = await this.accessToken(config)
     const aborted = (): boolean =>
       Boolean(signal?.aborted || requestAbortSignal.getStore()?.aborted)
+    // The submit POST is not idempotent: if the warehouse accepted it but the
+    // response never arrived, a retry leaves an orphan statement (a CSV export
+    // keeps running). Retry it only when the connection never existed.
+    const retryAnyTransportFailure = !(
+      method === 'POST' && path === SUBMIT_STATEMENT_PATH
+    )
     let lastError: Error | undefined
     let response: Response | undefined
     for (let attempt = 1; attempt <= FETCH_ATTEMPTS; attempt++) {
@@ -691,6 +715,9 @@ export class PeopleDbxStatementClient {
           throw new PeopleDbxClientAbortedError()
         }
         lastError = error
+        if (!retryAnyTransportFailure && !isPreConnectionError(error)) {
+          break
+        }
       }
     }
     if (!response) {

@@ -44,7 +44,16 @@ const succeeded = (dataArray: Array<Array<string | null>>) => ({
 
 const dnsFailure = () =>
   Object.assign(new TypeError('fetch failed'), {
-    cause: new Error('getaddrinfo EAI_AGAIN warehouse.example'),
+    cause: Object.assign(new Error('getaddrinfo EAI_AGAIN warehouse.example'), {
+      code: 'EAI_AGAIN',
+    }),
+  })
+
+const socketFailure = () =>
+  Object.assign(new TypeError('fetch failed'), {
+    cause: Object.assign(new Error('other side closed'), {
+      code: 'UND_ERR_SOCKET',
+    }),
   })
 
 describe('PeopleDbxStatementClient', () => {
@@ -358,6 +367,7 @@ describe('PeopleDbxStatementClient', () => {
 
     afterEach(() => {
       vi.useRealTimers()
+      vi.unstubAllEnvs()
     })
 
     const awaitRetries = async <T>(pending: Promise<T>): Promise<T> => {
@@ -400,6 +410,32 @@ describe('PeopleDbxStatementClient', () => {
       expect(fetchMock).toHaveBeenCalledTimes(3)
     })
 
+    it('does not retry a submit after a failure past connect', async () => {
+      fetchMock.mockRejectedValue(socketFailure())
+
+      await expect(client.query(stmt('SELECT 1'))).rejects.toThrow(
+        PeopleDbxUnavailableError,
+      )
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+    })
+
+    it('retries a transport failure on a poll after the submit succeeded', async () => {
+      fetchMock
+        .mockResolvedValueOnce(
+          jsonResponse({ statement_id: 's1', status: { state: 'RUNNING' } }),
+        )
+        .mockRejectedValueOnce(socketFailure())
+        .mockResolvedValueOnce(jsonResponse(succeeded([['1']])))
+
+      const pending = client.query(stmt('SELECT 1'))
+
+      await expect(awaitRetries(pending)).resolves.toEqual({
+        columns: ['count'],
+        rows: [['1']],
+      })
+      expect(fetchMock).toHaveBeenCalledTimes(3)
+    })
+
     it('keeps a client-abort rejection as 499 without retrying', async () => {
       const request = new AbortController()
       request.abort()
@@ -416,9 +452,9 @@ describe('PeopleDbxStatementClient', () => {
     })
 
     it('retries a DNS failure while minting a token', async () => {
-      delete process.env.PEOPLE_DATABRICKS_API_KEY
-      process.env.PEOPLE_DATABRICKS_CLIENT_ID = 'client'
-      process.env.PEOPLE_DATABRICKS_CLIENT_SECRET = 'secret'
+      vi.stubEnv('PEOPLE_DATABRICKS_API_KEY', undefined)
+      vi.stubEnv('PEOPLE_DATABRICKS_CLIENT_ID', 'client')
+      vi.stubEnv('PEOPLE_DATABRICKS_CLIENT_SECRET', 'secret')
       fetchMock
         .mockRejectedValueOnce(dnsFailure())
         .mockImplementation((url: string) =>
