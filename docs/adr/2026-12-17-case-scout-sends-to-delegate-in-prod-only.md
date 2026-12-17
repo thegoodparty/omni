@@ -22,14 +22,19 @@ PR per case adding it to the suite's `active` list and tries to fix the agent
 previews hold each night's handoff at `runs/<runId>/handoff.json` in the
 bucket, post the Slack note and move the marker, so a held night is never sent
 later. Previews never run the scout, send nothing and keep none of the webhook
-keys.
+keys. `CASE_SCOUT_NIGHTLY_CAP` is `1` in prod so the first nights with sending
+on open one case PR at most; it is raised once a person has read the first fix
+PRs.
 
 ## Context
 
 Dev batches come from staff testing and test accounts, not real candidate
 chats, so they should not reach Delegate as case PRs. Prod's chats are the real
-ones the scout exists to learn from, and Delegate's version 2 workflow is now
-checked on a real dev PR.
+ones the scout exists to learn from. A dev PR checked the handoff format and
+PR creation only: dev opens one draft PR adding cases to `knownFailing`, with
+no fix attempts and no paid check, so the fix path and the "AI Evals" check
+run for the first time on prod's first night. That is why the prod nightly cap
+starts at 1.
 
 ## Alternatives rejected
 

@@ -1006,6 +1006,13 @@ jwIDAQAB
         prod: '65',
       }),
       CASE_SCOUT_SESSION_CAP: '75',
+      // Production's first nights with sending on: one case per night until a
+      // person has read the first fix PRs. Raise after that.
+      CASE_SCOUT_NIGHTLY_CAP: select({
+        preview: '',
+        dev: '',
+        prod: '1',
+      }),
       // Dev and previews write to prod's HubSpot portal, so the Office Holder
       // sync and its ids are prod only.
       HUBSPOT_OFFICE_HOLDER_SYNC_ENABLED: select({
