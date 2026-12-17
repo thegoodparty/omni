@@ -52,6 +52,13 @@ const DEFAULT_INLINE_WAIT_SECONDS = 10
 
 const TOKEN_EXPIRY_SKEW_MS = 60_000
 
+// Transport failures (DNS, a reset socket) are retried the same short way the
+// CSV chunk fetcher does: three attempts with linear backoff. The budget stays
+// small because the caller is waiting and a POST that failed after it reached
+// the warehouse can create another statement.
+const FETCH_ATTEMPTS = 3
+const FETCH_BACKOFF_MS = 250
+
 const RESULT_ROW = z.array(z.string().nullable())
 
 const statementResponseSchema = z.object({
@@ -213,6 +220,17 @@ const statementIdSchema = z.guid()
 // that we built a bad route.
 const UNREACHABLE_STATUSES = new Set([401, 403, 404, 429, 502, 503, 504])
 const SUCCEEDED = 'SUCCEEDED'
+
+const delay = (ms: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, ms))
+
+const describeError = (err: Error): string =>
+  err.cause instanceof Error
+    ? `${err.message}: ${err.cause.message}`
+    : err.message
+
+const isAbortError = (err: Error): boolean =>
+  err.name === 'AbortError' || err.name === 'TimeoutError'
 
 @Injectable()
 export class PeopleDbxStatementClient {
@@ -643,22 +661,46 @@ export class PeopleDbxStatementClient {
   ): Promise<Response> {
     signal?.throwIfAborted()
     const token = await this.accessToken(config)
-    const response = await fetch(`https://${config.hostname}${path}`, {
-      method,
-      signal,
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-      },
-      body: body
-        ? JSON.stringify({
-            ...body,
-            warehouse_id: config.warehouseId,
-            ...(params && params.length > 0 ? { parameters: params } : {}),
-            ...(rowLimit !== undefined && { row_limit: rowLimit }),
-          })
-        : undefined,
-    })
+    const aborted = (): boolean =>
+      Boolean(signal?.aborted || requestAbortSignal.getStore()?.aborted)
+    let lastError: Error | undefined
+    let response: Response | undefined
+    for (let attempt = 1; attempt <= FETCH_ATTEMPTS; attempt++) {
+      if (attempt > 1) await delay(FETCH_BACKOFF_MS * (attempt - 1))
+      try {
+        response = await fetch(`https://${config.hostname}${path}`, {
+          method,
+          signal,
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+          },
+          body: body
+            ? JSON.stringify({
+                ...body,
+                warehouse_id: config.warehouseId,
+                ...(params && params.length > 0 ? { parameters: params } : {}),
+                ...(rowLimit !== undefined && { row_limit: rowLimit }),
+              })
+            : undefined,
+        })
+        break
+      } catch (err) {
+        const error = err instanceof Error ? err : new Error(String(err))
+        if (aborted() || isAbortError(error)) {
+          throw new PeopleDbxClientAbortedError()
+        }
+        lastError = error
+      }
+    }
+    if (!response) {
+      throw new PeopleDbxUnavailableError(
+        `${method} ${path} failed: ${
+          lastError ? describeError(lastError) : 'transport failure'
+        }`,
+        { cause: lastError },
+      )
+    }
     if (!response.ok) {
       const body = await response.text()
       // 401/403 is an expired or under-granted credential — the failure this
@@ -698,15 +740,33 @@ export class PeopleDbxStatementClient {
     const credential = Buffer.from(
       `${config.oauthClientId}:${config.oauthClientSecret}`,
     ).toString('base64')
-    const response = await fetch(`https://${config.hostname}/oidc/v1/token`, {
-      method: 'POST',
-      signal: AbortSignal.timeout(8_000),
-      headers: {
-        Authorization: `Basic ${credential}`,
-        'Content-Type': 'application/x-www-form-urlencoded',
-      },
-      body: 'grant_type=client_credentials&scope=all-apis',
-    })
+    let lastError: Error | undefined
+    let response: Response | undefined
+    for (let attempt = 1; attempt <= FETCH_ATTEMPTS; attempt++) {
+      if (attempt > 1) await delay(FETCH_BACKOFF_MS * (attempt - 1))
+      try {
+        response = await fetch(`https://${config.hostname}/oidc/v1/token`, {
+          method: 'POST',
+          signal: AbortSignal.timeout(8_000),
+          headers: {
+            Authorization: `Basic ${credential}`,
+            'Content-Type': 'application/x-www-form-urlencoded',
+          },
+          body: 'grant_type=client_credentials&scope=all-apis',
+        })
+        break
+      } catch (err) {
+        lastError = err instanceof Error ? err : new Error(String(err))
+      }
+    }
+    if (!response) {
+      throw new PeopleDbxUnavailableError(
+        `token request failed: ${
+          lastError ? describeError(lastError) : 'transport failure'
+        }`,
+        { cause: lastError },
+      )
+    }
     if (!response.ok) {
       throw new PeopleDbxUnavailableError(
         `token request returned ${response.status}: ${await response.text()}`,
