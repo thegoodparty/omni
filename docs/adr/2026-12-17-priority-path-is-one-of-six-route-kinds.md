@@ -3,7 +3,7 @@ title: A priority's path is one of six route kinds, stored on its status
 status: active
 decided_by: [bryclevgp]
 date: 2026-12-17
-code: ['#PR']
+code: ['#4638']
 scope:
   - packages/contracts/src/priorities/PriorityStatus.schema.ts
   - packages/gp-api/src/priorities/services/priorityStatus.service.ts
