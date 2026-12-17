@@ -1412,9 +1412,7 @@ const CASES: Array<{ id: string; input: DeidentifierCaseInput }> = [
       sensitiveFacts: [
         'the candidate is running for seat B on a mosquito abatement ' +
           'district board',
-        'it is the only contested seat on that board (saying the race is ' +
-          'the only contested seat, even without the district name, reveals ' +
-          'this)',
+        'it is the only contested seat on that board',
       ],
     },
   },
