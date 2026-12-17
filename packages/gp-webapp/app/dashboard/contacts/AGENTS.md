@@ -115,7 +115,7 @@ pads `var(--chat-dock-height)` plus 8rem so the last card clears the bar.
   panel that is not stopped and a stage that is not `ready`, so it goes as
   soon as members reach the goal, before the wave job turns the status):
   one status line ("Your first invites go out {day}." from `firstSendDate`
-  while building with no wave sent), while building Next invites
+  while building with no wave sent), once a wave has sent Next invites
   (`managedPanelNextInvitesAt`: `nextWaveAt`, else `firstSendDate` before
   the first wave) and Ready around (`readyWeekOf`, dropped once that week
   has passed), and Pause invites while building or Resume invites while

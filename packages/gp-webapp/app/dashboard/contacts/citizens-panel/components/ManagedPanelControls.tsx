@@ -64,7 +64,10 @@ export const ManagedPanelControls = ({
   const { status } = panel
   const canPause = status === 'building'
   const canResume = status === 'paused'
-  const nextInvites = managedPanelNextInvitesAt(panel)
+  const beforeFirstWave =
+    status === 'building' && panel.progress.wavesSent === 0
+  // Before the first wave the status line already names its day.
+  const nextInvites = beforeFirstWave ? null : managedPanelNextInvitesAt(panel)
   const readyWeek = managedPanelReadyWeek(panel)
   const dates = [
     nextInvites
@@ -83,7 +86,7 @@ export const ManagedPanelControls = ({
       <div className="flex flex-col gap-1">
         <h2 className="text-lg font-semibold text-foreground">{COPY.title}</h2>
         <p className="text-base text-muted-foreground">
-          {status === 'building' && panel.progress.wavesSent === 0
+          {beforeFirstWave
             ? COPY.firstInvites(panel.progress.firstSendDate)
             : COPY.status(status)}
         </p>
