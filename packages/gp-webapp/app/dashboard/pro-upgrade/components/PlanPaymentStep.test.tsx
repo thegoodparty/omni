@@ -21,6 +21,7 @@ const { confirmMock, checkoutValue, flag } = vi.hoisted(() => {
       total: {
         total: { minorUnitsAmount: 29900 },
         subtotal: { minorUnitsAmount: 29900 },
+        taxExclusive: { minorUnitsAmount: 0 },
       },
       discountAmounts: undefined as
         | undefined
@@ -55,6 +56,7 @@ vi.mock('@stripe/react-stripe-js/checkout', () => ({
   useCheckout: () => ({ type: 'success', checkout: checkoutValue }),
   PaymentElement: () => <div data-testid="payment-element" />,
   ExpressCheckoutElement: () => <div data-testid="express-element" />,
+  BillingAddressElement: () => <div data-testid="billing-address-element" />,
 }))
 vi.mock('@shared/utils/Snackbar', () => ({
   useSnackbar: () => ({ errorSnackbar: vi.fn(), successSnackbar: vi.fn() }),
@@ -117,6 +119,7 @@ describe('PaymentStep with per-campaign pricing on', () => {
     vi.clearAllMocks()
     confirmMock.mockResolvedValue({ type: 'success' })
     checkoutValue.total.total.minorUnitsAmount = 29900
+    checkoutValue.total.taxExclusive.minorUnitsAmount = 0
     checkoutValue.discountAmounts = undefined
     checkoutValue.applyPromotionCode.mockResolvedValue({ type: 'success' })
     vi.mocked(useSmsCompliance).mockReturnValue({
@@ -312,6 +315,28 @@ describe('PaymentStep with per-campaign pricing on', () => {
     await waitFor(() =>
       expect(checkoutValue.applyPromotionCode).toHaveBeenCalledWith('SAVE10'),
     )
+  })
+
+  it('shows sales tax as its own row above Total when Stripe adds it', async () => {
+    setup({ plan: 'pro', held: 'free' })
+    checkoutValue.total.total.minorUnitsAmount = 32591
+    checkoutValue.total.taxExclusive.minorUnitsAmount = 2691
+    mswServer.use(
+      http.post(CREATE_URL, () =>
+        HttpResponse.json({
+          id: 'cs_tax',
+          clientSecret: 'cs_tax_secret_x',
+          collectsSalesTax: true,
+        }),
+      ),
+    )
+
+    render(<PaymentStep />)
+
+    expect(await screen.findByText('Sales tax')).toBeInTheDocument()
+    expect(screen.getByTestId('billing-address-element')).toBeInTheDocument()
+    expect(screen.getByText('$26.91')).toBeInTheDocument()
+    expect(screen.getByText('$325.91')).toBeInTheDocument()
   })
 
   it('shows an applied code as a discount row above Total', async () => {

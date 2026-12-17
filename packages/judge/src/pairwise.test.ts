@@ -5,8 +5,8 @@ import type { Annotate } from './annotation'
 import {
   createPairwiseAgentEvalSuite,
   definePairwiseAgentEvalSuite,
-  MAX_RECHECKS,
   registerPairwiseSuite,
+  RUNS_PER_ARM,
   type EvalCase,
   type PairwiseGrading,
   type PairwiseVitest,
@@ -70,7 +70,6 @@ const collect = (
     'JUDGE_BASE_URL',
     'JUDGE_CANDIDATE_URL',
     'JUDGE_REQUIRE_PAIRWISE',
-    'JUDGE_MODEL',
     'CLERK_SECRET_KEY',
   ])
     vi.stubEnv(key, env[key])
@@ -91,7 +90,6 @@ afterEach(() => {
 const env = {
   JUDGE_BASE_URL: 'https://base.invalid',
   JUDGE_CANDIDATE_URL: 'https://candidate.invalid',
-  JUDGE_MODEL: 'anthropic/example',
   CLERK_SECRET_KEY: 'fake',
 }
 
@@ -151,7 +149,7 @@ const fakeArms = ({
   generateText.mockImplementation(async ({ prompt }: { prompt: string }) => {
     const index = ++calls
     prompts.push(prompt)
-    const baseIsA = prompt.includes('OUTPUT A\nbase.invalid')
+    const baseIsA = prompt.includes('GROUP A\nRUN 1\nbase.invalid')
     const side = winner(index, prompt)
     const preference =
       side === 'same' ? 'same' : (side === 'base') === baseIsA ? 'A' : 'B'
@@ -261,36 +259,25 @@ describe('registerPairwiseSuite', () => {
   })
 
   it.each([
-    ['base', 'WORSE', true],
-    ['candidate', 'BETTER', false],
-    ['same', 'NO DIFFERENCE FOUND', false],
+    ['base', 'WORSE'],
+    ['candidate', 'BETTER'],
+    ['same', 'NO DIFFERENCE FOUND'],
   ] as const)(
-    'runs 3 attempts and gates a %s preference as %s',
-    async (winner, label, rechecked) => {
+    'runs three times on each arm, judges the case once, and gates a %s preference as %s',
+    async (winner, label) => {
       const arms = fakeArms({ winner: () => winner })
       try {
         const { after, verdict, meta, annotate } = await runSuite()
-        const expectedRuns = rechecked ? 12 : 6
-        expect(provision).toHaveBeenCalledTimes(expectedRuns)
-        expect(generateText).toHaveBeenCalledTimes(expectedRuns / 2)
-        expect(decisions(annotate)).toHaveLength(expectedRuns / 2)
-        // Alternating presentation order: base first on attempts 1 and 3,
-        // candidate first on attempt 2; the re-check mirrors the first pass.
-        const byAttempt = new Map(
-          decisions(annotate).map(({ attempt, aArm }) => [attempt, aArm]),
-        )
-        expect(byAttempt.get(1)).toBe('base')
-        expect(byAttempt.get(2)).toBe('candidate')
-        expect(byAttempt.get(3)).toBe('base')
-        if (rechecked) {
-          expect(byAttempt.get(4)).toBe('base')
-          expect(byAttempt.get(5)).toBe('candidate')
-          expect(byAttempt.get(6)).toBe('base')
-        }
+        expect(provision).toHaveBeenCalledTimes(2 * RUNS_PER_ARM)
+        expect(generateText).toHaveBeenCalledTimes(1)
+        expect(decisions(annotate)).toHaveLength(1)
+        expect(decisions(annotate)[0]).toMatchObject({
+          aArm: 'base',
+          preference: winner,
+        })
         expect(after).toBe(label === 'WORSE' ? 'example: WORSE' : undefined)
         expect(verdict.label).toBe(label)
-        expect(verdict.judged).toBe(rechecked ? 6 : 3)
-        expect(verdict.notJudged).toBe(0)
+        expect(verdict.judged).toBe(1)
         expect(meta.pairwiseVoid).toBe(false)
         expect(meta.pairwiseArms).toEqual({
           base: ['base.invalid-sha'],
@@ -302,7 +289,37 @@ describe('registerPairwiseSuite', () => {
     },
   )
 
-  it('passes the case task to the general grader, always with the search tools', async () => {
+  it('alternates which arm is Group A across cases and orients the preference back to the arms', async () => {
+    const arms = fakeArms({ winner: () => 'base' })
+    try {
+      const { annotate } = await runSuite()
+      const [grading] = decisions(annotate)
+      expect(grading?.aArm).toBe('base')
+    } finally {
+      arms.restore()
+    }
+    for (const winner of ['base', 'candidate', 'same'] as const) {
+      const bare = fakeArms({ winner: () => winner })
+      try {
+        const { annotate } = await runSuite([
+          { id: 'first', input: {} },
+          { id: 'second', input: {} },
+        ])
+        const byArm = decisions(annotate).sort((left, right) =>
+          left.aArm.localeCompare(right.aArm),
+        )
+        expect(byArm.map(({ aArm }) => aArm)).toEqual(['base', 'candidate'])
+        expect(byArm.map(({ preference }) => preference)).toEqual([
+          winner,
+          winner,
+        ])
+      } finally {
+        bare.restore()
+      }
+    }
+  })
+
+  it('sends the judge all three runs of each arm and the case task, always with search', async () => {
     const arms = fakeArms({ winner: () => 'same' })
     try {
       let seen: Record<string, unknown> | undefined
@@ -321,44 +338,62 @@ describe('registerPairwiseSuite', () => {
       const prompt = String(seen?.prompt)
       expect(prompt).toContain('Case: first')
       expect(prompt).toContain('ward 2')
+      expect(prompt).toContain('GROUP A')
+      expect(prompt).toContain('GROUP B')
+      for (const run of [1, 2, 3]) {
+        expect(prompt).toContain(`RUN ${run}\nbase.invalid`)
+        expect(prompt).toContain(`RUN ${run}\ncandidate.invalid`)
+      }
       expect(seen?.tools).toMatchObject({ web_search: expect.anything() })
     } finally {
       arms.restore()
     }
   })
 
-  it("fails the case as CAN'T JUDGE when any pair is unjudged", async () => {
+  it('fails the case when any arm run is missing', async () => {
     const arms = fakeArms({
       winner: () => 'same',
       failed: (run, host) => host === 'candidate.invalid' && run === 2,
     })
     try {
-      const { after, verdict, meta, results } = await runSuite()
-      expect(after).toBe("example: CAN'T JUDGE")
-      expect(verdict).toMatchObject({
-        label: "CAN'T JUDGE",
-        judged: 2,
-        notJudged: 1,
-      })
+      const { results, annotate } = await runSuite()
+      expect(generateText).not.toHaveBeenCalled()
       expect(results[0]).toMatchObject({
         status: 'rejected',
         reason: expect.objectContaining({
-          message: expect.stringContaining("CAN'T JUDGE case first"),
+          message: expect.stringContaining(
+            'case first: no output from candidate',
+          ),
         }),
       })
-      expect(meta.pairwiseNotJudged).toEqual([
-        expect.objectContaining({
-          caseId: 'first',
-          side: 'candidate',
-          error: 'run failed',
-        }),
-      ])
+      expect(
+        results[0]?.status === 'rejected' ? String(results[0].reason) : '',
+      ).toContain('run failed')
+      expect(annotate.mock.calls.map(([, type]) => type)).not.toContain(
+        'pairwise-not-judged',
+      )
     } finally {
       arms.restore()
     }
   })
 
-  it('keeps the grader failed tries when a grader call never recovers', async () => {
+  it('fails the case when both arms fail to produce output', async () => {
+    const arms = fakeArms({
+      winner: () => 'same',
+      failed: () => true,
+    })
+    try {
+      const { results } = await runSuite()
+      expect(generateText).not.toHaveBeenCalled()
+      const message =
+        results[0]?.status === 'rejected' ? String(results[0].reason) : ''
+      expect(message).toContain('no output from base, candidate')
+    } finally {
+      arms.restore()
+    }
+  })
+
+  it('fails the case when the grader call never recovers, keeping the grader detail', async () => {
     const arms = fakeArms({ winner: () => 'same' })
     generateText.mockImplementation(async () => {
       throw new APICallError({
@@ -370,25 +405,27 @@ describe('registerPairwiseSuite', () => {
       })
     })
     try {
-      const { after, meta, verdict } = await runSuite()
-      expect(after).toBe("example: CAN'T JUDGE")
-      expect(verdict).toMatchObject({ judged: 0, notJudged: 3 })
-      const notJudged = meta.pairwiseNotJudged as {
-        side: string
-        failedTries: unknown[]
-      }[]
-      expect(notJudged).toHaveLength(3)
-      for (const attempt of notJudged)
-        expect(attempt).toMatchObject({
-          side: 'grader',
-          failedTries: Array(3).fill({ failure: 'rate_limited' }),
-        })
+      const { results, annotate } = await runSuite()
+      expect(results[0]).toMatchObject({
+        status: 'rejected',
+        reason: expect.objectContaining({
+          message: expect.stringContaining(
+            'case first: grader failed: The grader failed 3 tries',
+          ),
+        }),
+      })
+      expect(
+        results[0]?.status === 'rejected' ? String(results[0].reason) : '',
+      ).toContain('rate limited')
+      expect(annotate.mock.calls.map(([, type]) => type)).not.toContain(
+        'pairwise-not-judged',
+      )
     } finally {
       arms.restore()
     }
   })
 
-  it('judges a pair when the grader recovers on retry', async () => {
+  it('judges a case when the grader recovers on retry', async () => {
     let call = 0
     const arms = fakeArms({ winner: () => 'same' })
     generateText.mockImplementation(async () => {
@@ -410,33 +447,9 @@ describe('registerPairwiseSuite', () => {
     try {
       const { after, verdict, annotate } = await runSuite()
       expect(after).toBeUndefined()
-      expect(generateText).toHaveBeenCalledTimes(4)
-      expect(verdict).toMatchObject({ label: 'NO DIFFERENCE FOUND', judged: 3 })
-      expect(
-        decisions(annotate)
-          .map(({ tries }) => tries)
-          .sort(),
-      ).toEqual([1, 1, 2])
-    } finally {
-      arms.restore()
-    }
-  })
-
-  it('re-checks a regressed case at most MAX_RECHECKS times', async () => {
-    const arms = fakeArms({ winner: () => 'base' })
-    try {
-      const cases = Array.from({ length: MAX_RECHECKS + 1 }, (_, index) => ({
-        id: `case-${index}`,
-        input: {},
-      }))
-      const { verdict, after } = await runSuite(cases)
-      expect(provision).toHaveBeenCalledTimes(MAX_RECHECKS * 12 + 6)
-      expect(after).toBe('example: WORSE')
-      expect(verdict.label).toBe('WORSE')
-      const capped = verdict.cases.filter(
-        ({ recheck }) => recheck?.reason === 'over_cap',
-      )
-      expect(capped).toHaveLength(1)
+      expect(generateText).toHaveBeenCalledTimes(2)
+      expect(verdict).toMatchObject({ label: 'NO DIFFERENCE FOUND', judged: 1 })
+      expect(decisions(annotate).map(({ tries }) => tries)).toEqual([2])
     } finally {
       arms.restore()
     }

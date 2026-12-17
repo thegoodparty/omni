@@ -1,6 +1,6 @@
 ---
 title: The pairwise grader is one holistic verdict
-status: active
+status: superseded
 decided_by: [swain]
 date: 2026-12-17
 code: []
@@ -10,7 +10,7 @@ supersedes:
   - 2026-11-30-a-suite-is-worse-only-when-a-case-repeats-a-strong-regression.md
   - 2026-12-04-every-pairwise-attempt-must-be-judged.md
   - 2026-12-07-a-suite-is-better-only-when-an-improvement-holds-in-all-three-pairs.md
-superseded_by:
+superseded_by: 2026-12-17-each-pairwise-case-is-three-runs-per-arm-and-one-judge-call.md
 ---
 
 # The pairwise grader is one holistic verdict

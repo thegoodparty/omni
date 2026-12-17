@@ -8,6 +8,7 @@ import { User } from 'src/generated/prisma'
 import { PaymentType } from 'src/payments/payments.types'
 import { PurchaseType } from 'src/payments/purchase.types'
 import { StripeService } from './stripe.service'
+import { PLAN_TAX_CODE } from '@/shared/util/planSalesTax.util'
 
 const {
   sessionsCreate,
@@ -1109,6 +1110,54 @@ describe('StripeService.createCustomCheckoutSession', () => {
 
     const args = firstOrThrow(sessionsCreate.mock.calls)[0]
     expect(args.payment_method_types).toEqual(['card', 'amazon_pay'])
+  })
+
+  it('requires a billing address and adds tax on top when collecting sales tax', async () => {
+    sessionsCreate.mockResolvedValue({
+      id: 'cs_test_tax',
+      client_secret: 'cs_test_tax_secret',
+      amount_total: 29900,
+    })
+
+    await service.createCustomCheckoutSession(proUser, {
+      type: PaymentType.PLAN,
+      purchaseType: PurchaseType.PLAN,
+      amount: 29900,
+      productName: 'Pro plan',
+      returnUrl: 'https://app.test/dashboard/purchase/complete',
+      collectSalesTax: true,
+    })
+
+    const args = firstOrThrow(sessionsCreate.mock.calls)[0]
+    expect(args.automatic_tax).toEqual({ enabled: true })
+    expect(args.billing_address_collection).toBe('required')
+    expect(args.shipping_address_collection).toBeUndefined()
+    const priceData = args.line_items[0].price_data
+    expect(priceData.tax_behavior).toBe('exclusive')
+    expect(priceData.product_data.tax_code).toBe(PLAN_TAX_CODE)
+  })
+
+  it('leaves tax off a plan session that does not collect it', async () => {
+    sessionsCreate.mockResolvedValue({
+      id: 'cs_test_no_tax',
+      client_secret: 'cs_test_no_tax_secret',
+      amount_total: 29900,
+    })
+
+    await service.createCustomCheckoutSession(proUser, {
+      type: PaymentType.PLAN,
+      purchaseType: PurchaseType.PLAN,
+      amount: 29900,
+      productName: 'Pro plan',
+      returnUrl: 'https://app.test/dashboard/purchase/complete',
+    })
+
+    const args = firstOrThrow(sessionsCreate.mock.calls)[0]
+    expect(args.automatic_tax).toBeUndefined()
+    expect(args.billing_address_collection).toBeUndefined()
+    const priceData = args.line_items[0].price_data
+    expect(priceData.tax_behavior).toBeUndefined()
+    expect(priceData.product_data.tax_code).toBeUndefined()
   })
 
   // Win SMS hold billing: the hold is created by authorizing the Checkout

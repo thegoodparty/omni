@@ -52,6 +52,9 @@ export interface CustomCheckoutSessionPayload {
   // instead of charging immediately (Win SMS hold billing). The funds are
   // reserved at checkout and captured in a later step.
   manualCapture?: boolean
+  // Plan checkout only: require a billing address and let Stripe Tax add
+  // sales tax on top of the price.
+  collectSalesTax?: boolean
 }
 
 export type PaymentIntentPayload<T extends PaymentType> = {

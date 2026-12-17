@@ -98,8 +98,8 @@ error or invalid response fails the attempt without a true/false judgment.
 world. It makes one model call with a 60-second deadline and no search. For
 structured evidence, such as checking a quoted span, use
 `judgeModel(schema, prompt)` in `check` and assert on the returned object.
-Only cases that use either model helper need `JUDGE_MODEL` and the provider's
-credentials.
+Only cases that use either model helper need `ANTHROPIC_API_KEY`; the judge
+model is hardcoded to `claude-sonnet-5-5` on the direct Anthropic API.
 
 ## Pairwise suites
 
@@ -107,18 +107,23 @@ Pairwise suites are paused. Their helper registers every case as skipped,
 including in local Vitest runs and `/judge-eval`. Keep the cases for when
 pairwise comparisons are ready to resume.
 
-Default-export `definePairwiseAgentEvalSuite<Input>(name, { mode, profile, run, cases })`. `mode` is `win` or `serve`. `profile` sets the test identity and its campaign race and election state, or its elected office and term. A Win suite that writes campaign details should name the race its profile binds (by default Cheyenne City Council - Ward 1, WY): `query_constituent_data` states that district's scope every turn, so a record naming another place shows the agent two races (see `campaign_assistant`). Each attempt on each side gets a fresh test user and org. Leave `profile` empty unless a case reads the candidate's name: the name is also the campaign slug, and gp-api gives up after 100 suffixes on a shared dev database, so a suite that reuses one name fails every run at test-user `POST /v1/campaigns` once that namespace fills. A case supplies an `id`, `input`, and optional async `setup(ctx)`. Set up state through the signed-in API or another agent, not by writing database rows. Return the text to grade from `run(input, ctx)`. Cases carry no grading fields: the grader compares the two outputs on the task and the output alone.
+Default-export `definePairwiseAgentEvalSuite<Input>(name, { mode, profile, run, cases })`. `mode` is `win` or `serve`. `profile` sets the test identity and its campaign race and election state, or its elected office and term. A Win suite that writes campaign details should name the race its profile binds (by default Cheyenne City Council - Ward 1, WY): `query_constituent_data` states that district's scope every turn, so a record naming another place shows the agent two races (see `campaign_assistant`). Each run on each side gets a fresh test user and org. Leave `profile` empty unless a case reads the candidate's name: the name is also the campaign slug, and gp-api gives up after 100 suffixes on a shared dev database, so a suite that reuses one name fails every run at test-user `POST /v1/campaigns` once that namespace fills. A case supplies an `id`, `input`, and optional async `setup(ctx)`. Set up state through the signed-in API or another agent, not by writing database rows. Return the text to grade from `run(input, ctx)`. Cases carry no grading fields: the grader compares the two outputs on the task and the output alone.
 
 Use `ctx.runAgent(name, input)` for background agents. It starts a run and polls the run routes, which exist only in dev and previews. Every registered agent runs in gp-api, so the route needs no engine choice. Read the returned status and artifact.
 
-The general grader compares two blinded outputs and returns one preference and
-reason per pair. One blind presentation order per attempt, alternating across a
-case's three attempts (base first on attempts 1 and 3, candidate first on attempt
-2; the re-check mirrors the first pass). The change must recur on the same case:
-a regression in at least two of the three attempts, an improvement in all three.
-A confirmed regression on one case makes the suite **WORSE** even if other cases
-improve. See
+The general grader runs one model call per case. Every case runs three times
+on each arm; the judge sees Group A with its three outputs labelled Run 1 to
+Run 3 and Group B with its three outputs the same way, and returns one
+preference and reason. It never learns which arm is the candidate. The runner
+alternates which arm is Group A across cases (the first case shows the base as
+Group A, the second the candidate), so position bias is not systematic. A
+preference for the base makes the case **WORSE**, for the candidate **BETTER**,
+and `same` **NO DIFFERENCE FOUND**. A regression on one case makes the suite
+**WORSE** even if other cases improve. There is no re-check pass: the judge
+weighs the two groups of three runs itself.
+See
 [the trending issues suite](../packages/gp-api/src/communityIssues/trendingIssuesAgent/trending_issues.eval.ts).
+
 The grader has web search, but it cannot verify that a cited source is real; use
 an independent verification when you need to establish that a source exists.
 
@@ -201,8 +206,8 @@ npm run eval -w packages/gp-api -- caseScoutGate.eval.ts
 ```
 
 Set the agent's own credentials if needed. If a check calls `expectResult` or
-`judgeModel`, also set `JUDGE_MODEL`. `JUDGE_MODEL=anthropic/claude-sonnet-5-5`
-runs on the direct Anthropic API with `ANTHROPIC_API_KEY`, which also carries the
+`judgeModel`, also set `ANTHROPIC_API_KEY`; the judge model is hardcoded to
+`claude-sonnet-5-5` on the direct Anthropic API, which also carries the
 grader's web search. There is no Bedrock path.
 
 Set `skip: true` in an expected-result suite to pause all its cases. SMS
@@ -248,33 +253,30 @@ Vitest failure output. The comment shows counts, not raw model outputs.
 
 ## Read the results
 
-Start with Vitest annotations. They show the evidence for an individual attempt, such as intermediate results, excerpts, and grading. For expected results, read the failed check and its attempt number. For saved pairwise runs, look at the verdict table first and then inspect the attempts behind it.
+Start with Vitest annotations. They show the evidence for an individual attempt, such as intermediate results, excerpts, and grading. For expected results, read the failed check and its attempt number. For saved pairwise runs, look at the verdict table first and then inspect the case's judgment.
 
 | Verdict             | Meaning                                                                                      |
 | ------------------- | -------------------------------------------------------------------------------------------- |
-| WORSE               | At least one case confirmed a material regression in two passes.                             |
-| BETTER              | At least one case read an improvement in all three first-pass attempts and nothing is WORSE. |
+| WORSE               | At least one case read the candidate's three runs as materially worse than the base's three. |
+| BETTER              | At least one case read an improvement and nothing is WORSE.                                  |
 | NO DIFFERENCE FOUND | Neither was confirmed. This does not prove equivalence.                                      |
 
-**What WORSE needs.** A case whose complete first pass confirms a regression (at
-least two of its three attempts prefer the base) is run again: the re-check. The
-suite is WORSE only when the re-check confirms the regression, at least 5 of the
-6 attempts prefer the base and none prefers the candidate. At most 4 cases a
-suite are re-checked; a re-check never spends past that cap. Improvements on
-other cases never offset a regression.
+**What WORSE needs.** One case's judge call prefers the base, with all three
+runs of each arm produced. Improvements on other cases never offset a
+regression.
 
-**What BETTER needs.** Nothing re-checks an improvement, so it counts only when
-all three first-pass attempts prefer the candidate. An improvement read in two of
-three is not counted at all: a suite with only two-of-three improvements reads
-NO DIFFERENCE FOUND. A re-check's attempts never count toward an improvement.
+**What BETTER needs.** One case's judge call prefers the candidate, and no
+case read a regression.
 
-The two passes are not independent. They share the web, the grader and the moment, so a grader leaning or a steady difference between dev and a preview can repeat. The false rate behind this rule (roughly 2% to 8% of no-change suites of 9 to 13 cases and up to about 12% at 20, against 16 of 23 measured under the single-pass rule) is an estimate replayed from 23 suite comparisons, not a measurement.
+One judge call per case is still a sample: a grader leaning, or a steady
+difference between dev and a preview, can repeat. Read the reason and the runs
+behind a verdict before deciding what to fix.
 
 A change must be observable in the outputs, not a preference about presentation. Read the cited case and evidence before deciding what to fix.
 
-**VOID** means an arm changed under the suite while it ran: the candidate served a new commit, or dev deployed a change that reaches the suite. Nothing was compared; run it again on a still preview. The job summary's **Arm versions** table lists the commits each arm served.
+**VOID** means an arm changed under the suite while it ran: the candidate served a new commit, or dev deployed a change that reaches the suite. Nothing was compared; run it again on a still preview. The results file's `arms` lists the commits each arm served.
 
-**CAN'T JUDGE** is an execution failure, not a quality verdict. One unjudged pair in either pass fails the suite, even when another case confirms a regression. A pair is unjudged if either arm cannot produce usable output or the grader's call fails after its retries. A grader call whose answer does not parse or meets a rate limit is tried up to 3 times, waiting as long as a rate limit's `retry-after` header asks; any other grading error gets only the AI SDK's own retries. A judged `same` is not a missing judgment. **Why pairs were not judged** counts, per suite, the attempts the base or the candidate failed to answer and the pairs the judge failed to grade: an arm that failed to answer is about that build, a judge that failed to grade is not. Read **Not judged attempts** for the case, attempt, side, run IDs and error. A grader error that used all 3 tries names each try's finish reason and input/output tokens: `length` is an answer cut off at the judge's output cap (128,000 tokens, thinking included) or, rarely, the context window, `content-filter` a model refusal, `stop` a finished answer that still did not parse. A grader error that was never retried counts as `other error`. Fix the cause and run again.
+**A missing arm output or a grader failure fails the case loudly.** The case's test throws, naming the case, the failed side(s) and the error excerpt, or naming the case and the grader error. A grader call whose answer does not parse or meets a rate limit is tried up to 3 times, waiting as long as a rate limit's `retry-after` header asks; any other grading error gets only the AI SDK's own retries. A grader error that used all 3 tries names each try's finish reason and input/output tokens: `length` is an answer cut off at the judge's output cap (128,000 tokens, thinking included) or, rarely, the context window, `content-filter` a model refusal, `stop` a finished answer that still did not parse. A `same` reading is a verdict like any other: **NO DIFFERENCE FOUND**. Fix the cause and run again.
 
 ## Code reference
 
@@ -295,7 +297,6 @@ A change must be observable in the outputs, not a preference about presentation.
 | `BriefingChatAnchor`               | [chatTurns.ts](../packages/judge/src/chatTurns.ts)           | Point a briefing chat at a passage, or at all nulls for the whole briefing. |
 | `PairwiseAgentEvalSuiteDefinition` | [pairwise.ts](../packages/judge/src/pairwise.ts)             | Type a pairwise definition before registration.                             |
 | `PairwiseAgentEvalSuite`           | [pairwise.ts](../packages/judge/src/pairwise.ts)             | Type a defined pairwise suite.                                              |
-| `isPairwiseAgentEvalSuite`         | [pairwise.ts](../packages/judge/src/pairwise.ts)             | Identify a pairwise suite export.                                           |
 | `EvalCase`                         | [pairwise.ts](../packages/judge/src/pairwise.ts)             | Type a pairwise fixture.                                                    |
 | `EvalMode`                         | [pairwise.ts](../packages/judge/src/pairwise.ts)             | Select a Win or Serve identity.                                             |
 | `SuiteProfile`                     | [pairwise.ts](../packages/judge/src/pairwise.ts)             | Describe the test identity and its starting state.                          |

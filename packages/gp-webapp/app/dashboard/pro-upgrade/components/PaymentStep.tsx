@@ -120,6 +120,7 @@ const PlanOrderSummary = ({
     checkoutResult.type === 'success' ? checkoutResult.checkout : null
   const total = checkout ? checkout.total.total.minorUnitsAmount : null
   const discount = checkout?.discountAmounts?.[0]
+  const taxCents = checkout?.total.taxExclusive.minorUnitsAmount ?? 0
   return (
     <div className="flex flex-col gap-2.5 rounded-xl border border-base-border bg-card p-4">
       <div className="flex items-center justify-between gap-3">
@@ -154,6 +155,12 @@ const PlanOrderSummary = ({
           <span className="font-medium text-success-dark">
             &minus;{dollars(discount.minorUnitsAmount)}
           </span>
+        </div>
+      )}
+      {taxCents > 0 && (
+        <div className="flex items-center justify-between gap-3 text-sm">
+          <span>Sales tax</span>
+          <span className="font-medium">{dollars(taxCents)}</span>
         </div>
       )}
       <div className="h-px bg-base-border" />

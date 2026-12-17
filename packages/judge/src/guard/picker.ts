@@ -6,8 +6,6 @@ import type { RowReach } from './codeMap'
 // sanitizer.
 export const MAX_REASON_CHARS = 200
 
-export const PICKER_MODEL = 'anthropic/claude-sonnet-5-5'
-
 // The whole prompt diff's budget (TDD "When the picker fails"). The picker
 // only needs enough of each file to see what moved, and a bigger cap means a
 // bigger, costlier prompt on every guard run.

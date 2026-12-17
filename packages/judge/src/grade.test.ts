@@ -14,26 +14,28 @@ import {
   type GradingPromptRequest,
 } from './general-grader'
 
-const usage = { inputTokens: 10, outputTokens: 4 }
-
 const request: GradingPromptRequest = {
   task: 'Summarize the race.',
-  a: 'base output',
-  b: 'candidate output',
+  a: ['base one', 'base two', 'base three'],
+  b: ['candidate one', 'candidate two', 'candidate three'],
 }
 
 describe('buildGradingPrompt', () => {
-  it('names both outputs and never which arm produced them', () => {
+  it('names both groups, numbers their runs, and never which arm produced them', () => {
     const prompt = buildGradingPrompt(request)
-    expect(prompt).toContain('OUTPUT A\nbase output')
-    expect(prompt).toContain('OUTPUT B\ncandidate output')
+    expect(prompt).toContain(
+      'GROUP A\nRUN 1\nbase one\nRUN 2\nbase two\nRUN 3\nbase three',
+    )
+    expect(prompt).toContain(
+      'GROUP B\nRUN 1\ncandidate one\nRUN 2\ncandidate two\nRUN 3\ncandidate three',
+    )
     expect(prompt).not.toContain('candidate arm')
     expect(prompt).not.toContain('base arm')
   })
 
   it('asks for one preference and rules out style preferences', () => {
     const prompt = buildGradingPrompt(request)
-    expect(prompt).toContain('Answer "A" if output A is materially better')
+    expect(prompt).toContain('Answer "A" if Group A is materially better')
     expect(prompt).toContain('or "same" if neither is')
     expect(prompt).toContain('Ignore preferences about wording, style, tone')
   })
@@ -379,15 +381,15 @@ describe('retryDelayMs', () => {
 })
 
 describe('compareOutputs', () => {
-  it('asks for one preference verdict over the two outputs', async () => {
+  it('asks for one preference verdict over the two groups of runs', async () => {
     const model = jsonModel(
       JSON.stringify({ preference: 'B', reason: 'B cited the source.' }),
     )
     const result = await compareOutputs({
       model,
       task: 'task',
-      a: 'base',
-      b: 'candidate',
+      a: ['base', 'base 2', 'base 3'],
+      b: ['candidate', 'candidate 2', 'candidate 3'],
     })
     expect(result.output).toEqual({
       preference: 'B',
@@ -400,11 +402,11 @@ describe('compareOutputs', () => {
       content: [
         {
           type: 'text',
-          text: expect.stringContaining('OUTPUT A\nbase'),
+          text: expect.stringContaining('GROUP A\nRUN 1\nbase'),
         },
       ],
     })
-    expect(JSON.stringify(calls[0]?.prompt)).toContain('OUTPUT B\\ncandidate')
+    expect(JSON.stringify(calls[0]?.prompt)).toContain('GROUP B\\nRUN 1')
     expect(calls[0]?.tools ?? []).toEqual([])
   })
 
@@ -458,8 +460,8 @@ describe('compareOutputs', () => {
     const result = await compareOutputs({
       model,
       task: 'task',
-      a: 'first',
-      b: 'second',
+      a: ['first'],
+      b: ['second'],
       tools: {
         web_search: tool({
           description: 'search',
