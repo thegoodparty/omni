@@ -958,6 +958,33 @@ describe('DELETE /v1/test-mode/organizations/:slug', () => {
     expect((await service.client.delete(url)).status).toBe(HttpStatus.OK)
   })
 
+  it("deletes an office whose civic panel's history row stays pending", async () => {
+    const created = await createOrg(officeBundle())
+    const panel = await service.prisma.managedCivicPanel.create({
+      data: {
+        organizationSlug: created.slug,
+        inviteMessage: 'Reply JOIN to hear from me.',
+        consentVersion: 'v1',
+        approvedAt: new Date(),
+        goalMembers: 100,
+      },
+    })
+    await service.prisma.outreach.create({
+      data: {
+        organizationSlug: created.slug,
+        outreachType: OutreachType.text,
+        status: OutreachStatus.pending,
+        managedCivicPanelId: panel.id,
+      },
+    })
+
+    const res = await service.client.delete(
+      `/v1/test-mode/organizations/${created.slug}`,
+    )
+
+    expect(res.status).toBe(HttpStatus.OK)
+  })
+
   // The office's priorities go with the org, and a published issue would
   // otherwise stay on the owner's public /people page.
   it('refreshes the public profile that published one of its priorities', async () => {
