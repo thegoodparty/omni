@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { noop } from './noop'
-import { MoreHorizontalIcon } from '@styleguide/components/ui/icons'
+import { IconButton } from '@styleguide'
+import { EllipsisVerticalIcon } from '@styleguide/components/ui/icons'
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -35,16 +36,17 @@ export const MoreMenu = ({
   return (
     <DropdownMenu open={open} onOpenChange={handleOpenChange}>
       <DropdownMenuTrigger asChild>
-        <button
+        <IconButton
           ref={triggerRef}
           type="button"
+          variant="ghost"
+          // 24px, the smallest IconButton, so it stays the size of a card
+          // title's line instead of pushing the title over.
+          size="xSmall"
           aria-label="More options"
-          // 20px, a card title's line height, so it sits level with the
-          // title; the padding keeps the tap target at 32px without moving it.
-          className="text-muted-foreground hover:text-foreground focus-visible:ring-primary-focus -m-1.5 cursor-pointer rounded-md p-1.5 outline-none focus-visible:ring-[3px]"
         >
-          <MoreHorizontalIcon className="size-5" />
-        </button>
+          <EllipsisVerticalIcon />
+        </IconButton>
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align="start"

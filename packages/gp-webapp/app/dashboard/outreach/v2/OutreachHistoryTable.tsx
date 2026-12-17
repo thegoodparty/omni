@@ -7,10 +7,12 @@ import {
   Button,
   Card,
   CheckboxLabel,
+  cn,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
+  EllipsisVerticalIcon,
   IconButton,
   Pagination,
   PaginationContent,
@@ -30,7 +32,6 @@ import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
-  cn,
 } from '@styleguide'
 import {
   ArchiveIcon,
@@ -41,7 +42,6 @@ import {
   PencilIcon,
   PhoneIcon,
   Trash2Icon,
-  MoreHorizontalIcon,
   SlidersHorizontalIcon,
 } from '@styleguide/components/ui/icons'
 import { parseISO } from 'date-fns'
@@ -169,7 +169,7 @@ const RowActionsMenu = ({
                 size="small"
                 aria-label={`More actions for ${row.name || row.title || 'this outreach'}`}
               >
-                <MoreHorizontalIcon className="size-4" />
+                <EllipsisVerticalIcon className="size-4" />
               </IconButton>
             </DropdownMenuTrigger>
           </TooltipTrigger>

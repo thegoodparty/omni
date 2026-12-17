@@ -8,8 +8,8 @@ import {
   DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
+  EllipsisVerticalIcon,
   IconButton,
-  MoreHorizontalIcon,
   PencilIcon,
   Trash2Icon,
   UserIcon,
@@ -286,25 +286,24 @@ export const TurfCard = ({
             holding a single item would be a tap tax, which is the rule this
             directory already records for a draft's Remove.
 
-            HORIZONTAL, and shaped like `ListCard`'s — the CRM's list card is
-            the same object as this one (a card in a list, Edit and Delete
-            behind a corner menu) and is the pattern to follow. Horizontal is
-            what every card and row menu in the app uses; the vertical glyph
-            belongs to the generic `MoreMenu` util. */}
+            Shaped like `ListCard`'s — the CRM's list card is the same object
+            as this one (a card in a list, Edit and Delete behind a corner
+            menu) and is the pattern to follow. Every card and row menu in the
+            app uses the same vertical three dots. */}
           {onEdit ? (
             <>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <Button
+                  <IconButton
                     variant="ghost"
                     size="small"
                     // Leads with "Options" rather than the turf's name, so a query for
                     // the row by name cannot also match this trigger.
                     aria-label={`Options for ${name}`}
-                    className="size-8 shrink-0 p-0"
+                    className="shrink-0"
                   >
-                    <MoreHorizontalIcon className="size-4" />
-                  </Button>
+                    <EllipsisVerticalIcon className="size-4" />
+                  </IconButton>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
                   <DropdownMenuItem

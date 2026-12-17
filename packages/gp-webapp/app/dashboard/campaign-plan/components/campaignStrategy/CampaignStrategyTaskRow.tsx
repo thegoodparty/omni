@@ -263,9 +263,10 @@ const CampaignStrategyTaskRow = ({
           </p>
         )}
       </div>
-      {/* Nudged to center the 20px icon on the title's 24px line. */}
+      {/* The 24px menu button is the title's line height, so it needs no
+          nudge to sit level with the title. */}
       {menuItems.length > 0 && (
-        <div className="shrink-0 pt-0.5">
+        <div className="shrink-0">
           <MoreMenu menuItems={menuItems} />
         </div>
       )}

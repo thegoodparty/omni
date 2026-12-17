@@ -61,7 +61,8 @@ const BASELINES = {
   // -2: the Your story mic and stop buttons are one IconButton.
   // -4: the remove X on a photo (briefing attachment, profile photo, poll
   // and text images) is IconButton neutral.
-  rawElements: 93,
+  // -1: MoreMenu's raw trigger is an IconButton.
+  rawElements: 92,
   hexClasses: 24,
   lucideImporters: 0,
   // 2026-11-11: initial baseline, measured on main.
@@ -98,7 +99,8 @@ const BASELINES = {
   // and Button as they ship.
   // -3: the CRM filter's two remove buttons use IconButton ghost small
   // instead of a Button shrunk to 28px; one more was already gone on main.
-  restyledComponents: 380,
+  // -2: row menus shrunk to 32px (ListCard, TurfCard) are IconButton.
+  restyledComponents: 378,
 }
 
 const PACKAGE_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')

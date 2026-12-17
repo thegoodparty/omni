@@ -285,6 +285,12 @@ Rule 78 came from the priority results "Who answered" redesign on
     icon), never a raw `<button>` or a `Button` shrunk with `size-* p-0`. In
     a card that can also show a `size="small"` menu, both keep the card one
     height. Decided by Eugene 2026-12-16. (earned)
+80. A row or card menu is `IconButton variant="ghost"` with the vertical
+    three dots (`EllipsisVerticalIcon`, 16px): `size="small"` (32px) on cards
+    and rows, `size="xSmall"` (24px) where it sits on a title's line
+    (`MoreMenu`), and a header's own button size where it sits among the
+    header's other buttons (the outreach drawer, 40px). Never the horizontal dots, never a `Button` shrunk with
+    `size-* p-0`. Decided by Eugene 2026-12-16. (earned)
 81. A mobile menu's open and close buttons are `IconButton`: `ghost` (40px
     in the dashboard, `size="large"` on the marketing site), never a raw
     `<button>`. A close X that sits on top of another icon takes the
