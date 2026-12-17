@@ -439,6 +439,28 @@ describe('PriorityStatusService analytics', () => {
     )
   })
 
+  it('names the chosen route on plan completed', async () => {
+    const id = await createPriority()
+    const track = spyTrack()
+
+    await statusService.applyUpdate(id, {
+      steps: PRIORITY_STEP_IDS.map((stepId) => ({
+        id: stepId,
+        state: 'settled' as const,
+        summary: `${stepId} done`,
+      })),
+      route: 'land_use',
+      nextAction: '',
+    })
+
+    expect(track).toHaveBeenCalledWith(
+      service.user.id,
+      'Priorities - Plan Completed',
+      expect.objectContaining({ route: 'land_use' }),
+    )
+    expect((await statusService.read(id)).route).toBe('land_use')
+  })
+
   it('fires a check state change when a check is recorded', async () => {
     const id = await createPriority()
     const track = spyTrack()
@@ -650,6 +672,64 @@ describe('update_priority_status holds the check to being offered', () => {
     summary: 'Rents, not stock',
   }
 
+  const settleThroughOptions = async (id: string) => {
+    const declined = { state: 'declined' as const }
+    await statusService.applyUpdate(id, {
+      steps: [
+        { ...settleDefine, check: declined },
+        { id: 'evidence', state: 'settled', summary: 'Rents up' },
+        { id: 'listen_problem', state: 'settled', summary: 'Heard' },
+        { id: 'options', state: 'settled', summary: 'Two', check: declined },
+        { id: 'listen_options', state: 'settled', summary: 'Backed one' },
+        { id: 'method', state: 'active' },
+      ],
+      nextAction: 'Pick the route',
+    })
+  }
+
+  it('refuses to settle The path without a route', async () => {
+    const id = await createPriority()
+    await settleThroughOptions(id)
+
+    const result = await toolFor(id, () => false).execute({
+      steps: [{ id: 'method', state: 'settled', summary: 'Fund it' }],
+      nextAction: 'Write the budget ask',
+    })
+
+    expect(JSON.stringify(result)).toContain('The path needs a route')
+    const status = await statusService.read(id)
+    expect(stepOf(status, 'method').state).toBe('active')
+    expect(status.route).toBeUndefined()
+  })
+
+  it('settles The path with a route and keeps it on later calls', async () => {
+    const id = await createPriority()
+    await settleThroughOptions(id)
+    const tool = toolFor(id, () => false)
+
+    const result = await tool.execute({
+      steps: [
+        {
+          id: 'method',
+          state: 'settled',
+          summary: 'Fund it',
+          check: { state: 'declined' },
+        },
+      ],
+      route: 'budget',
+      nextAction: 'Find when budget priorities are set',
+    })
+    await tool.execute({
+      steps: [{ id: 'plan', state: 'active' }],
+      nextAction: 'Find when budget priorities are set',
+    })
+
+    expect(result).not.toHaveProperty('error')
+    const status = await statusService.read(id)
+    expect(stepOf(status, 'method').state).toBe('settled')
+    expect(status.route).toBe('budget')
+  })
+
   it('asks what is missing when a gate settles without a check', async () => {
     const id = await createPriority()
 
@@ -686,6 +766,7 @@ describe('update_priority_status holds the check to being offered', () => {
         { id: 'method', state: 'settled', summary: 'Budget line' },
         { id: 'plan', state: 'settled', summary: 'Ask in March' },
       ],
+      route: 'budget',
       nextAction: 'Offer both checks',
     })
 

@@ -66,9 +66,9 @@ For each issue, report:
    - If you find nothing about it, which is common for a very local issue, do not leave it blank. Estimate from the kind of issue, the size and type of place, and the district issue data below. Say BASIS: estimate.
 
 2. FIRST WIN: weeks, months or year_or_more. This is how soon residents could see a first visible step. Judge by who has to say yes before residents see anything, not by how important or how big the issue is:
-   - weeks: the governing body, or the official alone, can act inside one meeting cycle. A vote already on the agenda, a resolution, a pause in enforcement, a temporary amendment, a letter or a hearing request, a public meeting.
-   - months: the governing body acts through a process with stages. A new ordinance through committee and two readings, a budget line, a board process such as health or planning, a study or a pilot.
-   - year_or_more: someone outside the governing body has to say yes, or it needs construction. State or federal review or funding, the courts, voters at the ballot, another government, a capital project.
+   - weeks: the governing body, or the official alone, can act inside one meeting cycle. A vote already on the agenda, a resolution, a council goal or work-plan item, a pause in enforcement, a temporary amendment, a letter or a hearing request, a public meeting.
+   - months: the governing body acts through a process with stages. A new ordinance through committee and two readings, a budget line, a rezoning or plan amendment, a board process such as health or planning, a study or a pilot.
+   - year_or_more: someone outside the governing body has to say yes, or it needs construction. State or federal review or funding, the courts, voters at the ballot, another government, a capital project, a comprehensive plan update.
    - If a source shows where the issue stands today (on an agenda, in committee, in court, under state review), judge from that and say BASIS: local_sources with its URL. Otherwise judge from the kind of issue and say BASIS: estimate.
 
 3. RECAP PHRASE: a short phrase, 2 to 7 words, that completes the sentence "We'll help you make progress on ___." Name the thing itself, in plain words, lower case except proper nouns, with no period. Examples: "slowing the traffic on Day Avenue", "Sunday hours at Forbes Library", "housing people can afford", "the flyering ordinance".

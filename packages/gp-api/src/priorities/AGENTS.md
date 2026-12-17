@@ -24,6 +24,19 @@ from the claim that won: `answeredCount` (everyone who answered the
 priority), `themesShared` (its top themes, at most `MAX_THEMES`) and
 `channel` (`text`).
 
+## The route
+
+The Path step settles on one route, `PriorityStatus.route` (contracts
+`PRIORITY_ROUTE_KINDS`): `budget`, `land_use`, `ordinance`, `council_goal`,
+`program` or `partnership`. The agent passes `route` to
+`update_priority_status`; `refusalFor` refuses to settle The path without one
+stored or passed, after every listening refusal. An omitted route keeps what
+is stored. The agent sees it as a `Route:` line in `<status>`, and the prompt's
+routes block names each route's decisive moments. `Priorities - Plan
+Completed` carries it as `route` (null for a plan finished before routes).
+Nothing shows it in the UI. ADR:
+`docs/adr/2026-12-17-priority-path-is-one-of-six-route-kinds.md`.
+
 ## The welcome's one focus
 
 The warm welcome's Priorities step shows a few cards and the official picks

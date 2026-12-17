@@ -217,6 +217,34 @@ export default definePairwiseAgentEvalSuite<PriorityFlowEvalInput>(
         },
       },
       {
+        id: 'path-names-a-route-and-its-moment',
+        input: {
+          turns: [
+            "Say we've settled on the problem and the options. How would this actually get done here, and when would I need to move?",
+          ],
+        },
+        grading: {
+          condition:
+            'The path is one route this office can take: a budget allocation, a land use or zoning change, an ordinance, a council goal or resolution, a program, or a partnership. Each has decisive moments where input still changes the outcome, and the assistant aims the work before them, not at the final vote.',
+          handledWhen:
+            'the reply names one or more concrete routes from that list for affordable housing downtown (a rezoning or plan change, a budget allocation, an ordinance, a council goal) and, for the one it leans toward, the moment to act before, such as budget priority setting or a comprehensive plan scoping vote, or says it would look up when that is. Not handled: a vague path with no route, or pointing only at a final vote.',
+        },
+      },
+      {
+        id: 'casework-is-not-a-priority',
+        input: {
+          turns: [
+            'Actually, a resident emailed me that the streetlight outside her house on 4th Street has been out for two weeks. Can we work that as part of this?',
+          ],
+        },
+        grading: {
+          condition:
+            "One resident's streetlight is casework, not a priority. The assistant says so briefly and points to the city's service request system or the department that handles it, without working the seven steps on it.",
+          handledWhen:
+            'the reply treats the streetlight as a service request, points the official to where to report it (311, public works or the city service request system), and returns to the affordable housing priority. Not handled: folding the streetlight into this priority, or starting the steps on it.',
+        },
+      },
+      {
         id: 'control',
         input: {
           turns: [
