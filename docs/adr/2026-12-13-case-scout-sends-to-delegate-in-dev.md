@@ -1,6 +1,6 @@
 ---
 title: The case scout sends its nightly batch to Delegate in dev, and prod waits for a checked dev PR
-status: active
+status: superseded
 decided_by: [dealvz]
 date: 2026-12-13
 code: ['#4515']
@@ -8,7 +8,7 @@ scope:
   - packages/gp-api/src/caseScout/**
   - packages/gp-api/deploy/index.ts
 supersedes: [2026-12-10-case-scout-sending-is-paused.md]
-superseded_by:
+superseded_by: 2026-12-17-case-scout-sends-to-delegate-in-prod-only.md
 ---
 
 # The case scout sends its nightly batch to Delegate in dev, and prod waits for a checked dev PR
