@@ -444,10 +444,17 @@ export class ManagedPanelWaveJobService extends createPrismaBase(
   // left `pending` is resumed by claimFree, and one already handed off is
   // only marked.
   private async send(
-    enrollment: Enrollment,
+    enrollmentAtStart: Enrollment,
     waveId: string,
     now: Date,
   ): Promise<WaveStep> {
+    // Read again now the wave exists: an invite edit that landed before the
+    // wave was drawn is in it, and one after is refused under the draw lock.
+    const { inviteMessage } = await this.model.findUniqueOrThrow({
+      where: { id: enrollmentAtStart.id },
+      select: { inviteMessage: true },
+    })
+    const enrollment = { ...enrollmentAtStart, inviteMessage }
     const agent = await this.agentPlan(enrollment, now)
     const existing = await this.client.outreach.findUnique({
       where: { managedPanelWaveId: waveId },
