@@ -301,6 +301,10 @@ Rule 78 came from the priority results "Who answered" redesign on
     top right corner, never a hand-built circle in white, red or dark. A
     photo that is not saved yet needs no red to be removed. Decided by Eugene
     2026-12-16. (earned)
+84. Never widen a `Button` with extra side padding (`px-8` to `px-16`). A
+    button sized to its text keeps the size's own padding; a main action
+    that should read wider gets `min-w-60` (240px), `md:min-w-60` when it is
+    full width on phone. Decided by Eugene 2026-12-17. (earned)
 
 ---
 
