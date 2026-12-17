@@ -1,7 +1,7 @@
 ---
 title: Plan checkout places buyers by billing address and taxes them with Stripe Tax
 status: active
-decided_by: [agent]
+decided_by: [bryclevgp]
 date: 2026-12-17
 code: ['#4648']
 scope:
