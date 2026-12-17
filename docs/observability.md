@@ -171,7 +171,9 @@ Every log line gp-api writes passes through `redactLine`
 (`Authorization: Bearer x`), in the JSON-serialized header bag pino emits for an
 Axios error (`"Authorization":"JWT x"`), and in the escaped form a caller
 produces by `JSON.stringify`-ing an error into a log message. Schemes are left
-visible; the credential becomes `[REDACTED]`.
+visible; the credential becomes `[REDACTED]`. Configured values are matched as
+strings, including their JSON-escaped form. Keep secret values out of regular
+expressions: a CPU profile can export the regex source as a frame name.
 
 The hook only protects _logs_. Anything that leaves the process another way —
 Slack notifications, Faro payloads, SQS payloads, HTTP responses — is not
