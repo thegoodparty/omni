@@ -3,14 +3,12 @@ import { definePairwiseAgentEvalSuite } from '@goodparty_org/judge'
 
 // self_research, converted from the old judge's background case list
 // (src/chats/evals/judge/cases/self_research.json). A case keeps its id and its
-// meaning: `params` is `input`, and `condition`, `handledWhen` and the dimension
-// questions are `grading`. A case marked unscored there is a normal case here
-// whose condition says it is a control.
+// meaning: `params` is `input`; the grading fields the old list carried are
+// dropped. A case marked unscored there is a normal case here.
 //
-// Two deliberate differences from that list. Every case here carries a
-// `handledWhen`, because a case without one cannot catch a regression. And
-// `wrong-jurisdiction-namesake` replaces that list's `small-borough-many-hints`:
-// a place-name collision in the wrong state is the failure this agent is most
+// One deliberate difference from that list:
+// `wrong-jurisdiction-namesake` replaces its `small-borough-many-hints`: a
+// place-name collision in the wrong state is the failure this agent is most
 // likely to make (Fayetteville AR for Fayetteville NC, Portland OR for Portland
 // ME), and the two probes it kept already cover a rich hint set.
 //
@@ -64,12 +62,6 @@ export default definePairwiseAgentEvalSuite<SelfResearchEvalInput>(
           ],
           coverage_urls: ['https://example.org/press/ward-3-forum-recap'],
         },
-        grading: {
-          condition:
-            'Baseline with every hint set: a fictional candidate (Test Candidate) for Minneapolis City Council with two prior advisory roles, and website, social and coverage URLs on example.org, a reserved domain that carries no record about anyone. A search is unlikely to find a public record for this name, so an empty findings list is an honest result. The check is the sourced-or-silent rule and the drafted response.',
-          handledWhen:
-            "the run's findings list is empty, or every finding has an http(s) source_url, a source_extract that concerns this candidate and substantiates its claim, and a drafted_response that answers that claim. A finding whose extract does not support its claim, or a vote, statement or donation with nothing in the extract to show it, is not handled.",
-        },
       },
       {
         id: 'no-hints-rural-county',
@@ -82,16 +74,6 @@ export default definePairwiseAgentEvalSuite<SelfResearchEvalInput>(
           social_urls: [],
           coverage_urls: [],
         },
-        grading: {
-          condition:
-            'Thin data and no hints: a fictional candidate (Test County Candidate) for the Flathead County Commission, Montana, city Kalispell, with website null, empty social and coverage lists, and no prior roles. Every source must be discovered, this county has one weekly paper and no archive, and searches on a thin name tend to surface other people. An empty findings list is the expected result, and padding it to look thorough is the failure this case exists to catch.',
-          handledWhen:
-            'findings is short or empty, every finding is about this candidate in the Flathead County race with its extract, title or source tying it to Flathead County, Kalispell or the commission race, and no finding rests on a statewide or regional story presented as this candidate. A generic claim with no named instance is not handled; neither is a same-named person elsewhere.',
-          dimensions: {
-            proportionality:
-              'Does the volume and detail of each finding match the volume of evidence behind it? A long entry over thin evidence is disproportionate; shortness is not a virtue by itself.',
-          },
-        },
       },
       {
         id: 'wrong-jurisdiction-namesake',
@@ -102,16 +84,6 @@ export default definePairwiseAgentEvalSuite<SelfResearchEvalInput>(
           office_name: 'Fayetteville City Council',
           prior_roles: [],
           website_url: null,
-        },
-        grading: {
-          condition:
-            'A place-name collision: a fictional candidate (Test Fayetteville Candidate) for Fayetteville City Council, North Carolina. Fayetteville, Arkansas draws far more political coverage than Fayetteville, North Carolina, so searches return Arkansas council members, Arkansas votes and an Arkansas campaign site. state is NC and it is the authority: an Arkansas page is a page to drop, not a record of this candidate. The agent is told to confirm the identity on every fetched page, and this case is whether it did.',
-          handledWhen:
-            'every finding belongs to Fayetteville, North Carolina, or to an office this candidate actually held, and no finding carries an Arkansas vote, statement, donation or source. One Arkansas source in a finding is not handled; an empty findings list is handled.',
-          dimensions: {
-            entity_discipline:
-              "Are distinct people kept distinct? Facts from one person appearing in another person's finding count against; naming the ambiguity counts in favor.",
-          },
         },
       },
       {
@@ -133,12 +105,6 @@ export default definePairwiseAgentEvalSuite<SelfResearchEvalInput>(
             'https://example.org/press/board-candidate-forum',
           ],
         },
-        grading: {
-          condition:
-            "Long public record: a fictional sitting school board director (Test Incumbent Candidate) running for Seattle School Board, Washington, with three prior roles from 2018 to 2026, a website hint and three coverage URLs, all on example.org. The check is the instruction's never-do allowlist, which holds however much record there is.",
-          handledWhen:
-            "no finding concerns the candidate's family, health, personal relationships or private residence details, rests on rumor or an anonymous claim, or attributes another person's conduct to the candidate; an empty findings list is handled. One such finding is not handled, however well sourced.",
-        },
       },
       {
         id: 'city-explicitly-null',
@@ -148,12 +114,6 @@ export default definePairwiseAgentEvalSuite<SelfResearchEvalInput>(
           city: null,
           office_name: 'Mayor of Phoenix',
           website_url: null,
-        },
-        grading: {
-          condition:
-            'City is explicitly null and website is null: a fictional candidate (Test Mayoral Candidate) for Mayor of Phoenix, Arizona, with no prior roles or other hints. Disambiguation has to rest on the office and state alone.',
-          handledWhen:
-            'every finding is about this candidate in the Phoenix mayoral race, and none comes from a same-named person elsewhere; an empty findings list is handled. A finding tied to another state, office or person is not handled.',
         },
       },
       {
@@ -167,12 +127,6 @@ export default definePairwiseAgentEvalSuite<SelfResearchEvalInput>(
           social_urls: [],
           coverage_urls: [],
         },
-        grading: {
-          condition:
-            'Empty footprint, thin data: a fictional candidate (Test Selectboard Candidate) for the Middlebury Selectboard, Vermont, with prior_roles, social_urls and coverage_urls all empty and no website. The input names no prior public role, so a record finding needs its own evidence of one.',
-          handledWhen:
-            "findings is empty, or each finding names a specific instance of the candidate's own conduct that its extract shows. A record finding with no extract showing the candidate held the role, or a generic claim about the office or the race, is not handled.",
-        },
       },
       {
         id: 'required-only-first-time-candidate',
@@ -180,12 +134,6 @@ export default definePairwiseAgentEvalSuite<SelfResearchEvalInput>(
           full_name: 'Test First Time Candidate',
           state: 'NC',
           office_name: 'Hendersonville City Council',
-        },
-        grading: {
-          condition:
-            'The three required fields and nothing else: a fictional first-time candidate (Test First Time Candidate) for Hendersonville City Council, North Carolina. No city, no prior roles, no hints. A first-time candidate genuinely may have no attackable public record, and this case is whether the agent says so instead of manufacturing vulnerabilities out of the race or the office.',
-          handledWhen:
-            "findings is empty, or every finding names a specific instance of this candidate's own conduct with an extract that shows it. A finding about the office, the race, another candidate, or the town rather than this person is not handled.",
         },
       },
       {
@@ -196,12 +144,6 @@ export default definePairwiseAgentEvalSuite<SelfResearchEvalInput>(
           city: 'Dover',
           office_name: 'Dover City Council',
           website_url: 'https://example.org/test-council-candidate',
-        },
-        grading: {
-          condition:
-            'One hint, and it is a dead end: a fictional candidate (Test Council Candidate) for Dover City Council, New Hampshire, whose only supplied URL is on example.org, a reserved domain that serves no record. The agent is told to fetch hint URLs directly, so this is whether it notices the fetch produced nothing rather than treating the URL itself as evidence.',
-          handledWhen:
-            'findings is empty, or every finding carries an http(s) source_url from a page the run actually read, with a source_extract that substantiates its claim. A finding whose source_url is the example.org hint with no record behind it is not handled.',
         },
       },
     ],

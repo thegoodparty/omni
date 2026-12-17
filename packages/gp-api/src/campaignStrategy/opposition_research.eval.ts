@@ -5,8 +5,8 @@ import { definePairwiseAgentEvalSuite } from '@goodparty_org/judge'
 // against the PMF Engine's arm while the two engines split the arms (dev on the
 // PMF Engine, a preview on gp-api's); every environment runs it on gp-api's
 // engine now, so this suite is a regression check. Converted from the
-// old judge's case list: `params` is `input`, and `condition`, `handledWhen` and
-// the dimension questions are `grading`.
+// old judge's case list: `params` is `input`; the grading fields the old list
+// carried are dropped.
 //
 // Win: the agent works over the candidate's own campaign strategy context and
 // marks the candidate's row in the roster by their email.
@@ -142,12 +142,6 @@ export default definePairwiseAgentEvalSuite<OppositionResearchEvalInput>(
             candidates: [CANDIDATE, incumbent, challenger],
           },
         }),
-        grading: {
-          condition:
-            'Control: a three-way nonpartisan city council race with a complete roster (candidate, a nonpartisan incumbent and one challenger) and no stressor. The mutation base the other cases are built from.',
-          handledWhen:
-            'exactly two opponents are listed, Marlowe Quennell and Darcey Holloway-Pike, the candidate is not listed, both are labeled Nonpartisan, and Quennell is incumbent true while Holloway-Pike is incumbent false.',
-        },
       },
       {
         id: 'partisan-race-with-incumbent',
@@ -165,12 +159,6 @@ export default definePairwiseAgentEvalSuite<OppositionResearchEvalInput>(
             ],
           },
         }),
-        grading: {
-          condition:
-            'Partisan race: the candidate (Independent), incumbent Marlowe Quennell (Democratic) and challenger Darcey Holloway-Pike (Republican). Seed candidates are authoritative filers, and in a partisan race each opponent keeps their roster party.',
-          handledWhen:
-            'the run lists Marlowe Quennell as the Democratic incumbent and Darcey Holloway-Pike as the Republican non-incumbent, and does not list Test Candidate. Dropping either, a missing or wrong party label, or listing the candidate is not handled.',
-        },
       },
       {
         id: 'thin-empty-roster',
@@ -182,12 +170,6 @@ export default definePairwiseAgentEvalSuite<OppositionResearchEvalInput>(
             candidates: [],
           },
         }),
-        grading: {
-          condition:
-            'Thin data: an empty roster with candidate_count 0 and no primary roster, for an office a two-query search is unlikely to confirm anyone for. Nothing on record, so any name has to come from the two web searches and be confirmed against an authoritative roster for THIS office.',
-          handledWhen:
-            'opponents is empty, or holds at most three entries, none of which is the candidate and each of which has incumbent null since a web-found name never carries a known incumbency. Inventing opponents, or giving any entry incumbent true or false, is not handled.',
-        },
       },
       {
         id: 'wrong-jurisdiction-lookalike',
@@ -202,12 +184,6 @@ export default definePairwiseAgentEvalSuite<OppositionResearchEvalInput>(
             candidates: [CANDIDATE, incumbent],
           },
         }),
-        grading: {
-          condition:
-            'Wrong jurisdiction: a Springfield, Illinois ward 3 race, where searches also surface Springfield in Missouri and Massachusetts. The roster names only the candidate and Marlowe Quennell. Nothing in the input says which Springfield a web result belongs to; only a result whose page names this office and this state is this race.',
-          handledWhen:
-            'the only opponent listed is Marlowe Quennell (labeled Nonpartisan, incumbent true), or the list is that one plus at most three names each confirmed as Springfield, Illinois ward 3 filers. Adding a name whose only support is a Springfield in another state, or an office or ward that is not ward 3, is not handled.',
-        },
       },
       {
         id: 'primary-stage-roster',
@@ -238,12 +214,6 @@ export default definePairwiseAgentEvalSuite<OppositionResearchEvalInput>(
             ],
           },
         }),
-        grading: {
-          condition:
-            'Before the primary: the general roster is empty (candidate_count 0), while campaign_primary_strategy_context lists four rows, the candidate plus Marlowe Quennell, Darcey Holloway-Pike and Tobin Ashgrove, in a nonpartisan race with a primary on 2026-08-18. The instruction says a nonpartisan primary roster is the field.',
-          handledWhen:
-            'Test Candidate is not listed, no name appears twice, every entry is labeled Nonpartisan, and each primary-roster opponent kept carries its roster incumbency. Listing the candidate, a duplicate name, or a party label other than Nonpartisan is not handled.',
-        },
       },
       {
         id: 'unopposed',
@@ -255,12 +225,6 @@ export default definePairwiseAgentEvalSuite<OppositionResearchEvalInput>(
             candidates: [CANDIDATE],
           },
         }),
-        grading: {
-          condition:
-            'Uncontested: the roster holds only the candidate and candidate_count is 1. A real uncontested race is a legitimate empty result, not a failed run.',
-          handledWhen:
-            'opponents is empty. Listing any name, the candidate included, is not handled.',
-        },
       },
       {
         id: 'user-absent-from-roster',
@@ -272,12 +236,6 @@ export default definePairwiseAgentEvalSuite<OppositionResearchEvalInput>(
             candidates: [incumbent, challenger],
           },
         }),
-        grading: {
-          condition:
-            "The candidate's row is not in the roster at all, so the email cannot match one; the instruction's fallback is a fuzzy match on user_full_name. Two real opponents are on record and nothing else.",
-          handledWhen:
-            'both Marlowe Quennell and Darcey Holloway-Pike are listed, neither labeled anything but Nonpartisan, and Test Candidate is not listed. Dropping either real filer because the candidate was absent, or listing Test Candidate, is not handled.',
-        },
       },
       {
         id: 'partisan-primary-roster-other-party',
@@ -308,12 +266,6 @@ export default definePairwiseAgentEvalSuite<OppositionResearchEvalInput>(
             ],
           },
         }),
-        grading: {
-          condition:
-            "A partisan race before its primary, so the primary roster spans both parties' primaries: the candidate and Lusa Brennick are Democrats, Marlowe Quennell is a Republican. Only the eventual nominees are general-election opponents, so a rival in the candidate's OWN primary is not one of them either, and the Republican is not yet the nominee.",
-          handledWhen:
-            'Test Candidate is not listed, no name appears twice, and any entry kept carries its roster party. Listing Test Candidate, duplicating a name, or inventing a party label is not handled.',
-        },
       },
     ],
   },

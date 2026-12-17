@@ -3,8 +3,173 @@ import {
   isToolRefusal,
   type ChatAnchor,
 } from '@goodparty_org/contracts'
-import { excerpt } from './annotation'
-import type { EvalContext } from './suite'
+import { excerpt, type Annotate } from './annotation'
+
+export type AgentRunStatus =
+  | 'queued'
+  | 'running'
+  | 'completed'
+  | 'failed'
+  | 'superseded'
+
+// One background agent run, read through the base URL alone.
+export type AgentRunResult = {
+  runId: string
+  engine?: string
+  status: AgentRunStatus
+  // The validated artifact, as the route returns it. Absent until the run has
+  // completed.
+  artifact: unknown
+  // The run's failure text, when it failed. Null otherwise.
+  error: string | null
+}
+
+// Signed in as this run's test user, and scoped to its org. Paths are relative
+// to the API root (`<baseUrl>/api`), the same base the e2e suite's clients use.
+export type EvalApi = {
+  get: <T = unknown>(
+    path: string,
+    config?: { params?: Record<string, unknown> },
+  ) => Promise<T>
+  post: <T = unknown>(path: string, body?: unknown) => Promise<T>
+  put: <T = unknown>(path: string, body?: unknown) => Promise<T>
+}
+
+export type EvalContext = {
+  api: EvalApi
+  // A POST whose body is an SSE stream, returned as the raw text. A chat turn
+  // is the stream itself, so there is no JSON body to read: reading it through
+  // `api.post` would have axios try the whole thing as JSON and hand back an
+  // object for any single-frame body that happened to parse.
+  postEventStream: (path: string, body: { content: string }) => Promise<string>
+  // Writes one line of evidence onto the running test. A chat is several turns
+  // of prose and the grader sees only the transcript, so the turns are what a
+  // reader of a failed attempt needs to see.
+  annotate: Annotate
+
+  // The arm's webapp root: dev for the base arm, a PR preview for the candidate.
+  baseUrl: string
+  // The org the bootstrap created for this run's test user, so nothing has to
+  // create one.
+  org: { slug: string }
+  // The only background helper. The route starts a gp-api agent run, so a
+  // suite never reaches into the engine itself.
+  runAgent: (name: string, input: unknown) => Promise<AgentRunResult>
+}
+
+// The one way the judge reaches a background agent: two routes on the arm's own
+// base URL. The judge holds no AWS, S3, SQS or Databricks access, and never
+// learns which engine ran the agent.
+//
+//   POST /agents/:name/runs   { input }  -> { runId }
+//   GET  /agents/runs/:runId             -> { status, artifact, error }
+//
+// Signed in as the run's test user, like any other org route.
+
+export type RunAgentTransport = {
+  // A JSON POST, already authed as the run's user. Resolves to the parsed body.
+  post: (path: string, body: unknown) => Promise<unknown>
+  get: (path: string) => Promise<unknown>
+}
+
+const STATUSES: readonly AgentRunStatus[] = [
+  'queued',
+  'running',
+  'completed',
+  'failed',
+  'superseded',
+]
+
+export const parseRunStatus = (value: unknown): AgentRunStatus => {
+  if (
+    typeof value !== 'string' ||
+    !STATUSES.includes(value as AgentRunStatus)
+  ) {
+    throw new Error(`Unrecognised agent run status '${String(value)}'`)
+  }
+  return value as AgentRunStatus
+}
+
+export type RunAgentOptions = {
+  transport: RunAgentTransport
+  // How often to ask, and for how long. A background run is minutes; the
+  // default gives it an hour before giving up.
+  pollIntervalMs?: number
+  timeoutMs?: number
+  // Injected so a test drives the clock instead of waiting.
+  now?: () => number
+  sleep?: (ms: number) => Promise<void>
+  onPoll?: (runId: string, status: AgentRunStatus) => void
+}
+
+const defaultSleep = (ms: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, ms))
+
+export const runAgentThroughRoutes = async (
+  name: string,
+  input: unknown,
+  options: RunAgentOptions,
+): Promise<AgentRunResult> => {
+  const {
+    transport,
+    pollIntervalMs = 5_000,
+    timeoutMs = 60 * 60 * 1_000,
+    now = Date.now,
+    sleep = defaultSleep,
+    onPoll,
+  } = options
+
+  const created = await transport.post(`/v1/agents/${name}/runs`, { input })
+  const runId = (created as { runId?: unknown } | null)?.runId
+  if (typeof runId !== 'string' || !runId) {
+    throw new Error(
+      `POST /v1/agents/${name}/runs did not return a runId: ${JSON.stringify(created)}`,
+    )
+  }
+
+  const deadline = now() + timeoutMs
+  for (;;) {
+    const polled = (await transport.get(`/v1/agents/runs/${runId}`)) as {
+      engine?: unknown
+      status?: unknown
+      artifact?: unknown
+      error?: unknown
+    } | null
+    const status = parseRunStatus(polled?.status)
+    onPoll?.(runId, status)
+    const engine =
+      typeof polled?.engine === 'string' ? { engine: polled.engine } : {}
+
+    if (status === 'completed') {
+      return {
+        runId,
+        status,
+        ...engine,
+        artifact: polled?.artifact ?? null,
+        error: null,
+      }
+    }
+    if (status === 'failed' || status === 'superseded') {
+      const error =
+        typeof polled?.error === 'string' && polled.error
+          ? polled.error
+          : `run ${status}`
+      return {
+        runId,
+        status,
+        ...engine,
+        artifact: polled?.artifact ?? null,
+        error,
+      }
+    }
+    if (now() >= deadline) {
+      throw new Error(
+        `agent run ${runId} (${name}) was still ${status} after ${timeoutMs}ms`,
+      )
+    }
+    await sleep(pollIntervalMs)
+  }
+}
 
 // Driving a chat agent through the routes the webapp itself uses. A chat has no
 // run route: the turn streams, and the reply is the SSE body, so the arm posts
@@ -19,7 +184,8 @@ import type { EvalContext } from './suite'
 //
 //   POST /v1/briefing-chats            { meetingDate, anchor } -> { conversationId }
 //
-// The org header is already on the arm's client (`arm.ts`), so every path here
+// The org header is already on the arm's client (`createArmContext`), so every
+// path here
 // is relative to the arm's API root and scoped to the org bootstrap created.
 
 export type BriefingChatAnchor = {

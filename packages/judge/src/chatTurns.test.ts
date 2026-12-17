@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { chatTurns, type ChatTurnsInput } from './chatTurns'
-import type { EvalApi, EvalContext } from './suite'
+import type { EvalApi, EvalContext } from './chatTurns'
 
 // A fake arm: the chat routes over an in-memory counter, and the SSE body built
 // the way the controllers build it — one `data: <json>\n\n` per chunk.

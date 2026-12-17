@@ -1,6 +1,6 @@
 ---
 title: A suite is WORSE only when a case repeats a strong regression
-status: active
+status: superseded
 decided_by: [dealvz]
 date: 2026-11-30
 code: ['#4146']
@@ -10,7 +10,7 @@ scope:
   - packages/judge/src/reporter.ts
   - packages/judge/src/noiseList.ts
 supersedes: ['2026-11-25-judge-verdicts-follow-confirmed-case-changes.md']
-superseded_by:
+superseded_by: 2026-12-17-the-pairwise-grader-is-one-holistic-verdict.md
 ---
 
 # A suite is WORSE only when a case repeats a strong regression

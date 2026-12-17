@@ -3,8 +3,8 @@ import type { AddressInfo } from 'node:net'
 import axios from 'axios'
 import type { CreateTestUserOptions, TestUser } from '@goodparty_org/test-users'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { forgetResolvedApiRoots } from './apiRoot'
-import { createPreviewContext } from './previewContext'
+import { forgetResolvedApiRoots } from './arm'
+import { createPreviewContext } from './arm'
 
 // A loopback server standing in for a PR's gp-api preview: `/v1` at its root,
 // the readiness page the API root is resolved from, and one org-scoped route.

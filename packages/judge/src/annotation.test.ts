@@ -1,10 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  excerpt,
-  renderValue,
-  suiteVerdictAnnotation,
-  summarizePrompt,
-} from './annotation'
+import { excerpt, renderValue, summarizePrompt } from './annotation'
 
 // A long case id is the shape the retired catch-all pattern ate: an unbroken run
 // of 32 URL-safe characters is ordinary text here, and a report a reader cannot
@@ -40,14 +35,5 @@ describe('renderValue', () => {
   it('prints a string as itself and anything else as JSON', () => {
     expect(renderValue('plain')).toBe('plain')
     expect(renderValue({ passed: true })).toBe('{\n  "passed": true\n}')
-  })
-})
-
-describe('suiteVerdictAnnotation', () => {
-  it('is JSON a reader can parse back', () => {
-    const verdict = { label: 'WORSE', confirmed: [{ caseId: LONG_CASE_ID }] }
-    const { type, message } = suiteVerdictAnnotation(verdict)
-    expect(type).toBe('pairwise-verdict')
-    expect(JSON.parse(message)).toEqual(JSON.parse(JSON.stringify(verdict)))
   })
 })
