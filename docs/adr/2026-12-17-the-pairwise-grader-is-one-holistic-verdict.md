@@ -8,6 +8,7 @@ scope:
   - packages/judge/**
 supersedes:
   - 2026-11-30-a-suite-is-worse-only-when-a-case-repeats-a-strong-regression.md
+  - 2026-12-04-every-pairwise-attempt-must-be-judged.md
   - 2026-12-07-a-suite-is-better-only-when-an-improvement-holds-in-all-three-pairs.md
 superseded_by:
 ---
@@ -32,15 +33,23 @@ A regression is confirmed when at least two of three first-pass attempts prefer
 the base; a re-check of that case must confirm it, with at least 5 of the 6
 attempts preferring the base and none preferring the candidate, and the case not
 on the noise list. An improvement is confirmed only when all three first-pass
-attempts prefer the candidate. CAN'T JUDGE on any unjudged pair and VOID when
-the candidate's commit moves between the suite's start and end stand. The
+attempts prefer the candidate. Every pair in either pass must earn a judgment: an
+arm that produced no usable output, or a grader call that still failed after its
+retries, leaves a pair unjudged, and any unjudged pair fails its case and the
+suite as CAN'T JUDGE (a judged tie counts as judged). The report keeps the
+evidence from judged pairs and names each missed pair. The suite is VOID when
+the candidate's commit moves between the suite's start and end. The
 possible-regression and possible-improvement reporting taxonomies are removed;
 the noise list is a flat set of `suite/case` keys.
 
 The PR guard keeps registering pairwise suites as skipped while
 [ADR 2026-12-09](2026-12-09-the-pr-guard-runs-preview-backed-assertions.md)
 stands. The case stability check, the pass-rule consistency CLI, the stop file
-and the dead guard-verdict CLI are removed.
+and the dead guard-verdict CLI are removed. There is no invocation-wide stop
+file shared between suites: a grader error that is not retryable (a refused
+credential, for one) is thrown on its first try, and any grader failure leaves
+that pair unjudged and fails its case as CAN'T JUDGE while other cases still
+run.
 
 ## Context
 
