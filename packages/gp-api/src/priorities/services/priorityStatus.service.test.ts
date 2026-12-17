@@ -435,7 +435,11 @@ describe('PriorityStatusService analytics', () => {
     expect(track).toHaveBeenCalledWith(
       service.user.id,
       'Priorities - Plan Completed',
-      expect.objectContaining({ priorityId: id, trigger: 'agent' }),
+      expect.objectContaining({
+        priorityId: id,
+        trigger: 'agent',
+        route: null,
+      }),
     )
   })
 
@@ -702,7 +706,7 @@ describe('update_priority_status holds the check to being offered', () => {
     expect(status.route).toBeUndefined()
   })
 
-  it('settles The path with a route and keeps it on later calls', async () => {
+  it('settles The path with a route and re-settles it on the stored one', async () => {
     const id = await createPriority()
     await settleThroughOptions(id)
     const tool = toolFor(id, () => false)
@@ -719,12 +723,13 @@ describe('update_priority_status holds the check to being offered', () => {
       route: 'budget',
       nextAction: 'Find when budget priorities are set',
     })
-    await tool.execute({
-      steps: [{ id: 'plan', state: 'active' }],
+    const resettled = await tool.execute({
+      steps: [{ id: 'method', state: 'settled', summary: 'Fund it in FY27' }],
       nextAction: 'Find when budget priorities are set',
     })
 
     expect(result).not.toHaveProperty('error')
+    expect(resettled).not.toHaveProperty('error')
     const status = await statusService.read(id)
     expect(stepOf(status, 'method').state).toBe('settled')
     expect(status.route).toBe('budget')
