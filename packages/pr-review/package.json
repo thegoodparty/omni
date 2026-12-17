@@ -13,7 +13,7 @@
     "@aws-sdk/credential-provider-node": "3.972.97",
     "ai": "^6.0.182",
     "tsx": "^4.22.4",
-    "zod": "3.25.76"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@goodparty_org/judge": "*",

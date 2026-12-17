@@ -49,6 +49,8 @@ The linked Actions run keeps `review.json` as an artifact for 90 days. It contai
 
 GitHub OIDC uses the existing `AWS_ROLE_ARN` with a short-lived session scoped to Bedrock inference through US Claude profiles. The job passes those credentials only to the review or eval step. No provider API key is needed.
 
+The root Zod dependency supplies the hoisted AI SDK's peer dependency in the reviewer-only production install; the workspace declares the same version range for its own schemas.
+
 Use the newest record per PR head when measuring the pilot. Count human-confirmed false blocks, and have a human review a sample of **Would allow** results for misses. Track incomplete reviews separately. To measure what the reviewer adds, compare each confirmed finding with the [existing design-system ratchet](../packages/gp-webapp/AGENTS.md#styleguide) on the same head. Mark which confirmed findings the ratchet would have caught; a green ratchet alone does not establish that a finding is correct. Save the JSON records before they expire if the pilot runs longer than the retention window.
 
 ## Reusing the runner
