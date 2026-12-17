@@ -2,8 +2,11 @@ import { BadGatewayException, GatewayTimeoutException } from '@nestjs/common'
 import { Test, TestingModule } from '@nestjs/testing'
 import { HttpService } from '@nestjs/axios'
 import { AxiosError } from 'axios'
+import { measureEventLoopReplay } from '@/shared/test-utils/eventLoopReplay'
 import JSZip from 'jszip'
 import { PinoLogger } from 'nestjs-pino'
+import { once } from 'node:events'
+import { createServer, get, type IncomingMessage } from 'node:http'
 import { Readable } from 'node:stream'
 import { of, throwError } from 'rxjs'
 import { createMockLogger } from 'src/shared/test-utils/mockLogger.util'
@@ -181,6 +184,72 @@ describe('PeerlyJobResultsService', () => {
   describe('fetchInboundCdrRows', () => {
     const CDR_LINK = 'https://storage.googleapis.com/cdr-reports-v2/x.csv'
 
+    it.skipIf(!process.env.EVENT_LOOP_REPLAY_LOG).each(['loopback', 'eager'])(
+      'replays a 61 MB Peerly report over %s',
+      async (delivery) => {
+        mockReportLink(CDR_LINK)
+        const sent = { Direction: 'sent', Content: 'x'.repeat(140) }
+        const reply = { Direction: 'received', Content: 'synthetic reply' }
+        const block =
+          '\n' +
+          csvOf(CDR_HEADERS, [...Array.from({ length: 99 }, () => sent), reply])
+            .split('\n')
+            .slice(1)
+            .join('\n')
+        const blocks = Math.floor(61_000_000 / block.length)
+        const csv = Buffer.from(CDR_HEADERS.join(',') + block.repeat(blocks))
+        const fetchRows = (body: Readable) => {
+          mockDownloadHttp.get.mockReturnValue(of({ data: body }))
+          return peerlyResultsService.fetchInboundCdrRows(JOB_ID, WINDOW)
+        }
+
+        const chunks = function* () {
+          const size = 64 * 1024
+          for (let offset = 0; offset < csv.length; offset += size) {
+            yield csv.subarray(offset, offset + size)
+          }
+        }
+        const server = createServer((_request, response) => {
+          response.setHeader('Content-Length', csv.length)
+          response.end(csv)
+        })
+        try {
+          if (delivery === 'loopback') {
+            await once(server.listen(0, '127.0.0.1'), 'listening')
+          }
+          const rows = await measureEventLoopReplay(
+            `Peerly ${delivery}`,
+            async () => {
+              if (delivery === 'eager')
+                return fetchRows(Readable.from(chunks()))
+
+              const address = server.address()
+              if (!address || typeof address === 'string') {
+                throw new Error('Peerly replay server has no TCP port')
+              }
+              const response = await new Promise<IncomingMessage>(
+                (resolve, reject) => {
+                  get(
+                    { hostname: '127.0.0.1', port: address.port, agent: false },
+                    resolve,
+                  ).on('error', reject)
+                },
+              )
+              return fetchRows(response)
+            },
+          )
+          expect(csv.length).toBeGreaterThan(60_900_000)
+          expect(rows).toHaveLength(blocks)
+          expect(rows[0]?.Content).toBe('synthetic reply')
+        } finally {
+          if (server.listening) {
+            server.closeAllConnections()
+            await new Promise<void>((resolve) => server.close(() => resolve()))
+          }
+        }
+      },
+    )
+
     it('streams the report and returns only the inbound rows', async () => {
       mockReportLink(CDR_LINK)
       mockDownloadHttp.get.mockReturnValue(of({ data: streamOf(cdrCsv) }))
@@ -306,6 +375,33 @@ describe('PeerlyJobResultsService', () => {
       await expect(
         peerlyResultsService.fetchInboundCdrRows(JOB_ID, WINDOW),
       ).resolves.toEqual([])
+    })
+
+    it('yields inside an oversized chunk without splitting a quoted row', async () => {
+      mockReportLink(CDR_LINK)
+      const content = 'café\r\n'.repeat(12_000)
+      const csv = csvOf(CDR_HEADERS, [
+        { Direction: 'received', Content: `"${content}"` },
+        { Direction: 'received', Content: 'second reply' },
+      ])
+      let yielded = false
+      const chunks = function* () {
+        setImmediate(() => {
+          yielded = true
+        })
+        yield Buffer.from(csv)
+      }
+      mockDownloadHttp.get.mockReturnValue(
+        of({ data: Readable.from(chunks()) }),
+      )
+
+      const rows = await peerlyResultsService.fetchInboundCdrRows(
+        JOB_ID,
+        WINDOW,
+      )
+
+      expect(yielded).toBe(true)
+      expect(rows.map((row) => row.Content)).toEqual([content, 'second reply'])
     })
 
     it('aborts with a BadGatewayException once the body passes the byte cap', async () => {
