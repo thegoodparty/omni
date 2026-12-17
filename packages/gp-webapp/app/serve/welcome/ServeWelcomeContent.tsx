@@ -277,7 +277,7 @@ export default function ServeWelcomeContent() {
               <p className="mt-4 text-base leading-relaxed text-muted-foreground">
                 {showError}
               </p>
-              <Button size="large" className="mt-8 px-8" asChild>
+              <Button size="large" className="mt-8" asChild>
                 <a href="/login">Go to login</a>
               </Button>
             </>
@@ -292,7 +292,7 @@ export default function ServeWelcomeContent() {
               </p>
               <Button
                 size="large"
-                className="mt-8 px-8"
+                className="mt-8"
                 onClick={redeem}
                 disabled={!loaded}
                 loading={redeeming}

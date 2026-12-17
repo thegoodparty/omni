@@ -100,7 +100,7 @@ const BASELINES = {
   // -3: the CRM filter's two remove buttons use IconButton ghost small
   // instead of a Button shrunk to 28px; one more was already gone on main.
   // -2: row menus shrunk to 32px (ListCard, TurfCard) are IconButton.
-  restyledComponents: 390,
+  restyledComponents: 378,
 }
 
 const PACKAGE_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')

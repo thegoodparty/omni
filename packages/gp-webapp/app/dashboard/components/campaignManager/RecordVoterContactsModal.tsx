@@ -302,7 +302,7 @@ export const RecordVoterContactsModal = ({
             size="large"
             onClick={handleSubmit}
             disabled={!hasInput}
-            className="px-16"
+            className="min-w-60"
             {...trackingAttrs}
           >
             Save
