@@ -27,7 +27,7 @@ const EmptyState = ({
       <StepList />
       <Button
         variant="neutral"
-        className="mt-12 w-full md:w-auto px-10"
+        className="mt-12 w-full md:w-auto md:min-w-60"
         onClick={onClickCreate}
         disabled={createLoading}
         loading={createLoading}
