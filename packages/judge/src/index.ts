@@ -11,7 +11,6 @@ export {
 } from './expectedResult'
 export { type JudgeModel } from './general-grader'
 export {
-  isPairwiseAgentEvalSuite,
   type EvalCase,
   type EvalMode,
   type PairwiseAgentEvalSuite,

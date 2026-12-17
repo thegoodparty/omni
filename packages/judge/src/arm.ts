@@ -114,9 +114,9 @@ export const readArmCommit = async (
 // One arm of one case attempt: a brand-new test user on that arm's base URL, the
 // org its bootstrap created, and the two helpers a suite gets.
 //
-// Every run gets a new user, and so a new org — all three attempts on each side,
-// so each starts from a clean slate. The three attempts of one case share the
-// suite's profile, so only the identity is new and the attempts stay comparable.
+// Every run gets a new user, and so a new org — all three runs on each side,
+// so each starts from a clean slate. The three runs of one case share the
+// suite's profile, so only the identity is new and the runs stay comparable.
 
 export type ArmUser = Pick<TestUser, 'user' | 'orgSlug' | 'clerkUserId'>
 

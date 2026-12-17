@@ -12,12 +12,13 @@ skipped; the comparison runner below is retained for when they resume.
 
 ## Pairwise runner rules
 
-- **Every case runs 3 times on each side.** `ATTEMPTS_PER_PASS`, not
-  configurable. A case whose completed first pass confirms a regression runs 3
-  more, the re-check, at most `MAX_RECHECKS` (4) cases a suite.
+- **Every case runs 3 times on each side.** `RUNS_PER_ARM`, not configurable.
+  One judge call then reads all three base runs against all three candidate
+  runs and returns one verdict. There is no re-check pass and no confirm step:
+  the judge weighs a group's three runs itself.
 - **Every run gets a new test user**, and so a new org, through
-  `@goodparty_org/test-users`. A case's three attempts share the suite's
-  `profile`, so only the identity is new. Leave `profile` empty unless a case
+  `@goodparty_org/test-users`. A case's six runs share the suite's `profile`,
+  so only the identity is new. Leave `profile` empty unless a case
   reads the name: it is also the campaign slug, and gp-api stops after 100
   suffixes on a shared dev database, so a suite reusing one name fails every
   run at test-user setup once that namespace fills.
@@ -31,16 +32,16 @@ skipped; the comparison runner below is retained for when they resume.
 
 ## Implementation
 
-Vitest runs three attempts per case, and three more for a case it re-checks
-(attempts 4 to 6). Each attempt is one graded pair, with the presentation order
-alternating across attempts. A single unjudged pair in either pass fails the
-case and the suite.
+Vitest runs three runs per arm per case, six agent runs in parallel, then one
+judge call for the case. Any arm run that produces no usable output, or a
+judge call that still fails after its retries, leaves the case unjudged and
+fails the suite as **CAN'T JUDGE**.
 
 | File                     | What                                                                            |
 | ------------------------ | ------------------------------------------------------------------------------- |
 | `src/general-grader.ts`  | The grader: comparison schema, prompt, judgment call and retries, web search,   |
-|                          | model resolution (`expectedResult.ts` uses it too)                              |
-| `src/pairwise.ts`        | The pairwise eval: suite definition, arm runs, verdict tallying and re-check    |
+|                          | the hardcoded judge model (`expectedResult.ts` uses it too)                     |
+| `src/pairwise.ts`        | The pairwise eval: suite definition, arm runs and verdict tallying              |
 | `src/arm.ts`             | Arm reaching: test-user context, API-root probe, commit read, preview context   |
 | `src/chatTurns.ts`       | The agent driver (`runAgentThroughRoutes`) and the chat turn helpers            |
 | `src/reporter.ts`        | The verdict tables, `NotJudgedBy` counts, results file and `PairwiseReporter`   |
@@ -52,29 +53,36 @@ case and the suite.
 
 ## The general grader
 
-The grader is one model call per pair: the general grader compares two outputs
+The grader is one model call per case: it compares two groups of three runs
 and returns `{ preference: 'A' | 'B' | 'same', reason }` (`comparisonSchema` in
-`src/general-grader.ts`). It never learns which arm is the candidate, and cases carry
-no grading fields. One blind presentation order per attempt:
-attempts 1 and 3 show the base as A, attempt 2 shows the candidate as A, and
-the re-check mirrors the first pass. The runner orients the answer back to the
-arms.
+`src/general-grader.ts`). It never learns which arm is the candidate, and cases
+carry no grading fields. The prompt presents Group A with its three outputs
+labelled Run 1 to Run 3 and Group B with its three outputs the same way. The
+runner alternates which arm is Group A across cases: the first case shows the
+base as Group A, the second the candidate, and so on, so position bias is not
+systematic. The runner orients the answer back to the arms.
+
+The model is hardcoded: `JUDGE_MODEL = anthropic('claude-sonnet-5-5')` in
+`src/general-grader.ts`, on the direct Anthropic API with `ANTHROPIC_API_KEY`.
+There is no `JUDGE_MODEL` env var, no provider map and no gateway fallback.
+`compareOutputs`, `judgeStatement` and `judgeModel` (which `expectedResult.ts`
+and the guard picker use) all default to this constant; tests inject a fake
+model or `generateTextFn` instead.
 
 The model call goes through one judgment layer, `generateJudgment` in
 `src/general-grader.ts`, built on `generateText` + `Output.object` with a
 prose-block recovery path (a provider can put the JSON answer in a second text
 block). It holds
-the model resolution (`resolveJudgeModel`, `JUDGE_MODEL`), the output cap
-`GRADING_MAX_OUTPUT_TOKENS` (128,000, `claude-sonnet-5-5`'s maximum),
-`structuredOutputMode: 'outputFormat'` and the retry policy. `compareOutputs`,
-`judgeStatement` and `createJudgeModel` all go through it. A try is retried, up
-to `GRADING_TRIES` (3), when the answer does not parse
+the output cap `GRADING_MAX_OUTPUT_TOKENS` (128,000, `claude-sonnet-5-5`'s
+maximum), `structuredOutputMode: 'outputFormat'` and the retry policy.
+`compareOutputs`, `judgeStatement` and `judgeModel` all go through it. A try
+is retried, up to `GRADING_TRIES` (3), when the answer does not parse
 (`NoObjectGeneratedError`) or meets a 429 the AI SDK's own retries did not
 clear; the wait is the 429's `retry-after-ms` or `retry-after` header, capped
 at a minute, else backoff (2 s and 4 s; 15 s and 30 s for a rate limit). Every
 other error is thrown on its first try, so a refused credential still fails the
 run. When every try fails, `GradingFailedError` carries each try's failure,
-finish reason and token counts (`failedTries`, also on the not-judged attempt).
+finish reason and token counts (`failedTries`, also on the not-judged case).
 
 Web search is always on: the general grader gets Anthropic's server-side web
 search tool (`createWebSearchTools` in `src/general-grader.ts`,
@@ -82,46 +90,37 @@ search tool (`createWebSearchTools` in `src/general-grader.ts`,
 `ANTHROPIC_API_KEY` as the model call and needs no other credential. The model
 gets at most 15 steps and the last step is reserved for the verdict.
 
-`generateText` from `ai` with a Zod schema — never a provider SDK — so
-`JUDGE_MODEL` is the only thing naming a model. `resolveJudgeModel` maps an
-`anthropic/` id (`anthropic/claude-sonnet-5-5`) to the direct Anthropic API with
-`ANTHROPIC_API_KEY`. A prefix it does not know goes to the AI SDK's default
-provider, the gateway, which needs `AI_GATEWAY_API_KEY`. No Bedrock path: the
-judge uses the Anthropic key for both the model and its web search.
+`generateText` from `ai` with a Zod schema — never a provider SDK — and no
+Bedrock path: the judge uses the Anthropic key for both the model and its web
+search.
 
-The verdict does not pool votes across cases. A regression is confirmed when at
-least two of a case's three first-pass attempts prefer the base
-(`CONFIRMING_ATTEMPTS`); an improvement only when all three prefer the
-candidate (`ATTEMPTS_PER_PASS`). A suite is **WORSE** only when some case also
-passes a re-check: a second pass of that case confirms the regression, at least
-5 of the 6 attempts prefer the base and none prefers the candidate
-(`REPEAT_ATTEMPTS`). A re-check that was
-not run because of the cap is reported but does not fail the suite. A suite
-with any unjudged pair is **CAN'T JUDGE**, even if another case confirmed a
-regression. Otherwise, if nothing is WORSE, a confirmed improvement makes it
-**BETTER**. Pass 2 never counts toward an improvement. With neither, it is
-**NO DIFFERENCE FOUND**. Improvements on other cases never offset a regression.
-`readRecheckedCase` in `src/pairwise.ts` holds the rule; `src/recheckReplay.test.ts`
-replays it on the noise audit's run pairs.
+The verdict does not pool runs across cases. One case's judgment is its
+verdict: a preference for the base is **WORSE**, for the candidate is
+**BETTER**, and `same` is **NO DIFFERENCE FOUND**. A suite with any unjudged
+case is **CAN'T JUDGE**, even if another case read WORSE. Otherwise, any case
+WORSE makes the suite **WORSE**; else any case BETTER makes it **BETTER**;
+else it is **NO DIFFERENCE FOUND**. Improvements on other cases never offset a
+regression. `readCaseVerdict` and `readVerdict` in `src/pairwise.ts` hold the
+rule.
 
 The runner reads the candidate's commit at suite start and suite end. A
 candidate that serves a new commit mid-run voids the suite, which is **VOID**
 whatever its pairs say. Base commits are only recorded; the guard decides with
 git whether a base change reached the suite.
 
-## An unjudged pair fails the suite
+## An unjudged case fails the suite
 
-The judge compares two usable outputs. A thrown run, a completed agent run
-with no artifact, or a blank or non-string output never reaches the grader. Do
-not substitute `[the run failed: ...]`:
+The judge compares two usable groups of runs. A thrown run, a completed agent
+run with no artifact, or a blank or non-string output never reaches the
+grader; a case missing any of its six runs is not judged. Do not substitute
+`[the run failed: ...]`:
 that lets the grader reward the arm that happened to run (PR #3926).
 
-If either arm cannot produce output, or the grader's call still fails after its
-retries, the case throws and the suite reports **CAN'T JUDGE**. This applies to
-attempts 1 to 3 and re-check attempts 4 to 6. A judged `same` counts as a
-judged pair. The report keeps partial evidence and lists the case, attempt,
-side, run IDs and error for every failure. The suite's counts include both
-passes; if both arms fail on one attempt, that is one unjudged pair.
+If either arm cannot produce all three outputs, or the grader's call still
+fails after its retries, the case goes unjudged and the suite reports **CAN'T
+JUDGE**. A judged `same` counts as a judged case. The report keeps partial
+evidence and lists the case, side, run IDs and error for every failure. If
+both arms fail on one case, that is one unjudged case.
 
 The preflight asks each arm for a run ID no arm can hold
 (`GET .../v1/agents/runs/<random uuid>`). Its guard answers 401, or its handler
@@ -130,12 +129,12 @@ suite before a single agent run or grading call is spent.
 
 ## Debugging a CAN'T JUDGE
 
-1. Read the job summary's **Why pairs were not judged** table first: per
-   suite, attempts the base or candidate failed to answer and pairs the grader
+1. Read the job summary's **Why cases were not judged** table first: per
+   suite, cases the base or candidate failed to answer and cases the grader
    failed to grade. An arm that failed to answer is about that build; a grader
-   failure is about the judge. Then the **Not judged attempts** table: each row
-   names the case and attempt, which side failed (`base`, `candidate`, or
-   `grader`), its run IDs with status, and the error.
+   failure is about the judge. Then the **Not judged cases** table: each row
+   names the case, which side failed (`base`, `candidate`, or `grader`), its
+   run IDs with status, and the error.
 2. `base`/`candidate` with no runs: the arm failed before `runAgent`, so at
    test-user setup. Search that arm's gp-api logs for the 500 (e.g. `POST
 /v1/elected-office`).
@@ -144,7 +143,7 @@ suite before a single agent run or grading call is spent.
    its definition changed. A 401 while the run is still going means the arm's
    token passed its hour: `createArmContext` in `src/arm.ts` renews it from
    the same Clerk session before that, so a 401 here means the renewal itself
-   failed, not that the attempt ran too long.
+   failed, not that the run ran too long.
 4. `grader`: the judge model's answer failed the comparison schema or the call
    errored. `The grader failed 3 tries` means a retryable failure (unparseable
    or rate limited) recurred on every try; any other error was not retried.
@@ -152,19 +151,16 @@ suite before a single agent run or grading call is spent.
    input/output tokens: `length` is an answer cut off at the output cap (or,
    rarely, the context window), `content-filter` a refusal, `stop` a finished
    answer that still failed the schema, and `rate limited` a try that got no
-   answer. The guard comment counts how the last try ended across the pairs the
+   answer. The guard comment counts how the last try ended across the cases the
    judge failed to grade, with `other error` for one never retried. Rerun one
    case locally (`-t <case>`) with base and candidate both set to the same URL
    to separate the grader from the arms, and catch `NoObjectGeneratedError` for
    `.text` and `.cause` to see the raw answer.
-5. Full per-run records are the `pairwise-run` annotations. Vitest's default
-   reporter prints them only for a failed test (`--reporter=verbose` prints
-   them for every test), and CI keeps none of them. Each attempt's grader
-   verdict and reason is the `pairwise-decision` annotation and the results
-   file's `cases[].attempts`.
-6. The **Re-check** column explains why a re-check did not run: `not repeated`
-   or `did not run: over the re-check cap`. Pass 2's failed attempts are in the
-   not-judged table as attempts 4 to 6.
+5. Full per-run records are the `pairwise-run` annotations, one per run per arm
+   (`run` 1 to 3). Vitest's default reporter prints them only for a failed test
+   (`--reporter=verbose` prints them for every test), and CI keeps none of
+   them. Each case's one grader verdict and reason is the `pairwise-decision`
+   annotation and the results file's `cases[].grading`.
 
 ## Debugging a VOID
 
@@ -185,7 +181,7 @@ gh run download <run id> -n judge-eval-results
 ```
 
 That file holds the verdict, the evidence behind confirmed changes, and each
-attempt's preference and reason. Get the run ID from `gh run list --workflow
+case's preference and reason. Get the run ID from `gh run list --workflow
 judge-eval.yml` or the check run's link. The verdict table is also printed to
 stdout and posted in the PR's judge-eval comment.
 
@@ -203,7 +199,7 @@ An expected-result suite's `run` gets only `{ annotate }`. To reach the PR
 preview it calls `createPreviewContext({ mode, annotate, profile })`, which
 wraps `createArmContext` on `JUDGE_CANDIDATE_URL` and returns a signed-in
 `EvalContext` for `chatTurns` or `ctx.runAgent`. Call it inside `run`, so each
-attempt gets its own user. It throws, naming the variable and never its value,
+run gets its own user. It throws, naming the variable and never its value,
 when `JUDGE_CANDIDATE_URL` or `CLERK_SECRET_KEY` is missing.
 
 Neither runner deletes its test users. A preview's own `sweepTestUsers` never

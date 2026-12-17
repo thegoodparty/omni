@@ -1,8 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  createPairwiseAgentEvalSuite,
-  isPairwiseAgentEvalSuite,
-} from './pairwise'
+import { createPairwiseAgentEvalSuite } from './pairwise'
 
 const definition = {
   mode: 'win' as const,
@@ -12,10 +9,9 @@ const definition = {
 }
 
 describe('createPairwiseAgentEvalSuite', () => {
-  it('stamps the name and the marker', () => {
+  it('stamps the name', () => {
     const suite = createPairwiseAgentEvalSuite('a', definition)
     expect(suite.name).toBe('a')
-    expect(suite.isPairwiseAgentEvalSuite).toBe(true)
     expect(suite.cases).toBe(definition.cases)
   })
 
@@ -48,19 +44,5 @@ describe('createPairwiseAgentEvalSuite', () => {
         cases: [{ id: '', input: { topic: 'a' } }],
       }),
     ).toThrow(/no id/)
-  })
-})
-
-describe('isPairwiseAgentEvalSuite', () => {
-  it('recognises a suite', () => {
-    expect(
-      isPairwiseAgentEvalSuite(createPairwiseAgentEvalSuite('a', definition)),
-    ).toBe(true)
-  })
-
-  it('rejects anything else', () => {
-    expect(isPairwiseAgentEvalSuite({ name: 'a' })).toBe(false)
-    expect(isPairwiseAgentEvalSuite(null)).toBe(false)
-    expect(isPairwiseAgentEvalSuite('a')).toBe(false)
   })
 })

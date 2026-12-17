@@ -136,7 +136,6 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           AI_MODELS: bedrock.anthropic.claude-sonnet-4-6
           JUDGE_CANDIDATE_URL: https://pr-${{ github.event.pull_request.number }}.preview.goodparty.org
-          JUDGE_MODEL: anthropic/claude-sonnet-5-5
           SUITES: ${{ steps.plan.outputs.suites }}
         run: |
           set -euo pipefail

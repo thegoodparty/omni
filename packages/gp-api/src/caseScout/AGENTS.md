@@ -339,9 +339,8 @@ block requires a reported flag. A provider error or unreadable answer still
 blocks in production, but cannot satisfy that eval case.
 
 ```bash
-JUDGE_MODEL=anthropic/claude-sonnet-5-5 \
-  npm run eval -w packages/gp-api -- src/caseScout/
-npm run eval -w packages/gp-api -- src/caseScout/caseScoutGate   # second read only, no JUDGE_MODEL
+npm run eval -w packages/gp-api -- src/caseScout/
+npm run eval -w packages/gp-api -- src/caseScout/caseScoutGate   # second read only
 ```
 
 `npm run eval` with no path runs every `*.eval.ts` in gp-api, the paid agent

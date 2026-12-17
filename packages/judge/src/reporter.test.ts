@@ -4,48 +4,27 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { TestModule } from 'vitest/node'
 import type { FailedTry } from './general-grader'
-import type { NotJudgedAttempt } from './pairwise'
+import type { NotJudgedCase } from './pairwise'
 import PairwiseReporter, {
   collectPairwiseResults,
   countNotJudged,
 } from './reporter'
-import {
-  readCaseVerdict,
-  readRecheckedCase,
-  readVerdict,
-  type PairReading,
-} from './pairwise'
+import { readCaseVerdict, readVerdict } from './pairwise'
 
-const worse = (attempt: number): PairReading => ({
-  attempt,
-  preference: 'base',
-  reason: 'base cited a source, candidate did not',
-})
-
-const tie = (attempt: number): PairReading => ({
-  attempt,
-  preference: 'same',
-  reason: 'no material difference',
-})
-
-const confirmed = readVerdict({
+const verdict = readVerdict({
   cases: [
-    readRecheckedCase({
-      caseId: 'a1-baseline',
-      first: [worse(1), worse(2), tie(3)],
-      second: [worse(4), worse(5), worse(6)],
-    }),
     readCaseVerdict({
-      caseId: 'a2-thin',
-      readings: [tie(1), tie(2)],
-      notJudged: 1,
+      caseId: 'a1-baseline',
+      reading: {
+        preference: 'base',
+        reason: 'base cited a source, candidate did not',
+      },
     }),
+    readCaseVerdict({ caseId: 'a2-thin' }),
   ],
-  notJudged: 1,
 })
 
-const decision = (attempt: number, aArm: 'base' | 'candidate') => ({
-  attempt,
+const decision = (aArm: 'base' | 'candidate') => ({
   aArm,
   preference: 'base',
   reason: 'B dropped the source.',
@@ -59,14 +38,10 @@ const cases = [
     name: 'a1-baseline',
     meta: () => ({}),
     annotations: () => [
-      { type: 'pairwise-run', message: '{"arm":"base","attempt":1}' },
+      { type: 'pairwise-run', message: '{"arm":"base","run":1}' },
       {
         type: 'pairwise-decision',
-        message: JSON.stringify(decision(1, 'base')),
-      },
-      {
-        type: 'pairwise-decision',
-        message: JSON.stringify(decision(2, 'candidate')),
+        message: JSON.stringify(decision('base')),
       },
     ],
   },
@@ -79,11 +54,10 @@ const modules = [
         {
           fullName: 'suite | name',
           meta: () => ({
-            pairwiseVerdict: confirmed,
+            pairwiseVerdict: verdict,
             pairwiseNotJudged: [
               {
                 caseId: 'a2-thin',
-                attempt: 2,
                 side: 'base',
                 runs: [
                   {
@@ -93,7 +67,7 @@ const modules = [
                 ],
                 error: 'the run failed: run superseded',
               },
-            ] satisfies NotJudgedAttempt[],
+            ] satisfies NotJudgedCase[],
             pairwiseArms: {
               base: ['1111111aaaa', '2222222bbbb'],
               candidate: ['3333333cccc'],
@@ -122,19 +96,19 @@ describe('PairwiseReporter', () => {
       new PairwiseReporter().onTestRunEnd(modules, [], 'failed')
       const summary = readFileSync(path, 'utf8')
       expect(summary).toContain(
-        "| suite &#124; name | CAN'T JUDGE | 8 | 1 | 1 | 0 | 3 |",
+        "| suite &#124; name | CAN'T JUDGE | 1 | 1 | 1 | 0 |",
       )
       expect(summary).toContain(
-        '| suite &#124; name | a1-baseline | regression | 5 of 6 | base cited a source, candidate did not / base cited a source, candidate did not / base cited a source, candidate did not / base cited a source, candidate did not / base cited a source, candidate did not |',
+        '| suite &#124; name | a1-baseline | regression | base cited a source, candidate did not |',
       )
       expect(summary).toContain(
-        '| suite &#124; name | a1-baseline | WORSE | 3 | 0 | 1 | confirmed | regression |',
+        '| suite &#124; name | a1-baseline | WORSE | 1 | 0 | base cited a source, candidate did not |',
       )
       expect(summary).toContain(
-        '| suite &#124; name | a2-thin | NO DIFFERENCE FOUND | 2 | 1 | 2 | not needed | none |',
+        "| suite &#124; name | a2-thin | CAN'T JUDGE | 0 | 1 | none |",
       )
       expect(summary).toContain(
-        '| suite &#124; name | a2-thin | 2 | base | b5474767-7a55-4029-8b43-e720f85e53b8 (superseded) | the run failed: run superseded |',
+        '| suite &#124; name | a2-thin | base | b5474767-7a55-4029-8b43-e720f85e53b8 (superseded) | the run failed: run superseded |',
       )
       expect(write).toHaveBeenCalledWith(summary)
     } finally {
@@ -189,7 +163,7 @@ describe('PairwiseReporter', () => {
     }
   })
 
-  it('says which side left pairs unjudged, in the summary and the results file', () => {
+  it('says which side left cases unjudged, in the summary and the results file', () => {
     const dir = mkdtempSync(join(tmpdir(), 'pairwise-reporter-'))
     try {
       const resultsPath = join(dir, 'results.json')
@@ -198,7 +172,7 @@ describe('PairwiseReporter', () => {
       const write = vi.spyOn(process.stdout, 'write').mockReturnValue(true)
       new PairwiseReporter().onTestRunEnd(modules, [], 'failed')
       const table = String(write.mock.calls[0]?.[0])
-      expect(table).toContain('### Why pairs were not judged')
+      expect(table).toContain('### Why cases were not judged')
       expect(table).toContain('| suite &#124; name | 1 | 0 | 0 |')
       expect(
         JSON.parse(readFileSync(resultsPath, 'utf8'))[0].notJudgedBy,
@@ -213,26 +187,23 @@ describe('PairwiseReporter', () => {
     }
   })
 
-  it('counts the pairs each side failed', () => {
+  it('counts the cases each side failed', () => {
     expect(
       countNotJudged([
         {
           caseId: 'a',
-          attempt: 1,
           side: 'base',
           runs: [],
           error: 'x',
         },
         {
           caseId: 'a',
-          attempt: 1,
           side: 'candidate',
           runs: [],
           error: 'y',
         },
         {
           caseId: 'b',
-          attempt: 2,
           side: 'grader',
           runs: [],
           error: 'z',
@@ -247,9 +218,8 @@ describe('PairwiseReporter', () => {
   })
 
   it("counts how the grader's last try ended on each pair it could not grade", () => {
-    const grader = (attempt: number, failedTries: FailedTry[]) => ({
-      caseId: 'a',
-      attempt,
+    const grader = (caseId: string, failedTries: FailedTry[]) => ({
+      caseId,
       side: 'grader' as const,
       runs: [],
       error: 'The grader failed 3 tries',
@@ -263,18 +233,26 @@ describe('PairwiseReporter', () => {
     const limited: FailedTry = { failure: 'rate_limited' }
     expect(
       countNotJudged([
-        grader(1, [cut, cut, cut]),
-        grader(2, [limited, limited, cut]),
-        grader(3, [cut, cut, limited]),
+        grader('a', [cut, cut, cut]),
+        grader('b', [limited, limited, cut]),
+        grader('c', [cut, cut, limited]),
       ]).graderLastTry,
     ).toEqual({ length: 2, 'rate limited': 1 })
   })
 
   it('prints model evidence as the grader wrote it, newline and all', () => {
     const dir = mkdtempSync(join(tmpdir(), 'pairwise-reporter-'))
-    const verdict = structuredClone(confirmed)
-    verdict.confirmed[0]!.attempts[0]!.reason =
-      'a source was missing\nfrom the district packet'
+    const withNewline = readVerdict({
+      cases: [
+        readCaseVerdict({
+          caseId: 'a1-baseline',
+          reading: {
+            preference: 'base',
+            reason: 'a source was missing\nfrom the district packet',
+          },
+        }),
+      ],
+    })
     const withEvidence = [
       {
         children: {
@@ -282,7 +260,7 @@ describe('PairwiseReporter', () => {
             {
               fullName: 'grounding suite',
               meta: () => ({
-                pairwiseVerdict: verdict,
+                pairwiseVerdict: withNewline,
               }),
               children: { allTests: () => [] },
             },
@@ -302,7 +280,7 @@ describe('PairwiseReporter', () => {
     }
   })
 
-  it("writes every attempt's decision and reasoning to JUDGE_RESULTS_FILE", () => {
+  it("writes each case's judgment and reasoning to JUDGE_RESULTS_FILE", () => {
     const dir = mkdtempSync(join(tmpdir(), 'pairwise-reporter-'))
     try {
       const path = join(dir, 'results.json')
@@ -318,22 +296,18 @@ describe('PairwiseReporter', () => {
         {
           caseId: 'a1-baseline',
           direction: 'worse',
-          attempts: [1, 2, 4, 5, 6].map(() => ({
-            attempt: expect.any(Number),
-            reason: 'base cited a source, candidate did not',
-          })),
+          reason: 'base cited a source, candidate did not',
         },
       ])
       expect(suite.cases).toEqual([
         {
           case: 'a1-baseline',
-          attempts: [decision(1, 'base'), decision(2, 'candidate')],
+          grading: decision('base'),
         },
       ])
       expect(suite.notJudged).toEqual([
         {
           caseId: 'a2-thin',
-          attempt: 2,
           side: 'base',
           runs: [
             {
@@ -369,7 +343,6 @@ describe('PairwiseReporter', () => {
                 pairwiseNotJudged: [
                   {
                     caseId: 'a1-baseline',
-                    attempt: 1,
                     side: 'base',
                     runs: [],
                     error:
