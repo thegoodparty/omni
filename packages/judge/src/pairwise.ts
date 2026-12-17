@@ -1,71 +1,250 @@
+import type { TestModeElectionPreset } from '@goodparty_org/contracts'
+import type { TestRace } from '@goodparty_org/test-users'
 import type { afterAll, beforeAll } from 'vitest'
-import {
-  annotateWith,
-  suiteVerdictAnnotation,
-  excerpt,
-  renderValue,
-  type Annotate,
-} from './annotation'
-import { createArmContext, probeArm, type ArmName, type ArmUser } from './arm'
-import { createArmWatch, type ArmWatch } from './armVersion'
+import type { ToolSet } from 'ai'
+import { annotateWith, excerpt, renderValue, type Annotate } from './annotation'
 import { vitestGlobals, type VitestGlobals } from './expectedResult'
 import {
-  createGrader,
-  DEFAULT_DIMENSIONS,
-  GradingFailedError,
-  type FailedTry,
-  type GradedPair,
-} from './grade'
-import { resolveJudgeModel } from './model'
-import { noisyCriteria } from './noiseList'
+  compareOutputs,
+  createWebSearchTools,
+  type TokenUsage,
+} from './general-grader'
 import {
-  noPairsStop,
-  readStop,
-  readStopFile,
-  stopMessage,
-  stopRun,
-  suiteStopped,
-} from './stop'
-import {
-  ATTEMPTS_PER_PASS,
-  readCaseVerdict,
-  readRecheckedCase,
-  readVerdict,
-  type CaseTally,
-  type RecheckSkip,
-} from './stats'
-import {
-  createPairwiseAgentEvalSuite,
-  type AgentRunResult,
-  type EvalCase,
-  type PairwiseAgentEvalSuite,
-  type PairwiseAgentEvalSuiteDefinition,
-} from './suite'
+  createArmContext,
+  probeArm,
+  readArmCommit,
+  UNREADABLE,
+  type ArmName,
+} from './arm'
+import type { AgentRunResult, EvalContext } from './chatTurns'
 
-// A re-check is a second full pass of a case. Four bounds what a broadly
-// broken candidate can add to one suite's spend.
-export const MAX_RECHECKS = 4
+export type {
+  AgentRunResult,
+  AgentRunStatus,
+  EvalApi,
+  EvalContext,
+} from './chatTurns'
+export type { ArmName } from './arm'
+
+// A suite declares which kind of test user its cases need, and one profile for
+// all of them: a case's three runs on each arm are six identities with that
+// same profile, so only the account differs between runs.
+export type EvalMode = 'win' | 'serve'
+
+export type SuiteProfile = {
+  // The name the test identity is given, so a case's runs read as one person
+  // under several accounts. Leave it unset unless a case reads the name: it is
+  // also the campaign slug, and gp-api gives up after 100 suffixes on a shared
+  // dev database, so a suite that reuses one name fails every run at test-user
+  // setup once that namespace is full.
+  firstName?: string
+  lastName?: string
+  // win: the real office the campaign runs for. The district the agent sees is
+  // derived from the race gp-api resolves for this office; it is not a separate
+  // setting.
+  race?: TestRace
+  // win: the campaign's election state, computed by gp-api from its own clock.
+  election?: TestModeElectionPreset
+  // serve: the office the elected office is bound to, and its term. A position
+  // id is what gives the org a district; an unbound office resolves no district
+  // and every district-scoped agent read comes back unavailable.
+  positionId?: string
+  positionName?: string
+  termStartDate?: string
+  termEndDate?: string
+}
+
+export type EvalCase<Input> = {
+  id: string
+  input: Input
+  // State the case needs before the agent runs. Through public routes, or by
+  // running another agent: never by writing rows.
+  setup?: (ctx: EvalContext) => Promise<void>
+}
+
+export type PairwiseGrading = {
+  // Which arm was shown as Group A in this case's judgment.
+  aArm: ArmName
+  preference: PairPreference
+  reason: string
+  usage: TokenUsage
+  finishReason: string
+  tries: number
+}
+
+export type PairwiseArmVersions = {
+  base: string[]
+  candidate: string[]
+}
+
+export type PairwiseAgentEvalSuite<Input> = {
+  name: string
+  mode: EvalMode
+  profile: SuiteProfile
+  // Method syntax on purpose. A suite's `run` takes its own input type, and the
+  // runner holds discovered suites with that type erased: method parameters are
+  // compared bivariantly, so a typed suite is assignable to the erased view
+  // instead of needing a cast at the boundary. `cases` is covariant already.
+  run(input: Input, ctx: EvalContext): Promise<string>
+  cases: EvalCase<Input>[]
+}
+
+// A suite as the runner sees it, after discovery: the input type is erased
+// because nothing outside the suite knows it, and the only caller of `run` is
+// the runner, handing back the same case's own input.
+export type AnyPairwiseAgentEvalSuite = PairwiseAgentEvalSuite<unknown>
+
+export type PairwiseAgentEvalSuiteDefinition<Input> = {
+  mode: EvalMode
+  profile: SuiteProfile
+  run: (input: Input, ctx: EvalContext) => Promise<string>
+  cases: EvalCase<Input>[]
+}
+
+export const createPairwiseAgentEvalSuite = <Input>(
+  name: string,
+  definition: PairwiseAgentEvalSuiteDefinition<Input>,
+): PairwiseAgentEvalSuite<Input> => {
+  if (!name) throw new Error('A suite needs a name')
+  if (definition.cases.length === 0) {
+    throw new Error(`Suite '${name}' has no cases`)
+  }
+  const ids = new Set<string>()
+  for (const theCase of definition.cases) {
+    if (!theCase.id) throw new Error(`Suite '${name}' has a case with no id`)
+    if (ids.has(theCase.id)) {
+      throw new Error(`Suite '${name}' has two cases with id '${theCase.id}'`)
+    }
+    ids.add(theCase.id)
+  }
+  return { ...definition, name }
+}
+
+// The verdict, read case by case rather than pooled. A suite compares two
+// builds of one agent, so the evidence for a change is one case where the
+// grader read one build's three runs as materially better than the other's.
+// Nothing here is a significance test: one judgment per case decides it.
+
+export type ChangeDirection = 'better' | 'worse'
+
+export type PairPreference = 'base' | 'candidate' | 'same'
+
+// One case's judgment, already oriented to the arms: "base" means the candidate
+// was read worse.
+export type PairReading = {
+  preference: PairPreference
+  reason: string
+}
+
+export type ConfirmedChange = {
+  caseId: string
+  direction: ChangeDirection
+  reason: string
+}
+
+// Runs of one case on each arm. Both arms run at once with three runs each,
+// and one judge call reads the two groups of three.
+export const RUNS_PER_ARM = 3
+
+export type CaseVerdictLabel = 'BETTER' | 'WORSE' | 'NO DIFFERENCE FOUND'
+
+export type CaseTally = {
+  caseId: string
+  verdict: CaseVerdictLabel
+  // The judge's reason.
+  reason: string
+}
+
+// A case's verdict, from its one judgment. A regression wins outright: an
+// improvement in the same case, or in any other, does not cancel it.
+export const readCaseVerdict = ({
+  caseId,
+  reading,
+}: {
+  caseId: string
+  reading: PairReading
+}): CaseTally => {
+  const verdict: CaseVerdictLabel =
+    reading.preference === 'base'
+      ? 'WORSE'
+      : reading.preference === 'candidate'
+        ? 'BETTER'
+        : 'NO DIFFERENCE FOUND'
+  return { caseId, verdict, reason: reading.reason }
+}
+
+export type SuiteVerdictLabel = 'BETTER' | 'WORSE' | 'NO DIFFERENCE FOUND'
+
+export type SuiteVerdict = {
+  label: SuiteVerdictLabel
+  // Every confirmed change the run found, regressions first: this is the
+  // evidence a reader acts on, and it names the case.
+  confirmed: ConfirmedChange[]
+  cases: CaseTally[]
+  judged: number
+}
+
+const bySeverity = (left: ConfirmedChange, right: ConfirmedChange) =>
+  left.direction === right.direction
+    ? left.caseId.localeCompare(right.caseId)
+    : left.direction === 'worse'
+      ? -1
+      : 1
+
+// WORSE if any case read a regression, BETTER if no case read one and some case
+// read an improvement, and NO DIFFERENCE FOUND when nothing was confirmed.
+// Neither direction pools votes across cases.
+export const readVerdict = ({
+  cases,
+}: {
+  cases: readonly CaseTally[]
+}): SuiteVerdict => {
+  const confirmed = cases
+    .flatMap(({ caseId, verdict, reason }): ConfirmedChange[] =>
+      verdict === 'WORSE'
+        ? [{ caseId, direction: 'worse', reason }]
+        : verdict === 'BETTER'
+          ? [{ caseId, direction: 'better', reason }]
+          : [],
+    )
+    .sort(bySeverity)
+  const label: SuiteVerdictLabel = confirmed.some(
+    ({ direction }) => direction === 'worse',
+  )
+    ? 'WORSE'
+    : confirmed.some(({ direction }) => direction === 'better')
+      ? 'BETTER'
+      : 'NO DIFFERENCE FOUND'
+  return {
+    label,
+    confirmed,
+    cases: [...cases],
+    judged: cases.length,
+  }
+}
+
 const ARMS = ['base', 'candidate'] as const
+
+export type PairwiseVitest = VitestGlobals & {
+  beforeAll: typeof beforeAll
+  afterAll: typeof afterAll
+}
+
+const readCommitOrUnreadable = async (baseUrl: string) =>
+  (await readArmCommit(baseUrl)) ?? UNREADABLE
+
 const runArm = async <Input>(
   suite: PairwiseAgentEvalSuite<Input>,
   theCase: EvalCase<Input>,
   arm: ArmName,
   baseUrl: string,
-  attempt: number,
+  run: number,
   annotate: Annotate,
-  watch: ArmWatch,
 ) => {
-  const started = Date.now()
-  let setupMs = 0
-  let runMs = 0
-  let user: ArmUser | undefined
   let output: string | undefined
   let error: string | undefined
-  const runs: Pick<AgentRunResult, 'runId' | 'status' | 'engine'>[] = []
+  const runs: Pick<AgentRunResult, 'runId' | 'status'>[] = []
   try {
-    await watch.observe(arm)
-    if (watch.candidateMoved())
-      throw new Error('the candidate arm changed mid-run')
     const context = await createArmContext({
       arm,
       baseUrl,
@@ -73,7 +252,6 @@ const runArm = async <Input>(
       mode: suite.mode,
       annotate,
     })
-    user = context.user
     const ctx = {
       ...context.ctx,
       runAgent: async (
@@ -84,42 +262,27 @@ const runArm = async <Input>(
           name,
           input,
         )
-        runs.push({ runId, status, engine: engine ?? 'not reported' })
+        runs.push({ runId, status })
         if (status === 'completed' && result.artifact === null)
           throw new Error('Agent run completed without an artifact')
         return { runId, status, engine, ...result }
       },
     }
-    const setupStarted = Date.now()
-    try {
-      await theCase.setup?.(ctx)
-    } finally {
-      setupMs = Date.now() - setupStarted
-    }
-    const runStarted = Date.now()
-    try {
-      const result = await suite.run(theCase.input, ctx)
-      if (typeof result !== 'string')
-        throw new Error('The suite did not return a string')
-      if (!result.trim()) throw new Error('The suite returned a blank string')
-      output = result
-    } finally {
-      runMs = Date.now() - runStarted
-    }
+    await theCase.setup?.(ctx)
+    const result = await suite.run(theCase.input, ctx)
+    if (typeof result !== 'string')
+      throw new Error('The suite did not return a string')
+    if (!result.trim()) throw new Error('The suite returned a blank string')
+    output = result
   } catch (thrown) {
     error = excerpt(thrown instanceof Error ? thrown.message : String(thrown))
   }
   await annotate(
     renderValue({
       arm,
-      attempt,
+      run,
       runs,
-      setupMs,
-      runMs,
-      elapsedMs: Date.now() - started,
       status: error === undefined ? 'completed' : 'failed',
-      clerkUserId: user?.clerkUserId,
-      orgSlug: user?.orgSlug,
       output: output === undefined ? undefined : excerpt(output),
       error,
     }),
@@ -128,88 +291,12 @@ const runArm = async <Input>(
   return { output, error, runs }
 }
 
-// A re-check compares the same two builds as pass 1, or it does not count:
-// the candidate must not have moved, and dev must serve the commit it served
-// when this case's pass 1 started.
-const armsChanged = async (
-  watch: ArmWatch,
-  baseAtStart: string | undefined,
-): Promise<RecheckSkip | undefined> => {
-  const [base] = await Promise.all([
-    watch.observe('base'),
-    watch.observe('candidate'),
-  ])
-  if (watch.candidateMoved()) return 'candidate_changed'
-  if (base === undefined || baseAtStart === undefined) return 'base_unreadable'
-  return base === baseAtStart ? undefined : 'base_changed'
-}
-
-export type NotJudgedAttempt = {
-  caseId: string
-  attempt: number
-  side: ArmName | 'grader'
-  runs: Pick<AgentRunResult, 'runId' | 'status'>[]
-  error: string
-  // The grader's tries, when every one of them failed a retryable way.
-  failedTries?: FailedTry[]
-}
-
-// An arm's whole output, or why it has none. The `pairwise-run` annotation
-// carries only an excerpt.
-export type ArmReply = { output?: string; error?: string }
-
-export type PairwiseReply = {
-  attempt: number
-  base: ArmReply
-  candidate: ArmReply
-}
-
-export type PairwiseVitest = VitestGlobals & {
-  beforeAll: typeof beforeAll
-  afterAll: typeof afterAll
-}
-
 export const registerPairwiseSuite = <Input>(
   suite: PairwiseAgentEvalSuite<Input>,
   vitest: PairwiseVitest,
   env = process.env,
 ) => {
   const urls = { base: env.JUDGE_BASE_URL, candidate: env.JUDGE_CANDIDATE_URL }
-  // A worker in this invocation already stopped it and left its reason behind.
-  // Vitest's pool starts suite files as workers free up, so this is where a
-  // queued file is kept from starting at all: no arm run, no test user, no
-  // grading call. The suite still FAILS rather than skipping, because the
-  // harness failing is a failure of this file too, and the run's exit code is
-  // what the job reads.
-  const inherited = env.JUDGE_STOP_FILE
-    ? readStopFile(env.JUDGE_STOP_FILE)
-    : undefined
-  if (inherited !== undefined) {
-    stopRun(inherited)
-    vitest.describe(suite.name, () => {
-      vitest.beforeAll(async () => {
-        throw new Error(stopMessage(suite.name, inherited))
-      }, 90_000)
-      for (const theCase of suite.cases)
-        vitest.it.concurrent(theCase.id, async () => {
-          throw new Error(stopMessage(suite.name, inherited))
-        })
-      vitest.afterAll(async ({}, task) => {
-        Object.assign(task.meta, {
-          pairwiseVerdict: suiteVerdictAnnotation(
-            readVerdict({ cases: [], notJudged: 0, stopped: inherited }),
-          ),
-          pairwiseArms: { base: [], candidate: [] },
-          pairwiseVoid: false,
-          pairwiseStopped: {
-            type: 'pairwise-stopped',
-            message: JSON.stringify(inherited),
-          },
-        })
-      })
-    })
-    return
-  }
   const missing = [
     !urls.base && 'JUDGE_BASE_URL',
     !urls.candidate && 'JUDGE_CANDIDATE_URL',
@@ -225,23 +312,14 @@ export const registerPairwiseSuite = <Input>(
   }
 
   vitest.describe(suite.name, () => {
-    let grader: ReturnType<typeof createGrader>
-    let watch: ArmWatch | undefined
+    let tools: ToolSet | undefined
+    let candidateStart: string | undefined
     const cases: CaseTally[] = []
-    const notJudged: NotJudgedAttempt[] = []
-    let attempted = 0
-    let graded = 0
-    let rechecks = 0
+    const arms: PairwiseArmVersions = { base: [], candidate: [] }
     vitest.beforeAll(async () => {
       if (!urls.base || !urls.candidate) throw new Error(message)
-      if (!env.JUDGE_MODEL) throw new Error('JUDGE_MODEL is not set')
       if (!env.CLERK_SECRET_KEY) throw new Error('CLERK_SECRET_KEY is not set')
-      grader = createGrader({ model: resolveJudgeModel(env.JUDGE_MODEL) })
-      // A reason from a previous suite in this process means a stop was
-      // recorded without a file to write it to; this suite starts nothing.
-      const alreadyStopped = suiteStopped()
-      if (alreadyStopped !== undefined)
-        throw new Error(stopMessage(suite.name, alreadyStopped))
+      tools = await createWebSearchTools()
       const reachability = await Promise.all([
         probeArm(urls.base),
         probeArm(urls.candidate),
@@ -249,277 +327,132 @@ export const registerPairwiseSuite = <Input>(
       const failures = reachability.filter((arm) => !arm.ok)
       if (failures.length)
         throw new Error(failures.map((arm) => arm.detail).join('\n'))
-      watch = createArmWatch({ base: urls.base, candidate: urls.candidate })
-      await watch.start()
+      const [base, candidate] = await Promise.all([
+        readCommitOrUnreadable(urls.base),
+        readCommitOrUnreadable(urls.candidate),
+      ])
+      candidateStart = candidate
+      arms.base.push(base)
+      arms.candidate.push(candidate)
     }, 90_000)
 
-    for (const theCase of suite.cases) {
+    for (const [caseIndex, theCase] of suite.cases.entries()) {
       vitest.it.concurrent(
         theCase.id,
         async (context) => {
           const annotate = annotateWith(context)
-          // Test meta, not an annotation: Vitest's default reporter prints a
-          // failed test's annotations into the log, and a reply can be long.
-          const replies: PairwiseReply[] = []
-          Object.assign(context.task.meta, { pairwiseReplies: replies })
-          const armWatch = watch!
-          // A case that arrives after the run stopped schedules nothing: no
-          // test user, no agent run, no grading call. Its test fails, because
-          // the harness failing is a failure here too, not a quiet skip.
-          const arrivedStopped = suiteStopped()
-          if (arrivedStopped !== undefined) {
-            attempted += ATTEMPTS_PER_PASS
-            const message = stopMessage(suite.name, arrivedStopped)
-            await annotate(message, 'pairwise-stopped')
-            throw new Error(message)
-          }
-          const grading = theCase.grading ?? {}
-          const dimensions = Object.entries({
-            ...DEFAULT_DIMENSIONS,
-            ...grading.dimensions,
-          }).map(([name, question]) => ({ name, question }))
-          const missed: NotJudgedAttempt[] = []
-          // Pass 2's attempts are numbered 4 to 6, so annotations, the
-          // not-judged list and the reporter stay keyed by attempt alone.
-          const runPass = async (pass: 1 | 2) => {
-            const pairs: GradedPair[] = []
-            await Promise.all(
-              Array.from({ length: ATTEMPTS_PER_PASS }, async (_, index) => {
-                const attempt = (pass - 1) * ATTEMPTS_PER_PASS + index + 1
-                attempted += 1
-                // An attempt dispatched after the run stopped schedules
-                // nothing: what stopped it is a configuration failure every
-                // later call meets too, so it would only spend again. Attempts
-                // already running are not recalled, and a background run
-                // already dispatched cannot be cancelled through the run
-                // routes.
-                if (suiteStopped() !== undefined) return
-                const [base, candidate] = await Promise.all(
-                  ARMS.map((arm) =>
-                    runArm(
-                      suite,
-                      theCase,
-                      arm,
-                      urls[arm]!,
-                      attempt,
-                      annotate,
-                      armWatch,
-                    ),
-                  ),
-                )
-                replies.push({
-                  attempt,
-                  base: { output: base!.output, error: base!.error },
-                  candidate: {
-                    output: candidate!.output,
-                    error: candidate!.error,
-                  },
-                })
-                for (const [side, arm] of [
-                  ['base', base!],
-                  ['candidate', candidate!],
-                ] as const) {
-                  if (arm.output === undefined) {
-                    missed.push({
-                      caseId: theCase.id,
-                      attempt,
-                      side,
-                      runs: arm.runs.map(({ runId, status }) => ({
-                        runId,
-                        status,
-                      })),
-                      error: arm.error ?? 'no output',
-                    })
-                  }
-                }
-                const baseOutput = base!.output
-                const candidateOutput = candidate!.output
-                if (baseOutput === undefined || candidateOutput === undefined)
-                  return
-                // An attempt still to grade when another stopped the run is
-                // work that cannot change the answer: a stop arrives from a
-                // provider refusing credentials, so this call would be refused
-                // too. Already-dispatched agent runs are not cancellable and
-                // are not claimed as stopped; only the grading call is skipped.
-                if (suiteStopped() !== undefined) return
-                try {
-                  const pair = await grader.gradePair({
-                    caseId: theCase.id,
-                    attempt,
-                    grading,
-                    dimensions,
-                    baseOutput,
-                    candidateOutput,
-                    task: `Suite: ${suite.name}\nCase: ${theCase.id}\nInput: ${JSON.stringify(theCase.input)}`,
-                  })
-                  for (const {
-                    aArm,
-                    reasoning,
-                    handled,
-                    changes,
-                    tries,
-                    finishReason,
-                    usage,
-                  } of pair.orders) {
-                    await annotate(
-                      JSON.stringify({
-                        attempt,
-                        aArm,
-                        reasoning,
-                        handledWhen: handled,
-                        changes,
-                        tries,
-                        finishReason,
-                        usage,
-                      }),
-                      'pairwise-order',
-                    )
-                  }
-                  await annotate(
-                    JSON.stringify({
-                      attempt,
-                      changes: pair.changes,
-                      disagreements: pair.disagreements,
-                    }),
-                    'pairwise-decision',
-                  )
-                  pairs.push(pair)
-                } catch (error) {
-                  missed.push({
-                    caseId: theCase.id,
-                    attempt,
-                    side: 'grader',
-                    runs: [...base!.runs, ...candidate!.runs].map(
-                      ({ runId, status }) => ({ runId, status }),
-                    ),
-                    error: excerpt(String(error)),
-                    ...(error instanceof GradingFailedError
-                      ? { failedTries: error.failedTries }
-                      : {}),
-                  })
-                  await annotate(
-                    `Attempt ${attempt}: ${excerpt(String(error))}`,
-                    'pairwise-not-judged',
-                  )
-                  // A grader a provider refuses is configuration, not the
-                  // moment's: nothing left in this case or this run can be
-                  // graded, so it stops here rather than spending the rest.
-                  const stop = readStop(error, theCase.id)
-                  if (stop === undefined) return
-                  stopRun(stop)
-                  await annotate(
-                    stopMessage(suite.name, stop),
-                    'pairwise-stopped',
-                  )
-                }
-              }),
-            )
-            graded += pairs.length
-            return pairs
-          }
-
-          const baseAtStart = await armWatch.observe('base')
-          const first = await runPass(1)
-          // Nothing is re-checked after a stop: pass 2 spends twice on the same
-          // refusal, and a stopped run's readings decide nothing anyway.
-          const stoppedAfterPass = suiteStopped()
-          let second: GradedPair[] | undefined
-          let skipped: RecheckSkip | undefined =
-            stoppedAfterPass === undefined ? undefined : 'stopped'
-          if (
-            stoppedAfterPass === undefined &&
-            readCaseVerdict({ caseId: theCase.id, readings: first }).verdict ===
-              'WORSE'
-          ) {
-            if (first.length < ATTEMPTS_PER_PASS) skipped = 'unjudged_pairs'
-            else if (rechecks >= MAX_RECHECKS) skipped = 'over_cap'
-            else {
-              rechecks += 1
-              skipped = await armsChanged(armWatch, baseAtStart)
-              if (skipped === undefined) {
-                second = await runPass(2)
-                skipped = await armsChanged(armWatch, baseAtStart)
-              }
-            }
-          }
-          const tally = readRecheckedCase({
-            caseId: theCase.id,
-            first,
-            second,
-            noisy: noisyCriteria(suite.name, theCase.id),
-            notJudged: ATTEMPTS_PER_PASS - first.length,
-            secondNotJudged:
-              second === undefined ? 0 : ATTEMPTS_PER_PASS - second.length,
-            skipped,
-          })
-          cases.push(tally)
-          notJudged.push(...missed)
-          // The tally goes in first, so a case that judged nothing is in the
-          // report and in the suite's coverage, and then stops the run. Nothing
-          // was compared, and no later case can improve on that answer.
-          if (first.length === 0 && suiteStopped() === undefined)
-            stopRun(
-              noPairsStop(
-                theCase.id,
-                missed.map(({ side }) => side),
+          const task = `Suite: ${suite.name}\nCase: ${theCase.id}\nInput: ${JSON.stringify(theCase.input)}`
+          const runs = await Promise.all(
+            ARMS.flatMap((arm) =>
+              Array.from({ length: RUNS_PER_ARM }, (_, index) =>
+                runArm(
+                  suite,
+                  theCase,
+                  arm,
+                  urls[arm]!,
+                  index + 1,
+                  annotate,
+                ).then((result) => ({ arm, result })),
               ),
-            )
-          const stopped = suiteStopped()
-          if (stopped !== undefined) {
-            const message = stopMessage(suite.name, stopped)
-            await annotate(message, 'pairwise-stopped')
-            throw new Error(message)
-          }
-          if (missed.length > 0) {
-            const attempts = missed
-              .map(({ attempt, side }) => `attempt ${attempt} (${side})`)
-              .join(', ')
+            ),
+          )
+          const runsOf = (arm: ArmName) =>
+            runs
+              .filter((entry) => entry.arm === arm)
+              .map(({ result }) => result)
+          const [baseRuns, candidateRuns] = [
+            runsOf('base'),
+            runsOf('candidate'),
+          ]
+          const missed = runs.flatMap(({ arm, result }) =>
+            result.output === undefined
+              ? [{ side: arm, error: result.error ?? 'no output' }]
+              : [],
+          )
+          if (missed.length > 0)
             throw new Error(
-              `${suite.name}: CAN'T JUDGE case ${theCase.id}: ${attempts}. See Not judged attempts.`,
+              `${suite.name}: case ${theCase.id}: no output from ${[
+                ...new Set(missed.map(({ side }) => side)),
+              ].join(', ')}. ${missed
+                .map(({ side, error }) => `${side}: ${error}`)
+                .join('; ')}`,
             )
+          const outputs = (armRuns: typeof baseRuns) =>
+            armRuns.flatMap(({ output }) =>
+              output === undefined ? [] : [output],
+            )
+          const [baseOutputs, candidateOutputs] = [
+            outputs(baseRuns),
+            outputs(candidateRuns),
+          ]
+          // Alternating presentation order across cases: the first case shows
+          // the base as Group A, the second the candidate, and so on, so
+          // position bias is not systematic.
+          const candidateIsA = caseIndex % 2 === 1
+          const aArm: ArmName = candidateIsA ? 'candidate' : 'base'
+          const result = await compareOutputs({
+            tools,
+            task,
+            a: candidateIsA ? candidateOutputs : baseOutputs,
+            b: candidateIsA ? baseOutputs : candidateOutputs,
+          }).catch((error: unknown) => {
+            throw new Error(
+              `${suite.name}: case ${theCase.id}: grader failed: ${error instanceof Error ? error.message : String(error)}`,
+              { cause: error },
+            )
+          })
+          const { preference, reason } = result.output
+          const oriented: PairPreference =
+            preference === 'same'
+              ? 'same'
+              : (preference === 'A') === candidateIsA
+                ? 'candidate'
+                : 'base'
+          const decision: PairwiseGrading = {
+            aArm,
+            preference: oriented,
+            reason,
+            usage: result.usage,
+            finishReason: result.finishReason,
+            tries: result.tries,
           }
+          await annotate(JSON.stringify(decision), 'pairwise-decision')
+          cases.push(
+            readCaseVerdict({
+              caseId: theCase.id,
+              reading: { preference: oriented, reason },
+            }),
+          )
         },
         140 * 60_000,
       )
     }
 
     vitest.afterAll(async ({}, task) => {
-      const armWatch = watch
-      if (armWatch !== undefined)
-        await Promise.all(ARMS.map((arm) => armWatch.observe(arm)))
-      const voided = armWatch?.candidateMoved() ?? false
-      const stopped = suiteStopped()
-      const verdict = readVerdict({
-        cases,
-        notJudged: attempted - graded,
-        ...(stopped === undefined ? {} : { stopped }),
-      })
+      const [baseEnd, candidateEnd] = await Promise.all([
+        readCommitOrUnreadable(urls.base!),
+        readCommitOrUnreadable(urls.candidate!),
+      ])
+      if (!arms.base.includes(baseEnd)) arms.base.push(baseEnd)
+      if (!arms.candidate.includes(candidateEnd))
+        arms.candidate.push(candidateEnd)
+      // The candidate is this PR's preview: a new commit means a push or a
+      // merge landed mid-run. The base is only recorded; whether its change
+      // matters is the guard's call, made with git.
+      const voided =
+        candidateStart !== undefined && candidateEnd !== candidateStart
+      const verdict = readVerdict({ cases })
       Object.assign(task.meta, {
-        pairwiseVerdict: suiteVerdictAnnotation(verdict),
-        pairwiseNotJudged: {
-          type: 'pairwise-not-judged',
-          message: JSON.stringify(notJudged),
-        },
-        pairwiseArms: armWatch?.seen() ?? { base: [], candidate: [] },
+        pairwiseVerdict: verdict,
+        pairwiseArms: arms,
         pairwiseVoid: voided,
-        ...(stopped === undefined
-          ? {}
-          : {
-              pairwiseStopped: {
-                type: 'pairwise-stopped',
-                message: JSON.stringify(stopped),
-              },
-            }),
       })
-      if (!attempted && stopped === undefined) return
+      if (cases.length === 0) return
       // A candidate that changed mid-run means the pairs compare more than
       // one candidate, so no label read from them stands.
       if (voided) throw new Error(`${suite.name}: VOID`)
-      if (stopped !== undefined && !voided)
-        throw new Error(stopMessage(suite.name, stopped))
-      if (verdict.label === 'WORSE' || verdict.label === "CAN'T JUDGE") {
+      if (verdict.label === 'WORSE')
         throw new Error(`${suite.name}: ${verdict.label}`)
-      }
     }, 90_000)
   })
 }

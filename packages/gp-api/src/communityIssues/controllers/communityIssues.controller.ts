@@ -20,7 +20,6 @@ import { ReqElectedOffice } from 'src/electedOffice/decorators/ReqElectedOffice.
 import { UseElectedOffice } from 'src/electedOffice/decorators/UseElectedOffice.decorator'
 import { ResponseSchema } from '@/shared/decorators/ResponseSchema.decorator'
 import { ZodResponseInterceptor } from '@/shared/interceptors/ZodResponse.interceptor'
-import { McpTool } from '@/mcp/decorators/McpTool.decorator'
 import { priorityToApi } from '@/priorities/util/priority.util'
 import { ElectedOffice, User } from '../../generated/prisma'
 import {
@@ -110,8 +109,9 @@ export class CommunityIssuesController {
 
   /**
    * Serve onboarding calls this once the office is known, and returns before the
-   * paid work runs: a Gemini search for starter issues, then the full runs, took
-   * 25 to 55 seconds and a mobile browser gave up on the connection first. The
+   * paid work runs: a grounded web research pass for starter issues, then the
+   * full runs, takes long enough that a mobile browser gives up on the
+   * connection first. The
    * priorities step already polls for issues that land late, so the work moved
    * to the communityIssueOnboarding job and this only queues it.
    */
@@ -126,11 +126,6 @@ export class CommunityIssuesController {
 
   @Get()
   @UseElectedOffice()
-  @McpTool({
-    description:
-      'List community issues for the elected office.' +
-      ' Use the list param to select top_community or trending issues.',
-  })
   @ResponseSchema(CommunityIssueListResponseSchema)
   async list(
     @ReqElectedOffice() electedOffice: ElectedOffice,

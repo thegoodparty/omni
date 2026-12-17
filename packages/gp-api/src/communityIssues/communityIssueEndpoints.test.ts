@@ -79,6 +79,66 @@ beforeEach(async () => {
 })
 
 describe('GET /v1/community-issues', () => {
+  it('cites starter issue URLs and does not expose full run detail URLs', async () => {
+    const starter = await seedIssue()
+    await service.prisma.communityIssue.update({
+      where: { id: starter.id },
+      data: {
+        detail: {
+          overview: { summary: 'ok', source_ids: ['s1'] },
+          sources: [
+            {
+              id: 's1',
+              name: 'Starter source',
+              url: 'https://news.example.com/starter',
+              retrieved_at: '2026-12-10T00:00:00Z',
+              retrieved_text_or_snapshot: 'ok',
+              source_type: 'news',
+            },
+          ],
+        },
+      },
+    })
+    const full = await seedIssue({ rank: 2, lastRefreshedRunId: 'run-1' })
+    await service.prisma.communityIssue.update({
+      where: { id: full.id },
+      data: {
+        detail: {
+          overview: { summary: 'ok', source_ids: ['s1'] },
+          sources: [
+            {
+              id: 's1',
+              name: 'Full run source',
+              url: 'https://news.example.com/full-run',
+              retrieved_at: '2026-12-10T00:00:00Z',
+              retrieved_text_or_snapshot: 'ok',
+              source_type: 'news',
+            },
+          ],
+        },
+      },
+    })
+
+    const res = await service.client.get<{
+      issues: { id: string; citations?: { url: string }[] }[]
+    }>(`${BASE}?list=top_community`, eoHeaders())
+
+    expect(
+      res.data.issues.map(({ id, citations }) => ({ id, citations })),
+    ).toEqual([
+      {
+        id: starter.id,
+        citations: [
+          {
+            url: 'https://news.example.com/starter',
+            label: 'news.example.com',
+          },
+        ],
+      },
+      { id: full.id, citations: undefined },
+    ])
+  })
+
   it(
     'returns only active issues for the caller org + list, ordered by rank ASC' +
       ' with correct prioritized flag',

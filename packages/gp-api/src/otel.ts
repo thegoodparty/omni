@@ -195,7 +195,7 @@ if (!headers) {
 
   // HttpInstrumentation only patches node's `http`/`https`. Everything that
   // talks over global fetch — the Databricks voter path, the Anthropic calls
-  // behind the AI SDK, Clerk, @google/genai — was therefore invisible in Tempo,
+  // behind the AI SDK, Clerk — was therefore invisible in Tempo,
   // showing up as an unexplained gap between spans rather than a named
   // dependency. That gap is the dominant cost on the contacts routes, so the
   // traces were missing the one span worth looking at.

@@ -42,7 +42,6 @@ export const ENV_VAR_CONTRACT: Record<string, EnvVarSpec> = {
   CLERK_PUBLISHABLE_KEY: { tier: 'required' },
   CLERK_SECRET_KEY: { tier: 'required' },
   GP_API_MACHINE_SECRET: { tier: 'required' },
-  AGENT_MCP_TOKEN_SECRET: { tier: 'required' },
 
   // --- Degradable: vendor clusters, feature dark without them ----------
   VERCEL_TOKEN: { tier: 'degradable', feature: 'candidate-domains' },
@@ -100,7 +99,6 @@ export const ENV_VAR_CONTRACT: Record<string, EnvVarSpec> = {
   },
 
   GOOGLE_API_KEY: { tier: 'degradable', feature: 'google-services' },
-  GEMINI_API_KEY: { tier: 'degradable', feature: 'google-services' },
 
   SLACK_APP_ID: { tier: 'degradable', feature: 'slack-notifications' },
   SLACK_APP_BOT_TOKEN: { tier: 'degradable', feature: 'slack-notifications' },
@@ -288,6 +286,10 @@ export const ENV_VAR_CONTRACT: Record<string, EnvVarSpec> = {
 
   GEOAPIFY_API_KEY: { tier: 'optional' },
   BRAVE_API_KEY: { tier: 'optional' },
+  // The AgentCore Gateway in front of AWS's Web Answer connector. Set by the
+  // stack, including each PR preview; absent means web research is not
+  // configured and the flows that need it fail with a 502 instead of a guess.
+  AGENTCORE_WEB_ANSWER_GATEWAY_URL: { tier: 'optional' },
   SEGMENT_WRITE_KEY: { tier: 'optional' },
 
   STRIPE_SECRET_KEY: { tier: 'optional' },
@@ -361,11 +363,12 @@ export const ENV_VAR_CONTRACT: Record<string, EnvVarSpec> = {
   // table or column that is not there fails every joined read.
   PEOPLE_DBX_RESIDENT_LAYER: { tier: 'optional', default: 'false' },
   // Resident comments for the Serve welcome's map, as catalog.schema.table.
-  // A sandbox table until the data team publishes it; the read answers
-  // empty while the people identity cannot select from it.
+  // The default is the data team's published table; set this only to read
+  // another one.
   RESIDENT_VOICES_TABLE: {
     tier: 'optional',
-    default: 'goodparty_data_catalog.sandbox.pro_district_resident_voices',
+    default:
+      'goodparty_data_catalog.mart_gp_api.gp_api_district_resident_voices',
   },
   // How long that read may take before the welcome goes on without the map.
   RESIDENT_VOICES_TIMEOUT_MS: { tier: 'optional', default: '4000' },

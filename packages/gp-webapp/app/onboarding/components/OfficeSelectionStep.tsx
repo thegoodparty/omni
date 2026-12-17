@@ -514,7 +514,6 @@ export const OfficeSelectionStep = ({
                 placeholder="Search by office name"
                 value={nameFilter}
                 onChange={(event) => setNameFilter(event.target.value)}
-                className="bg-base-surface"
               />
             ) : null}
 

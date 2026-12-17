@@ -897,7 +897,7 @@ export type APIEndpoints = {
 
   // Team-accounts (ENG-11048/ENG-11053): the caller's own assignment rows
   // across every org they're assigned in (org-scoped via the header), each
-  // hydrated with the phoneBanking/doorKnocking channel-pointer + progress
+  // loaded with the phoneBanking/doorKnocking channel-pointer + progress
   // block for the two native channels only — every other outreachType
   // carries neither. Manager+ callers can hit this too, not volunteer-only.
   'GET /v1/outreach/assignments/mine': {
@@ -1134,10 +1134,9 @@ export type APIEndpoints = {
   }
 
   // The match step behind the address. No `decision` runs the match;
-  // `confirm`/`reject` answer the candidate shown. A reject records the answer
-  // and mints the resident's own identity; nobody to show records nothing and
-  // leaves the step retryable. `unavailable` is the retryable answer when the
-  // voter file could not be read.
+  // `confirm`/`reject` answer the candidate shown. A reject, and nobody to
+  // show, mint the resident's own identity. `unavailable` is the retryable
+  // answer when the voter file could not be read.
   'POST /v1/resident-join/match': {
     Request: ResidentMatchRequest
     Response: ResidentMatchResponse
@@ -1841,19 +1840,7 @@ export type APIEndpoints = {
       state: string
       office: string
     }
-    Response:
-      | { status: 'pending' }
-      | {
-          status: 'ready'
-          outlets: Array<{
-            name: string
-            type: 'TV' | 'print' | 'radio'
-            description: string
-            email?: string | null
-            phone?: string | null
-            address?: string | null
-          }>
-        }
+    Response: import('@goodparty_org/contracts').LocalNewsResponse
   }
 
   'GET /v1/onboarding/voter-issues': {
@@ -3103,6 +3090,7 @@ export type CommunityIssueCard = {
   rank: number | null
   prioritized: boolean
   dismissed: boolean
+  citations?: import('@goodparty_org/contracts').WebCitation[]
 }
 
 export type CommunityIssueSource = {

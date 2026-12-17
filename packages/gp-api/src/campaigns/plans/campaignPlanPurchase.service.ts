@@ -311,6 +311,7 @@ export class CampaignPlanPurchaseService
       kind,
       plan,
       amountCents: session.amount_total ?? 0,
+      taxCents: session.total_details?.amount_tax ?? 0,
       stripeCheckoutSessionId: sessionId,
       stripePaymentIntentId: paymentIntentId,
       paymentMethodType,

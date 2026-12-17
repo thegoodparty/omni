@@ -2,7 +2,6 @@ import { Inject, Injectable, UnauthorizedException } from '@nestjs/common'
 import { verifyToken, ClerkClient } from '@clerk/backend'
 import { PhoneSchema } from '@goodparty_org/contracts'
 import { PinoLogger } from 'nestjs-pino'
-import jwt from 'jsonwebtoken'
 import {
   AuthProvider,
   VerifiedM2MToken,
@@ -17,7 +16,6 @@ const {
   CLERK_JWT_KEY,
   GP_API_MACHINE_SECRET,
   CLERK_AUTHORIZED_PARTIES,
-  AGENT_MCP_TOKEN_SECRET,
 } = process.env
 
 if (!CLERK_SECRET_KEY) {
@@ -30,13 +28,6 @@ if (!CLERK_SECRET_KEY) {
 if (!GP_API_MACHINE_SECRET) {
   throw new Error(
     'GP_API_MACHINE_SECRET must be set in the environment variables — run ' +
-      '`npm run setup`',
-  )
-}
-
-if (!AGENT_MCP_TOKEN_SECRET && process.env.NODE_ENV !== 'test') {
-  throw new Error(
-    'AGENT_MCP_TOKEN_SECRET must be set in the environment — run ' +
       '`npm run setup`',
   )
 }
@@ -93,40 +84,6 @@ export class ClerkAuthService implements AuthProvider {
   }
 
   async verifySessionToken(token: string): Promise<VerifiedSession> {
-    // Broker-issued agent tokens are HS256 with iss=gp-broker. Detect by the
-    // unverified iss claim, then verify with the shared secret. Clerk tokens
-    // carry iss = the Clerk Frontend API URL and fall through to verifyToken.
-    const unverified = jwt.decode(token)
-    if (
-      typeof unverified === 'object' &&
-      unverified !== null &&
-      unverified.iss === 'gp-broker'
-    ) {
-      let payload: jwt.JwtPayload
-      try {
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
-        payload = jwt.verify(token, AGENT_MCP_TOKEN_SECRET as string, {
-          issuer: 'gp-broker',
-          audience: 'gp-api',
-        }) as jwt.JwtPayload
-      } catch (err) {
-        this.logger.warn({ err }, 'Agent token verification failed')
-        throw new UnauthorizedException('Agent token verification failed')
-      }
-      if (!payload.sub) {
-        throw new UnauthorizedException('Agent token missing sub claim')
-      }
-      return {
-        externalUserId: payload.sub,
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
-        actor: isActorClaim(payload.act as Record<string, unknown> | undefined)
-          ? // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
-            (payload.act as { sub: string })
-          : undefined,
-        isAgentToken: true,
-      }
-    }
-
     const payload = await clerkCall('verifyToken', {}, () =>
       verifyToken(token, {
         secretKey: CLERK_SECRET_KEY,

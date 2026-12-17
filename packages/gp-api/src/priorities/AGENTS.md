@@ -27,6 +27,20 @@ from the claim that won: `answeredCount` (everyone who answered the
 priority), `themesShared` (its top themes, at most `MAX_THEMES`) and
 `channel` (`text`).
 
+## The route
+
+The Path step settles on one route, `PriorityStatus.route` (contracts
+`PRIORITY_ROUTE_KINDS`): `budget`, `land_use`, `ordinance`, `council_goal`,
+`program` or `partnership`. The agent passes `route` to
+`update_priority_status`; `refusalFor` refuses to move The path into settled
+without one stored or passed, after every listening refusal. A path that was
+already settled (one settled before routes) can still be edited without one. An omitted route keeps what
+is stored. The agent sees it as a `Route:` line in `<status>`, and the prompt's
+routes block names each route's decisive moments. `Priorities - Plan
+Completed` carries it as `route` (null for a plan finished before routes).
+Nothing shows it in the UI. ADR:
+`docs/adr/2026-12-17-priority-path-is-one-of-six-route-kinds.md`.
+
 ## The welcome's one focus
 
 The warm welcome's Priorities step shows a few cards and the official picks
@@ -64,7 +78,7 @@ and
   `Priority.residentInterest` and `Priority.firstWin`. A fact no search has
   placed yet is null: nothing stands in for a rating that does not exist
   (Olly Farshi, Nov 30). The welcome waits for the rating and shows a card's
-  two facts together or not at all (`isRated`). An unrated card's `recapLine`
+  two facts together on the selected card or not at all (`isRated`). An unrated card's `recapLine`
   (the phrase that completes "We'll help you make progress on \_\_\_.") is its
   title.
 - **Rating what they ran on** (`PriorityFocusRatingService`, beside the
@@ -72,15 +86,26 @@ and
   `communityIssueOnboarding`). Only for an
   office with a `campaignId`, and only while something is unrated: its live
   ran-on priorities, and any top community issue with no first win (a full
-  run's rows). One Gemini search over local sources of the last year, then
-  one structured call. The model rates every issue; where it found nothing it
-  estimates from the kind of issue, the place and the district issue labels
+  run's rows). One AgentCore Web Answer call
+  (`WebGroundedCompletionService`) over local sources of the last year. It
+  gets the public office and jurisdiction only, not private issue text.
+  One structured `LlmService.jsonCompletion` call on `WEB_RESEARCH_MODEL`
+  matches that evidence to the official's issues and rates each one.
+  Where the model found nothing, it estimates from the kind of issue, the
+  place and the district issue labels
   (`ElectionsService.getVoterIssues`, labels only, since the scores are leans
   and not counts). `residentInterestSource` and `firstWinSource` record
   `local_sources` or `estimate`, and a value is `local_sources` only when the
-  model named a source URL. **No route returns the two source columns.** A
-  failed search is logged at error and leaves the cards unrated; the next
-  onboarding start tries again.
+  model named a URL in Web Answer's citation data. Other ratings are
+  estimates. The response includes public citation links for the selected card,
+  but not the two internal basis columns. Each card links only the URLs its own
+  rating named and the research actually cited (deduplicated), never the whole
+  run's citation list, and the same URLs are what a save keeps. Community
+  issue citations come from the shared `communityIssueCitations` rule used by
+  the issue list and onboarding options. Research is capped at 90 seconds and
+  structured extraction at 30, inside the onboarding poll limit. A failed
+  search is logged at error and leaves the cards unrated; the next onboarding
+  start tries again.
 - **Saving** (`PUT /v1/priorities/onboarding/focus`,
   `{ shownKeys, ratedKeys, focusKey }`). `ratedKeys` is the cards that had
   their two facts on screen at the pick.
@@ -100,9 +125,10 @@ and
   its facts is saved with all four null, even when a rating has landed since:
   the record is of the screen, not of the database). Nothing shows it yet. Other modules read
   it through `PriorityFocusService.savedFor(electedOfficeId)`, exported from
-  `PrioritiesModule`. The GET returns it as `saved`, without the sources, and
-  once it exists the GET returns the cards that were shown rather than a
-  fresh list, so going back never loses the pick to a re-ranked list.
+  `PrioritiesModule`. The GET returns it as `saved` with public citations,
+  not the internal basis values. Once a pick exists the GET returns the
+  cards that were shown rather than a fresh list, so going back never loses
+  the pick to a re-ranked list or replaces its sources.
 
 ## A check's first round
 

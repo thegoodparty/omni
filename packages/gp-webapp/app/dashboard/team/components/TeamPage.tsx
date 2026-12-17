@@ -15,6 +15,7 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
+  EllipsisVerticalIcon,
   IconButton,
   Skeleton,
   Table,
@@ -26,7 +27,6 @@ import {
 } from '@styleguide'
 import {
   CircleHelpIcon,
-  MoreHorizontalIcon,
   PlusIcon,
   ShieldCheckIcon,
   Trash2Icon,
@@ -374,7 +374,7 @@ const TeamPage = (): React.JSX.Element => {
                                   size="small"
                                   aria-label={`Manage ${formatName(member.name, member.email)}`}
                                 >
-                                  <MoreHorizontalIcon />
+                                  <EllipsisVerticalIcon className="size-4" />
                                 </IconButton>
                               </DropdownMenuTrigger>
                               <DropdownMenuContent align="end">

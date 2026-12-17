@@ -295,6 +295,7 @@ export const WARM_WELCOME_COPY = {
   back: 'Back',
   steps: 'Steps',
   brand: 'GoodParty.org',
+  adminSkip: 'Admin: skip',
   // Opens whichever of Priorities and Residents comes last in the visit.
   tease: 'One last thing',
   won: {
@@ -378,9 +379,7 @@ export const WARM_WELCOME_COPY = {
       `Here’s what people in ${place ?? 'your district'} are saying.`,
     mapAlt: (place: string | null): string =>
       `A map of ${place ?? 'your district'} that moves from place to place, showing a short comment at each one.`,
-    allSynthetic: '*Comments are synthesized from real ones in similar places.',
-    someSynthetic:
-      '*Some comments are synthesized from real ones in similar places.',
+    synthesizedNote: '*Comment synthesized from real data in similar locations',
     previous: 'Previous message',
     nextMessage: 'Next message',
     next: 'Next',
@@ -459,6 +458,7 @@ export const WARM_WELCOME_COPY = {
       year_or_more: 'A year or more',
     } satisfies Record<FirstWin, string>,
     searching: 'Finding issues in your community',
+    sources: 'Sources',
     start: 'Start with this',
     saveFailed: 'We couldn’t save your focus. Please try again.',
   },

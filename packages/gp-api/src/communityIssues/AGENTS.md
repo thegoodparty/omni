@@ -11,22 +11,22 @@ renamed onto this clean name once the dead module was removed.
 
 ## Key files
 
-| File                                           | Purpose                                                        |
-| ---------------------------------------------- | -------------------------------------------------------------- |
-| `communityIssues.module.ts`                    | NestJS module; exports nothing (consumers import the module)   |
-| `controllers/communityIssues.controller.ts`    | HTTP routes under `/v1/community-issues`                       |
-| `schemas/communityIssues.schema.ts`            | Zod DTOs and response schemas                                  |
-| `services/communityIssue.service.ts`           | Root service; owns the artifacts' persist path (`onArtifact`)    |
-| `services/communityIssueUpsert.service.ts`     | Upsert logic for artifact rows                                 |
-| `services/communityIssueRead.service.ts`       | Read queries (list, detail)                                    |
-| `services/communityIssuePrioritize.service.ts` | Prioritize / de-prioritize an issue                            |
-| `services/communityIssueDispatch.service.ts`   | Dispatch AI agent runs per org slug (cohort + self-serve)       |
-| `services/communityIssueSeed.service.ts`       | Preview/dev-only deterministic seeding for e2e tests           |
-| `services/communityIssueStarter.service.ts`    | Quick starter top list for Serve onboarding (Gemini + search)  |
-| `communityIssueBucketing.ts`                   | FNV-1a bucket assignment (deterministic slug → list)           |
-| `communityIssueArtifact.validation.ts`         | Zod validation for the published issue artifact                            |
-| `trendingIssuesAgent/`                         | `trending_issues` on gp-api's own agents (see below)           |
-| `topCommunityIssuesAgent/`                     | `top_community_issues` on gp-api's own agents (see below)      |
+| File                                           | Purpose                                                       |
+| ---------------------------------------------- | ------------------------------------------------------------- |
+| `communityIssues.module.ts`                    | NestJS module; exports nothing (consumers import the module)  |
+| `controllers/communityIssues.controller.ts`    | HTTP routes under `/v1/community-issues`                      |
+| `schemas/communityIssues.schema.ts`            | Zod DTOs and response schemas                                 |
+| `services/communityIssue.service.ts`           | Root service; owns the artifacts' persist path (`onArtifact`) |
+| `services/communityIssueUpsert.service.ts`     | Upsert logic for artifact rows                                |
+| `services/communityIssueRead.service.ts`       | Read queries (list, detail)                                   |
+| `services/communityIssuePrioritize.service.ts` | Prioritize / de-prioritize an issue                           |
+| `services/communityIssueDispatch.service.ts`   | Dispatch AI agent runs per org slug (cohort + self-serve)     |
+| `services/communityIssueSeed.service.ts`       | Preview/dev-only deterministic seeding for e2e tests          |
+| `services/communityIssueStarter.service.ts`    | Quick starter top list for Serve onboarding (web research)    |
+| `communityIssueBucketing.ts`                   | FNV-1a bucket assignment (deterministic slug → list)          |
+| `communityIssueArtifact.validation.ts`         | Zod validation for the published issue artifact               |
+| `trendingIssuesAgent/`                         | `trending_issues` on gp-api's own agents (see below)          |
+| `topCommunityIssuesAgent/`                     | `top_community_issues` on gp-api's own agents (see below)     |
 
 ## Prisma model
 
@@ -105,28 +105,31 @@ All routes under `@Controller('community-issues')` → `/v1/community-issues`.
   "still campaigning" or "just testing" never triggers it in that case. Called before the PATCH it would find no serve context and
   write nothing, so the client waits for the saved office, not the pick.
   **It queues `communityIssueOnboarding` and answers `{ queued: true }`**: the
-  job writes up to 5 starter `top_community` issues from one Gemini Flash
-  search (skipped if the org already has a top list), each with a first win
-  and a recap phrase, then calls
+  job writes up to 5 starter `top_community` issues from one grounded web
+  research pass (`WebGroundedCompletionService`, AgentCore Web Answer)
+  and one structured `LlmService.jsonCompletion` call on
+  `WEB_RESEARCH_MODEL` (skipped if the org already has a top list), each with a
+  first win and a recap phrase, then calls
   `onElectedOfficeCreated` to dispatch the full runs. For an office that came
   from a win it also runs `PriorityFocusRatingService.rateForOnboarding`
   beside the starter search (resolved through `ModuleRef`, since importing
   `PrioritiesModule` here would close a cycle through `ElectedOfficeModule`):
   a second search that rates what the winner ran on, see
   `priorities/AGENTS.md` § The welcome's one focus. The work moved off the
-  request in ENG-11702 because the search took 25 to 55 seconds and a mobile
-  browser gave up on the fetch first, then retried into the same handler; the
-  priorities step's own poll of `GET /v1/priorities/onboarding` (two minutes)
-  is what shows starter issues that land after the list first loads, so it
-  needs no count from this route. That read also answers `searchPending`, the
+  request in ENG-11702 because the search took longer than a mobile browser
+  held the fetch open, then retried into the same handler. Research is capped
+  at 90 seconds and its structured extraction at 30, and the priorities step's
+  own poll of `GET /v1/priorities/onboarding` (three minutes) is what shows
+  starter issues that land after the list first loads, so it needs no count
+  from this route. That read also answers `searchPending`, the
   job's own state (`JobsService.getJobState` on the org-slug key, read by the priorities service as waiting, retrying or running), so the
   step says "searching" for as long as the queue still has the work and only
   reports nothing found once the job is over, however long it waited. The job
   is keyed by org slug, so a client that retries and the tasks a burst lands
   on queue one job, not one paid generation each; that key is what prevents a
   duplicate generation, not a concurrency limit. The queue does run 15 of them
-  per task, since one slot would queue every burst behind a 25 to 55 second
-  search while each official waits. Onboarding creates the
+  per task, so one slot does not queue every burst behind the research while
+  each official waits. Onboarding creates the
   office before it has a position, so the create-time dispatch finds no serve
   context and skips; with the flag on, this is the dispatch that actually
   fires for those users.
@@ -224,11 +227,24 @@ only. Pre-visit generation failures retry in pg-boss; the next daily sweep
 rechecks stored data, not the old job's status.
 
 Starter rows have `lastRefreshedRunId: null` and a minimal `detail` (sources +
-overview) that passes `DetailSchema`. The full `top_community_issues` run
+overview) that passes `DetailSchema`. An issue without a URL from the Web
+Answer citation data is dropped, and its detail keeps only the URLs that
+issue itself cited (deduplicated), not every page the run read: those belong
+to the other issues. Detail keeps those citations for the issue page and the
+onboarding and dashboard cards. The full
+`top_community_issues` run
 reads them back through `GET_community_issues`, carries the IDs it can
 verify, adds what the quick pass missed, re-ranks the whole list, and
 archives the rest by omission. A starter row the official prioritized in
 onboarding is kept, per the instruction's "never drop a prioritized issue".
+
+All three citation reads (the issue list and detail, onboarding options and
+welcome focus cards) use `communityIssueCitations`. Only starter rows
+(`lastRefreshedRunId: null`) take URL links from `detail.sources`, because
+only starter details were filtered against Web Answer citations. A rated
+issue keeps its verified `focusCitationUrls` on those surfaces, including
+after a full run rewrites its detail. The issue detail page still renders the
+full run's own `detail.sources` as before.
 
 So a starter row is not a generation: `wasFirstGenerationForList` and the
 Initial Issues Generated check count only rows with a `lastRefreshedRunId`.

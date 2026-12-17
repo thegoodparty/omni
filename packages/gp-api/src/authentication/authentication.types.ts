@@ -17,6 +17,5 @@ export interface IncomingRequest extends Request {
   actorSub?: string
   m2mToken?: M2MCaller
   serviceReader?: VercelOidcServiceReader | GithubOidcServiceReader
-  agentToken?: boolean
   organizationRole?: OrganizationRole
 }

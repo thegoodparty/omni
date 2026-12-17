@@ -394,14 +394,9 @@
   animation: ww-stepback var(--s-end) ease both;
 }
 .ww .shell.ending .topbar > *,
-.ww .shell.ending .foot > div,
-.ww .shell.ending .notice {
+.ww .shell.ending .foot > div {
   opacity: 0;
   pointer-events: none;
-}
-.ww .shell.ending .topbar > *,
-.ww .shell.ending .foot > div,
-.ww .shell .notice {
   transition: opacity var(--s-end) ease;
 }
 /* The header and footer are white bands around the stage. As the screen
@@ -969,6 +964,25 @@
   .ww .bars button span {
     display: none;
   }
+}
+/* Impersonating admins only: plain text after the breadcrumb, no outline. */
+.ww .topbar .skip {
+  flex: none;
+  background: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  font-size: var(--t-caption);
+  line-height: 1.2;
+  color: var(--subtle);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ww .topbar .skip:hover,
+.ww .topbar .skip:focus-visible {
+  color: var(--fg);
+  text-decoration: underline;
 }
 .ww .stage {
   flex: 1;
@@ -2273,6 +2287,21 @@
     min-height: calc(2 * var(--lh-heading) * 1em);
   }
 }
+.ww .pkslot {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.ww .pkslot .pksrc {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 1;
+}
+.ww .pk.sourced .head {
+  padding-right: 24px;
+}
 .ww .pk {
   display: flex;
   flex-direction: column;
@@ -2359,9 +2388,15 @@
     grid-template-rows: auto auto;
     row-gap: 0;
   }
-  .ww .picks .pk {
+  .ww .picks .pkslot {
     display: grid;
     grid-row: span 2;
+    grid-template-rows: subgrid;
+    gap: 0;
+  }
+  .ww .picks .pkslot .pk {
+    display: grid;
+    grid-row: 1 / -1;
     grid-template-rows: subgrid;
     gap: 0;
   }
@@ -2459,6 +2494,12 @@
   padding-left: 4px;
   width: min(680px, 100%);
   text-align: left;
+}
+.ww .mapnote span {
+  transition: opacity 0.35s;
+}
+.ww .mapnote.off span {
+  opacity: 0;
 }
 .ww .cap {
   font-size: var(--t-small);
@@ -2659,6 +2700,17 @@
 .ww .verdict b {
   font-family: var(--outfit);
   font-weight: 600;
+}
+.ww .verdict .facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 8px;
+}
+.ww .verdict .facts .row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
 }
 .ww .recap {
   display: flex;
@@ -3011,18 +3063,6 @@
 .ww .map .maplibregl-ctrl-bottom-right,
 .ww .thumb .maplibregl-ctrl-bottom-right {
   z-index: 3;
-}
-
-/* A message outside the flow (impersonation), above the stage. */
-.ww .notice {
-  flex: none;
-  max-width: 960px;
-  width: 100%;
-  margin: 0 auto 8px;
-  padding: 0 16px;
-}
-.ww .notice p {
-  margin: revert;
 }
 
 /* While a screen's data is on its way. */

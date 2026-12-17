@@ -18,6 +18,9 @@ import {
   SMS_LONG_MESSAGE_LENGTH,
 } from '@goodparty_org/contracts'
 import {
+  Alert,
+  AlertAction,
+  AlertDescription,
   Button,
   Card,
   cn,
@@ -475,15 +478,22 @@ export const SmsComposeStep = ({
 
       <div className="space-y-3">
         {isDraftError && (
-          <Card className="items-start gap-3 border-destructive p-4">
-            <p className="text-sm text-foreground">
+          <Alert variant="destructive">
+            <AlertDescription>
               We couldn&apos;t draft your message just now. Try again, or write
               your own below.
-            </p>
-            <Button type="button" size="small" onClick={onAiAction}>
-              Try again
-            </Button>
-          </Card>
+            </AlertDescription>
+            <AlertAction>
+              <Button
+                type="button"
+                variant="alertOutline"
+                size="small"
+                onClick={onAiAction}
+              >
+                Try again
+              </Button>
+            </AlertAction>
+          </Alert>
         )}
 
         <Card className={cn('gap-0 p-4', seamlessFieldHost)}>
@@ -499,14 +509,16 @@ export const SmsComposeStep = ({
               )}
               {/* The editor carries its own Remove image beside Crop. */}
               {isEdit || imageEditor ? null : (
-                <button
+                <IconButton
                   type="button"
+                  variant="neutral"
+                  size="small"
                   aria-label="Remove image"
                   onClick={() => onImageChange(null)}
-                  className="absolute right-2 top-2 flex size-7 items-center justify-center rounded-full bg-foreground/80 text-background hover:bg-foreground"
+                  className="absolute right-2 top-2"
                 >
-                  <XMarkIcon className="size-3.5" />
-                </button>
+                  <XMarkIcon className="size-4" />
+                </IconButton>
               )}
             </div>
           ) : isEdit ? null : (
@@ -661,9 +673,8 @@ export const SmsComposeStep = ({
               {canUndo && !isEdit && (
                 <Button
                   type="button"
-                  variant="link"
+                  variant="ghostPrimary"
                   size="small"
-                  className="h-auto px-2"
                   onClick={onUndo}
                 >
                   Undo
@@ -672,9 +683,8 @@ export const SmsComposeStep = ({
               {!isEdit && (!isImprove || hasWrittenBody) && (
                 <Button
                   type="button"
-                  variant="ghost"
+                  variant="ghostMuted"
                   size="small"
-                  className="text-muted-foreground"
                   // The polish endpoint takes a message within the limit; over
                   // it, the note below says to shorten it first.
                   disabled={isDrafting || (isImprove && overLimit)}
@@ -692,14 +702,13 @@ export const SmsComposeStep = ({
               )}
               <IconButton
                 type="button"
-                variant={isRecording ? 'destructive' : 'ghost'}
+                variant={isRecording ? 'destructive' : 'ghostMuted'}
                 size="small"
                 aria-label={isRecording ? 'Stop dictation' : 'Dictate message'}
                 disabled={isDrafting || dictation.status === 'stopping'}
                 onClick={() => {
                   void toggleDictation()
                 }}
-                className={cn(!isRecording && 'text-muted-foreground')}
               >
                 {dictationBusy ? (
                   <Loader2Icon className="size-4 animate-spin" aria-hidden />
@@ -753,8 +762,7 @@ export const SmsComposeStep = ({
                     <Button
                       type="button"
                       variant="link"
-                      size="small"
-                      className="h-auto px-0 text-xs"
+                      size="inline"
                       aria-label={copy.addBackLabel}
                       onClick={() => onAddRequiredBack(rule)}
                     >

@@ -7,7 +7,7 @@ This is the source runbook for the native `race_opponent_actions` agent in `pack
 **books/.env variables**: none
 **scripts/.env variables**: `DATABRICKS_API_KEY`, `DATABRICKS_SERVER_HOSTNAME`, `DATABRICKS_HTTP_PATH`
 **Tools**: `cd scripts/python && uv sync`, then run SQL via `scripts/python/databricks_query.py`
-**Inputs** (mirroring what gp-api hydrates for the native agent):
+**Inputs** (mirroring what gp-api loads for the native agent):
 
 - `opponents` — the persisted `RaceOpponentSummary` sections per opponent, structured text, NOT raw collected pages: `{ opponent_name, threat_tier, overview, background, issues_that_matter: [ ... ] }`. The `overview`/`background` values here are the section text strings (the summary artifact's `.text`); `issues_that_matter` is the flat bullet list (the artifact's `.items`). Sources are not needed by this step.
 - `candidate_platform` — the candidate's own `{ bio?, issues?: [{ title, description }] }`, exactly as gp-api's `buildCandidatePlatform` produces it from `Website.content.about`. May be absent.

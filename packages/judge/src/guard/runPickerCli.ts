@@ -1,9 +1,9 @@
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
 import { NoObjectGeneratedError } from 'ai'
 import { z } from 'zod'
-import { createJudgeModel } from '../judgeModel'
+import { judgeModel } from '../general-grader'
 import { CODE_MAP } from './codeMap'
-import { PICKER_MODEL, PickerOutputSchema } from './picker'
+import { PickerOutputSchema } from './picker'
 import { suiteDirectoriesFrom, suiteOfEvalFile } from './reach'
 import { runPicker, type CallPicker } from './runPicker'
 import { unsweepableReasonFor } from './sweepable'
@@ -23,14 +23,15 @@ const readLines = (file: string): string[] =>
     .map((l) => l.trim())
     .filter((l) => l.length > 0)
 
+// The picker's one model call, on the same hardcoded judge model as every
+// other judgment.
+const judge = judgeModel()
+
 // A schema failure keeps the model's raw text, so runPicker can save it as a
 // debugging artifact and fall back to the floor.
 const callPicker: CallPicker = async ({ system, user }) => {
-  const judgeModel = createJudgeModel({
-    env: { ...process.env, JUDGE_MODEL: PICKER_MODEL },
-  })
   try {
-    const object = await judgeModel(PickerOutputSchema, `${system}\n\n${user}`)
+    const object = await judge(PickerOutputSchema, `${system}\n\n${user}`)
     return { raw: JSON.stringify(object) }
   } catch (err) {
     if (NoObjectGeneratedError.isInstance(err)) return { raw: err.text ?? '' }

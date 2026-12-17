@@ -5,7 +5,7 @@ import { render } from 'helpers/test-utils/render'
 import { MoreMenu } from './MoreMenu'
 
 vi.mock('@styleguide/components/ui/icons', () => ({
-  MoreHorizontalIcon: ({ className }: { className?: string }) => (
+  EllipsisVerticalIcon: ({ className }: { className?: string }) => (
     <svg data-testid="ellipsis-icon" className={className} />
   ),
 }))

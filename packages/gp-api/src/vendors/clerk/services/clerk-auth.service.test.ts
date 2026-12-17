@@ -1,7 +1,6 @@
 import { UnauthorizedException } from '@nestjs/common'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ClerkClient, verifyToken } from '@clerk/backend'
-import jwt from 'jsonwebtoken'
 import { createMockLogger } from '@/shared/test-utils/mockLogger.util'
 import { CLERK_API_TIMEOUT_MS } from '@/vendors/clerk/clerk.consts'
 import { ClerkAuthService } from './clerk-auth.service'
@@ -17,20 +16,7 @@ vi.mock('@clerk/backend', () => ({
   ClerkClient: class {},
 }))
 
-const BROKER_SECRET = process.env.AGENT_MCP_TOKEN_SECRET as string
-const AGENT_SUB = 'user_agent_1'
 const CLERK_TOKEN = 'clerk.session.token'
-
-const signBrokerToken = (
-  payload: Record<string, unknown>,
-  options: jwt.SignOptions = {},
-  secret: string = BROKER_SECRET,
-): string =>
-  jwt.sign(payload, secret, {
-    issuer: 'gp-broker',
-    audience: 'gp-api',
-    ...options,
-  })
 
 describe('ClerkAuthService', () => {
   let service: ClerkAuthService
@@ -47,70 +33,6 @@ describe('ClerkAuthService', () => {
     } as unknown as ClerkClient
     mockLogger = createMockLogger()
     service = new ClerkAuthService(clerkClient, mockLogger)
-  })
-
-  describe('verifySessionToken — broker-issued agent tokens', () => {
-    it('verifies a gp-broker token and flags it as an agent token', async () => {
-      const token = signBrokerToken({ sub: AGENT_SUB })
-
-      await expect(service.verifySessionToken(token)).resolves.toEqual({
-        externalUserId: AGENT_SUB,
-        actor: undefined,
-        isAgentToken: true,
-      })
-      expect(verifyToken).not.toHaveBeenCalled()
-    })
-
-    it('carries through a valid actor (act.sub) claim', async () => {
-      const token = signBrokerToken({
-        sub: AGENT_SUB,
-        act: { sub: 'user_admin_2' },
-      })
-
-      const result = await service.verifySessionToken(token)
-
-      expect(result.actor).toEqual({ sub: 'user_admin_2' })
-      expect(result.isAgentToken).toBe(true)
-    })
-
-    it('drops an act claim that has no sub', async () => {
-      const token = signBrokerToken({ sub: AGENT_SUB, act: {} })
-
-      const result = await service.verifySessionToken(token)
-
-      expect(result.actor).toBeUndefined()
-    })
-
-    it('rejects a gp-broker token signed with the wrong secret', async () => {
-      const token = signBrokerToken({ sub: AGENT_SUB }, {}, 'wrong-secret')
-
-      await expect(service.verifySessionToken(token)).rejects.toThrow(
-        'Agent token verification failed',
-      )
-      expect(mockLogger.warn).toHaveBeenCalledWith(
-        { err: expect.any(Error) },
-        'Agent token verification failed',
-      )
-    })
-
-    it('rejects a gp-broker token with the wrong audience', async () => {
-      const token = signBrokerToken(
-        { sub: AGENT_SUB },
-        { audience: 'not-gp-api' },
-      )
-
-      await expect(service.verifySessionToken(token)).rejects.toThrow(
-        'Agent token verification failed',
-      )
-    })
-
-    it('rejects a gp-broker token missing the sub claim', async () => {
-      const token = signBrokerToken({ role: 'agent' })
-
-      await expect(service.verifySessionToken(token)).rejects.toThrow(
-        'Agent token missing sub claim',
-      )
-    })
   })
 
   describe('verifySessionToken — Clerk session tokens', () => {

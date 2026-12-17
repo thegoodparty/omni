@@ -231,23 +231,25 @@ describe('POST /v1/resident-join/match', () => {
 
     const res = await match(slug)
 
-    expect(res.data).toEqual({
+    // A candidate nobody should be shown is the same ending as nobody at all:
+    // the resident answered their name and address, and we mint them their own
+    // id rather than leaving them with none.
+    expect(res.data).toMatchObject({
       outcome: 'new',
-      residentPersonId: null,
       candidate: null,
       match: null,
       confirmable: false,
     })
-    expect(await residentPersonId()).toBeNull()
+    expect(res.data.residentPersonId).toEqual(expect.any(String))
+    expect(await residentPersonId()).toBe(res.data.residentPersonId)
   })
 
-  // Nobody to show writes NOTHING. `residentPersonId` is write-once, `@unique`
-  // and global, and the input behind a "nobody" is the resident's own typed
-  // name and address: a typo, a maiden name, a recent move or a street the
-  // matcher does not know would otherwise stamp an id indistinguishable from a
-  // real answer and close matching for every office. Null keeps the next visit
-  // a fresh attempt, which is right while confirm is off and nothing reads it.
-  it('writes nothing when the district has nobody with the name', async () => {
+  // Nobody to show mints the resident their own id, exactly as an explicit
+  // reject does. Write-once and global, but the alternative — leave the column
+  // null and ask again on a later visit — leaves a resident who gave their
+  // name and address with no person at all: nothing in the product can record
+  // who they are, and the office cannot reach them.
+  it('mints a person when the district has nobody with the name', async () => {
     const slug = await asResident()
     await nameCaller('Jane', 'Doe')
     await writeAddress(slug)
@@ -255,42 +257,89 @@ describe('POST /v1/resident-join/match', () => {
 
     const res = await match(slug)
 
-    expect(res.data).toEqual({
-      outcome: 'new',
-      residentPersonId: null,
-      candidate: null,
-      match: null,
-      confirmable: false,
-    })
-    expect(await residentPersonId()).toBeNull()
+    expect(res.data.outcome).toBe('new')
+    expect(res.data.candidate).toBeNull()
+    expect(res.data.residentPersonId).toEqual(expect.any(String))
+    expect(await residentPersonId()).toBe(res.data.residentPersonId)
+
+    // And the minted resident is on the office's civic panel in the layered
+    // contact status the official's CRM reads — seeded on the server in the
+    // same request, not left to a follow-up call that can be dropped.
+    expect(
+      await service.prisma.contactCurrentStatus.findUnique({
+        where: {
+          organizationSlug_personId_field: {
+            organizationSlug: slug,
+            personId: res.data.residentPersonId!,
+            field: 'civic_panel',
+          },
+        },
+      }),
+    ).toMatchObject({ value: 'member' })
   })
 
-  // The column is still null after a "nobody", so the step asks again rather
-  // than short-circuiting to `settled`: a resident who fixes their address or
-  // name later gets a real match instead of being told they already answered.
-  it('re-runs the match on a second visit after a nobody, instead of settling', async () => {
+  // The seed is once-only: a resident who has since left the panel is not put
+  // back on it by a later visit (which settles, and re-runs the seed).
+  it('does not put a resident back on the panel after they left', async () => {
+    const slug = await asResident()
+    await nameCaller('Jane', 'Doe')
+    await writeAddress(slug)
+    mockCandidates([])
+    const first = await match(slug)
+    const minted = first.data.residentPersonId!
+
+    await service.prisma.contactCurrentStatus.update({
+      where: {
+        organizationSlug_personId_field: {
+          organizationSlug: slug,
+          personId: minted,
+          field: 'civic_panel',
+        },
+      },
+      data: { value: 'left' },
+    })
+
+    const second = await match(slug)
+
+    expect(second.data.outcome).toBe('settled')
+    expect(
+      await service.prisma.contactCurrentStatus.findUnique({
+        where: {
+          organizationSlug_personId_field: {
+            organizationSlug: slug,
+            personId: minted,
+            field: 'civic_panel',
+          },
+        },
+      }),
+    ).toMatchObject({ value: 'left' })
+  })
+
+  // The minted row is settled: a second visit does not re-run the match, it
+  // answers with the same id.
+  it('settles after a nobody once the id is minted', async () => {
     const slug = await asResident()
     await nameCaller('Jane', 'Doe')
     await writeAddress(slug)
     mockCandidates([])
     const first = await match(slug)
     expect(first.data.outcome).toBe('new')
+    const minted = first.data.residentPersonId
 
-    mockCandidates([candidate(PERSON_A)])
+    const read = mockCandidates([candidate(PERSON_A)])
     mockPeople([{ id: PERSON_A, firstName: 'Jane', lastName: 'Doe' }])
-    const read = vi.spyOn(
-      service.app.get(VoterQueryService),
-      'matchContactUploadRows',
-    )
+    read.mockClear()
 
     const second = await match(slug)
 
-    expect(second.data).toMatchObject({
-      outcome: 'verified',
-      candidate: { firstName: 'Jane' },
+    expect(second.data).toEqual({
+      outcome: 'settled',
+      residentPersonId: minted,
+      candidate: null,
+      match: null,
+      confirmable: false,
     })
-    expect(read).toHaveBeenCalled()
-    expect(await residentPersonId()).toBeNull()
+    expect(read).not.toHaveBeenCalled()
   })
 
   // Confirming is OFF until a second channel can corroborate the answer: every
@@ -600,6 +649,44 @@ describe('POST /v1/resident-join/match', () => {
       confirmable: false,
     })
     expect(read).not.toHaveBeenCalled()
+  })
+
+  // The settled path backfills the panel status: a resident who already has a
+  // person id but no civic_panel row (minted before the seed existed) is
+  // seeded `member` on their next visit, not left reading as `left`.
+  it('seeds the panel status for an id recorded before the seed existed', async () => {
+    const slug = await asResident()
+    await nameCaller('Jane', 'Doe')
+    await writeAddress(slug)
+    const recorded = '0c0c0c0c-0000-4000-8000-00000000000d'
+    await service.prisma.user.update({
+      where: { id: service.user.id },
+      data: { residentPersonId: recorded },
+    })
+
+    const res = await match(slug)
+
+    expect(res.data.outcome).toBe('settled')
+    expect(
+      await service.prisma.contactCurrentStatus.findUnique({
+        where: {
+          organizationSlug_personId_field: {
+            organizationSlug: slug,
+            personId: recorded,
+            field: 'civic_panel',
+          },
+        },
+      }),
+    ).toMatchObject({ value: 'member' })
+    expect(
+      await service.prisma.contactStatusEvent.findFirst({
+        where: {
+          organizationSlug: slug,
+          personId: recorded,
+          field: 'civic_panel',
+        },
+      }),
+    ).toMatchObject({ source: 'resident_signup', toValue: 'member' })
   })
 
   // Consent is an agreement with ONE office, and the match writes one global

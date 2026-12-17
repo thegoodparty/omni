@@ -649,6 +649,22 @@
    * Use: className="animate-pop-in"
    * ========================================================================== */
   --animate-pop-in: pop-in 0.4s cubic-bezier(0.34, 1.56, 0.64, 1);
+
+  /* ==========================================================================
+   * GROW FROM ANCHOR / SHRINK TO ANCHOR
+   * A small overlay that comes out of the control that opened it and goes
+   * back into it, so it is clear where it came from. The element's
+   * transform-origin must sit on the anchor (Radix's
+   * --radix-popover-content-transform-origin does that). Set
+   * --anchor-shift-x or --anchor-shift-y to a few px toward the anchor to
+   * add travel.
+   * Use: data-[state=open]:animate-grow-from-anchor,
+   *      data-[state=closed]:animate-shrink-to-anchor
+   * ========================================================================== */
+  --animate-grow-from-anchor: grow-from-anchor 300ms
+    cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  --animate-shrink-to-anchor: shrink-to-anchor 180ms cubic-bezier(0.4, 0, 1, 1)
+    both;
 }
 
 @property --gradient-angle {
@@ -746,6 +762,22 @@
   40%,
   80% {
     transform: translateX(3px);
+  }
+}
+
+@keyframes grow-from-anchor {
+  from {
+    opacity: 0;
+    transform: translate(var(--anchor-shift-x, 0), var(--anchor-shift-y, 0))
+      scale(0.8);
+  }
+}
+
+@keyframes shrink-to-anchor {
+  to {
+    opacity: 0;
+    transform: translate(var(--anchor-shift-x, 0), var(--anchor-shift-y, 0))
+      scale(0.8);
   }
 }
 

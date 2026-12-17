@@ -9,12 +9,11 @@ export const RESIDENT_MATCH_OUTCOMES = [
   // One candidate worth showing, weaker than a verified match (a name alone,
   // a nickname, or a prefix). The resident still answers.
   'needs_confirmation',
-  // Nobody to show, or the resident said the candidate is not them. Nobody to
-  // show writes nothing: the match input is the resident's own typed name and
-  // address, so a "nobody" recorded against the write-once `residentPersonId`
-  // would be indistinguishable from a real answer, and a later visit runs the
-  // match again. A reject was an answer to a question we asked, so it writes
-  // `residentPersonId` and ends the step.
+  // Nobody to show, or the resident said the candidate is not them. Both mint
+  // the resident their own `residentPersonId` and end the step: a reject is an
+  // answer to a question we asked, and a nobody is a resident who gave their
+  // name and address with nobody in the file worth offering — leaving the
+  // column null would leave them with no person at all.
   'new',
   // The voter file could not be read in time. Nothing was written; the
   // resident continues and the step is retryable.
@@ -69,8 +68,8 @@ export type ResidentMatchFacts = z.infer<typeof ResidentMatchFactsSchema>
 
 // `confirm` hands back the person the previous answer showed. `reject` says the
 // candidate is somebody else: the resident was shown a candidate and answered,
-// so it mints `residentPersonId` and settles them. Nobody to show is not an
-// answer, so that ending still writes nothing.
+// so it mints `residentPersonId` and settles them. Nobody to show mints too
+// (ADR `2026-12-17-a-nobody-match-mints-the-residents-own-id`).
 export const RESIDENT_MATCH_DECISIONS = ['confirm', 'reject'] as const
 export const ResidentMatchDecisionSchema = z.enum(RESIDENT_MATCH_DECISIONS)
 export type ResidentMatchDecision = z.infer<typeof ResidentMatchDecisionSchema>
@@ -94,8 +93,8 @@ export type ResidentMatchRequest = z.infer<typeof ResidentMatchRequestSchema>
 export const ResidentMatchResponseSchema = z.object({
   outcome: ResidentMatchOutcomeSchema,
   // The civics Person this account is as a resident, once one is recorded.
-  // Minted and written on an explicit reject of a candidate the resident was
-  // shown; null on every other ending.
+  // Minted and written on an explicit reject, and when there was nobody to
+  // show; null on every other ending (`unavailable`, an open question).
   residentPersonId: z.string().nullable(),
   candidate: ResidentMatchCandidateSchema.nullable(),
   // Always null today: the fact flags are withheld so the response does not say

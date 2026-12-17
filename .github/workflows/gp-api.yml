@@ -69,9 +69,13 @@ jobs:
       group: gp-api-checks-${{ github.event.pull_request.number || github.run_id }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     steps:
+      # Depth 2 so HEAD^1 is the commit this change is based on: the
+      # drop-column check diffs against it, and on a push to main it is the
+      # previous head.
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
+          fetch-depth: 2
 
       # The migration checks below need a live Postgres. It used to be a
       # `services:` container, but GitHub pulls those during job
@@ -156,6 +160,17 @@ jobs:
 
       - name: Check no new SQS job types or @Cron jobs
         run: npm run check:legacy-background-work -w ${{ env.WORKSPACE }}
+
+      # A new task migrates at boot while the previous release is still serving
+      # with a Prisma client that names every mapped column. HEAD^1 is the PR's
+      # base tip on the merge commit and the previous main commit on a push;
+      # the depth-2 checkout above provides it. This compares the change only
+      # with its base commit; a model removal and drop migration merged as two
+      # PRs that reach one coalesced release are not caught.
+      - name: Check no dropped column is still mapped in the base Prisma schema
+        env:
+          BASE_REF: HEAD^1
+        run: npm run check:drop-column-same-change -w ${{ env.WORKSPACE }}
 
       - name: Check Prisma migrations
         working-directory: ${{ env.WORKSPACE }}

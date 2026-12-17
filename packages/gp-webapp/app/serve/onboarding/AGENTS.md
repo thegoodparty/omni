@@ -3,30 +3,30 @@
 The elected-official onboarding at `/serve/onboarding`. One stepper, one
 progress bar; the step set and order live in `serveOnboardingConfig.ts`.
 
-| File                                  | What                                                                  |
-| ------------------------------------- | --------------------------------------------------------------------- |
-| `ServeOnboardingFlow.tsx`             | The flow: load, resume, Continue/Back, saves, completion              |
-| `serveOnboardingConfig.ts`            | Step ids, per-branch order, resume rules, all copy                    |
-| `serveOnboardingAnalytics.ts`         | Step events (`Viewed`/`Completed` where a step has them)              |
-| `districtStory/districtDots.ts`       | Pure dot model: real points to ~640 dots, the stand-in map, the picks |
-| `districtStory/DistrictStoryMap.tsx`  | The one SVG map and its modes and motion                              |
-| `districtStory/DistrictBasemap.tsx`   | The street tiles behind a real district's dots                        |
-| `districtStory/DistrictStoryStep.tsx` | The story steps' data, copy and layout                                |
-| `warmWelcome/WarmWelcomeFlow.tsx`     | The warm welcome: who gets it, its data, checkpoints, saves and Done  |
-| `warmWelcome/warmWelcomeConfig.ts`    | Its step ids, which steps are in the flow, office wording, all copy   |
-| `warmWelcome/WarmWelcomeShell.tsx`    | Its frame: breadcrumb, stage, Back, and the footer's docked buttons   |
-| `warmWelcome/WelcomeWait.tsx`         | What shows while the welcome loads: its background, nothing on it     |
+| File                                  | What                                                                   |
+| ------------------------------------- | ---------------------------------------------------------------------- |
+| `ServeOnboardingFlow.tsx`             | The flow: load, resume, Continue/Back, saves, completion               |
+| `serveOnboardingConfig.ts`            | Step ids, per-branch order, resume rules, all copy                     |
+| `serveOnboardingAnalytics.ts`         | Step events (`Viewed`/`Completed` where a step has them)               |
+| `districtStory/districtDots.ts`       | Pure dot model: real points to ~640 dots, the stand-in map, the picks  |
+| `districtStory/DistrictStoryMap.tsx`  | The one SVG map and its modes and motion                               |
+| `districtStory/DistrictBasemap.tsx`   | The street tiles behind a real district's dots                         |
+| `districtStory/DistrictStoryStep.tsx` | The story steps' data, copy and layout                                 |
+| `warmWelcome/WarmWelcomeFlow.tsx`     | The warm welcome: who gets it, its data, checkpoints, saves and Done   |
+| `warmWelcome/warmWelcomeConfig.ts`    | Its step ids, which steps are in the flow, office wording, all copy    |
+| `warmWelcome/WarmWelcomeShell.tsx`    | Its frame: breadcrumb, stage, Back, and the footer's docked buttons    |
+| `warmWelcome/WelcomeWait.tsx`         | What shows while the welcome loads: its background, nothing on it      |
 | `warmWelcome/welcomeBackdrop.ts`      | The same background, put up on "I won" and kept across the page change |
-| `warmWelcome/warmWelcome.css`         | The design's own stylesheet, scoped under `.ww`                       |
-| `warmWelcome/parts.tsx`               | The one raw `<button>` (`Tap`), `Btn`, the foil logo                  |
-| `warmWelcome/Reveal.tsx`              | Word-by-word reveal, rise, and the handoff between a step's states    |
-| `warmWelcome/firstMeeting.ts`         | The first meeting, the date sentence's values, and the calendar links |
-| `warmWelcome/DateSentence.tsx`        | "January 7th at 7:00 pm": three words, three menus, sheets on phones  |
-| `warmWelcome/maps.tsx`                | The meeting card's thumbnail and the residents map (maplibre)         |
-| `warmWelcome/voiceTour.ts`            | The camera that flies between resident comments                       |
-| `warmWelcome/Ocean.tsx`, `Sky.tsx`    | The bubble ocean behind the ask, the flying texts on "All set"        |
-| `warmWelcome/panelDays.ts`            | The days the first Civic Panel invites can go out                     |
-| `warmWelcome/confetti.ts`             | Its confetti: rigid bodies that pour, pile up and pop                 |
+| `warmWelcome/warmWelcome.css`         | The design's own stylesheet, scoped under `.ww`                        |
+| `warmWelcome/parts.tsx`               | The one raw `<button>` (`Tap`), `Btn`, the foil logo                   |
+| `warmWelcome/Reveal.tsx`              | Word-by-word reveal, rise, and the handoff between a step's states     |
+| `warmWelcome/firstMeeting.ts`         | The first meeting, the date sentence's values, and the calendar links  |
+| `warmWelcome/DateSentence.tsx`        | "January 7th at 7:00 pm": three words, three menus, sheets on phones   |
+| `warmWelcome/maps.tsx`                | The meeting card's thumbnail and the residents map (maplibre)          |
+| `warmWelcome/voiceTour.ts`            | The camera that flies between resident comments                        |
+| `warmWelcome/Ocean.tsx`, `Sky.tsx`    | The bubble ocean behind the ask, the flying texts on "All set"         |
+| `warmWelcome/panelDays.ts`            | The days the first Civic Panel invites can go out                      |
+| `warmWelcome/confetti.ts`             | Its confetti: rigid bodies that pour, pile up and pop                  |
 
 ## Step order
 
@@ -169,15 +169,21 @@ order:
   comes on show, and the step says "Finding issues in your community" until
   every card is rated. That wait is on this step only where the flow has no
   Residents step to go first (above); there, a search still running with no
-  cards after 120 seconds (`FOCUS_POLL_LIMIT_MS`) takes the step out and the
+  cards after 180 seconds (`FOCUS_POLL_LIMIT_MS`) takes the step out and the
   flow moves on by itself. After 20 seconds on screen (`FOCUS_WAIT_LIMIT_MS`,
   `focusTiming.ts`) it shows the cards with titles only, and a pick's
   verdict claims nothing ("Good choice. We'll help you work toward it.").
   A rating that lands later folds into the cards; a value on screen never
   changes, the cards on screen stay the same cards, and the verdict someone
-  is reading is not rewritten. The save sends `ratedKeys`, the cards that
-  had facts on screen, and First Focus Completed sends null for an unrated
-  pick's two values. A card shows both facts or neither.
+  is reading is not rewritten. The save sends `ratedKeys` for the cards
+  that had facts on screen. First Focus Completed still sends null for an
+  unrated pick. Each sourced selectable card carries the small linked source
+  popup at its top right. Its rating values stay on the card like any other
+  rated card; the verdict holds only the recommendation. No icon appears on
+  an unsourced estimate. Saved
+  picks keep their original citations. The option list still displays
+  ratings from older runs that do not have Web Answer citations.
+
 - **Residents**: opens on a tease, "One last thing" and three dots, held
   for about three seconds before the step's first part: the map, or the ask
   where the district has no comments. The tease plays when they arrive from
@@ -186,9 +192,17 @@ order:
   opens whichever of Priorities and Residents comes last, so in a visit that
   put Residents first it plays on Priorities instead (`tease` on
   `PrioritiesStep`), under the same rule.
-  `GET /v1/resident-voices` (at most six comments; empty
-  until the data team publishes the table) drives a map that flies between
-  them, zones never pins, with an asterisk note when any are synthesized.
+  `GET /v1/resident-voices` (at most six comments; empty where the
+  district has none or the read fails) drives a map that flies between
+  them, zones never pins. Under the map, "*Comment synthesized from real
+  data in similar locations" speaks for the one comment on screen (Olly
+  Farshi, Dec 17: "it's per comment"). `VoicesMap` tells the step when
+  (`onSynthesized`): the note fades in with a synthesized comment's card,
+  fades out as the card drops for a real one, and stays put between two
+  synthesized ones, so it never blinks. Faded out it keeps its line
+  (`.mapnote.off`), so nothing under it moves, and it is not rendered at
+  all where no comment in the set is synthesized. These are "synthesized
+  data", never "written examples".
   Then the Civic Panel: the ask and the Recap's row always say 100
   residents (`WELCOME_PANEL_RESIDENTS`; Olly Farshi, Dec 11: "it should
   always be we can have 100 (wherever) residents"), whatever goal the
@@ -198,7 +212,7 @@ order:
   panel can be offered. In one more sentence before its question the ask
   names the focus they saved on Priorities ("Your first one could be
   about the flyering rule."). That sentence takes only the focus's phrase,
-  the one that completes "We'll help you make progress on ___.", never its
+  the one that completes "We'll help you make progress on \_\_\_.", never its
   title, which does not read after "about". gp-api answers the title where a
   card has no phrase (one the search has not rated), so a `recapLine` equal
   to the saved title or to the picked card's title is no phrase
@@ -402,7 +416,9 @@ seat; a stray unfinished lead office does not pull a finished official away
 from the chief of staff. The `/dashboard` exemption from the election-result
 redirect holds only where the campaign manager chat mounts (a Win org, dock
 not hidden). An impersonating
-admin can Dismiss the handoff (the election-result dismissal flag).
+admin can leave the warm welcome from the top bar's `Admin: skip` link, which
+sets the election-result dismissal flag and returns to `/dashboard` without
+changing the account.
 
 Every step change (and the end of loading) scrolls the window to the top, so
 each step, the pledge included, opens with its headline in view. The window is
@@ -450,8 +466,8 @@ The priorities step's issues come from `POST /v1/community-issues/onboarding`,
 started as soon as the office is on the org. gp-api queues the paid search and
 answers before it runs, so that call returning tells the step nothing about
 whether issues exist. The step waits 10 seconds for it, then reads
-`GET /v1/priorities/onboarding` once and polls it every 4 seconds for up to 120
-(a real starter search takes 25 to 55 seconds). A failed start retries once on
+`GET /v1/priorities/onboarding` once and polls it every 4 seconds for up to 180
+(web research and its structured extraction are capped at 120 seconds). A failed start retries once on
 its own. That read is also where the step learns whether the search is over:
 the queue is the only thing that knows, so every read's `searchPending` sets
 `starterSearchPending` (true on a start, cleared when the job is gone from the
@@ -466,6 +482,17 @@ again when the search failed twice (Other and skip stay available), the
 nothing (the only state that fires Priorities Errored `none_found`), and the
 list itself. Priorities Viewed waits for the search to settle too, so `loadMs`
 measures the real wait.
+
+A sourced issue's card carries one small `SourceInfo` mark at its top right, outside
+the label that is the card's selection control, so opening the sources never picks
+the issue. The card reserves that corner (`pr-14` on the label) so a long title
+wraps under the mark rather than colliding with it on a phone. The mark is the
+same click/keyboard popover every other source mark uses (it never opens on
+hover), and a card the search did not cite has none. On the warm welcome's Focus cards the same mark
+sits at the top right of each sourced option, in a sibling slot next to the
+radio card (`.pksrc` in `.pkslot`), so opening sources never changes the pick;
+its rating values remain in the selected card's verdict and an unsourced
+estimate shows no icon.
 
 ## The district story
 

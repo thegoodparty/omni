@@ -537,7 +537,7 @@ describe('GET /v1/meetings/:date/briefing/feedback', () => {
     expect(byItem[ITEM_ID]).toBe('positive')
     expect(byItem[OTHER_ITEM_ID]).toBe('negative')
     // Every row in the listing should carry a `comment` field (null when
-    // unset) so the client can rehydrate the composer without a second call.
+    // unset) so the client can reload the composer without a second call.
     for (const row of result.data.feedback) {
       expect(row).toHaveProperty('comment')
     }

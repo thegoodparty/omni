@@ -9,17 +9,22 @@ import {
   type SocialTone,
 } from '@goodparty_org/contracts'
 import {
+  Alert,
+  AlertAction,
+  AlertDescription,
+  AlertTitle,
   Button,
   Card,
   cn,
   FilterPill,
   FilterPillGroup,
   IconButton,
-  type ProtectedSpec,
   seamlessFieldHost,
   TokenField,
+  type ProtectedSpec,
 } from '@styleguide'
 import {
+  XCircleIcon,
   ClockIcon,
   Loader2Icon,
   MicIcon,
@@ -174,15 +179,22 @@ export const RobocallComposeStep = ({
       )}
 
       {!callbackNumber && rentError && (
-        <Card className="items-start gap-3 border-destructive p-4">
-          <p className="text-sm text-foreground">
+        <Alert variant="destructive">
+          <AlertDescription>
             We couldn&apos;t get a callback number just now. Your recording
             needs one, so try again.
-          </p>
-          <Button type="button" size="small" onClick={onRetryNumber}>
-            Try again
-          </Button>
-        </Card>
+          </AlertDescription>
+          <AlertAction>
+            <Button
+              type="button"
+              variant="alertOutline"
+              size="small"
+              onClick={onRetryNumber}
+            >
+              Try again
+            </Button>
+          </AlertAction>
+        </Alert>
       )}
 
       {/* The number gates the whole body: the script must carry the spoken
@@ -206,15 +218,22 @@ export const RobocallComposeStep = ({
           </FilterPillGroup>
 
           {isDraftError && (
-            <Card className="items-start gap-3 border-destructive p-4">
-              <p className="text-sm text-foreground">
+            <Alert variant="destructive">
+              <AlertDescription>
                 We couldn&apos;t draft your script just now. Try again, or write
                 your own.
-              </p>
-              <Button type="button" size="small" onClick={onAiAction}>
-                Try again
-              </Button>
-            </Card>
+              </AlertDescription>
+              <AlertAction>
+                <Button
+                  type="button"
+                  variant="alertOutline"
+                  size="small"
+                  onClick={onAiAction}
+                >
+                  Try again
+                </Button>
+              </AlertAction>
+            </Alert>
           )}
 
           <Card className={cn('gap-2 p-4', seamlessFieldHost)}>
@@ -259,9 +278,8 @@ export const RobocallComposeStep = ({
               {(!isImprove || hasWrittenBody) && (
                 <Button
                   type="button"
-                  variant="ghost"
+                  variant="ghostMuted"
                   size="small"
-                  className="text-muted-foreground"
                   disabled={isDrafting}
                   onClick={onAiAction}
                 >
@@ -287,50 +305,48 @@ export const RobocallComposeStep = ({
               sees the verdict (or the re-record prompt) before the recording
               controls, not scrolled below them. */}
           {complianceError && (
-            <Card className="items-start gap-3 border-destructive p-4">
-              <p className="text-sm text-foreground">
+            <Alert variant="destructive">
+              <AlertDescription>
                 We couldn&apos;t check your recording just now. Try again.
-              </p>
-              <Button type="button" size="small" onClick={onRetryCompliance}>
-                Try again
-              </Button>
-            </Card>
+              </AlertDescription>
+              <AlertAction>
+                <Button
+                  type="button"
+                  variant="alertOutline"
+                  size="small"
+                  onClick={onRetryCompliance}
+                >
+                  Try again
+                </Button>
+              </AlertAction>
+            </Alert>
           )}
 
           {complianceVerdict && !complianceVerdict.passed && (
-            <Card className="items-start gap-2 border-destructive p-4">
-              <p
-                data-vaul-no-drag
-                className="select-text text-sm font-medium text-foreground"
-              >
+            <Alert variant="destructive" icon={<XCircleIcon />}>
+              <AlertTitle data-vaul-no-drag className="select-text">
                 Your recording is missing:
-              </p>
-              <ul
-                data-vaul-no-drag
-                className="select-text list-disc space-y-1 pl-5 text-sm text-muted-foreground"
-              >
-                {complianceVerdict.issues.map((issue) => (
-                  <li key={issue}>{issue}</li>
-                ))}
-              </ul>
-              <p
-                data-vaul-no-drag
-                className="select-text text-sm text-muted-foreground"
-              >
-                Re-record with all of these and we&apos;ll check again.
-              </p>
-            </Card>
+              </AlertTitle>
+              <AlertDescription data-vaul-no-drag className="select-text">
+                <ul className="list-disc space-y-1 pl-5">
+                  {complianceVerdict.issues.map((issue) => (
+                    <li key={issue} className="list-item!">
+                      {issue}
+                    </li>
+                  ))}
+                </ul>
+                <p>Re-record with all of these and we&apos;ll check again.</p>
+              </AlertDescription>
+            </Alert>
           )}
 
           {complianceVerdict?.passed && (
-            <Card className="gap-1 border-success p-4">
-              <p className="text-sm font-medium text-foreground">
-                Your recording has everything it needs.
-              </p>
-              <p className="text-sm text-muted-foreground">
+            <Alert variant="success">
+              <AlertTitle>Your recording has everything it needs.</AlertTitle>
+              <AlertDescription>
                 It names you, who paid for the call, and the callback number.
-              </p>
-            </Card>
+              </AlertDescription>
+            </Alert>
           )}
 
           <RecordBar
@@ -345,10 +361,6 @@ export const RobocallComposeStep = ({
             onSave={onSaveRecording}
             isUploading={isUploading}
             complianceChecking={complianceChecking}
-            complianceProblem={
-              (!!complianceVerdict && !complianceVerdict.passed) ||
-              complianceError
-            }
           />
 
           {scriptChangedSinceRecording && (
@@ -381,7 +393,6 @@ interface RecordBarProps {
   onSave: () => void
   isUploading: boolean
   complianceChecking: boolean
-  complianceProblem: boolean
 }
 
 // The compliance check is one request that transcribes the clip then runs the
@@ -422,7 +433,6 @@ const RecordBar = ({
   onSave,
   isUploading,
   complianceChecking,
-  complianceProblem,
 }: RecordBarProps) => {
   if (recorder.status === 'recording') {
     return (
@@ -469,12 +479,7 @@ const RecordBar = ({
   if (rec) {
     const saved = recorder.status === 'saved'
     return (
-      <Card
-        className={cn(
-          'flex-row items-center gap-3 p-4',
-          saved && complianceProblem && 'border-destructive',
-        )}
-      >
+      <Card className="flex-row items-center gap-3 p-4">
         <IconButton
           type="button"
           variant="default"

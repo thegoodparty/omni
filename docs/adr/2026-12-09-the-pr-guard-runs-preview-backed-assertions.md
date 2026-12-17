@@ -6,7 +6,6 @@ date: 2026-12-09
 code: ['#4417']
 scope:
   - .github/workflows/judge-guard.yml
-  - .github/workflows/judge-case-stability.yml
   - .github/scripts/judge-path-floor.sh
   - packages/judge/src/guard/**
   - packages/judge/src/expectedResult.ts
@@ -30,8 +29,7 @@ unverified preview fails the check, not an intentional skip. The repository
 ruleset still decides whether the check is required.
 
 Pairwise suites register as skipped while the team calibrates the grader.
-Case Scout's pairwise stability check defaults off, so its PRs do not gain
-auto-merge through that gate. Case Scout still drafts and hands off cases.
+Case Scout still drafts and hands off cases.
 
 ## Context
 

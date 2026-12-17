@@ -13,10 +13,6 @@ import {
   AuthProvider,
 } from '@/authentication/interfaces/auth-provider.interface'
 import { IncomingRequest } from '@/authentication/authentication.types'
-import {
-  AgentMcpMarker,
-  MCP_INTERNAL_MARKER_HEADER,
-} from '@/authentication/agentMcpMarker'
 import { routeIsPublic } from '@/authentication/util/routeIsPublic.util'
 import { TRANSCRIBE_STREAM_PATH } from '@/speech/ws/speechToText.gateway'
 import { VENDOR_MOCKS_PREFIX } from '@/vendorMocks/vendorMockUrl.util'
@@ -40,7 +36,6 @@ export class SessionGuard implements CanActivate {
     private sessions: SessionsService,
     private readonly logger: PinoLogger,
     private readonly reflector: Reflector,
-    private readonly agentMcpMarker: AgentMcpMarker,
     private readonly vercelOidc: VercelOidcService,
     private readonly githubOidc: GithubOidcService,
   ) {
@@ -107,12 +102,8 @@ export class SessionGuard implements CanActivate {
     }
 
     try {
-      const { externalUserId, actor, isAgentToken } =
+      const { externalUserId, actor } =
         await this.authProvider.verifySessionToken(token)
-
-      if (isAgentToken) {
-        request.agentToken = true
-      }
 
       if (actor?.sub) {
         request.actorSub = actor.sub
@@ -144,16 +135,7 @@ export class SessionGuard implements CanActivate {
       if (actorUser) {
         request.actorUser = actorUser
       }
-      if (request.agentToken && !this.agentTokenAllowedHere(context, request)) {
-        throw new UnauthorizedException(
-          'Agent token is only valid on the MCP endpoint',
-        )
-      }
-      // Agent tokens act on a user's behalf via MCP — that isn't the user
-      // opening the product, so it must not bump their activity signal.
-      if (!request.agentToken) {
-        this.sessions.trackSession(user)
-      }
+      this.sessions.trackSession(user)
     } catch (err) {
       if (err instanceof UnauthorizedException) {
         throw err
@@ -216,24 +198,5 @@ export class SessionGuard implements CanActivate {
       )
       return null
     }
-  }
-
-  private agentTokenAllowedHere(
-    context: ExecutionContext,
-    request: IncomingRequest,
-  ): boolean {
-    // (1) the outer /v1/mcp request — its handler is McpController; or
-    // (2) an internal fastify.inject sub-request stamped by the MCP dispatch.
-    const isMcpRoute = context.getClass()?.name === 'McpController'
-    const headers =
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
-      request.headers as unknown as Record<
-        string,
-        string | string[] | undefined
-      >
-    const isInternal = this.agentMcpMarker.matches(
-      headers[MCP_INTERNAL_MARKER_HEADER],
-    )
-    return isMcpRoute || isInternal
   }
 }

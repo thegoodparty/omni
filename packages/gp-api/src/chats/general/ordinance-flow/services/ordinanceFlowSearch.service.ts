@@ -1,8 +1,16 @@
-export {
-  ChatWebSearchService as OrdinanceFlowSearchService,
-  MAX_DESCRIPTION_CHARS,
-  MAX_SEARCH_RESULTS,
-  type ChatWebSearchHttp as OrdinanceSearchHttp,
-  type ChatWebSearchHttpResult as OrdinanceSearchHttpResult,
-  type ChatWebSearchResult as OrdinanceSearchResult,
-} from '@/chats/services/chatWebSearch.service'
+import { Injectable } from '@nestjs/common'
+import { searchWeb, type WebSearchOutcome } from '@/agents/tools/webSearch'
+
+@Injectable()
+export class OrdinanceFlowSearchService {
+  async search(
+    query: string,
+    count?: number,
+    signal?: AbortSignal,
+  ): Promise<WebSearchOutcome> {
+    signal?.throwIfAborted()
+    const result = await searchWeb(query, { count, signal })
+    signal?.throwIfAborted()
+    return result
+  }
+}

@@ -459,10 +459,12 @@ targeting later; today only this read uses it.
 
 `ResidentVoiceQueryService.findForDistrict` reads what residents of a
 district have said (`residentVoicesSql.util.ts`), for the Serve welcome's
-map. The table is the data team's and sits in a sandbox schema until they
-publish it, so its `catalog.schema.table` name comes from
+map. The table is the data team's, published in `mart_gp_api` like every
+other table this identity reads. Its `catalog.schema.table` name comes from
 `RESIDENT_VOICES_TABLE` (default
-`goodparty_data_catalog.sandbox.pro_district_resident_voices`). Its
+`goodparty_data_catalog.mart_gp_api.gp_api_district_resident_voices`, which
+no environment overrides), so a table they move can be followed with a
+setting. Its
 `district_id` is the election database's district id, the same id every
 read here is scoped by. Only the columns that choose and show a comment are
 selected: never the table's user or campaign ids, topic or dates. It is not
@@ -642,9 +644,9 @@ Chat and background use `query/peopleDataQuery.ts` through `PeopleDataService`.
 the override or position district. No district means no read; a statewide
 office is eligible only with an explicit matching State district mapping.
 
-Serve joins the live organization contact overlay when the owner flag is on
-and the organization has matched uploads. `people_data` exposes only its fixed
-product-visible projection, with bound district and state
+Serve and Win alike join the live organization contact overlay when the owner
+flag is on and the organization has matched uploads. `people_data` exposes only
+its fixed product-visible projection, with bound district and state
 predicates inside the server relation. The model’s SELECT cannot add tables or
 functions; predicates use the same visible fields and bound literals. A row
 read does not require `COUNT(*)`. A read fetches up to 500 rows plus one to

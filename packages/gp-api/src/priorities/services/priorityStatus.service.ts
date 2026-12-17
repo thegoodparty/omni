@@ -237,6 +237,22 @@ const refusalFor = (
       'working on it: keep it active, and say plainly what it is waiting on.'
     )
   }
+  // Only a move into settled needs a route, so a path settled before routes
+  // existed can still have its summary edited.
+  const pathId = PriorityStepIdSchema.enum.method
+  const settlesPath =
+    current.steps.find((step) => step.id === pathId)?.state !==
+      STEP_STATE.settled &&
+    update.steps.some(
+      (step) => step.id === pathId && step.state === STEP_STATE.settled,
+    )
+  if (settlesPath && (update.route ?? current.route) === undefined) {
+    return (
+      'The path needs a route before it settles: budget, land_use, ' +
+      'ordinance, council_goal, program or partnership. Pass route in the ' +
+      'same call.'
+    )
+  }
   return null
 }
 
@@ -404,7 +420,10 @@ export class PriorityStatusService extends createPrismaBase(MODELS.Priority) {
     const allSettled = (status: PriorityStatus) =>
       status.steps.every((step) => step.state === STEP_STATE.settled)
     if (!allSettled(before) && allSettled(after)) {
-      events.push([EVENTS.Priorities.PlanCompleted, base])
+      events.push([
+        EVENTS.Priorities.PlanCompleted,
+        { ...base, route: after.route ?? null },
+      ])
     }
     await trackForOffice(
       this.client,
@@ -503,10 +522,12 @@ export class PriorityStatusService extends createPrismaBase(MODELS.Priority) {
           : step,
     )
 
+    const route = update.route ?? current.route
     const status = PriorityStatusSchema.parse({
       ...current,
       version: Math.max(current.version, PRIORITY_STATUS_VERSION),
       steps,
+      ...(route === undefined ? {} : { route }),
     })
     const firstInState = (state: PriorityStepState) =>
       status.steps.find((step) => step.state === state)?.id ?? null

@@ -4,6 +4,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ResidentVoicesResponse } from '@goodparty_org/contracts'
 import { useTestService } from '@/test-service'
 import { OrganizationsService } from '@/organizations/services/organizations.service'
+import {
+  PEOPLE_DBX_CATALOG,
+  PEOPLE_DBX_SCHEMA,
+} from '@/peopleDb/databricks/peopleDbx.config'
 import { PeopleDbxStatementClient } from '@/peopleDb/databricks/peopleDbxStatement.client'
 import { DEFAULT_RESIDENT_VOICES_TABLE } from '@/peopleDb/databricks/residentVoicesSql.util'
 
@@ -313,6 +317,11 @@ describe('GET /v1/resident-voices', () => {
     expect(district).toHaveBeenCalledWith(slug)
     const [statement] = query.mock.calls[0] ?? []
     expect(statement?.sql).toContain(`FROM ${DEFAULT_RESIDENT_VOICES_TABLE} `)
+    // The schema the people identity is granted, or every read answers empty.
+    expect(DEFAULT_RESIDENT_VOICES_TABLE).toBe(
+      `${PEOPLE_DBX_CATALOG}.${PEOPLE_DBX_SCHEMA}.` +
+        'gp_api_district_resident_voices',
+    )
     expect(statement?.sql).not.toMatch(/topic|user_ids|campaign_ids|\*/)
     expect(statement?.params.map((param) => param.value)).toEqual([DISTRICT_ID])
 

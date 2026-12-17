@@ -12,7 +12,6 @@
 // since a preview runs any open pull request's code.
 // Previews use the dev Fireworks key for agent evals.
 const SHARED = [
-  'AGENT_MCP_TOKEN_SECRET',
   'AI_CAMPAIGN_MANAGER_BASE',
   'AMPLITUDE_EXPERIMENT_DEPLOYMENT_KEY',
   'ASHBY_KEY',
@@ -39,7 +38,6 @@ const SHARED = [
   'FORWARDEMAIL_API_TOKEN',
   'FORWARDEMAIL_BASE_URL',
   'FULLSTORY_API_KEY',
-  'GEMINI_API_KEY',
   'GEOAPIFY_API_KEY',
   'GOOGLE_API_KEY',
   'GOOGLE_CLIENT_ID',

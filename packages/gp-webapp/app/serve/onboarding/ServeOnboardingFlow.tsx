@@ -13,6 +13,7 @@ import {
   LoaderCircleIcon,
   PencilIcon,
 } from '@styleguide/components/ui/icons'
+import { SourceInfo, citationsOf, type CitationLink } from '@shared/citations'
 import { useIsImpersonating } from '@shared/hooks/useIsImpersonating'
 import { dismissElectionResult } from 'app/dashboard/election-result/dismissal'
 import { cn } from '@styleguide/lib/utils'
@@ -98,7 +99,7 @@ const DEFAULT_OFFICE_LABEL = 'your elected office'
 // has and keeps checking in the background so late issues still appear.
 const STARTER_ISSUES_WAIT_MS = 10_000
 const STARTER_ISSUES_POLL_MS = 4_000
-const STARTER_ISSUES_POLL_LIMIT_MS = 120_000
+const STARTER_ISSUES_POLL_LIMIT_MS = 180_000
 
 // Screens whose "Viewed" event fires once on view (in a useEffect). The two
 // selection screens (`inOffice`, `party`) are deliberately absent: their
@@ -417,7 +418,7 @@ function StepperOnboardingFlow(): React.JSX.Element {
   // the blocking alert and keeps Continue disabled. Dedupe to once per session
   // via a ref so toggling between the two doesn't spam the event — mirrors the
   // Win flow's `PartyDesignationBlocked` tracking. Gated on the party step so a
-  // returning EO whose stored `party` hydrates to a major value on load (via
+  // returning EO whose stored `party` loads to a major value (via
   // setParty(eo.party)) doesn't emit the event before the user is actually on
   // the step — the Win flow's partyAffiliation only ever changes via step UI.
   const partyBlockedFiredRef = useRef(false)
@@ -1855,6 +1856,7 @@ const CheckboxCard = ({
   checked,
   title,
   desc,
+  citations,
   disabled = false,
   onCheckedChange,
 }: {
@@ -1862,34 +1864,53 @@ const CheckboxCard = ({
   checked: boolean
   title: string
   desc?: string
+  citations?: CitationLink[]
   disabled?: boolean
   onCheckedChange: (checked: boolean) => void
-}): React.JSX.Element => (
-  <Label
-    htmlFor={id}
-    className={cn(
-      'flex w-full items-start gap-3 rounded-xl border border-base-border bg-card p-5 text-left transition-all',
-      disabled ? 'cursor-default' : 'cursor-pointer hover:border-primary/50',
-      checked && 'border-primary bg-primary/5 ring-2 ring-primary/20',
-    )}
-  >
-    <Checkbox
-      id={id}
-      checked={checked}
-      disabled={disabled}
-      onCheckedChange={(value) => onCheckedChange(value === true)}
-      className="mt-0.5"
-    />
-    <span className="block">
-      <span className="block font-semibold text-foreground">{title}</span>
-      {desc && (
-        <span className="mt-1 block text-sm font-normal text-muted-foreground">
-          {desc}
-        </span>
+}): React.JSX.Element => {
+  const sourced = (citations?.length ?? 0) > 0
+  return (
+    <div
+      className={cn(
+        'relative rounded-xl border border-base-border bg-card transition-all',
+        checked && 'border-primary bg-primary/5 ring-2 ring-primary/20',
       )}
-    </span>
-  </Label>
-)
+    >
+      <Label
+        htmlFor={id}
+        className={cn(
+          'flex w-full items-start gap-3 p-5 text-left',
+          sourced && 'pr-14',
+          disabled ? 'cursor-default' : 'cursor-pointer',
+        )}
+      >
+        <Checkbox
+          id={id}
+          checked={checked}
+          disabled={disabled}
+          onCheckedChange={(value) => onCheckedChange(value === true)}
+          className="mt-0.5"
+        />
+        <span className="block">
+          <span className="block font-semibold text-foreground">{title}</span>
+          {desc && (
+            <span className="mt-1 block text-sm font-normal text-muted-foreground">
+              {desc}
+            </span>
+          )}
+        </span>
+      </Label>
+      {sourced ? (
+        <div className="absolute top-4 right-4">
+          <SourceInfo
+            citations={citations ?? []}
+            label={`Sources for ${title}`}
+          />
+        </div>
+      ) : null}
+    </div>
+  )
+}
 
 const PRIORITY_KIND_ORDER: OnboardingPriorityOption['kind'][] = [
   'ran_on',
@@ -1975,6 +1996,7 @@ const PrioritiesStep = ({
                   checked={selectedKeys.has(option.key)}
                   title={option.title}
                   desc={option.description || undefined}
+                  citations={citationsOf(option)}
                   disabled={kind === 'ran_on'}
                   onCheckedChange={() => onToggle(option.key)}
                 />

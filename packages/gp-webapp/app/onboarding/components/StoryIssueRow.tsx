@@ -1,6 +1,6 @@
 'use client'
 
-import { Card, Input, Label, Textarea } from '@styleguide'
+import { Card, IconButton, Input, Label, Textarea } from '@styleguide'
 import { XMarkIcon } from '@styleguide/components/ui/icons'
 import type { WebsiteIssue } from 'helpers/types'
 import { useDictationAppend } from 'app/dashboard/shared/dictation/useDictationAppend'
@@ -61,14 +61,16 @@ export default function StoryIssueRow({
         <h3 className="text-lg font-semibold text-foreground">
           Priority {index + 1}
         </h3>
-        <button
+        <IconButton
           type="button"
+          variant="ghost"
+          size="small"
           aria-label="Remove policy priority"
           onClick={onRemove}
-          className="flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-grayscale-100 hover:text-foreground"
+          className="shrink-0"
         >
           <XMarkIcon className="size-4" aria-hidden />
-        </button>
+        </IconButton>
       </div>
 
       <div className="flex flex-col gap-1.5">
@@ -79,7 +81,6 @@ export default function StoryIssueRow({
             onChange({ ...issue, title: event.target.value })
           }
           placeholder={TITLE_PLACEHOLDER}
-          className="placeholder:italic placeholder:text-muted-foreground"
         />
       </div>
 
@@ -90,7 +91,7 @@ export default function StoryIssueRow({
             value={issue.description}
             onChange={(event) => setDescription(event.target.value)}
             placeholder={DESCRIPTION_PLACEHOLDER}
-            className="min-h-28 resize-none pb-9 placeholder:italic placeholder:text-muted-foreground"
+            className="min-h-28 resize-none pb-9"
           />
           <span className="pointer-events-none absolute bottom-2 right-3 text-sm text-muted-foreground">
             {issue.description.length} chars

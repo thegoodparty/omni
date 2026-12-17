@@ -1,75 +1,11 @@
 import axios from 'axios'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { forgetResolvedApiRoots } from './apiRoot'
-import { createArmWatch, readArmCommit } from './armVersion'
+import { forgetResolvedApiRoots } from './arm'
+import { readArmCommit } from './arm'
 
 vi.mock('@goodparty_org/test-users', () => ({
   vercelBypassHeaders: () => ({}),
 }))
-
-const urls = { base: 'https://base.invalid', candidate: 'https://pr.invalid' }
-
-const reader = (answers: Record<string, (string | undefined)[]>) => {
-  const calls: Record<string, number> = {}
-  return async (url: string) => {
-    const index = calls[url] ?? 0
-    calls[url] = index + 1
-    const list = answers[url] ?? []
-    return list[Math.min(index, list.length - 1)]
-  }
-}
-
-describe('createArmWatch', () => {
-  it('records each commit once, in the order seen', async () => {
-    const watch = createArmWatch(
-      urls,
-      reader({
-        [urls.base]: ['b1', 'b1', 'b2', undefined],
-        [urls.candidate]: ['c1'],
-      }),
-    )
-    await watch.start()
-    await watch.observe('base')
-    await watch.observe('base')
-    await watch.observe('base')
-    await watch.observe('candidate')
-    expect(watch.seen()).toEqual({
-      base: ['b1', 'b2', 'unreadable'],
-      candidate: ['c1'],
-    })
-    expect(watch.candidateMoved()).toBe(false)
-  })
-
-  it('reports a candidate that served a new commit as moved', async () => {
-    const watch = createArmWatch(
-      urls,
-      reader({ [urls.base]: ['b1'], [urls.candidate]: ['c1', 'c2'] }),
-    )
-    await watch.start()
-    expect(await watch.observe('candidate')).toBe('c2')
-    expect(watch.candidateMoved()).toBe(true)
-  })
-
-  it('reports a candidate that stopped answering as moved', async () => {
-    const watch = createArmWatch(
-      urls,
-      reader({ [urls.base]: ['b1'], [urls.candidate]: ['c1', undefined] }),
-    )
-    await watch.start()
-    await watch.observe('candidate')
-    expect(watch.candidateMoved()).toBe(true)
-  })
-
-  it('cannot tell a move when the candidate never reported a commit', async () => {
-    const watch = createArmWatch(
-      urls,
-      reader({ [urls.base]: ['b1'], [urls.candidate]: [undefined, 'c1'] }),
-    )
-    await watch.start()
-    await watch.observe('candidate')
-    expect(watch.candidateMoved()).toBe(false)
-  })
-})
 
 describe('readArmCommit', () => {
   const adapter = axios.defaults.adapter

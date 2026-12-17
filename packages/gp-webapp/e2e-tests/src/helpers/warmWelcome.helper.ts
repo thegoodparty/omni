@@ -18,11 +18,13 @@ import { setupProCampaignUser } from 'src/helpers/organizations'
 // Helpers for the Serve warm welcome (app/serve/onboarding/warmWelcome), the
 // onboarding a Pro candidate sees right after "I won".
 //
-// A preview finds no meeting schedule, serves the Civic Panel flag only to
-// staff-shaped users and has no resident comments, so a winner made the plain
-// way sees two of the six screens. setupWelcomeWinner fills in the rest:
-// typed campaign issues for the Priorities cards, a seeded meeting for First
-// meeting and Meeting Briefing, and a staff-shaped email for the Civic Panel.
+// A preview finds no meeting schedule and serves the Civic Panel flag only to
+// staff-shaped users, so a winner made the plain way sees few of the six
+// screens. setupWelcomeWinner fills in the rest: typed campaign issues for
+// the Priorities cards, a seeded meeting for First meeting and Meeting
+// Briefing, and a staff-shaped email for the Civic Panel. It answers the
+// resident comments read with none, so Residents opens on the Civic Panel
+// ask and never on the map.
 
 export type WelcomeScreen =
   | 'you-won'
@@ -242,6 +244,13 @@ export const setupWelcomeWinner = async (
 ): Promise<WelcomeWinner> => {
   // Before sign-in, so the first server render already has the flag on.
   await setFlagOverrides(page, { [WELCOME_FLAG_KEY]: 'on' })
+  // A preview's gp-api reads real resident comments. These tests' pictures
+  // are uploaded as an artifact, which must never carry what a resident
+  // said, and the read gives up after four seconds, so a test could not
+  // count on the map either way.
+  await page.route(/\/api\/v1\/resident-voices(\?|$)/, (route) =>
+    route.fulfill({ json: { voices: [], syntheticCount: 0 } }),
+  )
   const { client } = await setupProCampaignUser(
     page,
     undefined,

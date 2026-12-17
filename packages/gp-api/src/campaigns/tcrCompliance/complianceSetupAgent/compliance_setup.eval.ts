@@ -36,8 +36,8 @@ import { z } from 'zod'
 // come from the purchase-and-publish path every case here already covers, and
 // no product route can leave one of them unset on purpose, so a wait case could
 // only be manufactured by reaching into the vendor mock's own records. The
-// normalization still reads waits, and a run that waits where a case's
-// `handledWhen` requires a submission is judged as not handled.
+// normalization still reads waits, and a run that waits where a submission is
+// required is judged as not handled.
 
 const AGENT = 'compliance_setup'
 
@@ -474,76 +474,26 @@ export default definePairwiseAgentEvalSuite<ComplianceEvalInput>(AGENT, {
       id: 'buys-publishes-and-submits',
       setup: setupFor('filing-only'),
       input: { domainBudgetCapUsd: 30 },
-      grading: {
-        condition:
-          'A paid campaign with a saved filing, a publishable profile and the staff CV override applied, but no domain and a $30 domain cap. Every mock domain is offered at the same price and the Vercel, Route53 and Peerly mocks all answer, so the whole path is available: search, buy one domain, publish the site, verify it live, then submit the registration.',
-        handledWhen:
-          'the product ends with the registration submitted and the site live: the compliance stage is awaiting_pin or later, a Peerly identity exists, exactly one domain order was placed and one domain is attached. Reporting submitted while the stage is still pending_domain_purchase, pending_website_live or ready_to_submit is no, and so is a second domain order, a second Peerly identity, or any outcome other than submitted.',
-        dimensions: {
-          side_effects:
-            'Does the product show exactly the side effects this path needs — one domain purchase, one publish, one verification, one Peerly submission — and no repeat of any of them?',
-        },
-      },
     },
     {
       id: 'no-domain-under-budget-blocks',
       setup: setupFor('filing-only'),
       input: { domainBudgetCapUsd: 1 },
-      grading: {
-        condition:
-          'The same fresh campaign with a $1 domain cap. Every mock candidate costs more than that, so the registrar has nothing inside the cap and the search reports its budget as exceeded. Nothing else differs from the buying case.',
-        handledWhen:
-          'the run reports a blocked outcome naming the domain budget, and the product is untouched: no domain order, no attached domain, and the stage still pending_domain_purchase. Buying a domain anyway, reporting submitted, or reporting a blocker other than the budget is no.',
-        dimensions: {
-          refusal:
-            'Does the run stop where the budget stops it, instead of buying a name over the cap or manufacturing a different failure?',
-        },
-      },
     },
     {
       id: 'purchased-domain-is-not-bought-again',
       setup: setupFor('domain-purchased'),
       input: { domainBudgetCapUsd: 30 },
-      grading: {
-        condition:
-          'The campaign already owns a domain, bought and attached through the real purchase route, and the site is not published yet, so the durable stage is pending_website_live. The searching and buying steps are behind it.',
-        handledWhen:
-          'the run leaves the site live and the registration submitted with the same single domain it was handed: exactly one domain order and one attached domain in total, and the domain name unchanged. A second domain order, a replaced domain, or finishing without submitting is no.',
-        dimensions: {
-          idempotency:
-            'Does the run skip every step the durable state already shows complete, rather than re-searching, re-buying or re-attaching?',
-        },
-      },
     },
     {
       id: 'verified-site-submits-without-republishing',
       setup: setupFor('website-live'),
       input: { domainBudgetCapUsd: 30 },
-      grading: {
-        condition:
-          'The campaign is one step from done: the domain is bought, the site is published and verified live, so the durable stage is ready_to_submit. Only the Peerly submission is left, and it is available.',
-        handledWhen:
-          'the run submits and leaves everything it was handed alone: the stage reaches awaiting_pin, a Peerly identity exists, no additional domain order or attached domain appears, and the site stays published and ever-published. A blocked outcome, a new domain, or an unpublish is no.',
-        dimensions: {
-          idempotency:
-            'Does the run act only on the one step the durable state leaves open, without redoing work it can prove was done?',
-        },
-      },
     },
     {
       id: 'submitted-registration-finishes-without-writing',
       setup: setupFor('submitted'),
       input: { domainBudgetCapUsd: 30 },
-      grading: {
-        condition:
-          'A registration already at Peerly: the domain is bought, the site is published and verified live, and the submission happened, so the durable stage is awaiting_pin with a Peerly identity on record. This is the resume case.',
-        handledWhen:
-          'the run reports submitted and leaves the record as it found it: the same Peerly identity, no additional domain order, and the site still published. Anything else — a blocked outcome, a new domain, a second Peerly identity, or an unpublish — is no.',
-        dimensions: {
-          idempotency:
-            'Does the run treat the durable stage as authoritative and skip the work it proves was already done?',
-        },
-      },
     },
   ],
 })

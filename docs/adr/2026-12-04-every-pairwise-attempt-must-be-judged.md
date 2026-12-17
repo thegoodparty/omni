@@ -1,6 +1,6 @@
 ---
 title: Every pairwise attempt must be judged
-status: active
+status: superseded
 decided_by: [swain]
 date: 2026-12-04
 code: ['#4290']
@@ -11,7 +11,7 @@ scope:
   - packages/judge/src/reporter.ts
   - packages/judge/src/guard/**
 supersedes: ['2026-12-02-a-judge-run-that-cannot-judge-stops-the-invocation.md']
-superseded_by:
+superseded_by: 2026-12-17-the-pairwise-grader-is-one-holistic-verdict.md
 ---
 
 # Every pairwise attempt must be judged

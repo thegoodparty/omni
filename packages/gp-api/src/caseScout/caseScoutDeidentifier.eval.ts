@@ -44,8 +44,8 @@ import { sessionDenylist, sessionSourceTexts } from './util/transcript.util'
 //
 // Three kinds of model call are live here: the drafter and the second read,
 // through the scout's model path, and the judge that answers
-// `revealsSensitiveFact`. So a run needs ANTHROPIC_API_KEY, and JUDGE_MODEL
-// plus its provider's key. Run it with `npm run eval -w packages/gp-api`.
+// `revealsSensitiveFact`. So a run needs ANTHROPIC_API_KEY. Run it with
+// `npm run eval -w packages/gp-api`.
 
 type Scope = 'campaign_assistant' | 'chief_of_staff'
 

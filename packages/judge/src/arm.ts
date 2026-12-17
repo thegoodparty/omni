@@ -1,29 +1,122 @@
+import { z } from 'zod'
+import axios from 'axios'
+import { randomUUID } from 'node:crypto'
 import {
   createTestUser,
   renewTestUserToken,
   vercelBypassHeaders,
   type TestUser,
 } from '@goodparty_org/test-users'
-import axios from 'axios'
-import { randomUUID } from 'node:crypto'
-import { probeTimeoutMs, resolveApiRoot } from './apiRoot'
 import type { Annotate } from './annotation'
-import type {
-  EvalApi,
-  EvalContext,
-  PairwiseAgentEvalSuite,
-  SuiteProfile,
-} from './suite'
-import { runAgentThroughRoutes } from './runAgent'
+import {
+  runAgentThroughRoutes,
+  type EvalApi,
+  type EvalContext,
+} from './chatTurns'
+import type { EvalMode, SuiteProfile } from './pairwise'
+
+export type ArmName = 'base' | 'candidate'
+
+// Where an arm's API actually lives. A webapp root proxies gp-api at `/api`
+// (dev.goodparty.org, and every Vercel preview), while a gp-api origin serves
+// `/v1` at its own root (gp-api-dev.goodparty.org, and a PR's gp-api preview).
+// A suite's paths are relative to the API root either way, so which one an arm
+// is stays a property of the URL rather than of every suite.
+//
+// The probe carries the Vercel bypass header, because a webapp preview is behind
+// Vercel Authentication and the same secret the api client sends decides
+// whether the answer is the app's or the login page's.
+//
+// Resolved once per URL and remembered: the probe is one request (two when the
+// first shape misses), but an arm creates a user per run, and six runs per case
+// would otherwise probe six times over for an answer that cannot change
+// mid-run. The PROMISE is what is stored, so the first batch of runs shares one
+// probe instead of racing to make its own. A resolution that FAILS is
+// forgotten, because it answered nothing: a 502 or a timeout on a cold preview
+// must not decide the shape of the URL for the rest of the process.
+const roots = new Map<string, Promise<string>>()
+
+export const probeTimeoutMs = 20_000
+
+export const probeApiVersion = async (
+  apiRoot: string,
+): Promise<{ ok: boolean; status: number | 'no response' }> => {
+  try {
+    const response = await axios.get(`${apiRoot}/v1/version`, {
+      timeout: probeTimeoutMs,
+      validateStatus: () => true,
+      headers: vercelBypassHeaders(),
+    })
+    return { ok: response.status === 200, status: response.status }
+  } catch {
+    return { ok: false, status: 'no response' }
+  }
+}
+
+// `/api` is appended only when it ANSWERS. Anything else is an arm that cannot
+// be reached, and saying so is the whole point: defaulting to `/api` would send
+// every later call on a gp-api origin to `/api/v1/...` and turn one bad probe
+// into a run of confusing 404s.
+export const resolveApiRoot = async (baseUrl: string): Promise<string> => {
+  const base = baseUrl.replace(/\/$/, '')
+  const remembered = roots.get(base)
+  if (remembered !== undefined) return remembered
+
+  const resolved = (async (): Promise<string> => {
+    const root = await probeApiVersion(base)
+    if (root.ok) return base
+    const proxied = await probeApiVersion(`${base}/api`)
+    if (proxied.ok) return `${base}/api`
+    throw new Error(
+      `Neither ${base}/v1/version nor ${base}/api/v1/version answered 200 ` +
+        `(${root.status} and ${proxied.status}), so ${base} is not an arm.`,
+    )
+  })()
+
+  roots.set(base, resolved)
+  // The next call probes again rather than replaying a failure that may have
+  // been the moment's.
+  resolved.catch(() => roots.delete(base))
+  return resolved
+}
+
+export const forgetResolvedApiRoots = (): void => roots.clear()
+
+export const UNREADABLE = 'unreadable'
+
+const VersionSchema = z.object({ commit: z.string().min(1) })
+
+const readOnce = async (baseUrl: string): Promise<string | undefined> => {
+  try {
+    const root = await resolveApiRoot(baseUrl)
+    const response = await axios.get(`${root}/v1/version`, {
+      timeout: probeTimeoutMs,
+      headers: vercelBypassHeaders(),
+    })
+    const parsed = VersionSchema.safeParse(response.data)
+    if (!parsed.success || parsed.data.commit === 'unknown') return undefined
+    return parsed.data.commit
+  } catch {
+    return undefined
+  }
+}
+
+export const readArmCommit = async (
+  baseUrl: string,
+  retryAfterMs = 2_000,
+): Promise<string | undefined> => {
+  const first = await readOnce(baseUrl)
+  if (first !== undefined) return first
+  await new Promise((resolve) => setTimeout(resolve, retryAfterMs))
+  return readOnce(baseUrl)
+}
 
 // One arm of one case attempt: a brand-new test user on that arm's base URL, the
 // org its bootstrap created, and the two helpers a suite gets.
 //
-// Every run gets a new user, and so a new org — all three attempts on each side,
-// so each starts from a clean slate. The three attempts of one case share the
-// suite's profile, so only the identity is new and the attempts stay comparable.
-
-export type ArmName = 'base' | 'candidate'
+// Every run gets a new user, and so a new org — all three runs on each side,
+// so each starts from a clean slate. The three runs of one case share the
+// suite's profile, so only the identity is new and the runs stay comparable.
 
 export type ArmUser = Pick<TestUser, 'user' | 'orgSlug' | 'clerkUserId'>
 
@@ -31,7 +124,7 @@ export type CreateArmContextOptions = {
   arm: ArmName
   baseUrl: string
   profile: SuiteProfile
-  mode: PairwiseAgentEvalSuite<unknown>['mode']
+  mode: EvalMode
   // How a user is created. Swapped in tests.
   provisionUser?: typeof createTestUser
   // How an agent is driven. Swapped in tests.
@@ -295,4 +388,60 @@ export const probeArm = async (baseUrl: string): Promise<ArmReachability> => {
   }
   const route = await runRoutesAnswer(baseUrl.replace(/\/$/, ''))
   return { baseUrl, ok: route.ok, detail: route.detail }
+}
+
+const PreviewEnvSchema = z.object({
+  JUDGE_CANDIDATE_URL: z.url(),
+  CLERK_SECRET_KEY: z.string().min(1),
+})
+
+export type PreviewContextOptions = {
+  mode: EvalMode
+  // The run's own annotate, so a chat turn's evidence lands on the attempt.
+  annotate: Annotate
+  profile?: SuiteProfile
+  // Swapped in tests.
+  env?: Record<string, string | undefined>
+  provisionUser?: typeof createTestUser
+}
+
+// A new test user, and so a new org, on the PR preview for every call. Call it
+// inside `run`, so each attempt signs in as its own user. What removes the
+// users afterwards: packages/judge/AGENTS.md, "Signing in".
+export const createPreviewContext = async (
+  options: PreviewContextOptions,
+): Promise<EvalContext> => {
+  const env = options.env ?? process.env
+  const parsed = PreviewEnvSchema.safeParse({
+    JUDGE_CANDIDATE_URL: env.JUDGE_CANDIDATE_URL,
+    CLERK_SECRET_KEY: env.CLERK_SECRET_KEY,
+  })
+  if (!parsed.success) {
+    // Names only: the values include the Clerk secret, and this message
+    // reaches a public job summary.
+    const problems = parsed.error.issues.map((issue) => {
+      const key = String(issue.path[0])
+      return env[key] ? `${key} is not a URL` : `${key} is not set`
+    })
+    throw new Error(
+      `Cannot sign in to the preview: ${problems.join(' and ')}. ` +
+        'The PR guard sets both; locally, set JUDGE_CANDIDATE_URL to a ' +
+        'preview and CLERK_SECRET_KEY to the dev Clerk secret.',
+    )
+  }
+
+  const { ctx, user } = await createArmContext({
+    arm: 'candidate',
+    baseUrl: parsed.data.JUDGE_CANDIDATE_URL,
+    profile: options.profile ?? {},
+    mode: options.mode,
+    annotate: options.annotate,
+    ...(options.provisionUser ? { provisionUser: options.provisionUser } : {}),
+  })
+  // The ids a reader needs to find this attempt in the preview's logs.
+  await options.annotate(
+    `preview user: clerk ${user.clerkUserId}, org ${user.orgSlug}`,
+    'preview-user',
+  )
+  return ctx
 }

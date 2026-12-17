@@ -85,7 +85,6 @@ describe('SessionGuard — impersonating flag', () => {
       sessions as never,
       createMockLogger(),
       new Reflector(),
-      { token: 'test-token', matches: vi.fn().mockReturnValue(false) } as never,
       { verify: vi.fn() } as never,
       { verify: vi.fn() } as never,
     )
@@ -219,78 +218,6 @@ describe('SessionGuard — impersonating flag', () => {
         'https://assets.goodparty.org/uploads/1/avatar.png',
       )
       expect(authProvider.getUser).not.toHaveBeenCalled()
-    })
-  })
-
-  describe('agent token gating (agentTokenAllowedHere)', () => {
-    const MARKER = 'marker-xyz'
-
-    const buildContextForClass = (
-      req: IncomingRequest,
-      handlerClass: { name: string },
-    ) =>
-      ({
-        switchToHttp: () => ({
-          getRequest: () => req,
-        }),
-        getHandler: () => ({}),
-        getClass: () => handlerClass,
-      }) as unknown as ExecutionContext
-
-    beforeEach(() => {
-      vi.mocked(authProvider.verifySessionToken).mockResolvedValue({
-        externalUserId: baseUser.clerkId!,
-        isAgentToken: true,
-      })
-      usersService.model.findUnique.mockResolvedValue(baseUser)
-
-      guard = new SessionGuard(
-        authProvider,
-        usersService as never,
-        sessions as never,
-        createMockLogger(),
-        new Reflector(),
-        {
-          token: MARKER,
-          matches: (v: string | string[] | undefined) => v === MARKER,
-        } as never,
-        { verify: vi.fn() } as never,
-        { verify: vi.fn() } as never,
-      )
-    })
-
-    it('allows an agent token when the handler is McpController', async () => {
-      class McpController {}
-      const req = buildRequest('agent-tok')
-      const ctx = buildContextForClass(req, McpController)
-
-      await expect(guard.canActivate(ctx)).resolves.toBe(true)
-      expect(req.agentToken).toBe(true)
-    })
-
-    it('allows an agent token on a non-McpController route with a valid marker', async () => {
-      class CampaignsController {}
-      const req = buildRequest('agent-tok')
-
-      const headers = req.headers as unknown as Record<string, string>
-      headers['x-mcp-internal-marker'] = MARKER
-      const ctx = buildContextForClass(req, CampaignsController)
-
-      await expect(guard.canActivate(ctx)).resolves.toBe(true)
-      expect(req.agentToken).toBe(true)
-    })
-
-    it('rejects an agent token on a non-McpController route without a valid marker', async () => {
-      class CampaignsController {}
-      const req = buildRequest('agent-tok')
-
-      const headers = req.headers as unknown as Record<string, string>
-      headers['x-mcp-internal-marker'] = 'wrong-marker'
-      const ctx = buildContextForClass(req, CampaignsController)
-
-      await expect(guard.canActivate(ctx)).rejects.toThrow(
-        UnauthorizedException,
-      )
     })
   })
 })

@@ -1934,7 +1934,7 @@ describe('race_opponent_summary dispatch / persist / read', () => {
   it('dispatchActions omits the flat district params entirely when resolution returns null', async () => {
     await seedTieredSummary(JANE, 'watch_closely')
     // Explicit null (not the real resolver): clearMocks doesn't restore the
-    // prototype spy's implementation from the hydration test above.
+    // prototype spy's implementation from the details test above.
     vi.spyOn(
       DistrictResolverService.prototype,
       'resolveByOrgSlug',

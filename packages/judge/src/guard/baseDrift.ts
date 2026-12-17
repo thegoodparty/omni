@@ -1,4 +1,4 @@
-import { UNREADABLE } from '../armVersion'
+import { UNREADABLE } from '../arm'
 import type { CodeMapRow, SuiteDirectory } from './codeMap'
 import { suitesReachedByPaths } from './reach'
 
@@ -29,7 +29,7 @@ export type BaseChange =
 // Dev redeploys about every 40 minutes and a suite runs 25 to 85, so most runs
 // see the base move. Only a move whose diff reaches the suite voids it
 // (design D6). An unreadable reading in between is a restart, not a new
-// commit: attempts it killed already count as not judged.
+// commit.
 export const classifyBaseChange = (
   suite: string,
   commits: readonly string[],

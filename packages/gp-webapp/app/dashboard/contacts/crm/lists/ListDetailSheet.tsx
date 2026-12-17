@@ -15,9 +15,10 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
+  EllipsisVerticalIcon,
+  IconButton,
   LockIcon,
   MessageSquareIcon,
-  MoreHorizontalIcon,
   PencilIcon,
   Table,
   TableBody,
@@ -265,26 +266,26 @@ export default function ListDetailSheet({
                     Duplicate to edit
                   </Button>
                 ) : (
-                  <Button
+                  <IconButton
                     variant="ghost"
                     size="small"
                     aria-label="Edit list"
-                    className="size-8 p-0"
+                    className="shrink-0"
                     onClick={() => editList(segment)}
                   >
                     <PencilIcon className="size-4" />
-                  </Button>
+                  </IconButton>
                 )}
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
-                    <Button
+                    <IconButton
                       variant="ghost"
                       size="small"
                       aria-label="More actions"
-                      className="size-8 p-0"
+                      className="shrink-0"
                     >
-                      <MoreHorizontalIcon className="size-4" />
-                    </Button>
+                      <EllipsisVerticalIcon className="size-4" />
+                    </IconButton>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
                     <DropdownMenuItem onClick={() => setDuplicateOpen(true)}>

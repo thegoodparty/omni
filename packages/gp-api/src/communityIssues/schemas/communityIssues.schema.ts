@@ -3,6 +3,7 @@ import { z } from 'zod'
 import {
   CommunityIssuesDispatchRequestSchema,
   CommunityIssuesDispatchResultSchema,
+  WebCitationSchema,
 } from '@goodparty_org/contracts'
 import {
   CommunityIssueCategory,
@@ -28,6 +29,7 @@ export const CommunityIssueCardSchema = z.object({
   rank: z.number().int().nullable(),
   prioritized: z.boolean(),
   dismissed: z.boolean(),
+  citations: z.array(WebCitationSchema).optional(),
 })
 
 export const CommunityIssueListResponseSchema = z.object({

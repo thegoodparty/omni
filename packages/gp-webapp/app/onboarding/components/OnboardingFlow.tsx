@@ -303,10 +303,7 @@ const StepBody = ({
       <div className="space-y-8">
         <div className="grid gap-4 sm:grid-cols-2">
           {welcomeCards.map(({ title, description, Icon }) => (
-            <Card
-              key={title}
-              className="rounded-xl border-base-border text-left shadow-none"
-            >
+            <Card key={title} className="text-left">
               <CardContent className="space-y-4">
                 <span className="flex size-10 items-center justify-center rounded-lg bg-blue-100 text-blue-700">
                   <Icon className="size-5" aria-hidden="true" />

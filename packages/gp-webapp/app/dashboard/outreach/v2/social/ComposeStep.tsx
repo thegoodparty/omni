@@ -7,6 +7,9 @@ import {
   type SocialTone,
 } from '@goodparty_org/contracts'
 import {
+  Alert,
+  AlertAction,
+  AlertDescription,
   Button,
   Card,
   cn,
@@ -119,9 +122,8 @@ export const ComposeStep = ({
             {!isCustomPurpose && (
               <Button
                 type="button"
-                variant="link"
+                variant="ghostPrimary"
                 size="small"
-                className="h-auto gap-1.5 px-0 no-underline"
                 disabled={isDrafting}
                 onClick={onRegenerate}
               >
@@ -137,15 +139,22 @@ export const ComposeStep = ({
         </div>
 
         {isDraftError && (
-          <Card className="items-start gap-3 border-destructive p-4">
-            <p className="text-sm text-foreground">
+          <Alert variant="destructive">
+            <AlertDescription>
               We couldn&apos;t draft your message just now. Try again, or write
               your own below.
-            </p>
-            <Button type="button" size="small" onClick={onRetry}>
-              Try again
-            </Button>
-          </Card>
+            </AlertDescription>
+            <AlertAction>
+              <Button
+                type="button"
+                variant="alertOutline"
+                size="small"
+                onClick={onRetry}
+              >
+                Try again
+              </Button>
+            </AlertAction>
+          </Alert>
         )}
 
         <Card className={cn('gap-3 p-4', seamlessFieldHost)}>
@@ -173,9 +182,8 @@ export const ComposeStep = ({
             {canUndo && (
               <Button
                 type="button"
-                variant="link"
+                variant="ghostPrimary"
                 size="small"
-                className="h-auto px-2"
                 onClick={onUndo}
               >
                 Undo
@@ -184,9 +192,8 @@ export const ComposeStep = ({
             {canImprove && (
               <Button
                 type="button"
-                variant="ghost"
+                variant="ghostMuted"
                 size="small"
-                className="text-muted-foreground"
                 disabled={isDrafting}
                 onClick={onImprove}
               >
@@ -205,14 +212,13 @@ export const ComposeStep = ({
             )}
             <IconButton
               type="button"
-              variant={isRecording ? 'destructive' : 'ghost'}
+              variant={isRecording ? 'destructive' : 'ghostMuted'}
               size="small"
               aria-label={isRecording ? 'Stop dictation' : 'Dictate message'}
               disabled={isDrafting || dictation.status === 'stopping'}
               onClick={() => {
                 void dictation.toggle()
               }}
-              className={cn(!isRecording && 'text-muted-foreground')}
             >
               {dictation.busy && !isRecording ? (
                 <Loader2Icon className="size-4 animate-spin" aria-hidden />

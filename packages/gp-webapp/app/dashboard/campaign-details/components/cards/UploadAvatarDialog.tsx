@@ -9,6 +9,7 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
+  IconButton,
 } from '@styleguide'
 import { ImageIcon, XMarkIcon } from '@styleguide/components/ui/icons'
 import { apiRoutes } from 'gpApi/routes'
@@ -107,14 +108,16 @@ export default function UploadAvatarDialog({
         <div className="py-2">
           {preview ? (
             <div className="relative mx-auto w-[200px]">
-              <button
+              <IconButton
                 type="button"
+                variant="neutral"
+                size="small"
                 onClick={removeImage}
                 aria-label="Remove image"
-                className="absolute right-2 top-2 z-10 flex size-9 items-center justify-center rounded-full bg-destructive text-destructive-foreground"
+                className="absolute right-2 top-2 z-10"
               >
-                <XMarkIcon className="size-5" />
-              </button>
+                <XMarkIcon className="size-4" />
+              </IconButton>
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={preview}

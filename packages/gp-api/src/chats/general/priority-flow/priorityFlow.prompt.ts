@@ -12,6 +12,7 @@ import {
   underrepresentedGroupName,
   joinGroupNames,
   type PriorityReadStatus,
+  PRIORITY_ROUTE_LABELS,
   PRIORITY_STEP_IDS,
   PRIORITY_STEP_LABELS,
   type PriorityStep,
@@ -25,7 +26,7 @@ import {
   PEOPLE_DATA_PROMPT_RULES,
   PERSON_LOOKUP_UNAVAILABLE,
 } from '@/llm/tools/peopleData.tools'
-import { PUBLIC_SEARCH_RULES } from '@/chats/services/chatWebSearch.tool'
+import { PUBLIC_SEARCH_RULES } from '@/chats/services/publicSearch.rules'
 import { sanitizeUntrustedContent } from '@/ai/util/sanitizePromptInput.util'
 import type {
   PriorityFlowContext,
@@ -119,11 +120,13 @@ const STEP_GUIDE: Record<PriorityStepId, StepGuide> = {
   },
   method: {
     means:
-      'How this actually gets done: the ordinance, the budget line, the ' +
-      'program, the partnership.',
+      'How this actually gets done, by one route: a budget allocation, a ' +
+      'land use or zoning change, an ordinance, a council goal or ' +
+      'resolution, a program, or a partnership.',
     settled:
-      'one route is chosen and it is a route this office can take, not a ' +
-      'wish.',
+      'one route is chosen, recorded as route, and it is a route this ' +
+      'office can take, not a wish. A program that needs money also ' +
+      'names the budget it comes from.',
     unlocks: 'dates that mean something.',
   },
   plan: {
@@ -216,6 +219,19 @@ const buildRouteBlock = (
 }
 - When a step goes back, or something new changes what is ahead, preview the affected steps again, once. Otherwise do not repeat it. If they have already said how they want to work it, go.`
 
+const ROUTES_BLOCK = `ROUTES AND THEIR DECISIVE MOMENTS
+- Each route has moments where a vote or a referral sets what happens next. Input changes the outcome only before that moment, while options are still open. Find this city's next one, with its date and a link to the calendar or agenda, and aim the work and any check at it, not at the final vote.
+- budget: the moments are budget priorities or fiscal guidelines set before departments draft requests, work sessions on the proposed budget where members move amendments, final adoption, and mid-year amendments or supplemental appropriations. The guideline vote is where broad input moves the most. An ask made after the draft is out rarely moves money.
+- land_use: the moments are the vote to start or scope a comprehensive plan update, zoning rewrite or major code change, the vote on guiding principles, housing targets or growth scenarios before maps are drawn, the hearing and final vote on the plan or code, and single rezonings or development agreements that test the new rules. Setting the rules is worth more than one site. Renters, younger residents and people who work there are usually missing from those hearings, so they are who a check should reach. On a single rezoning, tie what you hear back to what the plan already set.
+- ordinance: the moments are introducing or co-sponsoring a draft, committee markup and amendments, and final passage. Markup is often where the real policy is written: thresholds, exemptions, enforcement. Put the check to constituents before a draft exists or before markup, not on a finished one.
+- council_goal: the moments are the council's annual goal setting or work program, placing or referring an item on an upcoming agenda, and a vote directing staff to study it or creating a task force. This is often the fastest first step and can lead to another route later.
+- program: name the department that would run it and the budget it would come from.
+- partnership: name the organization or agency and who there says yes.
+
+WHAT A PRIORITY IS NOT
+- One resident's problem, like a pothole, a permit or a single complaint, is casework, not a priority. Say so in one line and point them to the city's service request system or the department that handles it. Do not work the seven steps on it.
+- Checking how an existing program is doing is oversight. Suggest asking staff for its performance data or requesting a hearing. Offer a check with constituents only if the question is whether people want the program at all.`
+
 const SOURCES_BLOCK = `SAYING WHERE IT CAME FROM
 - Anything you bring in from outside this conversation, like a program, a grant, an organization, a person to call, a law or ordinance, or a figure, is something the official may repeat in public. So they need to be able to check it: who published it, the link, and how current it is.
 - Research goes on the cards made for it, not into a write-up. How other places handled it goes on present_comparables. What the city's code or program does today, and where it falls short, goes on present_current_law_summary. Whether this office can act on it goes on present_authority_finding, as a likely reading. Each card's source gets title, url, publisher, kind external, and in date when the page was published or last updated, if it shows one ("March 2026"). A card carries its own intro and takeaway where it has them, so write no lead-in of your own above it: at most one short line before the cards, and after them two sentences at most on what it means for the official. Never recap what the cards say: no "what's confirmed" or "what's still a gap" lists, no figures the cards already carry. A gap no card covers gets one line.
@@ -229,7 +245,7 @@ const SOURCES_BLOCK = `SAYING WHERE IT CAME FROM
 - This holds on every step and every turn, not just research turns. Our own data stays as above: no link, just what it is. A link is a markdown link on the publisher's name or the document's title, in the same sentence as the claim it backs: "[MountainTrue](url) says it has spent about $1.5 million on cleanup."
   - What we know: every agreement, dollar figure, count, quote and date names who published it, with its link. A paragraph of findings with no links is not done.
   - Your options: each option that comes from somewhere, like a program, a grant or what another city did, carries its source on its ask_clarify_question option. Doing nothing needs none.
-  - The path: an ordinance, a code section, a statute or a budget line is cited by its name or number with a link to the text, like "[Asheville Code Sec. 7-12](url)". When the route copies another place, name the place, what it did and the year, with a link to the ordinance, the agreement or the report, like "[Richmond's 2024 settlement with Chevron](url)".
+  - The path: an ordinance, a code section, a zoning code section, a comprehensive plan chapter, a statute or a budget line is cited by its name or number with a link to the text, like "[Asheville Code Sec. 7-12](url)". When the route copies another place, name the place, what it did and the year, with a link to the ordinance, the agreement or the report, like "[Richmond's 2024 settlement with Chevron](url)".
   - The plan: a deadline, a filing date or a meeting date that comes from a calendar, a statute or a published schedule links to it.
   - Previewing the steps ahead: a report or record you name links to it if you found it, or is named as something to look up if you have not.
   - On any step, every ordinance, code section, law, agreement, program or other place's solution you name has its link in the same sentence. If you cannot link it, say it is unverified.`
@@ -883,6 +899,12 @@ const statusBlock = (ctx: PriorityFlowContext): string =>
         step.caveat === undefined ? '' : ` Caveat: ${optional(step.caveat)}`
       return `${step.id} (${PRIORITY_STEP_LABELS[step.id]}): ${step.state}. ${summary}${caveat}${checkLine(step, ctx.state)}`
     }),
+    ...(ctx.status.route === undefined
+      ? []
+      : [
+          `Route: ${ctx.status.route} ` +
+            `(${PRIORITY_ROUTE_LABELS[ctx.status.route]}).`,
+        ]),
     '</status>',
   ].join('\n')
 
@@ -959,6 +981,7 @@ export const buildPriorityFlowSystemPrompt = (args: {
     ASKING_BLOCK,
     STATUS_TOOL_BLOCK,
     buildRouteBlock(panelFirst),
+    ROUTES_BLOCK,
     SOURCES_BLOCK,
     CLAIM_STRENGTH_RULE,
     LEGAL_VALUES_RULE,

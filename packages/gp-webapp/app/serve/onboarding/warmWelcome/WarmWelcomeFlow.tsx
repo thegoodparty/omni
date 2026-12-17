@@ -9,13 +9,7 @@ import {
 import { useRouter } from 'next/navigation'
 import { queryOptions, useQuery } from '@tanstack/react-query'
 import { startOfDay } from 'date-fns'
-import { Button, Spinner } from '@styleguide'
-import {
-  Alert,
-  AlertAction,
-  AlertDescription,
-} from '@styleguide/components/ui/alert'
-import { InfoIcon } from '@styleguide/components/ui/icons'
+import { Spinner } from '@styleguide'
 import {
   MANAGED_PANEL_FIRST_SEND_MAX_DAYS,
   MANAGED_PANEL_PLAN_MAX_DAYS,
@@ -332,7 +326,26 @@ const WarmWelcomeFlow = ({
       : parseDay(panelQuery.data?.plan?.firstSendDate))
 
   const focus = focusQuery.data
-  const options = useMemo(() => focus?.options ?? [], [focus])
+  // A pick saved on an earlier visit keeps the sources it was picked with: the
+  // cards are read again, and what a later search found is not the evidence
+  // the official read when they chose. A saved card from before sources were
+  // kept has none of its own, and falls back to the card on file.
+  const options = useMemo(() => {
+    const fresh = focus?.options ?? []
+    const atPick = focus?.saved?.shown
+    if (!atPick) return fresh
+    return fresh.map((option) => {
+      const saved = atPick.find((each) => each.key === option.key)
+      return saved
+        ? {
+            ...option,
+            residentInterest: saved.residentInterest,
+            firstWin: saved.firstWin,
+            citations: saved.citations,
+          }
+        : option
+    })
+  }, [focus])
   const hasResidents = voices.length > 0 || offer !== null
   // A search with no cards yet keeps Priorities in the flow. The time limit
   // is for a flow with no Residents step, where the wait is on Priorities
@@ -645,27 +658,14 @@ const WarmWelcomeFlow = ({
 
   if (!start || !step) return <WelcomeWait />
 
-  const notice: ReactNode = isImpersonating ? (
-    <Alert variant="info" icon={<InfoIcon />}>
-      <AlertDescription>
-        Impersonation mode: leave this without finishing it. It won&apos;t
-        change the account, and they&apos;ll still see it next time.
-      </AlertDescription>
-      <AlertAction>
-        <Button
-          type="button"
-          variant="alertFilled"
-          size="small"
-          onClick={() => {
-            dismissElectionResult()
-            router.push('/dashboard')
-          }}
-        >
-          Dismiss
-        </Button>
-      </AlertAction>
-    </Alert>
-  ) : null
+  // An impersonating admin can leave without finishing. It changes nothing
+  // on the account, and the winner still sees the welcome next time.
+  const skip = isImpersonating
+    ? () => {
+        dismissElectionResult()
+        router.push('/dashboard')
+      }
+    : undefined
 
   const copy = WARM_WELCOME_COPY.recap
   const pickedCard = options.find((each) => each.key === picked)
@@ -727,7 +727,7 @@ const WarmWelcomeFlow = ({
         if (id === 'warm-priorities') setPrioritiesAt('see')
         setStep(id)
       }}
-      notice={notice}
+      onSkip={skip}
       exiting={exiting}
     >
       {(id) => {

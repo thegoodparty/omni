@@ -105,6 +105,31 @@ describe('parsePriorityStatus', () => {
     })
   })
 
+  it('reads a version 3 row as having no route', () => {
+    const status = parsePriorityStatus({ version: 3, steps: [] })
+    expect(status.route).toBeUndefined()
+    expect(status.steps).toHaveLength(PRIORITY_STEP_IDS.length)
+  })
+
+  it('keeps a stored route', () => {
+    const status = parsePriorityStatus({
+      version: 4,
+      steps: [],
+      route: 'budget',
+    })
+    expect(status.route).toBe('budget')
+  })
+
+  it('drops an unknown route without emptying the status', () => {
+    const status = parsePriorityStatus({
+      version: 5,
+      route: 'something_newer',
+      steps: [{ id: 'define', state: 'settled', summary: 'Potholes on Elm' }],
+    })
+    expect(status.route).toBeUndefined()
+    expect(status.steps[0]?.state).toBe('settled')
+  })
+
   it('drops an unreadable check without emptying the status', () => {
     const status = parsePriorityStatus({
       version: 3,

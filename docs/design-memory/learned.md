@@ -32,6 +32,7 @@ Rules 67 to 73 came from the texting opt-out list design on 2026-12-10
 (16 corrections, 7 kept); the same review widened rule 64.
 Rule 78 came from the priority results "Who answered" redesign on
 2026-12-16 (8 corrections, 7 kept); the same review widened rule 63.
+Rule 86 came from the hydrate-to-load-details naming review on 2026-12-14.
 
 ---
 
@@ -160,6 +161,13 @@ Rule 78 came from the priority results "Who answered" redesign on
     action on its own row. A secondary action never shares a row with a
     number it doesn't change. (earned)
 
+## Naming
+
+86. An internal step that reads a record's full details is "loading details":
+    `loadDetails`/`fetchDetails` in code, "load details" in prose. Never
+    "hydrate", which in a React app already means the browser taking over the
+    server-rendered markup. (earned)
+
 ## Form
 
 15. Reuse the existing product family shell. Header, nav, card styling, typography,
@@ -280,6 +288,52 @@ Rule 78 came from the priority results "Who answered" redesign on
     size="small"`, never ghost at the inline size, which hugs the text. Keep the
     look it had: an icon only where it had one, medium where it was 16px.
     Decided by Eugene 2026-12-15. (earned)
+79. A remove or delete icon in a row or card (a filter condition, a turf, a
+    list item) is `IconButton variant="ghost" size="small"` (32px, dark
+    icon), never a raw `<button>` or a `Button` shrunk with `size-* p-0`. In
+    a card that can also show a `size="small"` menu, both keep the card one
+    height. Decided by Eugene 2026-12-16. (earned)
+80. A row or card menu is `IconButton variant="ghost"` with the vertical
+    three dots (`EllipsisVerticalIcon`, 16px): `size="small"` (32px) on cards
+    and rows, `size="xSmall"` (24px) where it sits on a title's line
+    (`MoreMenu`), and a header's own button size where it sits among the
+    header's other buttons (the outreach drawer, 40px). Never the horizontal dots, never a `Button` shrunk with
+    `size-* p-0`. Decided by Eugene 2026-12-16. (earned)
+81. A mobile menu's open and close buttons are `IconButton`: `ghost` (40px
+    in the dashboard, `size="large"` on the marketing site), never a raw
+    `<button>`. A close X that sits on top of another icon takes the
+    `neutral` fill so the icon under it does not show through; one on a dark
+    surface takes the styleguide's `dark` class to stay light, never a
+    `text-white` override. Decided by Eugene 2026-12-16. (earned)
+82. A voice input's mic is `IconButton variant="ghost"`; while it records it
+    turns `variant="destructive"` (a red circle with a white square), the
+    same in every field. Use `DictationMicButton`; a field that must show
+    Stop before recording starts keeps its own `IconButton` with the same
+    look. Decided by Eugene 2026-12-16. (earned)
+83. The remove X on top of a photo or attachment is `IconButton
+    variant="neutral" size="small"` (32px, light circle) in the image's
+    top right corner, never a hand-built circle in white, red or dark. A
+    photo that is not saved yet needs no red to be removed. Decided by Eugene
+    2026-12-16. (earned)
+84. Never widen a `Button` with extra side padding (`px-8` to `px-16`). A
+    button sized to its text keeps the size's own padding; a main action
+    that should read wider gets `min-w-60` (240px), `md:min-w-60` when it is
+    full width on phone. Decided by Eugene 2026-12-17. (earned)
+85. A field's example placeholder ("e.g. …") is upright muted text, as
+    Input and Textarea ship it, never italic. A Card keeps its own border,
+    corners and shadow; a hero card may add a tint (the win number's blue
+    gradient) but nothing else. Decided by Eugene 2026-12-17. (earned)
+86. In a step where someone writes a message, the tools under the field
+    (Improve with AI, the mic, Add first name, Add photo) are
+    `ghostMuted`, and Regenerate and Undo are `ghostPrimary size="small"`.
+    Add it back, which sits in the line of the error it fixes, is `Button
+    variant="link" size="inline"` (underlined, 14px), so it reads apart from
+    Undo. A failed AI call, number or check is `Alert
+    variant="destructive"` with Try again as `Button variant="alertOutline"
+    size="small"` in `AlertAction`; a check's result is an `Alert`
+    (destructive or success) with a title, never a Card with a colored
+    border. The record bar does not turn red as well. Decided by Eugene
+    2026-12-17. (earned)
 
 ---
 

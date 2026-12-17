@@ -1,10 +1,10 @@
 import { createBag, type DbxStatement } from './databricksVoterSql.util'
 
 // The data team's table of what residents have said, one row per comment,
-// keyed by the election database's district id. It sits in a sandbox schema
-// until they publish it, so the name is configuration and not a constant.
+// keyed by the election database's district id. RESIDENT_VOICES_TABLE names
+// another one, so a table they move can be followed without a release.
 export const DEFAULT_RESIDENT_VOICES_TABLE =
-  'goodparty_data_catalog.sandbox.pro_district_resident_voices'
+  'goodparty_data_catalog.mart_gp_api.gp_api_district_resident_voices'
 
 // A table name cannot be a bound parameter, so it is inlined and held to
 // catalog.schema.table.
@@ -19,7 +19,7 @@ export const residentVoicesTable = (): string => {
   return table
 }
 
-// Far above what a district holds (25 at most when this was written), so
+// Far above what a district holds (102 at most when this was written), so
 // the cap only protects memory if the table ever changes shape.
 export const RESIDENT_VOICES_ROW_LIMIT = 1_000
 

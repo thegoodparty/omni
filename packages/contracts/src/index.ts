@@ -382,6 +382,19 @@ export { EmailSchema } from './shared/Email.schema'
 export { PhoneSchema, StoredPhoneSchema } from './shared/Phone.schema'
 export { ZipSchema } from './shared/Zip.schema'
 export {
+  WebCitationSchema,
+  type WebCitation,
+} from './shared/WebCitation.schema'
+export {
+  localNewsOutletSchema,
+  localNewsPendingResponseSchema,
+  localNewsReadyResponseSchema,
+  localNewsResponseSchema,
+  type LocalNewsOutlet,
+  type LocalNewsReadyResponse,
+  type LocalNewsResponse,
+} from './onboarding/LocalNews.schema'
+export {
   PaginationSchema,
   PaginationOptionsSchema,
   type PaginationOptions,
@@ -943,6 +956,10 @@ export {
   PRIORITY_STEP_IDS,
   PRIORITY_STEP_LABELS,
   PRIORITY_STEP_PURPOSE,
+  PRIORITY_ROUTE_KINDS,
+  PRIORITY_ROUTE_LABELS,
+  PriorityRouteKindSchema,
+  type PriorityRouteKind,
   PRIORITY_STATUS_VERSION,
   PRIORITY_CHECK_STATES,
   MAX_CHECK_RAISES,

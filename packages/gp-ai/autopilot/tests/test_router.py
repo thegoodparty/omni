@@ -330,7 +330,7 @@ def test_bot_park_comment_is_not_exempted_by_the_marker_check(capsys):
 
 
 def test_bot_comment_with_no_latest_comment_text_is_not_exempted(capsys):
-    # The common case: latest_comment_text is only ever hydrated for a
+    # The common case: latest_comment_text is only ever loaded for a
     # commentPosted delivery whose actor is the bot, but a None value (no
     # comments read yet, or a read that came back empty) must still fall
     # through to the ordinary bot-ignore behavior, not silently exempt.
@@ -478,7 +478,7 @@ def test_comment_resume_refused_when_bot_user_id_unconfigured(monkeypatch, capsy
 
 
 def test_comment_posted_outside_feedback_needed_dispatches_nothing_but_logs(capsys):
-    # The status is hydrated after the fast-ack, so a card moved out of
+    # The status is loaded after the fast-ack, so a card moved out of
     # feedback-needed in that window is dropped here — and the sweep cannot
     # reconstruct commentPosted, so this log line is the only trace.
     e = story_event(kind="commentPosted", task_id="story-5", current_status=router.STATUS_IN_PROGRESS)

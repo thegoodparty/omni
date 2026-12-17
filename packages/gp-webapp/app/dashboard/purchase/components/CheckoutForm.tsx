@@ -2,6 +2,7 @@
 
 import { FormEvent, useEffect, useRef, useState } from 'react'
 import {
+  BillingAddressElement,
   ExpressCheckoutElement,
   PaymentElement,
   useCheckout,
@@ -213,6 +214,7 @@ function CheckoutFormContent({
   onSubmittingChange?: (submitting: boolean) => void
 }): React.JSX.Element {
   const promo = usePromoCode(checkout)
+  const { checkoutSession } = useCheckoutSession()
   const [hasConfirmedPayment, setHasConfirmedPayment] = useState(false)
   // Pay is never disabled on checkout.canConfirm: it lags the last keystroke
   // until the field blurs, so a click right after typing hit a disabled button
@@ -304,6 +306,7 @@ function CheckoutFormContent({
     )
   }
 
+  const collectsSalesTax = Boolean(checkoutSession?.collectsSalesTax)
   const currentTotal = checkout.total.total.minorUnitsAmount / 100
   const originalTotal = checkout.total.subtotal.minorUnitsAmount / 100
 
@@ -352,6 +355,12 @@ function CheckoutFormContent({
               </div>
             </div>
           )}
+        </div>
+      )}
+
+      {collectsSalesTax && (
+        <div className="mb-4">
+          <BillingAddressElement />
         </div>
       )}
 

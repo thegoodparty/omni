@@ -13,8 +13,9 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
+  EllipsisVerticalIcon,
+  IconButton,
   LockIcon,
-  MoreHorizontalIcon,
   PencilIcon,
   Trash2Icon,
   UserIcon,
@@ -77,14 +78,14 @@ export default function ListCard({ segment }: ListCardProps) {
         </h3>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button
+            <IconButton
               variant="ghost"
               size="small"
               aria-label="List options"
-              className="size-8 p-0"
+              className="shrink-0"
             >
-              <MoreHorizontalIcon className="size-4" />
-            </Button>
+              <EllipsisVerticalIcon className="size-4" />
+            </IconButton>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             {isLocked ? (

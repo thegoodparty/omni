@@ -45,7 +45,6 @@ import { EVENTS } from 'src/vendors/segment/segment.types'
 import { PinoLogger } from 'nestjs-pino'
 import { ResponseSchema } from '@/shared/decorators/ResponseSchema.decorator'
 import { ZodResponseInterceptor } from '@/shared/interceptors/ZodResponse.interceptor'
-import { McpTool } from '@/mcp/decorators/McpTool.decorator'
 import {
   MyWebsiteResponseSchema,
   PublicWebsiteResponseSchema,
@@ -123,17 +122,6 @@ export class WebsitesController {
   @Get('mine')
   @UseCampaign()
   @ResponseSchema(MyWebsiteResponseSchema.nullable())
-  @McpTool({
-    description:
-      "Read the calling campaign's website, including current content " +
-      '(main, about, contact sections) and the attached custom domain ' +
-      '(if any) with its registration status. Call before merging ' +
-      'updates so the agent can preserve fields it does not intend to ' +
-      'change. Returns the Website row with `domain` populated when ' +
-      'a custom domain has been purchased; `domain` is null otherwise. ' +
-      'Returns null when the campaign has no website yet. ' +
-      'Read-only; safe to retry.',
-  })
   async getMyWebsite(@ReqCampaign() { id: campaignId }: Campaign) {
     const website = await this.websites.findUnique({
       where: { campaignId },
@@ -196,28 +184,6 @@ export class WebsitesController {
   @Put('mine')
   @UseCampaign()
   @ResponseSchema(MyWebsiteResponseSchema)
-  @McpTool({
-    description:
-      "Update the calling campaign's website content and optionally " +
-      'publish it. The body deep-merges into Website.content; pass only ' +
-      'fields you want to change. To publish, send `status: "published"` ' +
-      '— this requires the content sections about.bio, about.issues ' +
-      '(with title+description), and contact.email to be present, and the ' +
-      "campaign owner to have a name (the site's headline is derived from " +
-      'it). Those same requirements are re-checked on every update to an ' +
-      'already-published site, so an edit that blanks one returns 400 ' +
-      'rather than leaving a live site with incomplete content. ' +
-      '`contact.address` and `contact.phone` are auto-filled ' +
-      'from the organization fallback if missing. If a custom domain ' +
-      'is attached to the website, its `Domain.status` must be ' +
-      '`submitted`, `registered`, or `active` (publishing while the ' +
-      'attached domain is still `pending` or `inactive` returns 400). ' +
-      'The compliance_setup agent flow calls `POST /v1/domains/purchase` ' +
-      'before this so the attached domain has reached `submitted` by ' +
-      'publish time. After a successful publish call, poll ' +
-      '`POST /v1/websites/mine/verify-live` to confirm the live URL ' +
-      'serves the rendered site with required TCR sections.',
-  })
   @UseInterceptors(
     FilesInterceptor([LOGO_FIELDNAME, HERO_FIELDNAME], {
       mode: 'buffer',
@@ -406,24 +372,6 @@ export class WebsitesController {
   @UseCampaign()
   @HttpCode(HttpStatus.OK)
   @ResponseSchema(VerifyLiveResponseSchema)
-  @McpTool({
-    description:
-      "Verify that the calling campaign's website is live and contains " +
-      'the sections TCR / Peerly look for during 10DLC review. ' +
-      'Single-shot fetch of `https://<attached-domain>/` — does NOT ' +
-      'retry. If the live URL is not reachable yet (DNS not propagated, ' +
-      'site not deployed), `checks.http_200` will be false; the caller ' +
-      'is responsible for implementing its own backoff and retry loop. ' +
-      'Returns `{ verified, url, reason, checks: { http_200, ' +
-      'has_privacy_policy, has_terms, has_candidate_identity } }`, where ' +
-      '`reason` is null when verified, else `unreachable` (fetch threw), ' +
-      '`not_live` (responded non-200), `redirect_loop` (too many redirects), ' +
-      'or `content_missing` (200 but a required section/identity marker is ' +
-      'absent). Requires an attached ' +
-      'custom domain; returns 400 if no domain is attached, or if the ' +
-      'domain resolves to a non-public IP address. Call AFTER ' +
-      '`PUT /v1/websites/mine` with `status: "published"` has succeeded.',
-  })
   verifyLive(@ReqCampaign() { id: campaignId }: Campaign) {
     return this.websites.verifyLive(campaignId)
   }

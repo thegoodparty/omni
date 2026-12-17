@@ -3,8 +3,8 @@ import tsconfigPaths from 'vite-tsconfig-paths'
 import { defineConfig } from 'vitest/config'
 
 // Eval suites are `*.eval.ts`: plain Vitest files that run a real agent and
-// grade the result, some with a judge model (`JUDGE_MODEL` plus that
-// provider's key). They are NOT part of `npm test` or `verify` — they spend
+// grade the result, some with the judge model (`ANTHROPIC_API_KEY`). They are
+// NOT part of `npm test` or `verify` — they spend
 // model calls — so they live in this config alone, run by `npm run eval`.
 const EVAL_FILES = 'src/**/*.eval.ts'
 

@@ -43,8 +43,3 @@ export const annotateWith =
   async (message, type) => {
     await context.annotate(message, type)
   }
-
-export const suiteVerdictAnnotation = <Verdict>(verdict: Verdict) => ({
-  type: 'pairwise-verdict',
-  message: JSON.stringify(verdict),
-})

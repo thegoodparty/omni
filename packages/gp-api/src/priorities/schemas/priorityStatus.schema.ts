@@ -1,5 +1,6 @@
 import {
   PriorityCheckStateSchema,
+  PriorityRouteKindSchema,
   PriorityStatusSchema,
   PriorityStepCheckInputSchema,
   PriorityStepContrastInputSchema,
@@ -103,6 +104,17 @@ export const UpdatePriorityStatusInputSchema = z.object({
       'Only the steps that changed this turn. A step you leave out keeps ' +
         'exactly the state, summary and caveat it already had.',
     ),
+  route: PriorityRouteKindSchema.optional().describe(
+    'The route chosen on The path. budget = money in the operating or ' +
+      'capital budget. land_use = a rezoning, a comprehensive plan ' +
+      'amendment, or a change to parking, height or inclusionary rules. ' +
+      'ordinance = a new or changed rule outside land use. council_goal = ' +
+      "the council's annual goals or work plan, a resolution, or staff " +
+      'directed to study it. program = a new or expanded city service. ' +
+      'partnership = an outside organization or agency carries it. Required ' +
+      'in the call that settles The path unless one is stored. Omit to ' +
+      'keep what is stored.',
+  ),
   nextAction: z
     .string()
     .describe(

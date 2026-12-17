@@ -93,8 +93,8 @@ human answering the question (or moving the card back) re-dispatches a fresh
 top-level task, a story is a subtask of its feature card — parenthood is how
 the conductor tells them apart (`router.derive_card_type`), not list
 membership. Real ClickUp deliveries carry no list, status, or parent, so the
-async worker hydrates all three with one task read before routing
-(`handler._hydrate_from_clickup`); the fast-ack edge stays fetch-free.
+async worker loads all three with one task read before routing
+(`handler._fetch_details_from_clickup`); the fast-ack edge stays fetch-free.
 
 **Status spec** (`router.py`'s `STATUS_*` constants are the source of
 truth — a board relabel without a matching code change breaks routing):
@@ -290,7 +290,7 @@ Beyond the routing/dispatch set (`AUTOPILOT_LIST_IDS`,
 | Var | Purpose |
 | --- | --- |
 | `AUTOPILOT_CLICKUP_API_KEY` *(secret)* | The ClickUp reads/writes `supervisor.py` and `sweep.py` make. |
-| `SLACK_BOT_TOKEN` *(secret)* | Bot token for the supervisor's `chat.postMessage` calls (stall alerts, close-out summaries) and the Slack ingress's `conversations.replies` thread-root read. Read from the `AUTOPILOT_SLACK_BOT_TOKEN` bundle key (the dedicated "GP Autopilot" app), falling back to the shared `SLACK_BOT_TOKEN` key until that exists — see `ai_secrets.SOURCE_KEYS`. |
+| `SLACK_BOT_TOKEN` *(secret)* | Bot token for the supervisor's `chat.postMessage` calls (stall alerts, close-out summaries) and the Slack ingress's `conversations.replies` thread-root read. Read from the `AUTOPILOT_SLACK_BOT_TOKEN` bundle key (the dedicated "GP Autopilot" app) — see `ai_secrets.SOURCE_KEYS`. |
 | `AUTOPILOT_SLACK_CHANNEL` | Channel id those messages post to, and the channel the Slack ingress requires a reply to be in. |
 | `AUTOPILOT_SLACK_SIGNING_SECRET` *(secret)* | Verifies `POST /autopilot/slack` requests really came from Slack (v0 HMAC over the raw body). Missing/empty fails closed (every request 401s). |
 | `SWEEP_LOOKBACK_MINUTES` | How far back the sweep scans for missed transitions (default 45). |

@@ -24,6 +24,8 @@ import {
 } from 'app/dashboard/outreach/v2/sms/smsCompose.util'
 import { render, testQueryClient } from 'helpers/test-utils/render'
 import { api } from 'helpers/test-utils/api-mocking'
+import { router } from 'helpers/test-utils/router-mocking'
+import { isElectionResultDismissed } from 'app/dashboard/election-result/dismissal'
 import { longDay, monthDayTogether } from './firstMeeting'
 import {
   anotherDayStart,
@@ -183,8 +185,15 @@ const VOICES: ResidentVoicesResponse = {
       lon: -72.6311,
       synthetic: true,
     },
+    {
+      id: 'v3',
+      quote: 'The bus stops running before the late shift ends.',
+      lat: 42.3302,
+      lon: -72.6255,
+      synthetic: true,
+    },
   ],
-  syntheticCount: 1,
+  syntheticCount: 2,
 }
 
 const card = (overrides: Partial<FocusOption> = {}): FocusOption => ({
@@ -587,14 +596,51 @@ describe('the warm welcome', () => {
         focusKey: 'c1',
       },
     ])
-    expect(
-      screen.getByText(
-        '*Some comments are synthesized from real ones in similar places.',
-      ),
-    ).toBeInTheDocument()
+    // The note speaks for the comment on screen. It keeps its line while
+    // it is faded out, so it is in the page from the start.
+    const note = screen.getByText(
+      '*Comment synthesized from real data in similar locations',
+    ).parentElement!
+    const card = document.querySelector('.ww .map .msg')!
+    expect(note).toHaveClass('mapnote', 'off')
     expect(
       await screen.findByText('The crossing by the school needs a guard.'),
     ).toBeInTheDocument()
+    // A real comment is up: no note.
+    await waitFor(() => expect(card).toHaveClass('up'))
+    expect(note).toHaveClass('off')
+
+    // It comes in with a synthesized comment's card, not before it.
+    await user.click(screen.getByRole('button', { name: 'Next message' }))
+    expect(card).not.toHaveClass('up')
+    expect(note).toHaveClass('off')
+    await waitFor(() => expect(card).toHaveClass('up'))
+    expect(card).toHaveTextContent(
+      'Our street floods every time it rains hard.',
+    )
+    expect(note).not.toHaveClass('off')
+
+    // From one synthesized comment to the next it never goes away.
+    const noteClasses: string[] = []
+    const watcher = new MutationObserver(() => noteClasses.push(note.className))
+    watcher.observe(note, { attributes: true, attributeFilter: ['class'] })
+    await user.click(screen.getByRole('button', { name: 'Next message' }))
+    expect(card).not.toHaveClass('up')
+    expect(note).not.toHaveClass('off')
+    await waitFor(() => expect(card).toHaveClass('up'))
+    expect(card).toHaveTextContent(
+      'The bus stops running before the late shift ends.',
+    )
+    watcher.disconnect()
+    expect(noteClasses.filter((each) => each.includes('off'))).toEqual([])
+
+    // Back around to the real one: it goes as the card drops.
+    await user.click(screen.getByRole('button', { name: 'Next message' }))
+    expect(card).not.toHaveClass('up')
+    expect(note).toHaveClass('off')
+    await waitFor(() => expect(card).toHaveClass('up'))
+    expect(card).toHaveTextContent('The crossing by the school needs a guard.')
+    expect(note).toHaveClass('off')
 
     await press(user, 'Next')
     expect(
@@ -2291,15 +2337,47 @@ describe('the warm welcome', () => {
     expect(await heading('Well done, Anna. You won!')).toBeInTheDocument()
   })
 
-  it('tells an impersonating admin to leave without finishing', async () => {
+  it('lets an impersonating admin skip out from the top bar', async () => {
     reduceMotion()
+    const user = userEvent.setup()
     impersonation.active = true
+    const calls = mockLoad()
+    router.push?.mockClear()
+    renderFlow()
+
+    expect(await heading('Well done, Anna. You won!')).toBeInTheDocument()
+    expect(screen.queryByText(/Impersonation mode/)).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Dismiss' }),
+    ).not.toBeInTheDocument()
+
+    const skip = screen.getByRole('button', { name: 'Admin: skip' })
+    expect(skip.closest('.topbar')).not.toBeNull()
+    const steps = screen.getByRole('navigation', { name: 'Steps' })
+    expect(steps.compareDocumentPosition(skip)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    )
+
+    await user.click(skip)
+
+    expect(isElectionResultDismissed()).toBe(true)
+    expect(router.push).toHaveBeenCalledWith('/dashboard')
+    expect(calls.saves).toEqual([])
+    expect(calls.stated).toEqual([])
+    expect(calls.focus).toEqual([])
+    expect(calls.plan).toEqual([])
+    expect(calls.panel).toEqual([])
+  })
+
+  it('shows no skip to the winner themself', async () => {
+    reduceMotion()
     mockLoad()
     renderFlow()
 
     expect(await heading('Well done, Anna. You won!')).toBeInTheDocument()
-    expect(screen.getByText(/Impersonation mode/)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Dismiss' })).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Admin: skip' }),
+    ).not.toBeInTheDocument()
   })
 })
 

@@ -46,10 +46,6 @@ member-only dep fails with `ModuleNotFoundError`.
 Create a `.env` file:
 ```bash
 GEMINI_API_KEY=your_gemini_api_key
-TAVILY_API_KEY=your_tavily_api_key
-DATABRICKS_API_KEY=your_databricks_api_key
-DATABRICKS_SERVER_HOSTNAME=your-workspace.cloud.databricks.com
-DATABRICKS_HTTP_PATH=/sql/1.0/warehouses/your-warehouse-id
 ```
 
 ## Running
@@ -95,8 +91,7 @@ packages/gp-ai/
 ├── autopilot/                    # Conductor Lambda + stage-runner agent
 ├── shared/                       # Shared libraries
 │   ├── llm_gemini.py             # Gemini client (primary)
-│   ├── logger.py                 # Environment-aware logging
-│   └── databricks_client.py      # Databricks connector
+│   └── logger.py                 # Environment-aware logging
 └── infrastructure/               # Terraform
     ├── environments/             # dev/prod roots
     └── modules/                  # Reusable modules
@@ -108,7 +103,6 @@ packages/gp-ai/
 |---------|---------|
 | `google-genai` | Gemini LLM completions and embeddings |
 | `pandas`, `pyarrow` | Data processing |
-| `tavily-python` | Web search integration |
 | `boto3` | AWS services (S3, DynamoDB) |
 
 ## Debug Mode
@@ -128,6 +122,5 @@ See `infrastructure/` for Terraform configurations.
 
 ## Important Notes
 
-- **Databricks**: READ-ONLY access (SELECT queries only)
 - **LLM Client**: Use `shared/llm_gemini.py` (not deprecated `llm.py`)
 - **Cost Tracking**: Built-in token usage and API cost tracking

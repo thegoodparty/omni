@@ -81,7 +81,7 @@ export const useWalkMapSession = (walkTurf: { id: number } | null) => {
     routePins,
     routeLoop: routeQuery.data?.route.loop ?? false,
     routeGeometry: walkTurf ? (routeQuery.data?.pathGeometry ?? null) : null,
-    // Whether the walk's own route is still hydrating. The map region's
+    // Whether the walk's own route details are still loading. The map region's
     // MapLoader reads this to keep the "Loading your route" spinner up
     // through both waits — the pack AND this route — so a walk built
     // fresh off Build route (pack already warm, only the route to fetch)

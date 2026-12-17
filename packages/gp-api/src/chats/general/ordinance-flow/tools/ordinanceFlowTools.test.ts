@@ -12,10 +12,7 @@ const buildDeps = (): {
   deps: OrdinanceToolDeps
   search: OrdinanceFlowSearchService
 } => {
-  const search = new OrdinanceFlowSearchService(
-    { get: () => Promise.resolve({ kind: 'ok', status: 200, body: '{}' }) },
-    'test-key',
-  )
+  const search = new OrdinanceFlowSearchService()
   return {
     search,
     deps: {

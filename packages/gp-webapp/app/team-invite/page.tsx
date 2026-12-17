@@ -356,7 +356,7 @@ const TeamInvitePage = () => {
               )}
               <Button
                 size="large"
-                className="mt-8 px-8"
+                className="mt-8"
                 onClick={handleAccept}
                 disabled={submitting}
                 loading={submitting}
@@ -413,7 +413,7 @@ const TeamInvitePage = () => {
               )}
               <Button
                 size="large"
-                className="mt-8 w-full px-8"
+                className="mt-8 w-full"
                 onClick={handleTicketAccept}
                 disabled={submitting || !ticketFormValid}
                 loading={submitting}
@@ -445,7 +445,7 @@ const TeamInvitePage = () => {
                 We couldn’t find an invitation waiting for you. If you were
                 expecting one, ask whoever invited you to send a new link.
               </p>
-              <Button size="large" className="mt-8 px-8" asChild>
+              <Button size="large" className="mt-8" asChild>
                 <Link href="/dashboard">Go to dashboard</Link>
               </Button>
             </>

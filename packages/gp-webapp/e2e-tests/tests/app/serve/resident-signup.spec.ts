@@ -1,8 +1,14 @@
 import { expect, test } from 'src/fixtures/test'
+import { setFlagOverrides } from 'src/helpers/campaignStory.helper'
+import {
+  gotoCrmContacts,
+  openPersonViaTypeahead,
+} from 'src/helpers/crm-contacts-e2e'
 import { blockSlowScripts } from 'src/helpers/navigation.helper'
 import {
   RESIDENT_CONSENT_VERSION,
   RESIDENT_OFFICE_RACE,
+  RESIDENT_SIGN_UP_FLAG,
   residentFormData,
   residentJoinUrl,
   residentSetupUrl,
@@ -10,6 +16,8 @@ import {
   seedPanelOfficial,
   seedResidentAddress,
 } from 'src/helpers/resident.helper'
+import { uniqueToken } from 'src/helpers/testIdentifiers.helper'
+import { eventually } from 'tests/utils/eventually'
 import { setupClerkTestingToken } from '@clerk/testing/playwright'
 import { withGatewayRetry } from '@goodparty_org/test-users'
 
@@ -642,42 +650,268 @@ test('a warehouse read of the office’s people returns the resident as a new co
     expect(againBody.residentPersonId).toBe(rejectedBody.residentPersonId)
 
     // The people read for the office, under the residentSignup source filter,
-    // counts the resident...
-    const countResponse = await official.client.post<{ count: number }>(
-      '/v1/contacts/count',
-      { source: ['residentSignup'] },
-      { validateStatus: () => true },
-    )
-    expect(countResponse.status).toBe(201)
-    expect(
-      countResponse.data.count,
-      'the resident is visible to the office’s residentSignup source filter',
-    ).toBeGreaterThanOrEqual(1)
+    // counts the resident, and reads them back by the id the match just
+    // recorded. Wrapped in `eventually` because the federated read can lag the
+    // Postgres write the sign-up just committed behind it.
+    const residentName = `${voter.firstName} ${voter.lastName}`
+    const residentPersonId = rejectedBody.residentPersonId!
+    await eventually(
+      { that: 'the office’s people read returns the resident', retries: 10 },
+      async () => {
+        const countResponse = await official.client.post<{ count: number }>(
+          '/v1/contacts/count',
+          { source: ['residentSignup'] },
+          { validateStatus: () => true },
+        )
+        expect(countResponse.status).toBe(201)
+        expect(
+          countResponse.data.count,
+          'the resident is visible to the office’s residentSignup source filter',
+        ).toBeGreaterThanOrEqual(1)
 
-    // ...and reads them back by the id the match just recorded. Not by a
-    // surname search: the voter is whichever district voter the seed found,
-    // a common surname's rows can land past the first page, and a flake here
-    // gates the release train. The id is the one thing that cannot miss.
-    //
-    // `isNewContact` is derived from the source, so the person the file does
-    // not hold is a new contact.
-    const residentRead = await official.client.get<{
-      source?: string
-      firstName?: string | null
-      isNewContact?: boolean
-    }>(`/v1/contacts/${rejectedBody.residentPersonId}`, {
-      validateStatus: () => true,
+        // Not by a surname search: the voter is whichever district voter the
+        // seed found, a common surname's rows can land past the first page,
+        // and a flake here gates the release train. The id is the one thing
+        // that cannot miss.
+        //
+        // `isNewContact` is derived from the source, so the person the file
+        // does not hold is a new contact.
+        const residentRead = await official.client.get<{
+          source?: string
+          firstName?: string | null
+          isNewContact?: boolean
+        }>(`/v1/contacts/${residentPersonId}`, {
+          validateStatus: () => true,
+        })
+        expect(residentRead.status).toBe(200)
+        expect(
+          residentRead.data.source,
+          'the resident appears in the people read with ContactSource residentSignup',
+        ).toBe('residentSignup')
+        expect(
+          residentRead.data.isNewContact,
+          'a resident we minted the id for is a new contact',
+        ).toBe(true)
+        expect(residentRead.data.firstName).toBe(voter.firstName)
+      },
+    )
+
+    // Once the API can see them, the official's own UI must find the resident
+    // and show the record the sign-up produced. Contacts is org-scoped through
+    // the cookie, and `seedPanelOfficial` leaves the campaign org selected, so
+    // the browser is pointed at the office's org first.
+    await page.context().addCookies([
+      {
+        name: 'organization-slug',
+        value: official.officeSlug,
+        domain: new URL(baseURL).hostname,
+        path: '/',
+        sameSite: 'Lax',
+      },
+    ])
+    await setFlagOverrides(page, {
+      [RESIDENT_SIGN_UP_FLAG]: 'on',
+      'serve-citizen-panels': 'on',
     })
-    expect(residentRead.status).toBe(200)
-    expect(
-      residentRead.data.source,
-      'the resident appears in the people read with ContactSource residentSignup',
-    ).toBe('residentSignup')
-    expect(
-      residentRead.data.isNewContact,
-      'a resident we minted the id for is a new contact',
-    ).toBe(true)
-    expect(residentRead.data.firstName).toBe(voter.firstName)
+    await gotoCrmContacts(page)
+    // The minted id is what the typeahead disambiguates on, so a namesake can
+    // never satisfy the search for the resident.
+    const panel = await openPersonViaTypeahead(page, {
+      id: residentPersonId,
+      firstName: voter.firstName,
+      lastName: voter.lastName,
+      nameSuffix: null,
+      age: null,
+      gender: null,
+      homeowner: null,
+      cellPhone: null,
+    })
+    await expect(
+      panel.getByRole('heading', { name: residentName, exact: true }),
+    ).toBeVisible()
+    // `RESIDENT_SIGNUP_LABEL` in importContactsCopy.ts, on the record because
+    // `source === 'residentSignup'`.
+    await expect(
+      panel.getByText('Signed up themselves', { exact: true }),
+    ).toBeVisible()
+    // `CivicPanelRow` renders only for a Serve org with the flag on, and it is
+    // ON: the match minted the resident's person id and seeded the panel
+    // status on the server. Without that the record reads `left` from
+    // `contact_current_status` and the switch is unchecked.
+    const panelSwitch = panel.getByRole('switch', {
+      name: 'On your civic panel',
+    })
+    await expect(panelSwitch).toBeVisible()
+    await expect(panelSwitch).toHaveAttribute('aria-checked', 'true')
+  } finally {
+    await residentContext.close()
+  }
+})
+
+// Nobody to show mints the resident their own id, exactly as an explicit
+// reject does: the resident gave their name and address, the file holds
+// somebody worth offering to nobody, and leaving the column null would leave
+// them with no person at all. `@dev-only` for the same reason as the other
+// read-side test: the office's people read (and the CRM lookup) reads dev's
+// Postgres through the federated join, which a PR preview's own database
+// cannot reach.
+test('a resident the voter file cannot match still gets a person, and is on the panel @dev-only', async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(10 * 60 * 1000)
+
+  const official = await seedPanelOfficial({ page })
+
+  // A name nobody in the district shares: an invented surname, and a first
+  // name with no namesake in the file either. The resident is a real address
+  // in the district (so the address predicate matches the district scope),
+  // but nobody to show for the name.
+  const token = uniqueToken()
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '')
+  const coined = token.replace(
+    /\d/g,
+    (digit) => 'abcdefghij'[Number(digit)] ?? 'a',
+  )
+  const lastName = `Zzyq${coined}`
+  const firstName = `Qx${coined.slice(0, 6)}`
+  const form = residentFormData({ firstName, lastName })
+  const voter = await seedResidentAddress(official.client, RESIDENT_OFFICE_RACE)
+  if (!voter.fromDistrict) {
+    throw new Error(
+      'The people read could not be read for this district, so the resident ' +
+        'cannot be matched and the assertion cannot run.',
+    )
+  }
+
+  const baseURL = test.info().project.use.baseURL
+  if (!baseURL) throw new Error('BASE_URL is not set')
+  const residentContext = await browser.newContext({
+    storageState: test.info().project.use.storageState,
+    baseURL,
+    userAgent: test.info().project.use.userAgent,
+    serviceWorkers: 'block',
+  })
+  const residentApi = residentContext.request
+  const residentPage = await residentContext.newPage()
+
+  try {
+    await setupClerkTestingToken({ page: residentPage })
+    await residentContext.addCookies([
+      { name: 'cookiesAccepted', value: 'true', url: baseURL },
+    ])
+
+    await residentPage.goto(residentJoinUrl(official.officeSlug))
+    await residentPage.getByTestId('join-start').click()
+    await residentPage.getByTestId('join-form').waitFor()
+    await residentPage.locator('input[name=firstName]').fill(form.firstName)
+    await residentPage.locator('input[name=lastName]').fill(form.lastName)
+    await residentPage.locator('input[name=emailAddress]').fill(form.email)
+    await residentPage.locator('input[name=password]').fill(form.password)
+    await residentPage.getByTestId('join-terms').click()
+    await residentPage.getByTestId('join-submit').click()
+
+    const codeInput = residentPage.getByTestId('join-otp-input')
+    const askedForCode = await codeInput
+      .waitFor({ state: 'visible', timeout: 10_000 })
+      .then(() => true)
+      .catch(() => false)
+    if (askedForCode) {
+      await codeInput.fill(CLERK_TEST_OTP_CODE)
+      await residentPage.getByTestId('join-verify-submit').click()
+    }
+
+    await residentPage.waitForURL(
+      `**${residentSetupUrl(official.officeSlug)}`,
+      { timeout: 90_000 },
+    )
+
+    const profileResponse = await residentApi.put(
+      '/api/v1/resident-join/profile',
+      {
+        data: {
+          officeSlug: official.officeSlug,
+          addressLine1: voter.address.line1,
+          addressLine2: null,
+          city: voter.address.city,
+          state: voter.address.state,
+          zip: voter.address.zip,
+          consentVersion: RESIDENT_CONSENT_VERSION,
+        },
+      },
+    )
+    expect(profileResponse.ok()).toBe(true)
+
+    // The match finds nobody for the coined name, and that is an ending: the
+    // route mints the resident their own id rather than leaving them with none.
+    const match = await residentApi.post('/api/v1/resident-join/match', {
+      data: { officeSlug: official.officeSlug },
+    })
+    expect(match.ok()).toBe(true)
+    const matchBody = (await match.json()) as {
+      outcome: string
+      residentPersonId: string | null
+    }
+    expect(matchBody.outcome).toBe('new')
+    expect(matchBody.residentPersonId).toBeTruthy()
+
+    // The match itself seeded the resident onto the panel's contact status —
+    // the one the official's CRM reads — so no second call is needed and a
+    // dropped follow-up cannot leave them off it.
+    const residentPersonId = matchBody.residentPersonId!
+    const residentName = `${firstName} ${lastName}`
+    await eventually(
+      {
+        that: 'the office’s people read returns the unmatched resident',
+        retries: 10,
+      },
+      async () => {
+        const residentRead = await official.client.get<{
+          firstName?: string | null
+          source?: string
+          isNewContact?: boolean
+        }>(`/v1/contacts/${residentPersonId}`, {
+          validateStatus: () => true,
+        })
+        expect(residentRead.status).toBe(200)
+        expect(residentRead.data.firstName).toBe(firstName)
+        expect(residentRead.data.source).toBe('residentSignup')
+      },
+    )
+
+    // The official's own CRM finds them and the record says they are on the
+    // panel, not left.
+    await page.context().addCookies([
+      {
+        name: 'organization-slug',
+        value: official.officeSlug,
+        domain: new URL(baseURL).hostname,
+        path: '/',
+        sameSite: 'Lax',
+      },
+    ])
+    await setFlagOverrides(page, {
+      [RESIDENT_SIGN_UP_FLAG]: 'on',
+      'serve-citizen-panels': 'on',
+    })
+    await gotoCrmContacts(page)
+    const record = await openPersonViaTypeahead(page, {
+      id: residentPersonId,
+      firstName,
+      lastName,
+      nameSuffix: null,
+      age: null,
+      gender: null,
+      homeowner: null,
+      cellPhone: null,
+    })
+    await expect(
+      record.getByRole('heading', { name: residentName, exact: true }),
+    ).toBeVisible()
+    await expect(
+      record.getByRole('switch', { name: 'On your civic panel' }),
+    ).toHaveAttribute('aria-checked', 'true')
   } finally {
     await residentContext.close()
   }

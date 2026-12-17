@@ -483,8 +483,8 @@ class RoutableEvent:
     # RoutingDecision.epic_task_id from task_id instead.
     epic_task_id: str | None = None
     # The text of the comment that triggered a commentPosted delivery (the
-    # most recently posted comment in the thread at hydration time — see
-    # handler._hydrate_from_clickup and router.latest_comment_text). The ONLY
+    # most recently posted comment in the thread at details-fetch time — see
+    # handler._fetch_details_from_clickup and router.latest_comment_text). The ONLY
     # thing that can exempt a bot-authored comment from the self-resume guard
     # below (is_slack_relay_comment); None for every other kind, and left
     # unconsulted for a commentPosted delivery whose actor is not the bot.
@@ -530,7 +530,7 @@ def derive_card_type(epic_task_id: str | None) -> CardType:
     """Feature card vs story, derived from ClickUp parenthood (ENG-11104's
     board schema): both card kinds share one list, and a story is a subtask
     of its feature card, so "has a parent" IS the discriminator. The handler
-    hydrates epic_task_id from the task's `parent` field before routing (and
+    loads epic_task_id from the task's `parent` field before routing (and
     refuses to route when that read fails, so a story can never be
     misclassified as a feature card by a missing fetch)."""
     if epic_task_id is not None:
@@ -642,7 +642,7 @@ def route(event: RoutableEvent) -> list[RoutingDecision]:
                 )
             ]
         if card_type == STORY_CARD:
-            # The status here is hydrated from a live task read AFTER the
+            # The status here is loaded from a live task read AFTER the
             # fast-ack, so a card moved out of feedback-needed in that window
             # lands in this branch — and the sweep cannot reconstruct a
             # commentPosted trigger from board state, so the drop is final.
@@ -650,7 +650,7 @@ def route(event: RoutableEvent) -> list[RoutingDecision]:
             print(
                 f"WARNING: commentPosted on story {event.task_id} dropped: "
                 f"current_status={event.current_status!r} is not feedback-needed or awaiting-merge "
-                "(possible hydration-delay race — card may have moved before the async worker read it)"
+                "(possible details-fetch delay race — card may have moved before the async worker read it)"
             )
         return []
 

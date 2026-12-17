@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { WebCitationSchema } from '../shared/WebCitation.schema'
 
 export const ONBOARDING_PRIORITY_OPTION_KINDS = [
   'ran_on',
@@ -22,6 +23,7 @@ export const OnboardingPriorityOptionSchema = z.object({
   title: z.string(),
   description: z.string(),
   selected: z.boolean(),
+  citations: z.array(WebCitationSchema).optional(),
 })
 
 export type OnboardingPriorityOption = z.infer<

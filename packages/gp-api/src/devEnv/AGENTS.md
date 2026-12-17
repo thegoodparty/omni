@@ -12,7 +12,7 @@ bundles read from the curated `LOCAL_DEV_ENV` Secrets Manager blob.
 
 The response carries live dev credentials by contract (`DevEnvBundleResponse`
 in `@goodparty_org/contracts`) — **never log a response object**. Deliberately
-not an `@McpTool`: this is a human bootstrap surface.
+This is a human bootstrap surface.
 
 ## How it is gated
 

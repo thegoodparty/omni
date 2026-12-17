@@ -377,7 +377,7 @@ export class OutreachSocialService extends createPrismaBase(
   // drawer would read the source instead of the envelope's mirror of it; there
   // is one row now, so the block and the row it decorates cannot disagree.
   // Public: also reused by OutreachAssignmentService.listMineDetailed to
-  // hydrate a volunteer's assignment cards (ENG-11048) — same reasoning as
+  // load a volunteer's assignment cards (ENG-11048) — same reasoning as
   // the one-aggregate note above, one more caller.
   async computeDoorKnockingDetail(
     turfId: number,
