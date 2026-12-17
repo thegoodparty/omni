@@ -3,7 +3,7 @@ title: Advisory PR reviewers run from the trusted base in Omni
 status: active
 decided_by: [agent]
 date: 2026-12-17
-code: [] # Set to the implementation PR when opened.
+code: ['#4655']
 scope:
   - .github/workflows/pr-review.yml
   - packages/pr-review/**
