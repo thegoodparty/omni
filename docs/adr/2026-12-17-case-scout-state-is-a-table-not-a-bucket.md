@@ -3,7 +3,7 @@ title: The case scout keeps its night state in gp-api's Postgres, not an S3 buck
 status: active
 decided_by: [swain]
 date: 2026-12-17
-code: []
+code: ['#4650']
 scope:
   - packages/gp-api/src/caseScout/**
   - packages/gp-ai/infrastructure/**
