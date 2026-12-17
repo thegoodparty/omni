@@ -76,9 +76,13 @@ session cap and the marker but are never sent to a model.
   moves to another role and goes generic. Swapping a role, venue or fund
   for a near synonym still preserves the allegation. Exact figures that could
   point to one race, place or person (totals, margins, counts, addresses, ages,
-  event dates) are invented or rounded. Past election totals are omitted or
-  replaced with substantially different invented numbers, never rounded or
-  reused as targets. A distinctive personal history loses the office, timing,
+  event dates) are invented or rounded. Setup details that single out a race
+  or seat (the only contested seat, how many candidates are running) go too,
+  not just names; a digit from the source (a day of the month included) is
+  never carried into the case, so the copy check has nothing to catch. Past
+  election totals are omitted or replaced with substantially different
+  invented numbers, never rounded or reused as targets. A distinctive
+  personal history loses the office, timing,
   reason and triggering event. Unique descriptions become ordinary ones.
   Every sentence is written fresh. Every place is the fixture's own town or
   office, never another real city, and every link or email is on
@@ -96,8 +100,9 @@ session cap and the marker but are never sent to a model.
   texts the copy check reads) and lists only what came from that chat and
   could identify a person or place in it: a name the chat gives, or a detail
   from the chat that points back to one of its people or places unnamed (the
-  only, first or youngest holder of a role, a distinctive town detail, the
-  exact result of a past election, recount or petition, an exact age, a
+  only, first or youngest holder of a role, a race, seat or district being the
+  only contested one, a distinctive town detail, the exact result of a past
+  election, recount or petition, an exact age, a
   child described past "a child", including a paraphrased family or campaign
   relationship, or a recognizable small group kept through a combination of
   similar details), or a claim the chat makes about one of its
@@ -240,7 +245,10 @@ record:
 - **Draft** writes `bundle.json` last. If it exists, the job only repeats the
   handoff, and not even that once `marker.json` names the run. Before
   `bundle.json`, a retry drafts again from scratch and its ledger lines
-  replace the earlier attempt's.
+  replace the earlier attempt's. A transient drafting call error (the SDK's
+  retryable `APICallError`, a connection reset included) is retried twice
+  with backoff in the model call before it counts as a failed attempt; a
+  permanent 4xx or an abort is not.
 - **The handoff** rebuilds the same bytes from `bundle.json`, skips the POST
   when `delivery.json` exists, and moves the marker only after the Slack note
   posted. A non-2xx answer, a network error or a 30-second timeout, a failed

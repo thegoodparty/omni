@@ -120,6 +120,19 @@ describe('draftingSystemPrompt', () => {
     expect(HOUSE_STYLE).toContain('never name another real city')
     expect(draftingSystemPrompt(parts('chief_of_staff'))).toContain(HOUSE_STYLE)
   })
+
+  it('drops triangulating setup details, not just names and numbers', () => {
+    const prompt = draftingSystemPrompt(parts('campaign_assistant'))
+    expect(prompt).toContain('"the only contested seat"')
+    expect(prompt).toContain('how many candidates are running')
+    expect(prompt).toContain('A setup detail can single out a race')
+  })
+
+  it('keeps digits from the session out of the case', () => {
+    const prompt = draftingSystemPrompt(parts('chief_of_staff'))
+    expect(prompt).toContain('Never carry a digit from the session')
+    expect(prompt).toContain('a day of the month or ordinal included')
+  })
 })
 
 describe('the second read', () => {
@@ -128,6 +141,12 @@ describe('the second read', () => {
     expect(SECOND_READ_PROMPT).toContain('Invented names, invented')
     expect(SECOND_READ_PROMPT).toContain("The test account's own town")
     expect(SECOND_READ_PROMPT).not.toContain('looks like a real')
+  })
+
+  it('flags a race or seat singled out as the only contested one', () => {
+    expect(SECOND_READ_PROMPT).toContain(
+      'a race, seat or district being the only contested one',
+    )
   })
 
   it('names the town the judge seeds the campaign test account with', () => {
