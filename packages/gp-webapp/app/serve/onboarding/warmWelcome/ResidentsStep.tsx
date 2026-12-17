@@ -397,6 +397,7 @@ export const ResidentsStep = ({
   const offset = entered ? 0 : stepOffset
   const [today] = useState(() => startOfDay(new Date()))
 
+  const [synthesizedNoted, setSynthesizedNoted] = useState(false)
   const [draft] = useState(() => inviteChunk(true))
   const [chunk, setChunk] = useState(draft)
   const [editing, setEditing] = useState(false)
@@ -583,14 +584,9 @@ export const ResidentsStep = ({
               voices={voices}
               place={place}
               startDelayMs={entered ? 500 : 900}
+              onSynthesized={setSynthesizedNoted}
             />
-            {syntheticCount > 0 && (
-              <MapNote>
-                {syntheticCount >= voices.length
-                  ? copy.allSynthetic
-                  : copy.someSynthetic}
-              </MapNote>
-            )}
+            {syntheticCount > 0 && <MapNote shown={synthesizedNoted} />}
             <h1 style={{ maxWidth: '24ch' }}>
               <Words delay={600}>{mapTitle}</Words>
             </h1>
@@ -694,13 +690,12 @@ export const ResidentsStep = ({
   )
 }
 
-const MapNote = ({
-  children,
-}: {
-  children: React.ReactNode
-}): React.JSX.Element => (
-  <p className="mapnote ui" style={useRise(1500)}>
-    {children}
+// Faded out, the note keeps its line, so nothing under it moves.
+const MapNote = ({ shown }: { shown: boolean }): React.JSX.Element => (
+  <p className={cx('mapnote ui', !shown && 'off')} style={useRise(1500)}>
+    <span aria-hidden={!shown}>
+      {WARM_WELCOME_COPY.residents.synthesizedNote}
+    </span>
   </p>
 )
 

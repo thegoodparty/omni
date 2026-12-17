@@ -2495,6 +2495,12 @@
   width: min(680px, 100%);
   text-align: left;
 }
+.ww .mapnote span {
+  transition: opacity 0.35s;
+}
+.ww .mapnote.off span {
+  opacity: 0;
+}
 .ww .cap {
   font-size: var(--t-small);
   line-height: var(--lh-small);

@@ -379,9 +379,7 @@ export const WARM_WELCOME_COPY = {
       `Here’s what people in ${place ?? 'your district'} are saying.`,
     mapAlt: (place: string | null): string =>
       `A map of ${place ?? 'your district'} that moves from place to place, showing a short comment at each one.`,
-    allSynthetic: '*Comments are synthesized from real ones in similar places.',
-    someSynthetic:
-      '*Some comments are synthesized from real ones in similar places.',
+    synthesizedNote: '*Comment synthesized from real data in similar locations',
     previous: 'Previous message',
     nextMessage: 'Next message',
     next: 'Next',

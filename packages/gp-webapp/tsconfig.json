@@ -1,7 +1,11 @@
 {
   "compilerOptions": {
     "target": "ES2017",
-    "lib": ["dom", "dom.iterable", "esnext"],
+    "lib": [
+      "dom",
+      "dom.iterable",
+      "esnext"
+    ],
     "module": "esnext",
     "moduleResolution": "bundler",
     "plugins": [
@@ -10,12 +14,23 @@
       }
     ],
     "paths": {
-      "@shared/*": ["./app/shared/*"],
-      "@styleguide": ["../styleguide/src"],
-      "@styleguide/*": ["../styleguide/src/*"],
-      "*": ["./*"]
+      "@shared/*": [
+        "./app/shared/*"
+      ],
+      "@styleguide": [
+        "../styleguide/src"
+      ],
+      "@styleguide/*": [
+        "../styleguide/src/*"
+      ],
+      "*": [
+        "./*"
+      ]
     },
-    "types": ["node", "google.maps"],
+    "types": [
+      "node",
+      "google.maps"
+    ],
     "jsx": "react-jsx",
     "allowJs": true,
     "skipLibCheck": true,
@@ -48,5 +63,9 @@
     "types/**/*.d.ts",
     ".next/dev/types/**/*.ts"
   ],
-  "exclude": ["node_modules", ".next", "e2e-tests"]
+  "exclude": [
+    "node_modules",
+    ".next",
+    "e2e-tests"
+  ]
 }

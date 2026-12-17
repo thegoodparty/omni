@@ -194,7 +194,15 @@ order:
   `PrioritiesStep`), under the same rule.
   `GET /v1/resident-voices` (at most six comments; empty where the
   district has none or the read fails) drives a map that flies between
-  them, zones never pins, with an asterisk note when any are synthesized.
+  them, zones never pins. Under the map, "*Comment synthesized from real
+  data in similar locations" speaks for the one comment on screen (Olly
+  Farshi, Dec 17: "it's per comment"). `VoicesMap` tells the step when
+  (`onSynthesized`): the note fades in with a synthesized comment's card,
+  fades out as the card drops for a real one, and stays put between two
+  synthesized ones, so it never blinks. Faded out it keeps its line
+  (`.mapnote.off`), so nothing under it moves, and it is not rendered at
+  all where no comment in the set is synthesized. These are "synthesized
+  data", never "written examples".
   Then the Civic Panel: the ask and the Recap's row always say 100
   residents (`WELCOME_PANEL_RESIDENTS`; Olly Farshi, Dec 11: "it should
   always be we can have 100 (wherever) residents"), whatever goal the

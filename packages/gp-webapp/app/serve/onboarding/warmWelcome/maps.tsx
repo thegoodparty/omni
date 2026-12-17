@@ -153,6 +153,7 @@ export const PlaceThumb = ({
 export interface MapVoice extends TourPlace {
   id: string
   quote: string
+  synthetic: boolean
 }
 
 // A map of the official's own town that moves between places where
@@ -163,10 +164,13 @@ export const VoicesMap = ({
   voices,
   place,
   startDelayMs,
+  onSynthesized,
 }: {
   voices: MapVoice[]
   place: string | null
   startDelayMs: number
+  // Whether the note that a comment is synthesized should be showing.
+  onSynthesized: (noted: boolean) => void
 }): React.JSX.Element => {
   const copy = WARM_WELCOME_COPY.residents
   const frameRef = useRef<HTMLDivElement>(null)
@@ -211,20 +215,32 @@ export const VoicesMap = ({
         },
       })
     }
+    // The note speaks for the comment on screen. It comes in with a
+    // synthesized comment's card and goes as the card drops for a real one.
+    // Between two synthesized comments it stays, so it never blinks.
+    let noted = false
     const tour = createVoiceTour({
       places: voices,
       home,
       animate: !prefersReducedMotion(),
       onCamera: draw,
-      onView: setView,
+      onView: (next) => {
+        setView(next)
+        const coming = voices[next.up ? next.index : next.live]
+        const now = coming?.synthetic ? next.up || noted : false
+        if (now === noted) return
+        noted = now
+        onSynthesized(now)
+      },
     })
     tourRef.current = tour
     tour.start(startDelayMs)
     return () => {
       tour.stop()
       tourRef.current = null
+      onSynthesized(false)
     }
-  }, [voices, home, mapRef, startDelayMs])
+  }, [voices, home, mapRef, startDelayMs, onSynthesized])
 
   const shown = view ? voices[view.index] : undefined
 
