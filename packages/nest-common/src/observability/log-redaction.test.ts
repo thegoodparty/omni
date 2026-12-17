@@ -123,6 +123,27 @@ describe('log-redaction', () => {
       expect(JSON.parse(result)).toEqual({ secret: '[REDACTED]' })
     })
 
+    it('redacts the JSON-escaped form of a configured secret', async () => {
+      const value = 'synthetic"secret\\with\na newline'
+      const redactLine = await loadRedactLine('API_KEY', { API_KEY: value })
+
+      expect(redactLine(jsonLine({ msg: value }))).toBe(
+        jsonLine({ msg: '[REDACTED]' }),
+      )
+    })
+
+    it('redacts an entire configured secret when it overlaps other matches', async () => {
+      const connection = 'postgres://user:synthetic-password@localhost/app'
+      const redactLine = await loadRedactLine('DSN_PREFIX,DATABASE_URL', {
+        DSN_PREFIX: 'postgres://user',
+        DATABASE_URL: connection,
+      })
+
+      expect(redactLine(jsonLine({ connection }))).toBe(
+        jsonLine({ connection: '[REDACTED]' }),
+      )
+    })
+
     it('skips secret names that have no env var value', async () => {
       const redactLine = await loadRedactLine('MISSING_KEY,API_KEY', {
         API_KEY: 'real-secret',
