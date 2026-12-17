@@ -1,11 +1,9 @@
-import { isBefore, isValid, parseISO, subDays } from 'date-fns'
-import { formatInTimeZone } from 'date-fns-tz'
-import { z } from 'zod'
+import { isBefore, subDays } from 'date-fns'
 
-// Lookups over ledger/<yyyy-mm>.jsonl history (Implementation Notes 2.2,
-// 10.4 and § 7). Besides the draft job's own lines, the ledger may hold PR
-// outcome lines ("merged", "rejected", "prClosedStale"), read here when
-// present.
+// Lookups over the scout's decided-night history (case_scout_session rows,
+// read by CaseScoutStateService.readLedgerEntries). Besides the draft job's
+// own lines, the history may hold PR rulings ("merged", "rejected"), read
+// here when present.
 
 export const DUPLICATE_WINDOW_DAYS = 30
 export const REJECTION_SUPPRESSION_WINDOW_DAYS = 30
@@ -21,52 +19,6 @@ export type LedgerEntry = {
   createdAt: Date | undefined
   closedAt: Date | undefined
 }
-
-const timestamp = (value: string | undefined): Date | undefined => {
-  if (!value) return undefined
-  const parsed = parseISO(value)
-  return isValid(parsed) ? parsed : undefined
-}
-
-const optionalString = z.string().optional().catch(undefined)
-
-// Every field optional and tolerant: a malformed historical line, or an
-// outcome line without an agent, is skipped rather than failing tonight.
-const RawLedgerLineSchema = z.object({
-  runId: optionalString,
-  conversationId: optionalString,
-  agentId: optionalString,
-  outcome: optionalString,
-  caseId: optionalString,
-  failureSummary: optionalString,
-  createdAt: optionalString,
-  closedAt: optionalString,
-})
-
-export const parseLedgerText = (text: string): LedgerEntry[] =>
-  text.split('\n').flatMap((line): LedgerEntry[] => {
-    if (line.trim() === '') return []
-    let raw: z.infer<typeof RawLedgerLineSchema>
-    try {
-      raw = RawLedgerLineSchema.parse(JSON.parse(line))
-    } catch {
-      return []
-    }
-    const { conversationId, agentId, outcome } = raw
-    if (!conversationId || !agentId || !outcome) return []
-    return [
-      {
-        runId: raw.runId,
-        conversationId,
-        agentId,
-        outcome,
-        caseId: raw.caseId,
-        failureSummary: raw.failureSummary ?? '',
-        createdAt: timestamp(raw.createdAt),
-        closedAt: timestamp(raw.closedAt),
-      },
-    ]
-  })
 
 const normalizeSummary = (summary: string): string =>
   summary.trim().toLowerCase().split(/\s+/).filter(Boolean).join(' ')
@@ -146,12 +98,3 @@ export const recentProposalsForAgent = (
     )
     .sort(newestFirst((entry) => entry.createdAt))
 }
-
-// The month keys a window of up to 30 days can touch, oldest first.
-export const monthKeysCovering = (end: Date, days: number): string[] => [
-  ...new Set(
-    [subDays(end, days), end].map((stamp) =>
-      formatInTimeZone(stamp, 'UTC', 'yyyy-MM'),
-    ),
-  ),
-]

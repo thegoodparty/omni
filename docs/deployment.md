@@ -335,7 +335,7 @@ TypeScript ones:
   replacements Terraform allows. Check both environments and deploy any changes
   that remove dependent references before deleting the resource or output they
   use. For example, [gp-api's deploy](../packages/gp-api/deploy/index.ts) references
-  the `case-scout` and `serve-analyze-data` buckets by name. A Terraform plan will
+  the `serve-analyze-data` bucket by name. A Terraform plan will
   not flag those gp-api references. Terraform resource protections still apply.
 - **A convergence pass follows.** Every root is re-planned after the applies and
   must come back clean. That is what catches a stale cross-root read — an apply

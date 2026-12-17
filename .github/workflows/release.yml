@@ -515,14 +515,6 @@ jobs:
       - name: apply dev/serve-analyze-fargate
         background: true
         run: bash packages/gp-ai/infrastructure/scripts/ci-apply-root.sh dev/serve-analyze-fargate serve-analyze-${{ needs.await-checks.outputs.sha }}
-      # Placed after the other dev gp-ai members' steps (ENG-11588: "placed
-      # after the existing dev gp-ai steps so a failure in the scout's apply
-      # can't stop another member's dev deploy") — background: true already
-      # guarantees that isolation like it does for every step above, this
-      # ordering is just so a reviewer reads it as the newest member.
-      - name: apply dev/case-scout
-        background: true
-        run: bash packages/gp-ai/infrastructure/scripts/ci-apply-root.sh dev/case-scout
 
       - wait-all:
 
@@ -545,9 +537,6 @@ jobs:
       - name: reverify dev/serve-analyze-fargate
         background: true
         run: bash packages/gp-ai/infrastructure/scripts/ci-plan-root.sh dev/serve-analyze-fargate serve-analyze-${{ needs.await-checks.outputs.sha }}
-      - name: reverify dev/case-scout
-        background: true
-        run: bash packages/gp-ai/infrastructure/scripts/ci-plan-root.sh dev/case-scout
       - name: reverify dev/shared-infra
         background: true
         run: bash packages/gp-ai/infrastructure/scripts/ci-plan-root.sh dev/shared-infra
@@ -1249,9 +1238,6 @@ jobs:
       - name: apply prod/serve-analyze-fargate
         background: true
         run: bash packages/gp-ai/infrastructure/scripts/ci-apply-root.sh prod/serve-analyze-fargate serve-analyze-${{ needs.await-checks.outputs.sha }}
-      - name: apply prod/case-scout
-        background: true
-        run: bash packages/gp-ai/infrastructure/scripts/ci-apply-root.sh prod/case-scout
 
       - wait-all:
 
@@ -1287,9 +1273,6 @@ jobs:
       - name: reverify prod/serve-analyze-fargate
         background: true
         run: bash packages/gp-ai/infrastructure/scripts/ci-plan-root.sh prod/serve-analyze-fargate serve-analyze-${{ needs.await-checks.outputs.sha }}
-      - name: reverify prod/case-scout
-        background: true
-        run: bash packages/gp-ai/infrastructure/scripts/ci-plan-root.sh prod/case-scout
       - name: reverify prod/shared-infra
         background: true
         run: bash packages/gp-ai/infrastructure/scripts/ci-plan-root.sh prod/shared-infra

@@ -10,21 +10,21 @@ import {
   firstNightWindowHours,
   sessionCap,
 } from '../caseScout.config'
-import type { Manifest } from '../schemas/caseScoutBucket.schema'
+import type { Manifest } from '../schemas/caseScoutState.schema'
 import {
   QUERY_OVERLAP_MINUTES,
   segmentIntoSessions,
   selectNewSessions,
 } from '../util/sessions.util'
-import { CaseScoutBucketService } from './caseScoutBucket.service'
 import { CaseScoutMessagesService } from './caseScoutMessages.service'
+import { CaseScoutStateService } from './caseScoutState.service'
 
 // The caseScoutNightly schedule: claim the night, read the chats since the
 // marker, split them into sessions and send one score job per session.
 @Injectable()
 export class CaseScoutNightlyService {
   constructor(
-    private readonly bucket: CaseScoutBucketService,
+    private readonly state: CaseScoutStateService,
     private readonly messages: CaseScoutMessagesService,
     private readonly jobs: JobsService,
     private readonly logger: PinoLogger,
@@ -40,24 +40,23 @@ export class CaseScoutNightlyService {
     const now = new Date()
     const runId = formatInTimeZone(now, 'UTC', 'yyyy-MM-dd')
 
-    const claim = await this.bucket.claimNight(runId)
-    if (claim === 'taken') {
-      this.logger.info({ runId }, 'Case scout night already claimed elsewhere')
-      return
-    }
+    await this.state.claimNight(runId, now)
 
     const manifest =
-      (await this.bucket.readManifest(runId)) ??
-      (await this.bucket.createManifest(await this.buildManifest(runId, now)))
+      (await this.state.readManifest(runId)) ??
+      (await this.state.createManifest(await this.buildManifest(runId, now)))
 
-    if (manifest.scoredSessionIds.length === 0) {
+    const scoredSessionIds = manifest.sessions
+      .filter((session) => COVERED_SCOPES.has(session.scope))
+      .map((session) => session.sessionId)
+    if (scoredSessionIds.length === 0) {
       await this.jobs.sendMany('caseScoutDraft', [
         { data: { runId }, key: runId },
       ])
     } else {
       await this.jobs.sendMany(
         'caseScoutScoreSession',
-        manifest.scoredSessionIds.map((sessionId) => ({
+        scoredSessionIds.map((sessionId) => ({
           data: { runId, sessionId },
           key: `${sessionId}:${runId}`,
         })),
@@ -67,16 +66,14 @@ export class CaseScoutNightlyService {
       {
         runId,
         sessions: manifest.sessions.length,
-        toScore: manifest.scoredSessionIds.length,
-        cappedCount: manifest.cappedCount,
-        excludedProcessedCount: manifest.excludedProcessedCount,
+        toScore: scoredSessionIds.length,
       },
       'Case scout night fanned out',
     )
   }
 
   private async buildManifest(runId: string, now: Date): Promise<Manifest> {
-    const marker = await this.bucket.readMarker()
+    const marker = await this.state.readMarker()
     const lastSessionStart = marker.lastSessionStart ?? null
     const windowStart = lastSessionStart
       ? addMinutes(parseISO(lastSessionStart), -QUERY_OVERLAP_MINUTES)
@@ -90,7 +87,7 @@ export class CaseScoutNightlyService {
       isInternalFilter,
     )
     const processedSessionIds = marker.processedSessionIds ?? []
-    const { kept, excludedProcessedCount, cappedCount } = selectNewSessions(
+    const { kept } = selectNewSessions(
       segmentIntoSessions(messages),
       processedSessionIds,
       sessionCap(),
@@ -98,11 +95,6 @@ export class CaseScoutNightlyService {
     return {
       runId,
       startedAt: now.toISOString(),
-      windowStart: windowStart.toISOString(),
-      isInternalFilter,
-      excludedProcessedCount,
-      cappedCount,
-      oldMarker: { lastSessionStart, processedSessionIds },
       sessions: kept.map((session) => ({
         sessionId: session.sessionId,
         conversationId: session.conversationId,
@@ -110,9 +102,6 @@ export class CaseScoutNightlyService {
         startedAt: session.startedAt.toISOString(),
         messageIds: session.messages.map((message) => message.messageId),
       })),
-      scoredSessionIds: kept
-        .filter((session) => COVERED_SCOPES.has(session.scope))
-        .map((session) => session.sessionId),
     }
   }
 }

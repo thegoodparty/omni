@@ -5,7 +5,6 @@ import { PinoLogger } from 'nestjs-pino'
 import { SlackService } from '@/vendors/slack/services/slack.service'
 import { SlackChannel } from '@/vendors/slack/slackService.types'
 import {
-  caseScoutBucketName,
   delegateWebhookSecret,
   delegateWebhookUrl,
   ESTIMATED_COST_PER_CALL_USD,
@@ -15,11 +14,10 @@ import {
 } from '../caseScout.config'
 import type {
   Bundle,
-  Delivery,
   NewMarker,
   RunRecord,
   Sources,
-} from '../schemas/caseScoutBucket.schema'
+} from '../schemas/caseScoutState.schema'
 import {
   buildHandoff,
   HANDOFF_SUITES,
@@ -27,7 +25,8 @@ import {
   namesASourceId,
   signStandardWebhook,
 } from '../util/handoff.util'
-import { CaseScoutBucketService } from './caseScoutBucket.service'
+import type { Delivery } from './caseScoutState.service'
+import { CaseScoutStateService } from './caseScoutState.service'
 
 const WEBHOOK_TIMEOUT_MS = 30_000
 
@@ -35,17 +34,17 @@ type Environment = 'dev' | 'prod'
 
 // Hands the drafted night to the Delegate swarm, which writes the cases into
 // the code-form suites and opens the PR. gp-api never holds a GitHub key.
-// With CASE_SCOUT_SEND_TO_DELEGATE off the payload is only held in the bucket
-// for a person to read. Either way the night's Slack note follows, then the
-// marker moves.
+// With CASE_SCOUT_SEND_TO_DELEGATE off the payload is only held in the night's
+// row for a person to read. Either way the night's Slack note follows, then
+// the marker moves.
 //
-// Safe to run again for a night: the payload is rebuilt from bundle.json, so
-// it is the same bytes; a night whose delivery.json exists is never sent
-// again; only the Slack note repeats.
+// Safe to run again for a night: the payload is rebuilt from the bundle, so
+// it is the same bytes; a night already delivered is never sent again; only
+// the Slack note repeats.
 @Injectable()
 export class CaseScoutHandoffService {
   constructor(
-    private readonly bucket: CaseScoutBucketService,
+    private readonly state: CaseScoutStateService,
     private readonly slack: SlackService,
     private readonly logger: PinoLogger,
   ) {
@@ -54,10 +53,10 @@ export class CaseScoutHandoffService {
 
   async handOff(runId: string, signal: AbortSignal): Promise<void> {
     const [bundle, manifest, record, sources] = await Promise.all([
-      this.bucket.readBundle(runId),
-      this.bucket.readManifest(runId),
-      this.bucket.readRecord(runId),
-      this.bucket.readSources(runId),
+      this.state.readBundle(runId),
+      this.state.readManifest(runId),
+      this.state.readRecord(runId),
+      this.state.readSources(runId),
     ])
     if (!bundle || !manifest || !record) {
       throw new Error(`case scout run ${runId} is missing its drafted files`)
@@ -65,7 +64,7 @@ export class CaseScoutHandoffService {
     const environment = handoffEnvironment()
     // A night already sent keeps the bytes it was sent with: a retry after a
     // deploy must not rewrite them in another shape.
-    const earlier = await this.bucket.readDelivery(runId)
+    const earlier = await this.state.readDelivery(runId)
     const handoff = buildHandoff(bundle, environment)
     const body = JSON.stringify(handoff)
     if (namesASourceId(body, manifest)) {
@@ -74,7 +73,7 @@ export class CaseScoutHandoffService {
           'refusing to hold or send it',
       )
     }
-    if (!earlier) await this.bucket.writeHandoff(runId, body)
+    if (!earlier) await this.state.writeHandoff(runId, body)
 
     const delivery = sendsToDelegate()
       ? await this.send(runId, environment, body, signal)
@@ -84,7 +83,7 @@ export class CaseScoutHandoffService {
       environment,
       bundle,
       sentIds: new Set(handoff.cases.map(({ id }) => id)),
-      sources: sources ?? {},
+      sources,
       record,
       delivery,
     })
@@ -105,7 +104,7 @@ export class CaseScoutHandoffService {
     body: string,
     signal: AbortSignal,
   ): Promise<Delivery> {
-    const earlier = await this.bucket.readDelivery(runId)
+    const earlier = await this.state.readDelivery(runId)
     if (earlier) return earlier
 
     const webhookId = handoffWebhookId(environment, runId)
@@ -155,7 +154,7 @@ export class CaseScoutHandoffService {
       sentAt: new Date().toISOString(),
       status: response.status,
     }
-    await this.bucket.writeDelivery(delivery)
+    await this.state.writeDelivery(delivery)
     return delivery
   }
 
@@ -178,7 +177,7 @@ export class CaseScoutHandoffService {
     record: RunRecord
     delivery: Delivery | undefined
   }): Promise<void> {
-    const monthRecords = await this.bucket.readMonthRecords(runId.slice(0, 7))
+    const monthRecords = await this.state.readMonthRecords(runId.slice(0, 7))
     const monthMeasured = monthRecords.reduce(
       (total, night) => total + (night.measuredSpendUsd?.total ?? 0),
       0,
@@ -187,10 +186,10 @@ export class CaseScoutHandoffService {
       (night) => night.measuredSpendUsd === undefined,
     ).length
     const usd = (amount: number) => `$${amount.toFixed(2)}`
-    const handoffKey = `${caseScoutBucketName()}/runs/${runId}/handoff.json`
     const handoffLine = delivery
       ? `Handoff: sent to Delegate (webhook-id ${delivery.webhookId})`
-      : `Handoff: held at ${handoffKey} (CASE_SCOUT_SEND_TO_DELEGATE is off)`
+      : `Handoff: held in case_scout_night ${runId} ` +
+        '(CASE_SCOUT_SEND_TO_DELEGATE is off)'
     const conversationIds = bundle.drafts.map(
       ({ case: drafted }) =>
         sources[drafted.caseId]?.conversationId ?? 'unknown',
@@ -202,8 +201,8 @@ export class CaseScoutHandoffService {
         (sentIds.has(drafted.caseId)
           ? ''
           : HANDOFF_SUITES[agentId] === undefined
-            ? ' (bucket only: no suite yet)'
-            : ' (bucket only: drafted before assertions)'),
+            ? ' (not sent: no suite yet)'
+            : ' (not sent: drafted before assertions)'),
     )
     const heldConversationIds = bundle.held.map(
       ({ case: drafted }) =>
@@ -235,8 +234,7 @@ export class CaseScoutHandoffService {
       ...(heldLines.length > 0
         ? [
             '',
-            `Held for a person (dates), in ${caseScoutBucketName()}/runs/` +
-              `${runId}/bundle.json:`,
+            `Held for a person (dates), in case_scout_night ${runId}:`,
             ...heldLines,
           ]
         : []),
@@ -274,7 +272,7 @@ export class CaseScoutHandoffService {
     runId: string,
     newMarker: NewMarker,
   ): Promise<void> {
-    const marker = await this.bucket.readMarker()
+    const marker = await this.state.readMarker()
     if (marker.updatedByRun === runId) return
     // A late retry of an older night must never drag the marker back: that
     // widens the next read and re-surfaces sessions already handled.
@@ -286,6 +284,6 @@ export class CaseScoutHandoffService {
           'leaving it where it is',
       )
     }
-    await this.bucket.writeMarker({ ...newMarker, updatedByRun: runId })
+    await this.state.writeMarker({ ...newMarker, updatedByRun: runId })
   }
 }

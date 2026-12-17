@@ -1,0 +1,33 @@
+// One night of the case scout (src/caseScout): the sessions it read (the
+// manifest), the drafts and record it decided, the exact handoff bytes held
+// or sent, and the marker it moved. There is one row per UTC date, so creating
+// it is claiming the night.
+model CaseScoutNight {
+  runId     String   @id @map("run_id")
+  startedAt DateTime @map("started_at")
+
+  // The night's manifest (ManifestSchema), bundle (BundleSchema) and record
+  // (RecordSchema), validated at write time.
+  manifest Json? @db.JsonB
+  bundle   Json? @db.JsonB
+  record   Json? @db.JsonB
+  // The exact bytes held for a person to read, and the bytes sent.
+  handoff  String? @db.Text
+
+  deliveredAt    DateTime? @map("delivered_at")
+  deliveryStatus Int?      @map("delivery_status")
+
+  // Set once the draft job has applied the night's marker. The latest
+  // markerUpdatedAt row carries the marker the next night reads.
+  markerUpdatedAt           DateTime? @map("marker_updated_at")
+  markerLastSessionStart    String?   @map("marker_last_session_start")
+  markerProcessedSessionIds String[]  @default([]) @map("marker_processed_session_ids")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  sessions CaseScoutSession[]
+
+  @@index([markerUpdatedAt])
+  @@map("case_scout_night")
+}

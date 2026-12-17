@@ -5,11 +5,11 @@ import {
   type CaseScoutHandoff,
   type CaseScoutSuite,
 } from '@goodparty_org/contracts'
-import type { Bundle, Manifest } from '../schemas/caseScoutBucket.schema'
+import type { Bundle, Manifest } from '../schemas/caseScoutState.schema'
 import { WITHHELD_NEEDS_SETUP } from './gate.util'
 
 // The assertion suite each scouted agent's cases go to. An agent with no
-// entry has no suite yet: its drafts and needs-setup lines stay in the bucket
+// entry has no suite yet: its drafts and needs-setup lines are not sent
 // and are not sent.
 export const HANDOFF_SUITES: Partial<Record<string, CaseScoutSuite>> = {
   chief_of_staff: 'chief_of_staff_checks',
@@ -21,7 +21,7 @@ export const HANDOFF_SUITES: Partial<Record<string, CaseScoutSuite>> = {
 // condition, statements and caseId, and a needs-setup line that passed the
 // gate. failureSummary, list-full and held drafts, removals, the withheld
 // placeholder, every source id, drafts for an agent with no suite, and drafts
-// written before assertions (no statements) stay in the bucket.
+// written before assertions (no statements) stay out of the handoff.
 export const buildHandoff = (
   bundle: Bundle,
   environment: CaseScoutHandoff['environment'],

@@ -22,8 +22,7 @@ work across ClickUp and the product, and the Playwright-installed agent image
 variant that does the browser work.
 
 ### Infrastructure (`infrastructure/`)
-Terraform modules and per-environment roots for everything above, including the
-`case-scout` bucket that the in-gp-api case scout writes to.
+Terraform modules and per-environment roots for everything above.
 
 ## Setup
 

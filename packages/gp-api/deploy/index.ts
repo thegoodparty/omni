@@ -728,32 +728,6 @@ export = async () => {
     (name) => pulumi.interpolate`arn:aws:s3:::${name}`,
   )
 
-  // The case scout's bucket, case-scout-<env>, owned by gp-ai Terraform.
-  // Previews get none. The bucket is SSE-S3 with no bucket policy, so the
-  // grants below are all it needs.
-  const caseScoutName = select({
-    preview: '',
-    dev: 'case-scout-dev',
-    prod: 'case-scout-prod',
-  })
-  const caseScoutPermissions =
-    caseScoutName === ''
-      ? []
-      : [
-          {
-            Effect: 'Allow' as const,
-            Action: ['s3:GetObject', 's3:PutObject'],
-            Resource: [`arn:aws:s3:::${caseScoutName}/*`],
-          },
-          {
-            // Without ListBucket a missing key reads as 403, not 404, and the
-            // scout could not tell an unwritten object from a denial.
-            Effect: 'Allow' as const,
-            Action: ['s3:ListBucket'],
-            Resource: [`arn:aws:s3:::${caseScoutName}`],
-          },
-        ]
-
   const taskRoleQueueArns = [queueName, dlqName]
     .filter((name) => name !== '')
     .map((name) => `arn:aws:sqs:${region}:${accountId}:${name}`)
@@ -980,12 +954,12 @@ jwIDAQAB
         prod: 'robocall-free-offer-2026-11',
       }),
       // The nightly case scout (src/caseScout/AGENTS.md). On in dev and prod.
-      // The bucket belongs to gp-ai's case-scout module. Dev sends each
-      // night's handoff to Delegate; prod holds it in the bucket until a
-      // checked dev PR shows the version 2 handoff works
-      // (docs/adr/2026-12-13-case-scout-sends-to-delegate-in-dev.md). Dev and
-      // prod keep the webhook keys; previews never run it or send, and hold
-      // none (deploy/gp-api-secret-keys.ts).
+      // Its state is in gp-api's Postgres (case_scout_night and
+      // case_scout_session). Dev sends each night's handoff to Delegate; prod
+      // holds it in its night row until a checked dev PR shows the version 2
+      // handoff works (docs/adr/2026-12-13-case-scout-sends-to-delegate-in-dev.md).
+      // Dev and prod keep the webhook keys; previews never run it or send,
+      // and hold none (deploy/gp-api-secret-keys.ts).
       CASE_SCOUT_ENABLED: select({
         preview: 'false',
         dev: 'true',
@@ -1000,7 +974,6 @@ jwIDAQAB
         dev: 'true',
         prod: 'false',
       }),
-      CASE_SCOUT_BUCKET: caseScoutName,
       CASE_SCOUT_SPEND_CAP_USD: select({
         preview: '50',
         dev: '50',
@@ -1221,7 +1194,6 @@ jwIDAQAB
         ],
       },
       bedrockInvocations,
-      ...caseScoutPermissions,
       ...(emailOutreach?.taskRolePermissions ?? []),
       ...(localDevEnvSecretArns.length > 0
         ? [

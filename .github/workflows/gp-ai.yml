@@ -455,9 +455,6 @@ jobs:
       - name: plan dev/autopilot-bot
         background: true
         run: bash packages/gp-ai/infrastructure/scripts/ci-plan-root.sh dev/autopilot-bot
-      - name: plan dev/case-scout
-        background: true
-        run: bash packages/gp-ai/infrastructure/scripts/ci-plan-root.sh dev/case-scout
       - name: plan dev/serve-analyze-fargate
         background: true
         run: bash packages/gp-ai/infrastructure/scripts/ci-plan-root.sh dev/serve-analyze-fargate serve-analyze-${{ github.sha }}

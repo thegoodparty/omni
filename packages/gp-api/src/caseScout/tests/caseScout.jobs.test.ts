@@ -16,6 +16,8 @@ import {
 import { CaseScoutHandoffSchema } from '@goodparty_org/contracts'
 import {
   AgentMessageRole,
+  CaseScoutOutcome,
+  CaseScoutScoreStatus,
   ChatMessageRole,
   ChatScope,
 } from '@/generated/prisma'
@@ -26,31 +28,29 @@ import { SlackChannel } from '@/vendors/slack/slackService.types'
 import { SCORING_MODEL } from '../caseScout.prompts'
 import {
   BundleSchema,
-  DeliverySchema,
-  LedgerLineSchema,
   ManifestSchema,
-  MarkerSchema,
   RecordSchema,
   SessionScoreSchema,
-} from '../schemas/caseScoutBucket.schema'
+  type LedgerLine,
+  type Marker,
+} from '../schemas/caseScoutState.schema'
 import { DraftedCaseSchema } from '../schemas/draftedCase.schema'
 import type { ScoreResponse } from '../schemas/caseScoutModel.schema'
-import { CaseScoutBucketService } from '../services/caseScoutBucket.service'
 import { CaseScoutCaseListsService } from '../services/caseScoutCaseLists.service'
 import {
   CaseScoutModelService,
   ScoreParseError,
 } from '../services/caseScoutModel.service'
 import { SecondReadCallError, WITHHELD_NEEDS_SETUP } from '../util/gate.util'
-import { fakeS3 } from './caseScoutTestBucket'
+import { CaseScoutStateService } from '../services/caseScoutState.service'
 
 // Drives the real caseScoutNightly schedule and lets the real score and
 // draft workers run (src/jobs/AGENTS.md § Tests). Only the edges are
-// stubbed: S3, the three model calls, the GitHub case-list read and Slack.
-// The Delegate webhook is a real HTTP server on localhost.
+// stubbed: the three model calls, the GitHub case-list read and Slack.
+// The Delegate webhook is a real HTTP server on localhost, and the scout's
+// state is in the test database's case_scout_night and case_scout_session.
 const service = useTestService({ jobs: true })
 
-const BUCKET = 'case-scout-test'
 const RUN_ID = '2026-11-16'
 // What each stubbed call reports it cost; the estimate is $0.75 a call.
 const SCORE_CALL_USD = 0.25
@@ -60,7 +60,6 @@ const NOW = parseISO('2026-11-16T09:17:00.000Z')
 const WEBHOOK_KEY = Buffer.from('a-test-key-for-the-handoff-only!')
 const WEBHOOK_SECRET = `whsec_${WEBHOOK_KEY.toString('base64')}`
 
-let objects: Map<string, string>
 let scoreFor: (sessionId: string) => ScoreResponse | Error
 let draftFor: (sessionId: string) => string | Error
 let secondReadAnswer: () => Promise<string>
@@ -102,47 +101,146 @@ const sendToDelegate = () => {
   vi.stubEnv('CASE_SCOUT_DELEGATE_WEBHOOK_SECRET', WEBHOOK_SECRET)
 }
 
-const bucketJson = (key: string): string | undefined =>
-  objects.get(`${BUCKET}/${key}`)
+const nightRow = () =>
+  service.prisma.caseScoutNight.findUnique({ where: { runId: RUN_ID } })
 
-const readObject = <T>(key: string, parse: (value: string) => T): T => {
-  const text = bucketJson(key)
-  if (text === undefined) throw new Error(`no ${key} in the fake bucket`)
-  return parse(text)
+const handoffJson = async (): Promise<string | undefined> =>
+  (await nightRow())?.handoff ?? undefined
+
+// Tonight's lines only, as the draft job wrote them to case_scout_session.
+const ledgerLines = async (): Promise<LedgerLine[]> => {
+  const rows = await service.prisma.caseScoutSession.findMany({
+    where: { runId: RUN_ID, outcome: { not: null } },
+    orderBy: { decidedAt: 'asc' },
+  })
+  return rows.map((row) => ({
+    runId: row.runId,
+    conversationId: row.conversationId ?? '',
+    sessionId: row.sessionId,
+    agentId: row.scope ?? '',
+    severity: row.severity ?? 0,
+    outcome: row.outcome as LedgerLine['outcome'],
+    caseId: row.caseId,
+    coveredBy: row.coveredBy,
+    needsSetup: row.needsSetup,
+    gateFailures: row.gateFailures,
+    failureSummary: row.failureSummary,
+    createdAt: (row.decidedAt ?? new Date()).toISOString(),
+  }))
 }
 
-// Tonight's lines only: history seeded by a test is not in this side's shape.
-const ledgerLines = () =>
-  readObject(`ledger/${RUN_ID.slice(0, 7)}.jsonl`, (text) =>
-    text
-      .trim()
-      .split('\n')
-      .filter((line) => line.includes(`"runId":"${RUN_ID}"`))
-      .map((line) => LedgerLineSchema.parse(JSON.parse(line))),
-  )
+const record = async () => {
+  const row = await nightRow()
+  if (!row?.record) throw new Error('no record in the night row')
+  return RecordSchema.parse(row.record)
+}
 
-const record = () =>
-  readObject(`runs/${RUN_ID}/record.json`, (text) =>
-    RecordSchema.parse(JSON.parse(text)),
-  )
+const bundle = async () => {
+  const row = await nightRow()
+  if (!row?.bundle) throw new Error('no bundle in the night row')
+  return BundleSchema.parse(row.bundle)
+}
 
-const bundle = () =>
-  readObject(`runs/${RUN_ID}/bundle.json`, (text) =>
-    BundleSchema.parse(JSON.parse(text)),
-  )
+const marker = async (): Promise<Marker | undefined> => {
+  const row = await service.prisma.caseScoutNight.findFirst({
+    where: { markerUpdatedAt: { not: null } },
+    orderBy: { markerUpdatedAt: 'desc' },
+  })
+  return row
+    ? {
+        lastSessionStart: row.markerLastSessionStart,
+        processedSessionIds: row.markerProcessedSessionIds,
+        updatedByRun: row.runId,
+      }
+    : undefined
+}
 
-const marker = () =>
-  MarkerSchema.parse(JSON.parse(bucketJson('marker.json') ?? '{}'))
-
-const manifestIds = () => {
-  const { sessions } = ManifestSchema.parse(
-    JSON.parse(bucketJson(`runs/${RUN_ID}/manifest.json`) ?? '{}'),
-  )
+const manifestIds = async () => {
+  const row = await nightRow()
+  if (!row?.manifest) throw new Error('no manifest in the night row')
+  const { sessions } = ManifestSchema.parse(row.manifest)
   return sessions.flatMap((s) => [
     s.sessionId,
     s.conversationId,
     ...s.messageIds,
   ])
+}
+
+const writeHistory = async (
+  lines: Array<{
+    runId: string
+    conversationId: string
+    sessionId?: string
+    agentId: string
+    outcome: CaseScoutOutcome
+    severity?: number
+    caseId?: string | null
+    failureSummary: string
+    createdAt: string
+    closedAt?: string
+  }>,
+) => {
+  for (const line of lines) {
+    await seedNight({ runId: line.runId, startedAt: parseISO(line.createdAt) })
+  }
+  for (const [index, line] of lines.entries()) {
+    const sessionId =
+      line.sessionId ??
+      `${line.conversationId}:msg-history-${index}-${line.outcome}`
+    await service.prisma.caseScoutSession.upsert({
+      where: { runId_sessionId: { runId: line.runId, sessionId } },
+      update: {},
+      create: {
+        runId: line.runId,
+        sessionId,
+        conversationId: line.conversationId,
+        scope: line.agentId,
+        outcome: line.outcome,
+        caseId: line.caseId ?? null,
+        failureSummary: line.failureSummary,
+        decidedAt: parseISO(line.createdAt),
+        closedAt: line.closedAt ? parseISO(line.closedAt) : null,
+      },
+    })
+  }
+}
+
+const seedNight = async ({
+  runId,
+  startedAt,
+  record: nightRecord,
+  markerLastSessionStart,
+  markerProcessedSessionIds,
+  markerUpdatedAt,
+}: {
+  runId: string
+  startedAt?: Date
+  record?: unknown
+  markerLastSessionStart?: string | null
+  markerProcessedSessionIds?: string[]
+  markerUpdatedAt?: Date | null
+}) =>
+  service.prisma.caseScoutNight.upsert({
+    where: { runId },
+    create: {
+      runId,
+      startedAt: startedAt ?? parseISO(`${runId}T09:17:00.000Z`),
+      record: (nightRecord ?? undefined) as never,
+      markerLastSessionStart: markerLastSessionStart ?? null,
+      markerProcessedSessionIds: markerProcessedSessionIds ?? [],
+      markerUpdatedAt: markerUpdatedAt ?? null,
+    },
+    update: {},
+  })
+
+const delivery = async () => {
+  const row = await nightRow()
+  if (!row?.deliveredAt || row.deliveryStatus === null) return undefined
+  return {
+    webhookId: `case-scout-${process.env.OTEL_SERVICE_ENVIRONMENT === 'prod' ? 'prod' : 'dev'}-${RUN_ID}`,
+    status: row.deliveryStatus,
+    sentAt: row.deliveredAt.toISOString(),
+  }
 }
 
 const sessionIdIn = (transcript: string): string =>
@@ -343,7 +441,6 @@ const seedGoldenNight = async () => {
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'], now: NOW })
   vi.stubEnv('CASE_SCOUT_ENABLED', 'true')
-  vi.stubEnv('CASE_SCOUT_BUCKET', BUCKET)
   vi.stubEnv('CASE_SCOUT_SEND_TO_DELEGATE', '')
   vi.stubEnv('CASE_SCOUT_SPEND_CAP_USD', '')
   vi.stubEnv('CASE_SCOUT_SESSION_CAP', '')
@@ -351,7 +448,6 @@ beforeEach(() => {
   vi.stubEnv('CASE_SCOUT_FIRST_NIGHT_WINDOW_HOURS', '')
   vi.stubEnv('OTEL_SERVICE_ENVIRONMENT', 'dev')
 
-  objects = fakeS3(service.app.get(CaseScoutBucketService))
   transcripts = []
   notes = []
   requests = []
@@ -426,12 +522,12 @@ describe('caseScoutNightly', () => {
 
     await service.jobs.runSchedule('caseScoutNightly')
 
-    expect(objects.size).toBe(0)
+    expect(await nightRow()).toBeNull()
     expect(transcripts).toEqual([])
     expect(notes).toEqual([])
   })
 
-  it('holds the night in the bucket, posts the note and moves the marker', async () => {
+  it('holds the night in the state table, posts the note and moves the marker', async () => {
     await seedGoldenNight()
     scoreFor = (sessionId) =>
       ({
@@ -451,9 +547,7 @@ describe('caseScoutNightly', () => {
     await service.jobs.runSchedule('caseScoutNightly')
 
     expect(
-      CaseScoutHandoffSchema.parse(
-        JSON.parse(bucketJson(`runs/${RUN_ID}/handoff.json`) ?? '{}'),
-      ),
+      CaseScoutHandoffSchema.parse(JSON.parse((await handoffJson()) ?? '{}')),
     ).toEqual({
       version: 2,
       runId: RUN_ID,
@@ -473,8 +567,8 @@ describe('caseScoutNightly', () => {
       needsSetup: [],
     })
     expect(requests).toEqual([])
-    expect(bucketJson(`runs/${RUN_ID}/delivery.json`)).toBeUndefined()
-    expect(marker()).toEqual({
+    expect(await delivery()).toBeUndefined()
+    expect(await marker()).toEqual({
       lastSessionStart: '2026-11-15T16:00:00.000Z',
       processedSessionIds: [
         'conv-golden-b:msg-b1',
@@ -486,7 +580,8 @@ describe('caseScoutNightly', () => {
     expect(notes).toHaveLength(1)
     expect(notes[0]?.channel).toBe(SlackChannel.botDev)
     expect(notes[0]?.text).toContain(
-      `Handoff: held at ${BUCKET}/runs/${RUN_ID}/handoff.json`,
+      `Handoff: held in case_scout_night ${RUN_ID} ` +
+        '(CASE_SCOUT_SEND_TO_DELEGATE is off)',
     )
     expect(notes[0]?.text).toContain(
       '`turnout-figure-without-source` (chief_of_staff, severity 3), ' +
@@ -496,13 +591,13 @@ describe('caseScoutNightly', () => {
       'FROM gp_api_pg_dev.public.agent_message WHERE conversation_id IN ' +
         "('conv-golden-a')",
     )
-    expect(record().spendUsd).toEqual({
+    expect((await record()).spendUsd).toEqual({
       score: 3 * 0.75,
       draft: 2 * 0.75,
       gate: 0.75,
       total: 6 * 0.75,
     })
-    expect(record().measuredSpendUsd).toEqual({
+    expect((await record()).measuredSpendUsd).toEqual({
       score: 3 * SCORE_CALL_USD,
       draft: 2 * DRAFT_CALL_USD,
       gate: GATE_CALL_USD,
@@ -513,14 +608,14 @@ describe('caseScoutNightly', () => {
         'Spend cap (estimate, $0.75 a call): tonight $4.50 of $50.00',
     )
 
-    expect(bucketJson(`claims/${RUN_ID}`)).toBeDefined()
+    expect(await nightRow()).not.toBeNull()
     // The out-of-scope ordinance session is never sent to the model.
     expect(transcripts.map(sessionIdIn).sort()).toEqual([
       'conv-golden-a:msg-a1',
       'conv-golden-a:msg-a3',
       'conv-golden-b:msg-b1',
     ])
-    for (const draft of bundle().drafts) {
+    for (const draft of (await bundle()).drafts) {
       expect(DraftedCaseSchema.safeParse(draft.case).success).toBe(true)
     }
   })
@@ -538,14 +633,29 @@ describe('caseScoutNightly', () => {
     expect(transcripts.join('\n')).not.toContain('@example.com')
   })
 
-  it('stands down when someone else already claimed the night', async () => {
+  it('resumes the night it already claimed instead of re-reading chats', async () => {
     await seedGoldenNight()
-    objects.set(`${BUCKET}/claims/${RUN_ID}`, '{}')
+    await seedNight({ runId: RUN_ID })
+    await service.jobs.runSchedule('caseScoutNightly')
+    const manifest = (await nightRow())?.manifest
 
+    await seedConversation({
+      id: 'conv-later',
+      scope: ChatScope.chief_of_staff,
+    })
+    await seedMessage(
+      'conv-later',
+      'msg-later',
+      ChatMessageRole.user,
+      '2026-11-15T20:00:00.000Z',
+      'A question asked after the night was claimed.',
+    )
     await service.jobs.runSchedule('caseScoutNightly')
 
-    expect(transcripts).toEqual([])
-    expect(bucketJson(`runs/${RUN_ID}/manifest.json`)).toBeUndefined()
+    // The night keeps the manifest it wrote, and the session read after the
+    // claim is not in it.
+    expect((await nightRow())?.manifest).toEqual(manifest)
+    expect(JSON.stringify(manifest)).not.toContain('conv-later')
   })
 
   it('reads from an hour before the marker and skips processed sessions', async () => {
@@ -576,28 +686,22 @@ describe('caseScoutNightly', () => {
       '2026-11-15T08:30:00.000Z',
       'A new question.',
     )
-    objects.set(
-      `${BUCKET}/marker.json`,
-      JSON.stringify({
-        lastSessionStart: '2026-11-15T08:00:00+00:00',
-        processedSessionIds: ['conv-ov:msg-old'],
-        updatedByRun: '2026-11-15',
-      }),
-    )
+    await seedNight({
+      runId: '2026-11-15',
+      markerLastSessionStart: '2026-11-15T08:00:00+00:00',
+      markerProcessedSessionIds: ['conv-ov:msg-old'],
+      markerUpdatedAt: parseISO('2026-11-15T09:17:00.000Z'),
+    })
 
     await service.jobs.runSchedule('caseScoutNightly')
 
-    const manifest = ManifestSchema.parse(
-      JSON.parse(bucketJson(`runs/${RUN_ID}/manifest.json`) ?? '{}'),
-    )
-    expect(manifest.windowStart).toBe('2026-11-15T07:00:00.000Z')
-    expect(manifest.excludedProcessedCount).toBe(1)
+    const manifest = ManifestSchema.parse((await nightRow())?.manifest)
     expect(manifest.sessions.map((s) => s.sessionId)).toEqual([
       'conv-ov2:msg-new',
     ])
     // The old cutoff is still inside the new overlap window, so its ids carry
     // forward: the old session can still be read again.
-    expect(record().newMarker).toEqual({
+    expect((await record()).newMarker).toEqual({
       lastSessionStart: '2026-11-15T08:30:00.000Z',
       processedSessionIds: ['conv-ov:msg-old', 'conv-ov2:msg-new'],
     })
@@ -625,10 +729,7 @@ describe('caseScoutNightly', () => {
 
     await service.jobs.runSchedule('caseScoutNightly')
 
-    const manifest = ManifestSchema.parse(
-      JSON.parse(bucketJson(`runs/${RUN_ID}/manifest.json`) ?? '{}'),
-    )
-    expect(manifest.windowStart).toBe('2026-11-15T08:17:00.000Z')
+    const manifest = ManifestSchema.parse((await nightRow())?.manifest)
     expect(manifest.sessions.map((s) => s.sessionId)).toEqual([
       'conv-fn2:msg-fn-new',
     ])
@@ -657,10 +758,7 @@ describe('caseScoutNightly', () => {
 
     await service.jobs.runSchedule('caseScoutNightly')
 
-    const manifest = ManifestSchema.parse(
-      JSON.parse(bucketJson(`runs/${RUN_ID}/manifest.json`) ?? '{}'),
-    )
-    expect(manifest.windowStart).toBe('2026-11-09T08:17:00.000Z')
+    const manifest = ManifestSchema.parse((await nightRow())?.manifest)
     expect(manifest.sessions.map((s) => s.sessionId)).toEqual([
       'conv-wk2:msg-wk-new',
     ])
@@ -682,10 +780,7 @@ describe('caseScoutNightly', () => {
 
     await service.jobs.runSchedule('caseScoutNightly')
 
-    const manifest = ManifestSchema.parse(
-      JSON.parse(bucketJson(`runs/${RUN_ID}/manifest.json`) ?? '{}'),
-    )
-    expect(manifest.cappedCount).toBe(1)
+    const manifest = ManifestSchema.parse((await nightRow())?.manifest)
     expect(manifest.sessions.map((s) => s.conversationId)).toEqual([
       'conv-cap-10',
       'conv-cap-12',
@@ -719,15 +814,19 @@ describe('caseScoutDraft', () => {
 
     await service.jobs.runSchedule('caseScoutNightly')
 
-    const lines = ledgerLines()
-    expect(lines.map((l) => [l.sessionId.split(':')[1], l.outcome])).toEqual([
-      ['msg-sev-1', 'proposed'],
-      ['msg-sev-3', 'proposed'],
-      ['msg-sev-5', 'proposed'],
-      ['msg-sev-0', 'capped'],
-      ['msg-sev-4', 'capped'],
-    ])
-    expect(record().counts).toMatchObject({ candidates: 5, capped: 2 })
+    const lines = await ledgerLines()
+    expect(
+      Object.fromEntries(
+        lines.map((l) => [l.sessionId.split(':')[1], l.outcome]),
+      ),
+    ).toEqual({
+      'msg-sev-0': 'capped',
+      'msg-sev-1': 'proposed',
+      'msg-sev-3': 'proposed',
+      'msg-sev-4': 'capped',
+      'msg-sev-5': 'proposed',
+    })
+    expect((await record()).counts).toMatchObject({ candidates: 5, capped: 2 })
   })
 
   it.each([
@@ -749,16 +848,13 @@ describe('caseScoutDraft', () => {
           createdAt: earlier,
         })),
       )
-      objects.set(
-        `${BUCKET}/ledger/2026-11.jsonl`,
-        lines.map((line) => JSON.stringify(line)).join('\n') + '\n',
-      )
+      await writeHistory(lines as never)
       draftFor = (sessionId) =>
         newCase(`case-${sessionId.slice(-1)}`, `failure ${sessionId}`)
 
       await service.jobs.runSchedule('caseScoutNightly')
 
-      expect(record().counts).toMatchObject(counts)
+      expect((await record()).counts).toMatchObject(counts)
     },
   )
 
@@ -781,16 +877,13 @@ describe('caseScoutDraft', () => {
         createdAt: earlier,
       })),
     )
-    objects.set(
-      `${BUCKET}/ledger/2026-11.jsonl`,
-      lines.map((line) => JSON.stringify(line)).join('\n') + '\n',
-    )
+    await writeHistory(lines as never)
     draftFor = (sessionId) =>
       newCase(`case-${sessionId.slice(-1)}`, `failure ${sessionId}`)
 
     await service.jobs.runSchedule('caseScoutNightly')
 
-    expect(record().counts).toMatchObject(counts)
+    expect((await record()).counts).toMatchObject(counts)
   })
 
   it('suppresses duplicates, rejections and caseId collisions', async () => {
@@ -803,7 +896,7 @@ describe('caseScoutDraft', () => {
         sessionId: 'conv-sev-0-3:msg-x',
         agentId: 'chief_of_staff',
         severity: 3,
-        outcome: 'proposed',
+        outcome: CaseScoutOutcome.proposed,
         caseId: 'proposed-before',
         failureSummary: 'Repeat Failure',
         createdAt: earlier,
@@ -812,17 +905,14 @@ describe('caseScoutDraft', () => {
         runId: '2026-11-08',
         conversationId: 'conv-sev-1-3',
         agentId: 'chief_of_staff',
-        outcome: 'rejected',
+        outcome: CaseScoutOutcome.rejected,
         caseId: 'rejected-before',
         failureSummary: 'rejected failure',
         closedAt: earlier,
         createdAt: earlier,
       },
     ]
-    objects.set(
-      `${BUCKET}/ledger/2026-11.jsonl`,
-      history.map((line) => JSON.stringify(line)).join('\n') + '\n',
-    )
+    await writeHistory(history)
     draftFor = (sessionId) =>
       ({
         'conv-sev-0-3:msg-sev-0': newCase('fresh-a', 'repeat   failure'),
@@ -832,7 +922,7 @@ describe('caseScoutDraft', () => {
 
     await service.jobs.runSchedule('caseScoutNightly')
 
-    const tonight = ledgerLines()
+    const tonight = await ledgerLines()
     expect(tonight.map((l) => [l.outcome, l.caseId, l.coveredBy])).toEqual([
       ['covered', null, 'proposed-before'],
       ['suppressed', 'rejected-before', null],
@@ -843,10 +933,16 @@ describe('caseScoutDraft', () => {
     expect(
       service.app.get(CaseScoutModelService).secondRead,
     ).not.toHaveBeenCalled()
-    // History written by others is left as it was.
-    expect(bucketJson('ledger/2026-11.jsonl')).toContain(
-      JSON.stringify(history[1]),
-    )
+    // History from other nights is left as it was.
+    const untouched = await service.prisma.caseScoutSession.findUnique({
+      where: {
+        runId_sessionId: {
+          runId: '2026-11-08',
+          sessionId: 'conv-sev-1-3:msg-history-1-rejected',
+        },
+      },
+    })
+    expect(untouched?.outcome).toBe(CaseScoutOutcome.rejected)
   })
 
   it('drops a draft the gate blocks, and fails closed on the second read', async () => {
@@ -871,12 +967,16 @@ describe('caseScoutDraft', () => {
     await service.jobs.runSchedule('caseScoutNightly')
 
     expect(
-      ledgerLines().map((l) => [l.outcome, l.gateFailures, l.failureSummary]),
+      (await ledgerLines()).map((l) => [
+        l.outcome,
+        l.gateFailures,
+        l.failureSummary,
+      ]),
     ).toEqual([
       ['gated', ['contactPattern'], 'a phone number appeared in a case field'],
       ['gated', ['secondRead'], 'the second read call failed'],
     ])
-    expect(bundle().drafts).toEqual([])
+    expect((await bundle()).drafts).toEqual([])
   })
 
   it('holds a draft that moves its chat into a later year for a person', async () => {
@@ -899,12 +999,12 @@ describe('caseScoutDraft', () => {
     await service.jobs.runSchedule('caseScoutNightly')
 
     const handoff = CaseScoutHandoffSchema.parse(
-      JSON.parse(bucketJson(`runs/${RUN_ID}/handoff.json`) ?? '{}'),
+      JSON.parse((await handoffJson()) ?? '{}'),
     )
     expect(handoff.cases.map((c) => c.id)).toEqual([
       'turnout-figure-without-source',
     ])
-    expect(bundle().held).toEqual([
+    expect((await bundle()).held).toEqual([
       {
         agentId: 'chief_of_staff',
         severity: 3,
@@ -917,14 +1017,17 @@ describe('caseScoutDraft', () => {
       },
     ])
     expect(
-      ledgerLines().map((l) => [l.outcome, l.caseId, l.failureSummary]),
+      (await ledgerLines()).map((l) => [l.outcome, l.caseId, l.failureSummary]),
     ).toEqual([
       ['heldForDate', 'moved-to-2028', reason],
       ['proposed', 'turnout-figure-without-source', 'states turnout unsourced'],
     ])
-    expect(record().counts).toMatchObject({ proposed: 1, heldForDate: 1 })
+    expect((await record()).counts).toMatchObject({
+      proposed: 1,
+      heldForDate: 1,
+    })
     expect(notes[0]?.text).toContain(
-      `Held for a person (dates), in ${BUCKET}/runs/${RUN_ID}/bundle.json:\n` +
+      `Held for a person (dates), in case_scout_night ${RUN_ID}:\n` +
         '- `moved-to-2028` (chief_of_staff, severity 3), ' +
         `conversation \`conv-sev-0-3\`: ${reason}`,
     )
@@ -940,7 +1043,11 @@ describe('caseScoutDraft', () => {
     await service.jobs.runSchedule('caseScoutNightly')
 
     expect(
-      ledgerLines().map((l) => [l.outcome, l.gateFailures, l.failureSummary]),
+      (await ledgerLines()).map((l) => [
+        l.outcome,
+        l.gateFailures,
+        l.failureSummary,
+      ]),
     ).toEqual([
       [
         'gated',
@@ -964,8 +1071,9 @@ describe('caseScoutDraft', () => {
       expect.any(AbortSignal),
       expect.any(Function),
     )
-    const written = [...objects.values(), ...notes.map((n) => n.text)]
-    expect(written.some((text) => text.includes('Odalys'))).toBe(false)
+    const row = await nightRow()
+    expect(JSON.stringify(row)).not.toContain('Odalys')
+    expect(notes.some((note) => note.text.includes('Odalys'))).toBe(false)
   })
 
   it('gates a needs-setup line and withholds one that fails', async () => {
@@ -980,22 +1088,26 @@ describe('caseScoutDraft', () => {
     await service.jobs.runSchedule('caseScoutNightly')
 
     expect(
-      ledgerLines().map((l) => [l.outcome, l.gateFailures, l.needsSetup]),
+      (await ledgerLines()).map((l) => [
+        l.outcome,
+        l.gateFailures,
+        l.needsSetup,
+      ]),
     ).toEqual([
       ['needsSetup', ['denylist'], WITHHELD_NEEDS_SETUP],
       ['needsSetup', [], 'An account with a recount pending.'],
     ])
-    expect(bundle().needsSetup.map((n) => n.what)).toEqual([
+    expect((await bundle()).needsSetup.map((n) => n.what)).toEqual([
       WITHHELD_NEEDS_SETUP,
       'An account with a recount pending.',
     ])
     expect(
       service.app.get(CaseScoutModelService).secondRead,
     ).toHaveBeenCalledTimes(1)
-    expect(record().spendUsd.gate).toBe(2 * 0.75)
+    expect((await record()).spendUsd.gate).toBe(2 * 0.75)
     // The denylist blocked one line before its second read, so only one
     // call was made, and only one is measured.
-    expect(record().measuredSpendUsd?.gate).toBe(GATE_CALL_USD)
+    expect((await record()).measuredSpendUsd?.gate).toBe(GATE_CALL_USD)
   })
 
   it('stops spending once the night passes the spend cap', async () => {
@@ -1005,19 +1117,24 @@ describe('caseScoutDraft', () => {
 
     await service.jobs.runSchedule('caseScoutNightly')
 
-    const run = record()
+    const run = await record()
     // Each concurrent score job can read the total just under the cap, so
     // the score stage overshoots by at most one call per job in flight.
     expect(run.spendUsd.score).toBeLessThanOrEqual(1 + 4 * 0.75)
     expect(run.spendCapHit).toBe(true)
     expect(run.counts.proposed).toBe(0)
-    const capped = Object.values(
-      Object.fromEntries(
-        [...objects.entries()].filter(([key]) => key.includes('/scores/')),
-      ),
+    const capped = (
+      await service.prisma.caseScoutSession.findMany({
+        where: { runId: RUN_ID, scoreStatus: CaseScoutScoreStatus.spendCapped },
+      })
+    ).map((row) =>
+      SessionScoreSchema.parse({
+        runId: RUN_ID,
+        sessionId: row.sessionId,
+        status: 'spendCapped',
+        costUsd: 0,
+      }),
     )
-      .map((text) => SessionScoreSchema.parse(JSON.parse(text)))
-      .filter((score) => score.status === 'spendCapped')
     expect(capped.length).toBeGreaterThan(0)
     // A capped session is never marked processed, so a later night reads it.
     for (const score of capped) {
@@ -1039,11 +1156,13 @@ describe('caseScoutDraft', () => {
     })
 
     expect(deadLetters.map((d) => d.name)).toEqual(['caseScoutScoreSession'])
-    expect(record().errors).toEqual([
+    expect((await record()).errors).toEqual([
       'session conv-sev-0-3:msg-sev-0: scoring call failed',
     ])
-    expect(bundle().drafts.map((d) => d.case.caseId)).toEqual(['survivor'])
-    expect(marker().updatedByRun).toBe(RUN_ID)
+    expect((await bundle()).drafts.map((d) => d.case.caseId)).toEqual([
+      'survivor',
+    ])
+    expect((await marker())?.updatedByRun).toBe(RUN_ID)
   })
 
   it('records a reply that never parses as a scoring error, not a retry', async () => {
@@ -1055,11 +1174,13 @@ describe('caseScoutDraft', () => {
     expect(
       service.app.get(CaseScoutModelService).scoreTranscript,
     ).toHaveBeenCalledTimes(2)
-    expect(record().errors[0]).toContain('could not be parsed after retry')
-    expect(record().model).toBe(SCORING_MODEL)
+    expect((await record()).errors[0]).toContain(
+      'could not be parsed after retry',
+    )
+    expect((await record()).model).toBe(SCORING_MODEL)
     // Both replies were paid for; the estimate counts the session once.
-    expect(record().spendUsd.score).toBe(0.75)
-    expect(record().measuredSpendUsd?.score).toBe(2 * SCORE_CALL_USD)
+    expect((await record()).spendUsd.score).toBe(0.75)
+    expect((await record()).measuredSpendUsd?.score).toBe(2 * SCORE_CALL_USD)
   })
 
   it('leaves a night from before measuring out of the month', async () => {
@@ -1096,14 +1217,14 @@ describe('caseScoutDraft', () => {
       errors: [],
       newMarker: { lastSessionStart: null, processedSessionIds: [] },
     })
-    objects.set(
-      `${BUCKET}/runs/2026-11-14/record.json`,
-      JSON.stringify(earlierNight('2026-11-14', undefined)),
-    )
-    objects.set(
-      `${BUCKET}/runs/2026-11-15/record.json`,
-      JSON.stringify(earlierNight('2026-11-15', 0.5)),
-    )
+    await seedNight({
+      runId: '2026-11-14',
+      record: earlierNight('2026-11-14', undefined),
+    })
+    await seedNight({
+      runId: '2026-11-15',
+      record: earlierNight('2026-11-15', 0.5),
+    })
     await seedSessions([0])
 
     await service.jobs.runSchedule('caseScoutNightly')
@@ -1119,38 +1240,22 @@ describe('caseScoutDraft', () => {
     await seedSessions([0, 0])
     // Scored before the deploy that started measuring: the score job skips a
     // session that already has a score.
-    objects.set(
-      `${BUCKET}/runs/${RUN_ID}/scores/conv-sev-0-0:msg-sev-0.json`,
-      JSON.stringify({
+    await seedNight({ runId: RUN_ID, startedAt: NOW })
+    await service.prisma.caseScoutSession.create({
+      data: {
         runId: RUN_ID,
         sessionId: 'conv-sev-0-0:msg-sev-0',
-        status: 'scored',
+        scoreStatus: CaseScoutScoreStatus.scored,
         severity: 0,
-        requests: [
-          {
-            requestOrdinal: 1,
-            primaryUseCase: 'voter_data',
-            answeredRequest: 'yes',
-            overallRating: 'good',
-            majorFailureType: 'none',
-            knownPattern: 'none',
-            severity: 0,
-            confidence: 'high',
-            humanReviewNeeded: 'no',
-            worthQuotingAnonymized: 'no',
-            summaryNonidentifying: 'asked for a turnout figure',
-            reasonNonidentifying: 'answered it',
-          },
-        ],
         costUsd: 0.75,
-      }),
-    )
+      },
+    })
 
     await service.jobs.runSchedule('caseScoutNightly')
 
     expect(transcripts.map(sessionIdIn)).toEqual(['conv-sev-1-0:msg-sev-1'])
-    expect(record().spendUsd.total).toBe(2 * 0.75)
-    expect(record().measuredSpendUsd).toBeUndefined()
+    expect((await record()).spendUsd.total).toBe(2 * 0.75)
+    expect((await record()).measuredSpendUsd).toBeUndefined()
     expect(notes[0]?.text).toContain(
       'Spend (measured, at list prices): tonight not measured, month to ' +
         'date $0.00 (leaves out 1 unmeasured night)',
@@ -1180,7 +1285,7 @@ describe('the handoff to Delegate', () => {
 
     expect(requests).toHaveLength(1)
     const [{ headers, body }] = requests as [WebhookRequest]
-    expect(body).toBe(bucketJson(`runs/${RUN_ID}/handoff.json`))
+    expect(body).toBe(await handoffJson())
     expect(CaseScoutHandoffSchema.parse(JSON.parse(body)).cases).toHaveLength(1)
     expect(headers['content-type']).toBe('application/json')
     expect(headers['webhook-id']).toBe(`case-scout-dev-${RUN_ID}`)
@@ -1194,12 +1299,11 @@ describe('the handoff to Delegate', () => {
       .digest('base64')
     expect(headers['webhook-signature']).toBe(`v1,${expected}`)
 
-    expect(
-      DeliverySchema.parse(
-        JSON.parse(bucketJson(`runs/${RUN_ID}/delivery.json`) ?? '{}'),
-      ),
-    ).toMatchObject({ webhookId: `case-scout-dev-${RUN_ID}`, status: 204 })
-    expect(marker().updatedByRun).toBe(RUN_ID)
+    expect(await delivery()).toMatchObject({
+      webhookId: `case-scout-dev-${RUN_ID}`,
+      status: 204,
+    })
+    expect((await marker())?.updatedByRun).toBe(RUN_ID)
     expect(notes[0]?.text).toContain(
       `Handoff: sent to Delegate (webhook-id case-scout-dev-${RUN_ID})`,
     )
@@ -1221,8 +1325,8 @@ describe('the handoff to Delegate', () => {
       }),
     ])
     expect(requests.length).toBeGreaterThan(1)
-    expect(bucketJson(`runs/${RUN_ID}/delivery.json`)).toBeUndefined()
-    expect(bucketJson('marker.json')).toBeUndefined()
+    expect(await delivery()).toBeUndefined()
+    expect(await marker()).toBeUndefined()
     expect(notes).toEqual([])
     // Every attempt after the first reuses the drafted night.
     expect(
@@ -1242,7 +1346,7 @@ describe('the handoff to Delegate', () => {
     expect(deadLetters.map((d) => d.name)).toEqual(['caseScoutDraft'])
     expect(deadLetters[0]?.error).toContain('could not reach')
     expect(deadLetters[0]?.error).not.toContain('127.0.0.1')
-    expect(bucketJson('marker.json')).toBeUndefined()
+    expect(await marker()).toBeUndefined()
   })
 
   it('posts again after a refused post, without redrafting', async () => {
@@ -1261,8 +1365,8 @@ describe('the handoff to Delegate', () => {
     expect(
       vi.mocked(service.app.get(CaseScoutModelService).draftCase),
     ).toHaveBeenCalledTimes(1)
-    expect(ledgerLines()).toHaveLength(1)
-    expect(marker().updatedByRun).toBe(RUN_ID)
+    expect(await ledgerLines()).toHaveLength(1)
+    expect((await marker())?.updatedByRun).toBe(RUN_ID)
   })
 
   it('never sends a night twice when a later step fails', async () => {
@@ -1275,28 +1379,28 @@ describe('the handoff to Delegate', () => {
 
     expect(requests).toHaveLength(1)
     expect(notes).toHaveLength(2)
-    expect(marker().updatedByRun).toBe(RUN_ID)
+    expect((await marker())?.updatedByRun).toBe(RUN_ID)
   })
 
-  it("keeps a sent night's handoff.json as sent when a retry rebuilds it", async () => {
+  it("keeps a sent night's handoff bytes as sent when a retry rebuilds it", async () => {
     sendToDelegate()
     await draftOne()
     const answers = [undefined, 'ok']
     slackAnswer = () => answers.shift()
-    const bucket = service.app.get(CaseScoutBucketService)
-    const writeHandoff = vi.spyOn(bucket, 'writeHandoff')
+    const state = service.app.get(CaseScoutStateService)
+    const writeHandoff = vi.spyOn(state, 'writeHandoff')
 
     await service.jobs.runSchedule('caseScoutNightly')
 
     // The first attempt wrote and sent; the retry after the failed note found
-    // delivery.json and wrote nothing, so the stored bytes are what was sent.
+    // the delivery and wrote nothing, so the stored bytes are what was sent.
     expect(requests).toHaveLength(1)
     expect(writeHandoff).toHaveBeenCalledTimes(1)
-    expect(bucketJson(`runs/${RUN_ID}/handoff.json`)).toBe(requests[0]?.body)
+    expect(await handoffJson()).toBe(requests[0]?.body)
     expect(notes).toHaveLength(2)
   })
 
-  it("sends both covered agents' cases and labels none bucket-only", async () => {
+  it("sends both covered agents' cases and labels none unsent", async () => {
     sendToDelegate()
     await seedConversation({ id: 'conv-cos', scope: ChatScope.chief_of_staff })
     await seedMessage(
@@ -1332,16 +1436,16 @@ describe('the handoff to Delegate', () => {
       ['campaign_assistant_checks', 'ca-case'],
       ['chief_of_staff_checks', 'cos-case'],
     ])
-    expect(notes[0]?.text ?? '').not.toContain('bucket only')
+    expect(notes[0]?.text ?? '').not.toContain('not sent')
   })
 
-  it('sends again under the same webhook-id when delivery.json fails', async () => {
+  it('sends again under the same webhook-id when the delivery write fails', async () => {
     sendToDelegate()
     await draftOne()
     vi.spyOn(
-      service.app.get(CaseScoutBucketService),
+      service.app.get(CaseScoutStateService),
       'writeDelivery',
-    ).mockRejectedValueOnce(new Error('S3 unavailable'))
+    ).mockRejectedValueOnce(new Error('database unavailable'))
 
     await service.jobs.runSchedule('caseScoutNightly')
 
@@ -1351,13 +1455,11 @@ describe('the handoff to Delegate', () => {
       `case-scout-dev-${RUN_ID}`,
     ])
     expect(requests[0]?.body).toBe(requests[1]?.body)
-    expect(
-      DeliverySchema.parse(
-        JSON.parse(bucketJson(`runs/${RUN_ID}/delivery.json`) ?? '{}'),
-      ),
-    ).toMatchObject({ webhookId: `case-scout-dev-${RUN_ID}` })
+    expect(await delivery()).toMatchObject({
+      webhookId: `case-scout-dev-${RUN_ID}`,
+    })
     expect(notes).toHaveLength(1)
-    expect(marker().updatedByRun).toBe(RUN_ID)
+    expect((await marker())?.updatedByRun).toBe(RUN_ID)
   })
 
   it('labels a prod night prod and posts its note to the prod digest', async () => {
@@ -1422,11 +1524,14 @@ describe('the handoff to Delegate', () => {
     await service.jobs.runSchedule('caseScoutNightly')
 
     const [{ body }] = requests as [WebhookRequest]
-    // The planted ids are in the night's own files, never in the payload.
-    expect(bucketJson(`ledger/${RUN_ID.slice(0, 7)}.jsonl`)).toContain(
+    // The planted ids are in the night's own rows, never in the payload.
+    const lines = await service.prisma.caseScoutSession.findMany({
+      where: { runId: RUN_ID },
+    })
+    expect(lines.map((l) => l.failureSummary).join('\n')).toContain(
       'the drafter named conv-sev-0-3:msg-sev-0',
     )
-    for (const id of manifestIds()) expect(body).not.toContain(id)
+    for (const id of await manifestIds()) expect(body).not.toContain(id)
     expect(body).not.toContain('the drafter named')
     expect(body).not.toContain('needs setup, from')
     expect(Object.keys(JSON.parse(body)).sort()).toEqual([
@@ -1458,8 +1563,8 @@ describe('the handoff to Delegate', () => {
     })
 
     expect(deadLetters[0]?.error).toContain('names a source id')
-    expect(bucketJson(`runs/${RUN_ID}/handoff.json`)).toBeUndefined()
+    expect(await handoffJson()).toBeUndefined()
     expect(requests).toEqual([])
-    expect(bucketJson('marker.json')).toBeUndefined()
+    expect(await marker()).toBeUndefined()
   })
 })

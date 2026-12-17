@@ -28,7 +28,7 @@ export const readSuiteCases = (text: string): SuiteCases => {
 // The assertion case lists Delegate appends the scout's cases to, by agent,
 // from the repo root: what the drafter must see so it does not repeat a case,
 // passing or known to fail. An agent with no entry has no suite yet, and its
-// drafts stay in the bucket (handoff.util.ts, HANDOFF_SUITES).
+// drafts are not sent (handoff.util.ts, HANDOFF_SUITES).
 export const SUITE_PATHS: Partial<Record<string, string>> = {
   chief_of_staff:
     'packages/gp-api/src/chats/general/chief-of-staff/' +

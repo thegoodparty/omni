@@ -71,11 +71,8 @@ const requiredEnv = (name: string): string => {
   return value
 }
 
-export const caseScoutBucketName = (): string =>
-  requiredEnv('CASE_SCOUT_BUCKET')
-
-// Off, the night's handoff is held in the bucket for a person to read and
-// nothing leaves. Anything but exactly "true" holds.
+// Off, the night's handoff is held for a person to read and nothing leaves.
+// Anything but exactly "true" holds.
 export const sendsToDelegate = (): boolean =>
   process.env.CASE_SCOUT_SEND_TO_DELEGATE === 'true'
 

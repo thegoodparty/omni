@@ -88,7 +88,7 @@ import { OutreachSmsReviewExpireService } from '@/outreach/services/outreachSmsR
 import { OutreachSmsReviewJobService } from '@/outreach/services/outreachSmsReviewJob.service'
 import { OutreachTextSendJobService } from '@/outreach/services/outreachTextSendJob.service'
 import { P2pPhoneListUploadService } from '@/vendors/peerly/services/p2pPhoneListUpload.service'
-import { RunIdSchema } from '@/caseScout/schemas/caseScoutBucket.schema'
+import { RunIdSchema } from '@/caseScout/schemas/caseScoutState.schema'
 import { CaseScoutDraftService } from '@/caseScout/services/caseScoutDraft.service'
 import { CaseScoutNightlyService } from '@/caseScout/services/caseScoutNightly.service'
 import { CaseScoutScoreService } from '@/caseScout/services/caseScoutScore.service'

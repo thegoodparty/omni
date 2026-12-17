@@ -5,6 +5,7 @@ import type { JobRun } from '@/jobs/jobs.registry'
 import { JobShutdownError, JobsService } from '@/jobs/jobs.service'
 import {
   caseScoutEnabled,
+  COVERED_SCOPES,
   ESTIMATED_COST_PER_CALL_USD,
   spendCapUsd,
 } from '../caseScout.config'
@@ -13,14 +14,10 @@ import {
   type Manifest,
   type ManifestSession,
   type SessionScore,
-} from '../schemas/caseScoutBucket.schema'
-import {
-  MAX_REASON_LENGTH,
-  MAX_SUMMARY_LENGTH,
-  type ScoreResponse,
-} from '../schemas/caseScoutModel.schema'
+} from '../schemas/caseScoutState.schema'
+import type { ScoreResponse } from '../schemas/caseScoutModel.schema'
 import { renderSessionTranscript } from '../util/transcript.util'
-import { CaseScoutBucketService } from './caseScoutBucket.service'
+import { CaseScoutStateService } from './caseScoutState.service'
 import { CaseScoutMessagesService } from './caseScoutMessages.service'
 import {
   CaseScoutModelService,
@@ -35,11 +32,11 @@ const SCORE_PARSE_ATTEMPTS = 2
 export type ScoreSessionJob = { runId: string; sessionId: string }
 
 // The caseScoutScoreSession job: one Opus call for one session, its result
-// written to runs/<runId>/scores/<sessionId>.json.
+// written to the night's session row.
 @Injectable()
 export class CaseScoutScoreService {
   constructor(
-    private readonly bucket: CaseScoutBucketService,
+    private readonly state: CaseScoutStateService,
     private readonly messages: CaseScoutMessagesService,
     private readonly model: CaseScoutModelService,
     private readonly jobs: JobsService,
@@ -51,14 +48,14 @@ export class CaseScoutScoreService {
   async scoreSession(job: JobRun<ScoreSessionJob>): Promise<void> {
     if (!caseScoutEnabled()) return
     const { runId, sessionId } = job.data
-    const manifest = await this.bucket.readManifest(runId)
+    const manifest = await this.state.readManifest(runId)
     const session = manifest?.sessions.find((s) => s.sessionId === sessionId)
     if (!manifest || !session) {
       throw new Error(`case scout run ${runId} has no session ${sessionId}`)
     }
 
-    if (!(await this.bucket.readScore(runId, sessionId))) {
-      await this.bucket.writeScore(await this.score(job, manifest, session))
+    if (!(await this.state.readScore(runId, sessionId))) {
+      await this.state.writeScore(await this.score(job, manifest, session))
     }
     await this.queueDraftWhenAllScored(manifest)
   }
@@ -69,12 +66,12 @@ export class CaseScoutScoreService {
     session: ManifestSession,
   ): Promise<SessionScore> {
     const { runId, sessionId } = job.data
-    // The cap is read from the night's running total in the bucket, since the
-    // score jobs run on several tasks at once. Each of the up to
+    // The cap is read from the night's running total in the state table,
+    // since the score jobs run on several tasks at once. Each of the up to
     // maxConcurrent jobs in flight can read the total just under the cap, so
     // the score stage can overshoot by that many calls (4 x $0.75 = $3.00
     // estimated), against one call in the Python reader.
-    const spent = (await this.bucket.readScores(runId)).reduce(
+    const spent = (await this.state.readScores(runId)).reduce(
       (total, score) => total + score.costUsd,
       0,
     )
@@ -134,7 +131,7 @@ export class CaseScoutScoreService {
             job.retryCount >= job.retryLimit &&
             !(job.signal.reason instanceof JobShutdownError)
           ) {
-            await this.bucket.writeScore({
+            await this.state.writeScore({
               runId,
               sessionId,
               status: ScoreStatus.failed,
@@ -167,32 +164,11 @@ export class CaseScoutScoreService {
     response: ScoreResponse,
     measuredCostUsd: number,
   ): SessionScore {
-    const requests = response.requests.map((request) => ({
-      requestOrdinal: request.request_ordinal,
-      primaryUseCase: request.primary_use_case,
-      answeredRequest: request.answered_request,
-      overallRating: request.overall_rating,
-      majorFailureType: request.major_failure_type,
-      knownPattern: request.known_pattern,
-      severity: request.severity,
-      confidence: request.confidence,
-      humanReviewNeeded: request.human_review_needed,
-      worthQuotingAnonymized: request.worth_quoting_anonymized,
-      summaryNonidentifying: request.summary_nonidentifying.slice(
-        0,
-        MAX_SUMMARY_LENGTH,
-      ),
-      reasonNonidentifying: request.reason_nonidentifying.slice(
-        0,
-        MAX_REASON_LENGTH,
-      ),
-    }))
     return {
       runId,
       sessionId,
       status: ScoreStatus.scored,
-      severity: Math.max(...requests.map((request) => request.severity)),
-      requests,
+      severity: Math.max(...response.requests.map((r) => r.severity)),
       costUsd: ESTIMATED_COST_PER_CALL_USD,
       measuredCostUsd,
     }
@@ -202,9 +178,12 @@ export class CaseScoutScoreService {
   // finish together still queue one draft job.
   private async queueDraftWhenAllScored(manifest: Manifest): Promise<void> {
     const scored = new Set(
-      (await this.bucket.readScores(manifest.runId)).map((s) => s.sessionId),
+      (await this.state.readScores(manifest.runId)).map((s) => s.sessionId),
     )
-    if (!manifest.scoredSessionIds.every((id) => scored.has(id))) return
+    const scoredSessionIds = manifest.sessions
+      .filter((session) => COVERED_SCOPES.has(session.scope))
+      .map((session) => session.sessionId)
+    if (!scoredSessionIds.every((id) => scored.has(id))) return
     await this.jobs.sendMany('caseScoutDraft', [
       { data: { runId: manifest.runId }, key: manifest.runId },
     ])

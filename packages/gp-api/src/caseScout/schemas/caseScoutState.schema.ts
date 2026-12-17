@@ -1,22 +1,15 @@
 import { z } from 'zod'
 import { DraftedCaseSchema } from './draftedCase.schema'
 
-// The objects in case-scout-<env>, all gp-api's own. What leaves the bucket
-// is the handoff (CaseScoutHandoffSchema in @goodparty_org/contracts), built
-// from bundle.json.
+// The case scout's state, stored in case_scout_night and case_scout_session
+// (prisma/schema/caseScout*.prisma) and validated here before every write.
+// What leaves gp-api is the handoff (CaseScoutHandoffSchema in
+// @goodparty_org/contracts).
 
 export const RUN_ID_PATTERN = /^\d{4}-\d{2}-\d{2}$/
 export const RunIdSchema = z.string().regex(RUN_ID_PATTERN)
 
 const SeveritySchema = z.int().min(0).max(3)
-
-// Read leniently: earlier markers were written by other code.
-export const MarkerSchema = z.object({
-  lastSessionStart: z.string().nullish(),
-  processedSessionIds: z.array(z.string()).nullish(),
-  updatedByRun: z.string().nullish(),
-})
-export type Marker = z.infer<typeof MarkerSchema>
 
 export const NewMarkerSchema = z.strictObject({
   lastSessionStart: z.string().nullable(),
@@ -24,20 +17,19 @@ export const NewMarkerSchema = z.strictObject({
 })
 export type NewMarker = z.infer<typeof NewMarkerSchema>
 
-export const WrittenMarkerSchema = NewMarkerSchema.extend({
+export const WrittenMarkerSchema = z.strictObject({
+  lastSessionStart: z.string().nullable(),
+  processedSessionIds: z.array(z.string()),
   updatedByRun: RunIdSchema,
 })
 export type WrittenMarker = z.infer<typeof WrittenMarkerSchema>
 
-// Written once the swarm's webhook answered 2xx, so a retry never sends the
-// night twice.
-export const DeliverySchema = z.strictObject({
-  runId: RunIdSchema,
-  webhookId: z.string(),
-  sentAt: z.iso.datetime(),
-  status: z.int(),
+export const MarkerSchema = z.strictObject({
+  lastSessionStart: z.string().nullable(),
+  processedSessionIds: z.array(z.string()),
+  updatedByRun: RunIdSchema.nullable(),
 })
-export type Delivery = z.infer<typeof DeliverySchema>
+export type Marker = z.infer<typeof MarkerSchema>
 
 export const ManifestSessionSchema = z.strictObject({
   sessionId: z.string().min(1),
@@ -51,31 +43,9 @@ export type ManifestSession = z.infer<typeof ManifestSessionSchema>
 export const ManifestSchema = z.strictObject({
   runId: RunIdSchema,
   startedAt: z.iso.datetime(),
-  windowStart: z.iso.datetime().nullable(),
-  isInternalFilter: z.boolean(),
-  excludedProcessedCount: z.int().min(0),
-  cappedCount: z.int().min(0),
-  oldMarker: NewMarkerSchema,
   sessions: z.array(ManifestSessionSchema),
-  scoredSessionIds: z.array(z.string()),
 })
 export type Manifest = z.infer<typeof ManifestSchema>
-
-export const RequestScoreSchema = z.strictObject({
-  requestOrdinal: z.int(),
-  primaryUseCase: z.string(),
-  answeredRequest: z.string(),
-  overallRating: z.string(),
-  majorFailureType: z.string(),
-  knownPattern: z.string(),
-  severity: SeveritySchema,
-  confidence: z.string(),
-  humanReviewNeeded: z.string(),
-  worthQuotingAnonymized: z.string(),
-  summaryNonidentifying: z.string(),
-  reasonNonidentifying: z.string(),
-})
-export type RequestScore = z.infer<typeof RequestScoreSchema>
 
 export const ScoreStatus = {
   scored: 'scored',
@@ -94,7 +64,6 @@ export const SessionScoreSchema = z.discriminatedUnion('status', [
     sessionId: z.string(),
     status: z.literal(ScoreStatus.scored),
     severity: SeveritySchema,
-    requests: z.array(RequestScoreSchema).min(1),
     costUsd: z.number().min(0),
     measuredCostUsd: MeasuredCostSchema,
   }),
@@ -135,13 +104,6 @@ const NeedsSetupSchema = z.strictObject({
   what: z.string(),
 })
 
-export const RemovalSchema = z.strictObject({
-  caseId: z.string(),
-  agentId: z.string(),
-  reason: z.string(),
-})
-export type Removal = z.infer<typeof RemovalSchema>
-
 export const BundleSchema = z.strictObject({
   runId: RunIdSchema,
   drafts: z.array(BundleDraftSchema),
@@ -149,15 +111,13 @@ export const BundleSchema = z.strictObject({
   listFull: z.array(BundleDraftSchema),
   // Defaulted so a bundle written before the date check still reads.
   held: z.array(HeldDraftSchema).default([]),
-  removals: z.array(RemovalSchema),
 })
 export type Bundle = z.infer<typeof BundleSchema>
 
-export const SourcesSchema = z.record(
-  z.string(),
-  z.strictObject({ conversationId: z.string(), sessionId: z.string() }),
-)
-export type Sources = z.infer<typeof SourcesSchema>
+export type Sources = Record<
+  string,
+  { conversationId: string; sessionId: string }
+>
 
 const CountSchema = z.int().min(0)
 
@@ -198,8 +158,8 @@ export const RecordSchema = z.strictObject({
 })
 export type RunRecord = z.infer<typeof RecordSchema>
 
-// Outcomes this side writes. ledger.util.ts also reads PR outcome lines
-// (merged, rejected, prClosedStale) leniently where the ledger holds them.
+// Outcomes this side writes. The session table also holds PR rulings
+// (merged, rejected), matched to a proposal by caseId in the live history.
 export const DraftOutcome = {
   proposed: 'proposed',
   covered: 'covered',
@@ -225,7 +185,6 @@ export const LedgerLineSchema = z.strictObject({
   coveredBy: z.string().nullable(),
   needsSetup: z.string().nullable(),
   gateFailures: z.array(z.string()),
-  prNumber: z.null(),
   failureSummary: z.string(),
   createdAt: z.iso.datetime(),
 })

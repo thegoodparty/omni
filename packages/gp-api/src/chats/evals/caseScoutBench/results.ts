@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { DraftOutcome } from '@/caseScout/schemas/caseScoutBucket.schema'
+import { DraftOutcome } from '@/caseScout/schemas/caseScoutState.schema'
 import { DraftedCaseSchema } from '@/caseScout/schemas/draftedCase.schema'
 import { estimateAfter, type CostAfter } from './cost'
 import { BenchFixtureSchema } from './fixtures'

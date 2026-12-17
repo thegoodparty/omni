@@ -21,8 +21,7 @@ import {
   type Manifest,
   type ManifestSession,
   type RunRecord,
-  type Sources,
-} from '../schemas/caseScoutBucket.schema'
+} from '../schemas/caseScoutState.schema'
 import {
   MAX_FAILURE_SUMMARY_LENGTH,
   type DraftResponse,
@@ -45,8 +44,6 @@ import {
 import {
   findDuplicate,
   findRejection,
-  monthKeysCovering,
-  RECENT_PROPOSALS_WINDOW_DAYS,
   recentProposalsForAgent,
   type LedgerEntry,
 } from '../util/ledger.util'
@@ -56,7 +53,7 @@ import {
   type Session,
 } from '../util/sessions.util'
 import { sessionDenylist, sessionSourceTexts } from '../util/transcript.util'
-import { CaseScoutBucketService } from './caseScoutBucket.service'
+import { CaseScoutStateService } from './caseScoutState.service'
 import {
   CaseScoutCaseListsService,
   LIST_SOFT_CAP,
@@ -74,7 +71,6 @@ type Spend = { score: number; draft: number; gate: number }
 
 type NightOutput = {
   bundle: Bundle
-  sources: Sources
   ledgerLines: LedgerLine[]
   record: RunRecord
 }
@@ -83,18 +79,18 @@ const totalOf = (spend: Spend): number => spend.score + spend.draft + spend.gate
 
 // The caseScoutDraft job: picks the night's worst sessions, drafts and gates
 // them one at a time (a night's drafts must not duplicate each other), writes
-// the night's files and hands them off (CaseScoutHandoffService).
+// the night's row and hands it off (CaseScoutHandoffService).
 //
-// Safe to run twice. bundle.json is written last, so its presence means the
-// night's sources, ledger lines and record are all written; a retry then only
-// repeats the handoff, and not even that once the marker names this run. The
-// handoff never sends a night twice, though it posts its Slack note again. A
-// retry before bundle.json exists drafts from scratch: nothing it wrote is
-// read back, and its ledger lines replace the earlier attempt's.
+// Safe to run twice. The bundle is written last, so its presence means the
+// night's ledger lines and record are all written; a retry then only repeats
+// the handoff, and not even that once the marker names this run. The handoff
+// never sends a night twice, though it posts its Slack note again. A retry
+// before the bundle exists drafts from scratch: nothing it wrote is read
+// back, and its ledger lines replace the earlier attempt's.
 @Injectable()
 export class CaseScoutDraftService {
   constructor(
-    private readonly bucket: CaseScoutBucketService,
+    private readonly state: CaseScoutStateService,
     private readonly messages: CaseScoutMessagesService,
     private readonly model: CaseScoutModelService,
     private readonly caseLists: CaseScoutCaseListsService,
@@ -108,8 +104,8 @@ export class CaseScoutDraftService {
     if (!caseScoutEnabled()) return
     const { runId } = job.data
 
-    if (await this.bucket.readBundle(runId)) {
-      const marker = await this.bucket.readMarker()
+    if (await this.state.readBundle(runId)) {
+      const marker = await this.state.readMarker()
       if (marker.updatedByRun === runId) {
         this.logger.info({ runId }, 'Case scout night already handed off')
         return
@@ -118,18 +114,16 @@ export class CaseScoutDraftService {
       return
     }
 
-    const manifest = await this.bucket.readManifest(runId)
+    const manifest = await this.state.readManifest(runId)
     if (!manifest) throw new Error(`case scout run ${runId} has no manifest`)
 
     const night = await this.draft(job, manifest, new Date())
-    await this.bucket.writeSources(runId, night.sources)
-    await this.bucket.replaceRunLedgerLines(
-      runId.slice(0, 7),
+    await this.state.saveNight({
       runId,
-      night.ledgerLines,
-    )
-    await this.bucket.writeRecord(night.record)
-    await this.bucket.writeBundle(night.bundle)
+      bundle: night.bundle,
+      record: night.record,
+      ledgerLines: night.ledgerLines,
+    })
 
     if (night.record.spendCapHit) {
       this.logger.warn(
@@ -152,7 +146,7 @@ export class CaseScoutDraftService {
     const { runId } = manifest
     const createdAt = now.toISOString()
     const scores = new Map(
-      (await this.bucket.readScores(runId)).map((s) => [s.sessionId, s]),
+      (await this.state.readScores(runId)).map((s) => [s.sessionId, s]),
     )
     const errors: string[] = []
     const scoringErrors: string[] = []
@@ -192,11 +186,9 @@ export class CaseScoutDraftService {
 
     // This run's own lines from an earlier attempt are not history: they
     // would read tonight's proposals as duplicates of themselves.
-    const history = (
-      await this.bucket.readLedgerEntries(
-        monthKeysCovering(now, RECENT_PROPOSALS_WINDOW_DAYS),
-      )
-    ).filter((entry) => entry.runId !== runId)
+    const history = (await this.state.readLedgerEntries(now)).filter(
+      (entry) => entry.runId !== runId,
+    )
     const nightlyCap =
       nightlyCapOverride() ??
       nightlyCapForMergeShare(trailingMergeShare(history, now))
@@ -218,7 +210,7 @@ export class CaseScoutDraftService {
     const needsSetup: Bundle['needsSetup'] = []
     const listFull: BundleDraft[] = []
     const held: HeldDraft[] = []
-    const sources: Sources = {}
+    const proposedCaseIds = new Set<string>()
     const ledgerLines: LedgerLine[] = []
     let drafted = 0
 
@@ -247,7 +239,6 @@ export class CaseScoutDraftService {
         coveredBy: fields.coveredBy ?? null,
         needsSetup: fields.needsSetup ?? null,
         gateFailures: fields.gateFailures ?? [],
-        prNumber: null,
         failureSummary: fields.failureSummary ?? '',
         createdAt,
       }
@@ -379,7 +370,7 @@ export class CaseScoutDraftService {
       // with main or with tonight's earlier draft is caught here.
       if (
         caseList.caseIds.has(draftedCase.caseId) ||
-        draftedCase.caseId in sources
+        proposedCaseIds.has(draftedCase.caseId)
       ) {
         line(candidate, DraftOutcome.error, {
           failureSummary:
@@ -425,10 +416,6 @@ export class CaseScoutDraftService {
       })
       if (drift) {
         held.push({ ...bundled, reason: drift.reason })
-        sources[draftedCase.caseId] = {
-          conversationId,
-          sessionId: candidate.session.sessionId,
-        }
         line(candidate, DraftOutcome.heldForDate, {
           caseId: draftedCase.caseId,
           failureSummary: drift.reason,
@@ -446,10 +433,7 @@ export class CaseScoutDraftService {
       }
 
       drafts.push(bundled)
-      sources[draftedCase.caseId] = {
-        conversationId,
-        sessionId: candidate.session.sessionId,
-      }
+      proposedCaseIds.add(draftedCase.caseId)
       const proposed = line(candidate, DraftOutcome.proposed, {
         caseId: draftedCase.caseId,
         failureSummary,
@@ -472,8 +456,12 @@ export class CaseScoutDraftService {
 
     const outcomes = (outcome: DraftOutcome) =>
       ledgerLines.filter((entry) => entry.outcome === outcome).length
+    const marker = await this.state.readMarker()
     const newMarker = newMarkerCandidate(
-      manifest.oldMarker,
+      {
+        lastSessionStart: marker.lastSessionStart,
+        processedSessionIds: marker.processedSessionIds,
+      },
       sessionsSafeToMarkProcessed(
         manifest.sessions.map((s) => ({
           sessionId: s.sessionId,
@@ -484,8 +472,7 @@ export class CaseScoutDraftService {
     )
 
     return {
-      bundle: { runId, drafts, needsSetup, listFull, held, removals: [] },
-      sources,
+      bundle: { runId, drafts, needsSetup, listFull, held },
       ledgerLines,
       record: {
         runId,

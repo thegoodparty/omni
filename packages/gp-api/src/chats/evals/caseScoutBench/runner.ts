@@ -14,7 +14,7 @@ import {
 import {
   DraftOutcome,
   type DraftOutcome as DraftOutcomeValue,
-} from '@/caseScout/schemas/caseScoutBucket.schema'
+} from '@/caseScout/schemas/caseScoutState.schema'
 import {
   MAX_FAILURE_SUMMARY_LENGTH,
   MAX_REASON_LENGTH,

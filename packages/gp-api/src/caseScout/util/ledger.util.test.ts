@@ -4,8 +4,6 @@ import { nightlyCapForMergeShare, trailingMergeShare } from './cap.util'
 import {
   findDuplicate,
   findRejection,
-  monthKeysCovering,
-  parseLedgerText,
   recentProposalsForAgent,
   type LedgerEntry,
 } from './ledger.util'
@@ -22,30 +20,6 @@ const entry = (overrides: Partial<LedgerEntry>): LedgerEntry => ({
   createdAt: subDays(NOW, 5),
   closedAt: undefined,
   ...overrides,
-})
-
-describe('parseLedgerText', () => {
-  it('skips lines missing a required field or not JSON at all', () => {
-    const text = [
-      JSON.stringify({ conversationId: 'c', agentId: 'a', outcome: 'p' }),
-      JSON.stringify({ conversationId: 'c', agentId: null, outcome: 'p' }),
-      'not json',
-      '',
-    ].join('\n')
-    expect(parseLedgerText(text)).toHaveLength(1)
-  })
-
-  it('tolerates an unreadable timestamp', () => {
-    const [parsed] = parseLedgerText(
-      JSON.stringify({
-        conversationId: 'c',
-        agentId: 'a',
-        outcome: 'p',
-        createdAt: 'yesterday',
-      }),
-    )
-    expect(parsed?.createdAt).toBeUndefined()
-  })
 })
 
 describe('findDuplicate', () => {
@@ -96,15 +70,6 @@ describe('recentProposalsForAgent', () => {
         (e) => e.caseId,
       ),
     ).toEqual(['newer', 'older'])
-  })
-})
-
-describe('monthKeysCovering', () => {
-  it('returns one key inside a month and two across a boundary', () => {
-    expect(monthKeysCovering(parseISO('2026-11-30T00:00:00Z'), 10)).toEqual([
-      '2026-11',
-    ])
-    expect(monthKeysCovering(NOW, 30)).toEqual(['2026-10', '2026-11'])
   })
 })
 

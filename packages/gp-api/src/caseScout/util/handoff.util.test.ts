@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { Bundle, Manifest } from '../schemas/caseScoutBucket.schema'
+import type { Bundle, Manifest } from '../schemas/caseScoutState.schema'
 import { outboundStrings, WITHHELD_NEEDS_SETUP } from './gate.util'
 import {
   buildHandoff,
@@ -98,13 +98,6 @@ const bundle: Bundle = {
       reason: 'names 2028; the chat is from 2026',
     },
   ],
-  removals: [
-    {
-      caseId: 'noisy-case',
-      agentId: 'chief_of_staff',
-      reason: 'a removal reason that must stay home',
-    },
-  ],
 }
 
 describe('buildHandoff', () => {
@@ -156,7 +149,6 @@ describe('buildHandoff', () => {
     expect(body).not.toContain('held-for-date')
     expect(body).not.toContain('2028')
     expect(body).not.toContain('must stay home')
-    expect(body).not.toContain('noisy-case')
     expect(body).not.toContain(WITHHELD_NEEDS_SETUP)
     expect(body).not.toContain('pairwise-era')
     expect(body).not.toContain('two-turn-follow-up')
@@ -197,12 +189,6 @@ describe('namesASourceId', () => {
   const manifest: Manifest = {
     runId: '2026-11-20',
     startedAt: '2026-11-20T09:17:00.000Z',
-    windowStart: null,
-    isInternalFilter: false,
-    excludedProcessedCount: 0,
-    cappedCount: 0,
-    oldMarker: { lastSessionStart: null, processedSessionIds: [] },
-    scoredSessionIds: [SESSION_ID],
     sessions: [
       {
         sessionId: SESSION_ID,

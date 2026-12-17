@@ -8,7 +8,7 @@ import {
   parseISO,
 } from 'date-fns'
 import { ChatMessageRole } from '@/generated/prisma'
-import type { NewMarker } from '../schemas/caseScoutBucket.schema'
+import type { NewMarker } from '../schemas/caseScoutState.schema'
 
 // The reader's field contract (Implementation Notes 2.1). No email, phone or
 // user id: the staff flag and the denylist are computed in the query layer.

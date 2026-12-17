@@ -20,7 +20,9 @@ The drafter writes 1 to 4 `statements` instead of one `handledWhen`, under
 statement rules in its prompt. The handoff is contract version 2, whose case
 is the assertion list's case plus `suite` and `severity`. Only agents with an
 assertion suite are sent (`HANDOFF_SUITES`, today `chief_of_staff` to
-`chief_of_staff_checks`); everything else stays in the bucket. For duplicates
+`chief_of_staff_checks`); everything else stays in gp-api (the scout's state is
+a Postgres table now: `2026-12-17-case-scout-state-is-a-table-not-a-bucket.md`).
+For duplicates
 and the cap the scout reads `<suite>.cases.json` off main, both lists, with
 `AssertionCaseListSchema`, instead of lexing the pairwise suite's source.
 
@@ -31,8 +33,8 @@ assertion suites; a case appended to a pairwise suite is never run. A Dec 10
 test on 456 saved replies found long `handledWhen` sentences fail on wording
 (one passed 4 of 126 unchanged replies), and a Dec 11 test of the statement
 rules removed those failures while still catching a real break 97.9% of the
-time. Old bundles in the bucket hold `handledWhen` drafts; they stay readable
-and are never sent.
+time. Old bundles (written to the bucket before the state moved to a table)
+hold `handledWhen` drafts; they stay readable and are never sent.
 
 ## Alternatives rejected
 

@@ -9,7 +9,7 @@ on, opens a PR per case that adds it to the agent's assertion case list and
 tries to fix the agent. Chief of Staff and Campaign Manager each have an
 assertion suite (`chats/general/chief-of-staff/chief_of_staff_checks.cases.json`,
 `chats/general/campaign-manager/campaign_assistant_checks.cases.json`); any
-other agent's drafts stay in the bucket. Design: the Universal Judge Case Iteration
+other agent's drafts stay in its night row. Design: the Universal Judge Case Iteration
 TDD; decision records: `docs/adr/2026-11-19-case-scout-hands-off-to-delegate.md`
 and `docs/adr/2026-12-11-the-case-scout-drafts-assertion-cases.md`.
 
@@ -18,13 +18,19 @@ unless `CASE_SCOUT_ENABLED=true`, which dev and prod set; previews ship it
 `false`. Nothing is sent to Delegate unless `CASE_SCOUT_SEND_TO_DELEGATE=true`,
 which only dev sets. Prod turns on once a person has checked a real dev PR from
 Delegate's version 2 workflow. With it off, a night's handoff is held at
-`runs/<runId>/handoff.json` for a person to read, the Slack note still posts,
+the night's `handoff` for a person to read, the Slack note still posts,
 and the marker still moves, so a held night is never sent later. Decision
 record: `docs/adr/2026-12-13-case-scout-sends-to-delegate-in-dev.md`.
 
 **gp-api never opens a PR or holds a GitHub key.** It reads transcripts, so
 the one thing that leaves it is the handoff: gated, de-identified strings and
 nothing that points back at a conversation.
+
+**Its state is gp-api's Postgres, not a bucket.** `case_scout_night` and
+`case_scout_session` (`prisma/schema/caseScout*.prisma`) hold the night, its
+sessions' scores and ledger lines, its bundle, record and handoff, and the
+marker; decision record:
+`docs/adr/2026-12-17-case-scout-state-is-a-table-not-a-bucket.md`.
 
 **The job reads existing cases from the assertion case lists.** For case-id
 collisions, `coveredBy` and the list cap it reads each agent's
@@ -46,8 +52,8 @@ assertion list (`judge_loader`; not applicable for an agent with no list).
 
 | Step                                          | Where                                  | What                                                                                                                                                                                                                                                                                                                                              |
 | --------------------------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `caseScoutNightly` schedule, 09:17 UTC        | `services/caseScoutNightly.service.ts` | Claims the night, reads messages since the marker minus 60 minutes (no marker: the last `CASE_SCOUT_FIRST_NIGHT_WINDOW_HOURS`, 24 hours unless set, plus the same 60), splits sessions, caps at 75, writes `manifest.json`, sends one `caseScoutScoreSession` per session in a covered scope                                                      |
-| `caseScoutScoreSession`, 4 at once fleet-wide | `services/caseScoutScore.service.ts`   | One Opus call; writes `scores/<sessionId>.json`; the last to finish sends `caseScoutDraft` keyed by the run                                                                                                                                                                                                                                       |
+| `caseScoutNightly` schedule, 09:17 UTC        | `services/caseScoutNightly.service.ts` | Claims the night, reads messages since the marker minus 60 minutes (no marker: the last `CASE_SCOUT_FIRST_NIGHT_WINDOW_HOURS`, 24 hours unless set, plus the same 60), splits sessions, caps at 75, writes the night's manifest, sends one `caseScoutScoreSession` per session in a covered scope                                                      |
+| `caseScoutScoreSession`, 4 at once fleet-wide | `services/caseScoutScore.service.ts`   | One Opus call; writes the session's score row; the last to finish sends `caseScoutDraft` keyed by the run                                                                                                                                                                                                                                       |
 | `caseScoutDraft`, one at a time               | `services/caseScoutDraft.service.ts`   | Severity 2 and 3, worst first, up to the nightly cap (`CASE_SCOUT_NIGHTLY_CAP` when set; unset, 3, moving with the merge share of proposals a person ruled on); drafts and gates one at a time; holds a draft that moves its chat into a later year; writes the night's files; holds or sends the handoff, posts the Slack note, moves the marker |
 
 Covered scopes are `chief_of_staff` and `campaign_assistant`
@@ -62,10 +68,10 @@ session cap and the marker but are never sent to a model.
 | `util/measuredCost.util.ts`             | The scoring model's list prices per token, and one call's cost from the usage the API reported                                                                                                                                    |
 | `util/dateDrift.util.ts`                | The date check: a draft that passed the gate and names a year after its chat's UTC year, when the chat named none, is held for a person                                                                                           |
 | `util/gate.util.ts`                     | The PII gate: denylist, 8-word copy (from every role and tool input, only when the source run carries a number or a mid-sentence capital), contact patterns, second read, schema; `outboundStrings`, every field allowed to leave |
-| `schemas/caseScoutBucket.schema.ts`     | Every bucket object's shape                                                                                                                                                                                                       |
+| `schemas/caseScoutState.schema.ts`      | Every stored state object's shape                                                                                                                                                                                                       |
 | `schemas/draftedCase.schema.ts`         | Mirror of `ChatCaseSchema` (see Gotchas)                                                                                                                                                                                          |
 | `services/caseScoutHandoff.service.ts`  | The handoff: hold or send, the Slack note, the marker                                                                                                                                                                             |
-| `util/handoff.util.ts`                  | The payload built from `bundle.json`, the source-id check, Standard Webhooks signing                                                                                                                                              |
+| `util/handoff.util.ts`                  | The payload built from the bundle, the source-id check, Standard Webhooks signing                                                                                                                                              |
 
 ## Privacy: the drafter and the gate
 
@@ -141,8 +147,8 @@ that carries account facts belongs in that list too.
   make sense whatever the live assistant replies, because the judge posts it
   to a fresh test account. It sees each existing condition and recent
   proposal as `caseId: text` and answers `coveredBy` with that id. An id it
-  was not shown is still recorded as covered, raw, in the ledger: the session
-  is skipped either way, and nothing about it leaves the bucket.
+  was not shown is still recorded as covered, raw, in its session row: the
+  session is skipped either way, and nothing about it leaves gp-api.
 - **Only the scorer** reads the scope's product map, exactly as the assistant
   renders it (`buildProductKnowledgeBlocks`, help center on, Pro left out), as
   the first system block with an Anthropic cache breakpoint, so a night's
@@ -152,22 +158,20 @@ that carries account facts belongs in that list too.
   drafter is not given the map because its privacy rules lost out to it: in
   the de-identifier eval it kept a source's sensitive specifics only with it.
 
-## Bucket (`case-scout-<env>`)
+## State (`case_scout_night`, `case_scout_session`)
 
-| Key                                                       | Written by                            | Read by                                                     |
-| --------------------------------------------------------- | ------------------------------------- | ----------------------------------------------------------- |
-| `claims/<runId>`                                          | nightly, create-only                  | nightly: one run a night                                    |
-| `marker.json`                                             | draft, once the night is held or sent | nightly, draft                                              |
-| `runs/<runId>/manifest.json`                              | nightly, create-only                  | score, draft                                                |
-| `runs/<runId>/scores/<sessionId>.json`                    | score, create-only                    | score (spend total), draft                                  |
-| `runs/<runId>/sources.json`, `record.json`, `bundle.json` | draft                                 | draft (handoff and Slack note); a person, for `held` drafts |
-| `runs/<runId>/handoff.json`                               | draft: the exact bytes held or sent   | a person, to see what a night held or sent                  |
-| `runs/<runId>/delivery.json`                              | draft, after the webhook answered 2xx | draft: never send a night twice                             |
-| `ledger/<yyyy-mm>.jsonl`                                  | draft                                 | draft                                                       |
+`runId` is the UTC date. One `case_scout_night` row per night: its existence
+is the claim, and `manifest`, `bundle`, `record`, `handoff`, the delivery time
+and status, and the marker the night moved are columns on it. One
+`case_scout_session` row per scored session holds its score and (for a
+drafting candidate) its ledger line. `readSources` (caseId to conversation
+and session) is derived from those ledger lines; only the Slack note, which
+is internal, names a conversation.
 
-`runId` is the UTC date. `sources.json` (caseId to conversation and session)
-and the ledger stay in the bucket; only the Slack note, which is internal,
-names a conversation.
+Dropped from the old bucket objects because nothing read them: the per-request
+score breakdown, the manifest's window and count fields, `removals`, the
+delivery's webhook id (derived from env and runId), the ledger's `prNumber`
+(always null), and separate claims and sources files.
 
 ## The handoff
 
@@ -178,7 +182,7 @@ statements, severity }`: a drafted `question` becomes one turn, `caseId`
 becomes `id`, and the suite comes from `HANDOFF_SUITES` in
 `util/handoff.util.ts` (`chief_of_staff` to `chief_of_staff_checks`,
 `campaign_assistant` to `campaign_assistant_checks`). A
-needs-setup line is `{ suite, what, severity }`. Built from `bundle.json` only,
+needs-setup line is `{ suite, what, severity }`. Built from the bundle only,
 so every free-text string is one `outboundStrings` returns and the gate passed.
 Never in it: conversation, session or message ids, `failureSummary`, list-full
 drafts, held drafts, a withheld needs-setup line, anything for an agent with no
@@ -196,10 +200,11 @@ that passed the gate is held when its user turns name a standalone year
 identifier like `245-2028`) later than the session's UTC start year, and no
 user turn, assistant turn or tool input in the session names a later year. A
 future year the user really asked about therefore passes, even moved further
-out. A held draft goes to `held` in `bundle.json` with its reason (`names
-2028; the chat is from 2026`), its source in `sources.json`, a `heldForDate`
-ledger line and record count, and a line in the Slack note. It is never
-repaired and never handed off: a person reads it in the bucket and decides.
+out. A held draft goes to `held` in the bundle with its reason (`names
+2028; the chat is from 2026`), its source is its session row, and it has a
+`heldForDate` ledger line, record count and Slack note line. It is never
+repaired and never handed off: a person reads it in the night row and
+decides.
 
 In prod every night is held. In dev, sending is a POST
 of those bytes to `CASE_SCOUT_DELEGATE_WEBHOOK_URL`, signed
@@ -237,12 +242,12 @@ record:
   the last attempt, timed out or not, writes a failed score before throwing,
   so one dead letter cannot strand the night. Only a shutdown skips it,
   because a shutdown requeues the attempt instead of spending it.
-- **Draft** writes `bundle.json` last. If it exists, the job only repeats the
-  handoff, and not even that once `marker.json` names the run. Before
-  `bundle.json`, a retry drafts again from scratch and its ledger lines
-  replace the earlier attempt's.
-- **The handoff** rebuilds the same bytes from `bundle.json`, skips the POST
-  when `delivery.json` exists, and moves the marker only after the Slack note
+- **Draft** writes the bundle last, in one transaction with the record and
+  the night's ledger lines. If it exists, the job only repeats the handoff, and
+  not even that once the night's marker is set. Before the bundle, a retry
+  drafts again from scratch and its ledger lines replace the earlier attempt's.
+- **The handoff** rebuilds the same bytes from the bundle, skips the POST
+  when the night has a delivery, and moves the marker only after the Slack note
   posted. A non-2xx answer, a network error or a 30-second timeout, a failed
   Slack note or a marker that would move backwards throws, so the job
   retries and finally dead-letters, which pages. A retry reposts the note.
@@ -295,13 +300,12 @@ capped session is never marked processed, so a later night reads it.
 ## Config
 
 `CASE_SCOUT_ENABLED`, `CASE_SCOUT_SEND_TO_DELEGATE` (on in dev only),
-`CASE_SCOUT_BUCKET`, `CASE_SCOUT_SPEND_CAP_USD` (per environment),
+`CASE_SCOUT_SPEND_CAP_USD` (per environment),
 `CASE_SCOUT_SESSION_CAP`, `CASE_SCOUT_NIGHTLY_CAP` (1 to 25; unset, blank or
 out of range keeps the merge-share ladder) and
 `CASE_SCOUT_FIRST_NIGHT_WINDOW_HOURS` (1 to 336, read only with no marker;
 anything else reads 24); no environment sets those two. The rest are set in
-`deploy/index.ts`, with the task role's grants on the bucket; each environment's bucket is its own gp-ai root
-(`environments/<env>/case-scout`). The webhook URL and signing secret
+`deploy/index.ts`. The webhook URL and signing secret
 (`CASE_SCOUT_DELEGATE_WEBHOOK_URL`, `CASE_SCOUT_DELEGATE_WEBHOOK_SECRET`) are
 read only when sending, and `deploy/gp-api-secret-keys.ts` declares them for
 dev and prod (`GP_API_DEV`, `GP_API_PROD`), never previews: a preview runs any
@@ -351,7 +355,7 @@ calls honor `ANTHROPIC_BASE_URL`, so unset it if your shell points it at a proxy
 on once the de-identifier suite showed zero leaks, raw and released, on three
 consecutive full runs; the gate suite was fully green; the quality bench's
 released-case count was no lower than its last run; and a person had read the
-first 20 prod cases (`runs/<runId>/handoff.json` in `case-scout-prod`). A
+first 20 prod cases (the `handoff` column in `case_scout_night` in prod). A
 change to the drafter, the gate or the de-identifier must keep all three suite
 results there.
 

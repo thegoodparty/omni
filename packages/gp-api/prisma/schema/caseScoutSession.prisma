@@ -1,0 +1,53 @@
+enum CaseScoutScoreStatus {
+  scored
+  failed
+  spendCapped
+}
+
+// The outcomes the scout writes (DraftOutcome in the scout's schema) plus the
+// PR rulings its duplicate and nightly-cap lookups read from history.
+enum CaseScoutOutcome {
+  proposed
+  covered
+  needsSetup
+  gated
+  capped
+  spendCapped
+  listFull
+  heldForDate
+  suppressed
+  error
+  merged
+  rejected
+}
+
+// One session of a case scout night: the score job's result for it and, for
+// a drafting candidate, the draft job's ledger line about it.
+model CaseScoutSession {
+  runId          String         @map("run_id")
+  night          CaseScoutNight @relation(fields: [runId], references: [runId], onDelete: Cascade)
+  sessionId      String         @map("session_id")
+
+  scoreStatus     CaseScoutScoreStatus? @map("score_status")
+  severity        Int?
+  scoreError      String?               @map("score_error")
+  costUsd         Float?                @map("cost_usd")
+  measuredCostUsd Float?                @map("measured_cost_usd")
+
+  conversationId String?          @map("conversation_id")
+  scope          String?
+  outcome        CaseScoutOutcome?
+  caseId         String?          @map("case_id")
+  coveredBy      String?          @map("covered_by")
+  needsSetup     String?          @map("needs_setup")
+  gateFailures   String[]         @default([]) @map("gate_failures")
+  failureSummary String           @default("") @map("failure_summary")
+  decidedAt      DateTime?        @map("decided_at")
+  closedAt       DateTime?        @map("closed_at")
+
+  @@id([runId, sessionId])
+  @@index([outcome, decidedAt])
+  @@index([conversationId, scope, outcome])
+  @@index([caseId])
+  @@map("case_scout_session")
+}

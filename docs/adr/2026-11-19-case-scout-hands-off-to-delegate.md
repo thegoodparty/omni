@@ -25,9 +25,10 @@ suites and opens the PR. gp-api never holds a GitHub key and never opens a
 PR, so the scout's rule holds: no process holds both a user's transcript and
 a credential that can write to the public omni repo. Only gated strings leave
 the prod boundary; nothing in the batch points back at a conversation. A
-switch, off by default, holds each night's batch in the scout's bucket instead
-of sending it, so a person reads real batches first. The publisher Lambda in
-gp-ai is removed.
+switch, off by default, holds each night's batch in the scout's state instead
+of sending it, so a person reads real batches first. (That state is gp-api's
+Postgres, not a bucket: see `2026-12-17-case-scout-state-is-a-table-not-a-bucket.md`.)
+The publisher Lambda in gp-ai is removed.
 
 ## Context
 

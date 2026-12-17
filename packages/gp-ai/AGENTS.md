@@ -36,7 +36,7 @@ CI lives in omni at `.github/workflows/gp-ai.yml`. It always runs and gates inte
 | Theme prompts, answer-first grouping | `serve/v1_pipeline/README.md` § Themes (prompts are in-repo, never hosted)                                       |
 | Cross-member shared code      | `shared/` (note: this is a workspace member, not just a directory — has its own `pyproject.toml`)                        |
 | Failure alarms to the swarm   | `infrastructure/modules/swarm-alert-forwarder/README.md` (prod serve-analyze; CI-applied)                 |
-| The case scout                | All of it runs in gp-api (`packages/gp-api/src/caseScout/AGENTS.md`); its bucket is `infrastructure/modules/case-scout/` |
+| The case scout                | All of it runs in gp-api (`packages/gp-api/src/caseScout/AGENTS.md`) |
 
 ## Code style
 

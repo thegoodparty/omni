@@ -4,7 +4,7 @@ import {
 } from '@goodparty_org/contracts'
 import { z } from 'zod'
 
-// A drafted assertion case, as the scout keeps it in its bucket. Its bounds are
+// A drafted assertion case, as the scout keeps it in its night row. Its bounds are
 // the contract's (AssertionCaseSchema), which is what Delegate writes into a
 // suite's case list; draftedCase.schema.test.ts pins the two together.
 export const CASE_ID_PATTERN = /^[A-Za-z0-9_-]+$/
