@@ -6,6 +6,7 @@ import {
   mintProposalKey,
   PROPOSAL_SENT_MARKER,
   reportBackMessage,
+  resultsInMessage,
   GET_ANSWERS_MESSAGE,
   MANAGED_CIVIC_PANEL_SET_UP_MESSAGE,
   SHOW_MANAGED_CIVIC_PANEL_INVITE,
@@ -154,6 +155,7 @@ const renderWorkspace = (
   read: {
     initialReadStatus?: PriorityReadStatus | null
     getAnswersOnOpen?: boolean
+    resultsOutreachId?: number | null
   } = {},
 ) => {
   // The workspace fetches the read itself when it opens.
@@ -170,6 +172,7 @@ const renderWorkspace = (
       initialCurrentStep="define"
       reportBackOutreachId={reportBackOutreachId}
       getAnswersOnOpen={read.getAnswersOnOpen ?? false}
+      resultsOutreachId={read.resultsOutreachId ?? null}
     />,
   )
 }
@@ -1693,6 +1696,105 @@ describe('PriorityWorkspace', () => {
           groupsTotal: 12,
         }),
       )
+    })
+
+    describe('when results came in since the thread last heard', () => {
+      const answered = { ...thin, answeredOutreachIds: [41] }
+
+      it('picks the thread back up with one hidden turn', async () => {
+        renderWorkspace(emptyPriorityStatus(), null, {
+          initialReadStatus: answered,
+        })
+        await screen.findByText('Here is where this stands.')
+
+        await waitFor(() =>
+          expect(mocks.streamMessage).toHaveBeenCalledTimes(1),
+        )
+        expect(mocks.streamMessage).toHaveBeenCalledWith(
+          expect.objectContaining({ content: resultsInMessage([41]) }),
+        )
+        expect(screen.queryByText(/My results are in/)).toBeNull()
+      })
+
+      it('does not tell the thread twice', async () => {
+        mocks.listMessages.mockResolvedValue([
+          reply,
+          {
+            id: 'u2',
+            conversationId: CONVERSATION_ID,
+            role: 'user',
+            content: resultsInMessage([41]),
+            createdAt: '2026-09-01T00:00:05.000Z',
+          } satisfies ChatMessageDto,
+          {
+            ...reply,
+            id: 'a2',
+            content: '41 of your 243 civic panel members answered.',
+            segments: [
+              {
+                kind: 'text',
+                text: '41 of your 243 civic panel members answered.',
+              },
+            ],
+            createdAt: '2026-09-01T00:00:10.000Z',
+          },
+        ])
+        renderWorkspace(emptyPriorityStatus(), null, {
+          initialReadStatus: answered,
+        })
+        await screen.findByText('41 of your 243 civic panel members answered.')
+
+        expect(screen.queryByText(/My results are in/)).toBeNull()
+        expect(mocks.streamMessage).not.toHaveBeenCalled()
+      })
+
+      it('starts on the send a results card opened, and drops the link', async () => {
+        window.history.replaceState(
+          null,
+          '',
+          '/dashboard/priorities/pri-1?results=52',
+        )
+        renderWorkspace(emptyPriorityStatus(), null, {
+          initialReadStatus: answered,
+          resultsOutreachId: 52,
+        })
+        await screen.findByText('Here is where this stands.')
+
+        await waitFor(() =>
+          expect(mocks.streamMessage).toHaveBeenCalledTimes(1),
+        )
+        expect(mocks.streamMessage).toHaveBeenCalledWith(
+          expect.objectContaining({ content: resultsInMessage([41, 52]) }),
+        )
+        expect(window.location.search).toBe('')
+        expect(router.replace).not.toHaveBeenCalled()
+      })
+
+      it('sends nothing for a results card with no read status', async () => {
+        renderWorkspace(emptyPriorityStatus(), null, {
+          initialReadStatus: null,
+          resultsOutreachId: 52,
+        })
+        await screen.findByText('Here is where this stands.')
+
+        expect(window.location.search).toBe('')
+        expect(mocks.streamMessage).not.toHaveBeenCalled()
+      })
+
+      it('leaves it to Get answers when that opened the priority', async () => {
+        renderWorkspace(emptyPriorityStatus(), null, {
+          initialReadStatus: answered,
+          getAnswersOnOpen: true,
+        })
+        await screen.findByText('Here is where this stands.')
+
+        await waitFor(() =>
+          expect(mocks.streamMessage).toHaveBeenCalledTimes(1),
+        )
+        expect(mocks.streamMessage).toHaveBeenCalledWith(
+          expect.objectContaining({ content: GET_ANSWERS_MESSAGE }),
+        )
+      })
     })
 
     it('asks once when the results page sent the official here', async () => {

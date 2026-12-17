@@ -8,6 +8,9 @@ the results page's read of who answered the outreach sent on one
 `GET /v1/priorities` adds each priority's `answers` (`readStatuses`, the
 read status's count) with `serve-citizen-panels` on, so the list can say
 results are in without waiting for the agent to move the step.
+The read status also lists `answeredOutreachIds`, the priority's sends
+someone answered, so the priority page can tell the agent about answers its
+thread has not heard yet (webapp `[priorityId]/AGENTS.md`, "Results in").
 
 `nextAction` is shown to the official (the priority rail's "Next" line, the
 home Next steps cards), so it is one sentence to them as "you".

@@ -280,6 +280,10 @@ export const PriorityReadStatusSchema = z.object({
   // never disagree. Null with too few answers in all, or when the district
   // could not be read. Absent from reads served before it existed.
   signal: PrioritySignalSchema.nullable().optional(),
+  // The sends on the priority someone answered, oldest first, so the
+  // priority page can tell the agent about results it has not heard yet.
+  // Absent from reads served before it existed.
+  answeredOutreachIds: z.array(z.number().int().positive()).optional(),
 })
 export type PriorityReadStatus = z.infer<typeof PriorityReadStatusSchema>
 

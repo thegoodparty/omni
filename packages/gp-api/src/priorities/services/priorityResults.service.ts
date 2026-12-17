@@ -416,6 +416,9 @@ export class PriorityResultsService extends createPrismaBase(MODELS.Priority) {
               (sends.get(id) ?? []).map(({ send }) => send),
               followUps.get(id),
             ),
+            answeredOutreachIds: (sends.get(id) ?? [])
+              .filter(({ respondentIds }) => respondentIds.length > 0)
+              .map(({ send }) => send.outreachId),
           },
         ]
       }),

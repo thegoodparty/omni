@@ -10,6 +10,7 @@ import {
   emptyPriorityStatus,
   PROPOSAL_SENT_MARKER,
   REPORT_BACK_MARKER,
+  RESULTS_IN_MARKER,
   GET_ANSWERS_MARKER,
   MANAGED_CIVIC_PANEL_BACKED_OUT_MESSAGE,
   MANAGED_CIVIC_PANEL_SET_UP_MESSAGE,
@@ -2156,7 +2157,9 @@ describe('PriorityFlowHandler', () => {
       expect(prompt).toContain('lead with what was heard, whatever the read')
       expect(prompt).toContain('The top themes, at most three')
       expect(prompt).toContain('The trade-off')
-      expect(prompt).toContain('- Then stop.')
+      expect(prompt).toContain(
+        '- Then stop, except on a RESULTS IN turn, which ends on its question.',
+      )
       // The signal is the last of the three, after the themes.
       const block = prompt.slice(prompt.indexOf('WHAT WE HEARD'))
       expect(block.indexOf('  1. The top themes')).toBeGreaterThan(-1)
@@ -2178,7 +2181,7 @@ describe('PriorityFlowHandler', () => {
         'Once <priority> says People who answered is 1 or more, lead with what was heard, whatever the read and whatever step is active.',
       )
       expect(prompt).toContain(
-        'Your first sentence is the top theme, never the signal or who is missing.',
+        'Your first sentence is the top theme (on a RESULTS IN turn, how many answered), never the signal or who is missing.',
       )
       expect(prompt).toContain(
         'never size a text, never call size_round_one or size_outreach_sample, and never present an outreach card',
@@ -2186,6 +2189,33 @@ describe('PriorityFlowHandler', () => {
       // Get answers is the ask, and it still leads with what was heard.
       expect(prompt).toContain(
         'If <priority> says People who answered is 1 or more, open with the top themes',
+      )
+    })
+
+    it('picks the thread back up when results come in', () => {
+      const prompt = withReadStatus().buildSystemPrompt(at(thin))
+      const block = prompt.slice(prompt.indexOf('RESULTS IN ('))
+      expect(block).toContain(
+        `A message that starts with ${RESULTS_IN_MARKER} comes from the app`,
+      )
+      expect(block).toContain('Call read_outreach_feedback first.')
+      expect(block).toContain(
+        'Your first sentence says how many people answered',
+      )
+      expect(block).toContain(
+        'Then ask what they want to do next, with ask_clarify_question',
+      )
+      expect(block).toContain(
+        'offer it back first, changed by what people said',
+      )
+      expect(block).toContain(
+        'propose no outreach, size no text and present no outreach card',
+      )
+    })
+
+    it('has no results in turn without the read status', () => {
+      expect(withReadStatus().buildSystemPrompt(baseCtx())).not.toContain(
+        'RESULTS IN (',
       )
     })
 

@@ -17,8 +17,9 @@ const meta = pageMetaData({
 export const metadata = meta
 export const dynamic = 'force-dynamic'
 
-// A "Report back" card opens the priority on the send to report back on.
-const parseReportBack = (
+// A "Report back" card opens the priority on the send to report back on, a
+// results card on the send whose answers are in.
+const parseOutreachId = (
   value: string | string[] | undefined,
 ): number | null => {
   const id = typeof value === 'string' ? Number(value) : NaN
@@ -33,11 +34,12 @@ export default async function Page({
   searchParams: Promise<{
     reportBack?: string | string[]
     getAnswers?: string | string[]
+    results?: string | string[]
   }>
 }): Promise<React.JSX.Element> {
   await serveAccess()
   const { priorityId } = await params
-  const { reportBack, getAnswers } = await searchParams
+  const { reportBack, getAnswers, results } = await searchParams
 
   const [priorityResult, statusResult] = await Promise.all([
     serverRequest('GET /v1/priorities/:id', { id: priorityId }).catch(
@@ -73,7 +75,8 @@ export default async function Page({
         initialStatus={status}
         initialNextAction={statusResult?.data?.nextAction ?? null}
         initialCurrentStep={statusResult?.data?.currentStep ?? null}
-        reportBackOutreachId={parseReportBack(reportBack)}
+        reportBackOutreachId={parseOutreachId(reportBack)}
+        resultsOutreachId={parseOutreachId(results)}
         getAnswersOnOpen={getAnswers === '1'}
       />
     </DashboardLayout>

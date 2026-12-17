@@ -104,6 +104,13 @@ export const reportBackCardHref = (
   outreachId: number,
 ): string => `${civicPanelCardHref(priorityId)}?reportBack=${outreachId}`
 
+// The priority's own conversation, told which send's results are in; the
+// workspace starts on what was heard with one hidden turn.
+export const resultsInCardHref = (
+  priorityId: string,
+  outreachId: number,
+): string => `${civicPanelCardHref(priorityId)}?results=${outreachId}`
+
 // Where the read stands, then the one thing to do: tell the people who
 // answered what you heard. A card is made for each status a priority's read
 // reaches; its words lead with the signal the priority page shows, else the
@@ -147,10 +154,12 @@ const resultsReadyCardContent = (
       ? 'Nobody replied to your text this time.'
       : `${people} ${people === 1 ? 'person' : 'people'} replied to your text.`,
   ctaLabel: 'See what we heard',
-  // The same page the Results Ready event links the email and text to
+  // A priority's opens its conversation, where the agent says what was
+  // heard and asks what is next; any other send opens the same page the
+  // Results Ready event links the email and text to
   // (OutreachResultsAdminService.sendResultsReady).
   ctaHref: send.priorityId
-    ? `/dashboard/priorities/${send.priorityId}/results`
+    ? resultsInCardHref(send.priorityId, send.id)
     : `/dashboard/issue-capture/${send.id}`,
 })
 

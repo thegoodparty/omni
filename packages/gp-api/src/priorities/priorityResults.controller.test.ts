@@ -1110,7 +1110,7 @@ describe('GET /v1/priorities/:id/results overview', () => {
 
 describe('GET /v1/priorities/:id/read-status', () => {
   it('is too early while a major group has no answer, and names it', async () => {
-    await createCodedSend(8, 0)
+    const { outreach } = await createCodedSend(8, 0)
 
     const res = await readStatus()
 
@@ -1131,11 +1131,12 @@ describe('GET /v1/priorities/:id/read-status', () => {
       underrepresented: ['age65plus'],
       unheard: ['age65plus'],
       signal: null,
+      answeredOutreachIds: [outreach.id],
     })
   })
 
   it('is not yet representative while a major group has fewer than three', async () => {
-    await createCodedSend(10, 2)
+    const { outreach } = await createCodedSend(10, 2)
 
     const res = await readStatus()
 
@@ -1153,6 +1154,7 @@ describe('GET /v1/priorities/:id/read-status', () => {
       underrepresented: ['age65plus'],
       unheard: [],
       signal: null,
+      answeredOutreachIds: [outreach.id],
     })
   })
 
@@ -1173,7 +1175,7 @@ describe('GET /v1/priorities/:id/read-status', () => {
   })
 
   it('is a good read once every major group has three and the floor is met', async () => {
-    await createCodedSend(15, 3)
+    const { outreach } = await createCodedSend(15, 3)
 
     const res = await readStatus()
 
@@ -1191,11 +1193,12 @@ describe('GET /v1/priorities/:id/read-status', () => {
       underrepresented: [],
       unheard: [],
       signal: 'strong',
+      answeredOutreachIds: [outreach.id],
     })
   })
 
   it('stays a good read as answers go past what it needs', async () => {
-    await createCodedSend(160, 40)
+    const { outreach } = await createCodedSend(160, 40)
 
     const res = await readStatus()
 
@@ -1213,6 +1216,7 @@ describe('GET /v1/priorities/:id/read-status', () => {
       underrepresented: [],
       unheard: [],
       signal: 'strong',
+      answeredOutreachIds: [outreach.id],
     })
   })
 
@@ -1384,7 +1388,7 @@ describe('GET /v1/priorities/:id/read-status', () => {
 
   it('says enough answers, not representative, when the district cannot be read', async () => {
     readInputs.mockResolvedValue(null)
-    await createCodedSend(100, 3)
+    const { outreach } = await createCodedSend(100, 3)
 
     const res = await readStatus()
 
@@ -1402,12 +1406,13 @@ describe('GET /v1/priorities/:id/read-status', () => {
       underrepresented: [],
       unheard: [],
       signal: null,
+      answeredOutreachIds: [outreach.id],
     })
   })
 
   it('sizes for the smallest major group when the district is unknown', async () => {
     readInputs.mockResolvedValue(null)
-    await createTextSend(12, 0)
+    const { outreach } = await createTextSend(12, 0)
 
     const res = await readStatus()
 
@@ -1425,6 +1430,7 @@ describe('GET /v1/priorities/:id/read-status', () => {
       underrepresented: [],
       unheard: [],
       signal: null,
+      answeredOutreachIds: [outreach.id],
     })
   })
 

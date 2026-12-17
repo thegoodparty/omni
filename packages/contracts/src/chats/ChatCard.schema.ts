@@ -273,6 +273,30 @@ export const isGetAnswersMessage = (content: string): boolean =>
   content === GET_ANSWERS_MESSAGE
 
 /**
+ * The hidden turn the app sends when a priority opens on sends whose answers
+ * the thread has not been told about, so the agent leads with what was heard
+ * and asks what is next. It ends on the sends' ids, so a reload knows which
+ * were already told.
+ */
+export const RESULTS_IN_MARKER = '[Results in]'
+
+export const resultsInMessage = (outreachIds: number[]): string =>
+  `${RESULTS_IN_MARKER} My results are in. Help me decide what's next. ` +
+  `outreach:${outreachIds.join(',')}`
+
+// The sends a results in turn told about; empty for anything else, a turn
+// the official typed that merely starts with the marker included.
+export const resultsInOutreachIds = (content: string): number[] => {
+  const tail = content.split(' ').at(-1) ?? ''
+  if (!/^outreach:\d+(,\d+)*$/.test(tail)) return []
+  const ids = tail.slice('outreach:'.length).split(',').map(Number)
+  return content === resultsInMessage(ids) ? ids : []
+}
+
+export const isResultsInMessage = (content: string): boolean =>
+  resultsInOutreachIds(content).length > 0
+
+/**
  * A tool that refuses its arguments returns `{ error }` so the model can fix
  * them and call again. Its card must never show: the server drops the call's
  * persisted arguments and the live surfaces drop its widget, so the refused
