@@ -530,7 +530,7 @@ def _payload_without_details(task_id="task-abc123"):
     ).to_payload()
 
 
-def test_async_worker_fetches_details_list_status_and_parent_from_one_task_read(monkeypatch, fake_lambda):
+def test_async_worker_fills_list_status_and_parent_from_one_task_read(monkeypatch, fake_lambda):
     routed = []
     monkeypatch.setattr(handler, "route_event", lambda e: routed.append(e))
     reads = []
@@ -574,10 +574,10 @@ def test_async_worker_drops_event_with_loaded_details_outside_scope(monkeypatch,
 
 def test_async_worker_raises_when_details_read_fails(monkeypatch, fake_lambda, capsys):
     # Routing a payload whose details were never fetched would misclassify a
-    # story (unknown parent)
-    # as a feature card, and swallowing the failure would lose the event for
-    # good (ClickUp already got its fast-ack 200; commentPosted has no sweep
-    # reconstruction). Raising is what makes Lambda's async delivery retry —
+    # story (unknown parent) as a feature card, and swallowing the failure
+    # would lose the event for good (ClickUp already got its fast-ack 200;
+    # commentPosted has no sweep reconstruction). Raising is what makes
+    # Lambda's async delivery retry —
     # a returned 500 would not (async invokes discard the return value).
     routed = []
     monkeypatch.setattr(handler, "route_event", lambda e: routed.append(e))

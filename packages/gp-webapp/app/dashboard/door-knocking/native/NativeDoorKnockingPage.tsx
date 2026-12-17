@@ -1543,7 +1543,7 @@ export default function NativeDoorKnockingPage({
               )}
               {/* One loader for the walk: MapLoader shows behind the walk
                 drawer while EITHER the pack downloads OR the walk's own
-                route hydrates. The canvas dynamic-import fallback uses
+                route details load. The canvas dynamic-import fallback uses
                 the same component, so pack-load → chunk-load → route-
                 fetch → real canvas is one continuous surface, no swap.
                 Gated on walkTurf so the create-flow arrival stays with
