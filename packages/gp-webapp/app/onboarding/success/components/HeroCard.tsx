@@ -30,7 +30,7 @@ const HeroCard = ({
           size="medium"
           onClick={onShare}
           aria-label="Share campaign plan"
-          className="absolute! top-4 right-4 bg-base-surface sm:top-6 sm:right-6"
+          className="absolute! top-4 right-4 sm:top-6 sm:right-6"
         >
           <Share2Icon className="size-4" />
         </IconButton>

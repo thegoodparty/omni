@@ -119,7 +119,7 @@ export const TopVoterIssuesSection = ({
       {query.isPending ? (
         <VoterIssuesSkeleton />
       ) : (
-        <Card className="rounded-2xl shadow-none">
+        <Card>
           <CardContent className="flex flex-col gap-3 px-4 py-3">
             {visibleIssues.map((issue, index) => (
               <div key={issue.label} className="flex items-center gap-3">

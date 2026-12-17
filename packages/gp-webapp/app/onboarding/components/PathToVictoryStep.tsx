@@ -246,7 +246,7 @@ const BuildingPathToVictory = ({
   officeName,
   revealedCount,
 }: BuildingPathToVictoryProps): React.JSX.Element => (
-  <Card className="mx-auto max-w-2xl rounded-2xl border-blue-100 bg-linear-to-b from-blue-50 to-white shadow-none">
+  <Card className="mx-auto max-w-2xl bg-linear-to-b from-blue-50 to-white">
     <CardContent className="space-y-6 p-8 text-center">
       <span className="mx-auto flex size-12 items-center justify-center rounded-full bg-blue-100 text-components-input-active">
         <SparklesIcon className="size-5" aria-hidden="true" />
@@ -300,7 +300,7 @@ const WinNumberHeroCard = ({
   const hasRange = winNumberLower !== null && winNumberUpper !== null
 
   return (
-    <Card className="overflow-hidden rounded-2xl border-blue-100 bg-linear-to-b from-blue-50 to-white shadow-none">
+    <Card className="overflow-hidden bg-linear-to-b from-blue-50 to-white">
       <CardContent className="space-y-2 p-8 text-center">
         <p className="text-6xl leading-none font-bold text-foreground sm:text-7xl">
           {numberFormatter(winNumber)}
