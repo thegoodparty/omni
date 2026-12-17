@@ -82,7 +82,11 @@ export const ManagedPanelControls = ({
     >
       <div className="flex flex-col gap-1">
         <h2 className="text-lg font-semibold text-foreground">{COPY.title}</h2>
-        <p className="text-base text-muted-foreground">{COPY.status(status)}</p>
+        <p className="text-base text-muted-foreground">
+          {status === 'building' && panel.progress.wavesSent === 0
+            ? COPY.firstInvites(panel.progress.firstSendDate)
+            : COPY.status(status)}
+        </p>
       </div>
 
       {dates.length > 0 ? (

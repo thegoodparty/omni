@@ -77,6 +77,9 @@ export const MANAGED_PANEL_COPY = {
       }
       return "We're sending invites in your name."
     },
+    // Building, before the first wave has gone out.
+    firstInvites: (day: string) =>
+      `Your first invites go out ${new Date(`${day}T00:00:00`).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}.`,
     nextInvites: 'Next invites',
     readyAround: 'Ready around',
     weekOf: (day: string) => `Week of ${day}`,
