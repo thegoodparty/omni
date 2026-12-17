@@ -1,6 +1,6 @@
 ---
 title: A suite is BETTER only when an improvement holds in all three pairs
-status: active
+status: superseded
 decided_by: [dealvz]
 date: 2026-12-07
 code: ['#4321']
@@ -13,7 +13,7 @@ supersedes:
   [
     2026-12-06-a-new-case-fails-on-better-only-when-it-holds-in-all-three-pairs.md,
   ]
-superseded_by:
+superseded_by: 2026-12-17-the-pairwise-grader-is-one-holistic-verdict.md
 ---
 
 # A suite is BETTER only when an improvement holds in all three pairs

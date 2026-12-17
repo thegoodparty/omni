@@ -87,9 +87,8 @@ export type CaseGrading = {
   condition?: string
   // A pass/fail rule the judge checks on each run, as a sentence.
   handledWhen?: string
-  // Extra criteria, name to question, on top of the suite's default ones. The
-  // grader reads each on its own: which output behaves materially better, or
-  // neither.
+  // Observable quality criteria, name to question, passed to the general
+  // grader as context for its one verdict.
   dimensions?: Record<string, string>
 }
 

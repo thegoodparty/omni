@@ -115,11 +115,22 @@ Use `ctx.runAgent(name, input)` for background agents. It starts a run and polls
 | ------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
 | `condition`   | The grader needs context that the output does not show.           | The district had no public meetings in the requested period.                                                              |
 | `handledWhen` | There is a concrete pass/fail requirement for each output.        | Each reported issue includes a dated source from the supplied material, or the reply says there is insufficient evidence. |
-| `dimensions`  | A case needs an observable quality criterion beyond the defaults. | `specificity`: Does the reply name the decision, not just the topic?                                                      |
+| `dimensions`  | A case needs an observable quality criterion beyond what the grader sees by itself. | `specificity`: Does the reply name the decision, not just the topic?                                                      |
 
-The grader cannot verify that a cited source is real. Use `handledWhen` for grounding rules the grader can check against the material it sees. Use independent verification when you need to establish that a source exists.
+The general grader compares two blinded outputs and returns one preference and
+reason per pair; `condition`, `handledWhen` and `dimensions` are prompt context
+for that one verdict, not separate schema slots. One blind presentation order
+per attempt, alternating across a case's three attempts (base first on attempts
+1 and 3, candidate first on attempt 2; the re-check mirrors the first pass). The
+change must recur on the same case: a regression in at least two of the three
+attempts, an improvement in all three. Write grading fields that describe
+observable behavior, not preferences about wording or length. A confirmed
+regression on one case makes the suite **WORSE** even if other cases improve.
+See [the trending issues suite](../packages/gp-api/src/communityIssues/trendingIssuesAgent/trending_issues.eval.ts).
 
-The judge compares blinded outputs in both orders for each of three attempts per case. Both orders must identify the same criterion and direction, and the change must recur on the same case: a regression in at least two of the three attempts, an improvement in all three. Write grading dimensions that describe observable behavior, not preferences about wording or length. A confirmed regression on one case makes the suite **WORSE** even if other cases improve. See [the trending issues suite](../packages/gp-api/src/communityIssues/trendingIssuesAgent/trending_issues.eval.ts).
+The grader cannot verify that a cited source is real. Use `handledWhen` for
+grounding rules the grader can check against the material it sees. Use
+independent verification when you need to establish that a source exists.
 
 A prompt, model or tool change is judged on its own PR, and that verdict is the change's proof. Both arms run the same code path, so a case is comparable as written: `handledWhen` states the requirement in terms of the artifact. A suite whose cases are all thin-data or otherwise unscoreable ties on both arms and proves nothing.
 
@@ -232,39 +243,6 @@ skipped cases. It links to the workflow for failure details. Find the failed
 case and attempt there before deciding whether to fix the output or change an
 assertion. Only change an assertion if the behavior change is intended.
 
-## The case stability check
-
-The pairwise case stability workflow is paused. Leave
-`JUDGE_CASE_STABILITY_ENABLED` unset or false until pairwise runs resume. Case
-Scout cases are assertion cases now and need no stability verdict: a prod
-case lands in `active` only in a PR whose fix makes it pass, or the reviewer
-moves it to `knownFailing`.
-
-## Pass rule consistency
-
-A flaky case is not always the judge. When the assistant breaks a case's
-`handledWhen` rule in every reply, or meets it in only some, that is a problem
-in the agent, and the backlog for improving it. Every results file already holds
-both grading orders' reading of both replies, so this costs no run:
-
-```sh
-gh run download <saved pairwise run> -p 'case-stability-*'
-npm run eval:consistency -w packages/judge -- $(find <dir> -name '*results.json')
-```
-
-It prints one row per case: replies read, met, partly, not met and mixed. A
-reply is the value both grading orders agree on, else mixed. Re-check attempts
-count, and every saved run counts, VOID and CAN'T JUDGE ones included. Base and
-candidate replies are pooled only when both arms served the same commits, as in
-the stability check. When the saved run used different builds, only base replies are counted: pooled, a clean regression
-would read as an assistant that meets the rule half the time. Rows are sorted by
-the share of replies that met the rule, lowest first, so cases that never meet
-it and cases that meet it only some of the time come before cases that always
-do. There is no pass threshold. Cases a run did not select are skipped, and so
-is a case none of whose attempts was graded (the results file keeps only graded
-attempts); cases with no `handledWhen` are listed under **No pass rule**. Saved stability artifacts expire after 14 days (`judge-eval-results` after
-30), so download the runs you want to compare before then.
-
 ## Get results as an agent
 
 Read the guard's comment with `gh pr view <pr> --comments` (marker
@@ -277,29 +255,31 @@ Start with Vitest annotations. They show the evidence for an individual attempt,
 
 | Verdict             | Meaning                                                                                      |
 | ------------------- | -------------------------------------------------------------------------------------------- |
-| WORSE               | At least one case confirmed a material regression on the same criterion in two passes.       |
+| WORSE               | At least one case confirmed a material regression in two passes.                             |
 | BETTER              | At least one case read an improvement in all three first-pass attempts and nothing is WORSE. |
 | NO DIFFERENCE FOUND | Neither was confirmed. This does not prove equivalence.                                      |
 
-**What WORSE needs.** A case whose complete first pass confirms a regression (both grading orders, at least two of its three attempts) is run again: the re-check. The suite is WORSE only when the re-check confirms a regression on the same criterion, at least 5 of the 6 attempts read it worse and none reads it better, and that case and criterion are not on the noise list (`packages/judge/src/noiseList.ts`, readings that already repeated on runs where nothing changed). At most 4 cases a suite are re-checked; a re-check never runs against a candidate or a base that changed since the case's first pass. Improvements on other cases never offset a regression.
+**What WORSE needs.** A case whose complete first pass confirms a regression (at
+least two of its three attempts prefer the base) is run again: the re-check. The
+suite is WORSE only when the re-check confirms the regression, at least 5 of the
+6 attempts prefer the base and none prefers the candidate, and that case is not
+on the noise list (`packages/judge/src/noiseList.ts`, cases that already
+regressed on runs where nothing changed). At most 4 cases a suite are re-checked;
+a re-check never spends past that cap. Improvements on other cases never offset
+a regression.
 
-**A possible regression** is a first-pass regression the re-check did not confirm: not repeated, repeated weakly (under 5 of 6, or an attempt read it better), on the noise list, or not re-checked (over the cap, or the re-check could not run). The **Possible regressions** table lists each with its attempt counts. It is not WORSE, and it is not a pass either: read its attempts before deciding. A re-check that could not run, for any reason but the cap, makes the suite CAN'T JUDGE.
+**What BETTER needs.** Nothing re-checks an improvement, so it counts only when
+all three first-pass attempts prefer the candidate. An improvement read in two of
+three is not counted at all: a suite with only two-of-three improvements reads
+NO DIFFERENCE FOUND. A re-check's attempts never count toward an improvement.
 
-**What BETTER needs.** Nothing re-checks an improvement, so it counts only when both grading orders read it on the same criterion in all three first-pass attempts. **A possible improvement** is one read in two of the three: the **Possible improvements** table lists each with its attempt counts and evidence, and the results file carries it as `verdict.possibleImprovements`. It is never BETTER, so a suite with only possible improvements reads NO DIFFERENCE FOUND. A re-check's attempts never count toward an improvement.
+The two passes are not independent. They share the web, the grader and the moment, so a grader leaning or a steady difference between dev and a preview can repeat; the noise list is how a repeat like that is kept out of WORSE once it has been seen. The false rate behind this rule (roughly 2% to 8% of no-change suites of 9 to 13 cases and up to about 12% at 20, against 16 of 23 measured under the single-pass rule) is an estimate replayed from 23 suite comparisons, not a measurement.
 
-The two passes are not independent. They share the web, the grader and the moment, so a grader leaning or a steady difference between dev and a preview can repeat; the noise list is how a repeat like that is kept out of WORSE once it has been seen. A real regression that shows in about half of attempts usually reads as a possible regression, not WORSE. The false rate behind this rule (roughly 2% to 8% of no-change suites of 9 to 13 cases and up to about 12% at 20, against 16 of 23 measured under the single-pass rule) is an estimate replayed from 23 suite comparisons, not a measurement.
-
-A change must be observable in the outputs, not a preference about presentation. Read the cited case and evidence before deciding what to fix. A tie means both grading orders found no material difference. A disagreement between orders is reported separately.
+A change must be observable in the outputs, not a preference about presentation. Read the cited case and evidence before deciding what to fix.
 
 **VOID** means an arm changed under the suite while it ran: the candidate served a new commit, or dev deployed a change that reaches the suite. Nothing was compared; run it again on a still preview. The job summary's **Arm versions** table lists the commits each arm served.
 
-**CAN'T JUDGE** is an execution failure, not a quality verdict. One unjudged pair in either pass fails the suite, even when another case confirms a regression. A pair is unjudged if either arm cannot produce usable output or either grading order fails after its retries. A grading call whose answer does not parse, leaves out a criterion or meets a rate limit is tried up to 3 times, waiting as long as a rate limit's own `retry-after` header asks; any other grading error gets only the AI SDK's own retries. A judged tie is not a missing judgment. **Why pairs were not judged** counts, per suite, the attempts the base or the candidate failed to answer, the pairs the judge failed to grade, and the attempts a stop never ran: an arm that failed to answer is about that build, a judge that failed to grade is not. Read **Not judged attempts** for the case, attempt, side, run IDs and error. A grader error that used all 3 tries names each try's finish reason and input/output tokens: `length` is an answer cut off at the judge's output cap (128,000 tokens, thinking included) or, rarely, the context window, `content-filter` a model refusal, `stop` a finished answer that still did not parse or left out a criterion. A grader error that was never retried counts as `other error`. Fix the cause and run again.
-
-A first pass that judges no pairs, or a grader whose provider refuses its
-credentials, stops the invocation before it schedules more work. The
-**Stopped early** table names the side, the case and a fixed reason. A partial
-case fails its suite but does not stop the invocation. Neither a WORSE verdict
-nor a failure that recovers on retry stops it.
+**CAN'T JUDGE** is an execution failure, not a quality verdict. One unjudged pair in either pass fails the suite, even when another case confirms a regression. A pair is unjudged if either arm cannot produce usable output or the grader's call fails after its retries. A grader call whose answer does not parse or meets a rate limit is tried up to 3 times, waiting as long as a rate limit's `retry-after` header asks; any other grading error gets only the AI SDK's own retries. A judged `same` is not a missing judgment. **Why pairs were not judged** counts, per suite, the attempts the base or the candidate failed to answer and the pairs the judge failed to grade: an arm that failed to answer is about that build, a judge that failed to grade is not. Read **Not judged attempts** for the case, attempt, side, run IDs and error. A grader error that used all 3 tries names each try's finish reason and input/output tokens: `length` is an answer cut off at the judge's output cap (128,000 tokens, thinking included) or, rarely, the context window, `content-filter` a model refusal, `stop` a finished answer that still did not parse. A grader error that was never retried counts as `other error`. Fix the cause and run again.
 
 ## Code reference
 

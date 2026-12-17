@@ -243,9 +243,11 @@ describe('registerSuite', () => {
       createJudgeModel({
         env: { JUDGE_MODEL: 'anthropic/test' },
         resolveModel: () => 'judge-model',
-        generateObjectFn: async () => ({
-          object: { answer: 'clean' },
-          usage: {},
+        generate: async () => ({
+          output: { answer: 'clean' },
+          usage: { inputTokens: 1, outputTokens: 1 },
+          finishReason: 'stop',
+          tries: 1,
         }),
       }),
     )

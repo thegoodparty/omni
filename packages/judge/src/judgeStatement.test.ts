@@ -63,10 +63,18 @@ it('returns a negative finding as a judgment, not an error', async () => {
 })
 
 it('does not turn an invalid model answer into a negative finding', async () => {
-  answerWith('{"holds":"false","reason":"It does not give a fee."}')
-  await expect(
-    judgeStatement('States the permit fee.', { on: 'No fee listed.' }),
-  ).rejects.toMatchObject({
-    name: 'AI_NoObjectGeneratedError',
-  })
+  vi.useFakeTimers()
+  try {
+    answerWith('{"holds":"false","reason":"It does not give a fee."}')
+    const result = judgeStatement('States the permit fee.', {
+      on: 'No fee listed.',
+    }).then(
+      () => undefined,
+      (error: unknown) => error,
+    )
+    await vi.runAllTimersAsync()
+    expect(await result).toMatchObject({ name: 'GradingFailedError' })
+  } finally {
+    vi.useRealTimers()
+  }
 })

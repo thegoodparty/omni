@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { NOISE_LIST, noisyCriteria } from './noiseList'
+import { NOISE_LIST, isNoisyCase } from './noiseList'
 
 const REPO_ROOT = path.resolve(__dirname, '../../..')
 
@@ -19,7 +19,10 @@ const git = (args: string[]): string[] => {
 // nothing.
 describe('the noise list', () => {
   it('names only pairwise suites and cases that exist', () => {
-    for (const [suite, cases] of Object.entries(NOISE_LIST)) {
+    for (const entry of NOISE_LIST) {
+      const [suite, caseId] = entry.split('/')
+      expect(suite, entry).toBeDefined()
+      expect(caseId, entry).toBeDefined()
       const [file] = git([
         'grep',
         '-l',
@@ -27,31 +30,17 @@ describe('the noise list', () => {
         '--',
         `packages/gp-api/src/*/${suite}.eval.ts`,
       ])
-      expect(file, suite).toBeDefined()
-      for (const caseId of Object.keys(cases))
-        expect(
-          git(['grep', '-l', '-F', `id: '${caseId}'`, '--', String(file)]),
-          `${suite} / ${caseId}`,
-        ).toHaveLength(1)
+      expect(file, entry).toBeDefined()
+      expect(
+        git(['grep', '-l', '-F', `id: '${caseId}'`, '--', String(file)]),
+        entry,
+      ).toHaveLength(1)
     }
   })
 
-  it('names two runs for every entry', () => {
-    for (const cases of Object.values(NOISE_LIST))
-      for (const entries of Object.values(cases))
-        for (const { runs } of entries) {
-          expect(runs[0]).toMatch(/^\d+$/)
-          expect(runs[1]).toMatch(/^\d+$/)
-          expect(runs[0]).not.toBe(runs[1])
-        }
-  })
-
-  it('returns no criteria for a case it does not list', () => {
-    expect(noisyCriteria('priority_flow', 'not-a-case')).toEqual([])
-    expect(noisyCriteria('not_a_suite', 'a1-baseline')).toEqual([])
-    expect(noisyCriteria('top_community_issues', 'a1-baseline')).toEqual([
-      'task_success',
-      'user_utility',
-    ])
+  it('matches only the listed suite and case', () => {
+    expect(isNoisyCase('priority_flow', 'not-a-case')).toBe(false)
+    expect(isNoisyCase('not_a_suite', 'a1-baseline')).toBe(false)
+    expect(isNoisyCase('top_community_issues', 'a1-baseline')).toBe(true)
   })
 })
