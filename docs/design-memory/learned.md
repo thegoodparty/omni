@@ -302,6 +302,11 @@ Rule 78 came from the priority results "Who answered" redesign on
     same in every field. Use `DictationMicButton`; a field that must show
     Stop before recording starts keeps its own `IconButton` with the same
     look. Decided by Eugene 2026-12-16. (earned)
+83. The remove X on top of a photo or attachment is `IconButton
+    variant="neutral" size="small"` (32px, light circle) in the image's
+    top right corner, never a hand-built circle in white, red or dark. A
+    photo that is not saved yet needs no red to be removed. Decided by Eugene
+    2026-12-16. (earned)
 
 ---
 
