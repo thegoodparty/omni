@@ -6,6 +6,7 @@ import { Button } from '@styleguide'
 import {
   CalendarIcon,
   ClipboardListIcon,
+  ExternalLinkIcon,
   FileTextIcon,
   MapPinIcon,
   SendIcon,
@@ -14,6 +15,7 @@ import Body2 from '@shared/typography/Body2'
 import { useSnackbar } from 'helpers/useSnackbar'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import { clientRequest } from 'gpApi/typed-request'
+import { getMarketingUrl } from 'helpers/linkhelper'
 import { useProUpgradeWizard } from './ProUpgradeWizard'
 import { useProUpgradeCarry } from './proUpgradeCarryContext'
 
@@ -186,6 +188,25 @@ const FilingInstructionsStep = (): React.JSX.Element => {
           </Button>
         </div>
       </div>
+
+      <p className="mt-6 text-sm text-base-muted-foreground">
+        Have questions while you wait?{' '}
+        <Button asChild variant="link" size="inline">
+          <a
+            href={getMarketingUrl('/get-a-demo')}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={() =>
+              trackEvent(EVENTS.ProUpgrade.Compliance.ExpertContactOpened, {
+                surface: 'filing-instructions',
+              })
+            }
+          >
+            Talk to our team
+            <ExternalLinkIcon aria-hidden />
+          </a>
+        </Button>
+      </p>
 
       <div className="mt-8 flex flex-col-reverse gap-3 sm:flex-row sm:justify-between">
         <Button

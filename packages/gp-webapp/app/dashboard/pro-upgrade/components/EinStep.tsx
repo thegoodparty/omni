@@ -19,6 +19,8 @@ import {
   checkEinSanity,
   einIndicatorState,
 } from '@shared/inputs/EinSanityCheck'
+import { ExternalLinkIcon } from '@styleguide/components/ui/icons'
+import { getMarketingUrl } from 'helpers/linkhelper'
 import { EinHowToCollapsible } from './EinHowToCollapsible'
 import { useProUpgradeWizard } from './ProUpgradeWizard'
 
@@ -194,6 +196,24 @@ const EinStep = (): React.JSX.Element => {
         <span className="h-px flex-1 bg-base-border" />
       </div>
       <EinHowToCollapsible />
+      <p className="mt-4 text-sm text-base-muted-foreground">
+        No EIN yet?{' '}
+        <Button asChild variant="link" size="inline">
+          <a
+            href={getMarketingUrl('/get-a-demo')}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={() =>
+              trackEvent(EVENTS.ProUpgrade.Compliance.ExpertContactOpened, {
+                surface: 'ein',
+              })
+            }
+          >
+            Talk to our team
+            <ExternalLinkIcon aria-hidden />
+          </a>
+        </Button>
+      </p>
 
       <StepFooter>
         <Button
