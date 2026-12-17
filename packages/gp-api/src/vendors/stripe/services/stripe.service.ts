@@ -16,6 +16,7 @@ import {
   PurchaseIntentPayloadEntry,
 } from 'src/payments/payments.types'
 import { PurchaseType } from 'src/payments/purchase.types'
+import { PLAN_TAX_CODE } from '@/shared/util/planSalesTax.util'
 import { serializeError } from 'serialize-error'
 import { addHours, fromUnixTime, getUnixTime, subDays } from 'date-fns'
 import Stripe from 'stripe'
@@ -1075,6 +1076,15 @@ export class StripeService {
       // A plan buyer gets an invoice so Billing history can open Stripe's
       // hosted portal.
       ...(isPlan ? { invoice_creation: { enabled: true } } : {}),
+      // Stripe Tax places the buyer by billing address, and only charges
+      // where we hold a registration. Never set shipping_address_collection
+      // here: Stripe Tax would use the shipping address instead.
+      ...(payload.collectSalesTax
+        ? {
+            automatic_tax: { enabled: true },
+            billing_address_collection: 'required' as const,
+          }
+        : {}),
       // capture_method 'manual' is added only when the caller asked for a
       // hold (Win SMS hold billing), so every other checkout keeps its
       // immediate (automatic) capture. The GP ids go on the PaymentIntent as
@@ -1102,7 +1112,12 @@ export class StripeService {
               ...(payload.productDescription
                 ? { description: payload.productDescription }
                 : {}),
+              ...(payload.collectSalesTax ? { tax_code: PLAN_TAX_CODE } : {}),
             },
+            // Tax is added on top of the plan price (product call, 2026-12-17).
+            ...(payload.collectSalesTax
+              ? { tax_behavior: 'exclusive' as const }
+              : {}),
             unit_amount: Math.floor(payload.amount), // Stripe expects cents as integer
           },
           quantity: 1,

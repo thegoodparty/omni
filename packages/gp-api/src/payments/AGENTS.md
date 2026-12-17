@@ -63,6 +63,20 @@ saves the name and address entered at checkout to that customer. Nothing syncs
 GP profile name or email edits to Stripe (product call), and `receipt_email`
 is still the GP email.
 
+**Plan sales tax.** With `win_plan_sales_tax` on (read for the buyer at
+session creation), a `PLAN` session sets `automatic_tax`,
+`billing_address_collection: 'required'`, `tax_behavior: 'exclusive'` and the
+SaaS tax code (`shared/util/planSalesTax.util.ts`), and the route returns
+`collectsSalesTax` so the webapp renders Stripe's billing address element.
+Stripe Tax charges only where we hold a registration (California, from
+2027-01-01), and refuses `automatic_tax` until it is activated on the
+account, so keep the flag off in an environment until it is. Fulfillment
+stores the tax on `CampaignPlanPurchase.taxCents`; `amountCents` stays the
+total charged. Refunds are full PaymentIntent refunds, so tax comes back too.
+Never set `shipping_address_collection` on these sessions: Stripe Tax would
+use it instead of billing. Decision record:
+`docs/adr/2026-12-17-plan-sales-tax-by-billing-address-with-stripe-tax.md`.
+
 The GP ids go on the PaymentIntent as well as the session, because refunds,
 disputes and Stripe's payment list only see the intent:
 `payment_intent_data.metadata` carries `userId`, `campaignId`,
