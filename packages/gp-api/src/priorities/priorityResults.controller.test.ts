@@ -1,4 +1,5 @@
 import { useTestService } from '@/test-service'
+import { measureEventLoopReplay } from '@/shared/test-utils/eventLoopReplay'
 import { HttpStatus } from '@nestjs/common'
 import {
   beforeEach,
@@ -1823,9 +1824,14 @@ describe('GET /v1/priorities/:id read for a statewide district', () => {
     await createCodedSend(48, 0)
 
     const started = performance.now()
-    expect((await getReadStatus()).status).toBe(HttpStatus.OK)
-    await service.jobs.settle()
-    const res = await getReadStatus()
+    const res = await measureEventLoopReplay(
+      'statewide Civic read',
+      async () => {
+        expect((await getReadStatus()).status).toBe(HttpStatus.OK)
+        await service.jobs.settle()
+        return getReadStatus()
+      },
+    )
     expect(performance.now() - started).toBeLessThan(5000)
 
     // Six age bands and two sexes, every one heard, and the 11 areas
@@ -1845,7 +1851,10 @@ describe('GET /v1/priorities/:id read for a statewide district', () => {
     await createCodedSend(48, 0)
 
     const started = performance.now()
-    expect((await getResults()).status).toBe(HttpStatus.OK)
+    const res = await measureEventLoopReplay('statewide Civic results', () =>
+      getResults(),
+    )
+    expect(res.status).toBe(HttpStatus.OK)
     expect(performance.now() - started).toBeLessThan(5000)
     await service.jobs.settle()
 

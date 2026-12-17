@@ -320,6 +320,12 @@ jobs:
       - name: Test
         run: npm run test -w ${{ env.WORKSPACE }} -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
 
+      - name: Event-loop replay (informational)
+        if: matrix.shard == 1
+        continue-on-error: true
+        timeout-minutes: 5
+        run: node packages/gp-api/scripts/event-loop-replay.mjs
+
       # Every main push saves, so the newest entry tracks main's source and a
       # pull request only transforms what it changed. Pull requests do not
       # save: they can restore main's entries, and their own would only be

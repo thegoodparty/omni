@@ -9,8 +9,9 @@ import csvParser from 'csv-parser'
 import JSZip from 'jszip'
 import parseCsv from 'neat-csv'
 import { PinoLogger } from 'nestjs-pino'
-import { Readable, Transform, TransformCallback } from 'node:stream'
+import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
+import { setImmediate as nextTurn } from 'node:timers/promises'
 import { lastValueFrom } from 'rxjs'
 import { z } from 'zod'
 import { PeerlyBaseConfig } from '../config/peerlyBaseConfig'
@@ -48,6 +49,7 @@ const MAX_REPORT_SIZE = 104857600
 // scales with the file; the cap only stops a runaway download. A big job's
 // report already passes 60MB and keeps growing as an election nears.
 export const MAX_CDR_REPORT_BYTES = 524288000
+const CDR_PARSE_BATCH_BYTES = 64 * 1024
 
 // Inbound rows read 'received' in prod; anything that is not an outbound
 // row is kept rather than matched against that literal, so a vendor rename
@@ -201,32 +203,40 @@ export class PeerlyJobResultsService extends PeerlyBaseConfig {
     context: string,
   ): Promise<PeerlyCdrCsvRow[]> {
     const inboundRows: PeerlyCdrCsvRow[] = []
-    let streamedBytes = 0
     let rowCount = 0
     // axios does not enforce maxContentLength on a stream response, so the
     // cap is counted here as bytes arrive.
-    const byteCap = new Transform({
-      transform: (
-        chunk: Buffer,
-        _encoding: BufferEncoding,
-        callback: TransformCallback,
-      ) => {
-        streamedBytes += chunk.length
+    const batchInput = async function* (
+      chunks: AsyncIterable<Buffer | string>,
+    ) {
+      let streamedBytes = 0
+      let remaining = CDR_PARSE_BATCH_BYTES
+      for await (const chunk of chunks) {
+        const bytes = typeof chunk === 'string' ? Buffer.from(chunk) : chunk
+        streamedBytes += bytes.length
         if (streamedBytes > MAX_CDR_REPORT_BYTES) {
-          callback(
-            new BadGatewayException(
-              `Peerly ${context} file exceeds ${MAX_CDR_REPORT_BYTES} bytes`,
-            ),
+          throw new BadGatewayException(
+            `Peerly ${context} file exceeds ${MAX_CDR_REPORT_BYTES} bytes`,
           )
-          return
         }
-        callback(null, chunk)
-      },
-    })
+        let offset = 0
+        while (offset < bytes.length) {
+          // Buffered streams can keep synchronous parsing busy without I/O.
+          if (remaining === 0) {
+            await nextTurn()
+            remaining = CDR_PARSE_BATCH_BYTES
+          }
+          const end = Math.min(bytes.length, offset + remaining)
+          yield bytes.subarray(offset, end)
+          remaining -= end - offset
+          offset = end
+        }
+      }
+    }
     try {
       await pipeline(
         body,
-        byteCap,
+        batchInput,
         csvParser(),
         async (records: AsyncIterable<Record<string, string>>) => {
           for await (const record of records) {

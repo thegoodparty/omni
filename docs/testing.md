@@ -50,6 +50,25 @@ npx vitest run packages/gp-api/src/path/to/file.test.ts # single file
 npx vitest run --testNamePattern "name"                 # by test name
 ```
 
+### gp-api event-loop replay
+
+Shard 1 of `gp-api` CI reports the longest gap in a 10 ms heartbeat during
+the existing statewide Civic Panel route tests and a 61 MB synthetic Peerly
+report delivered over loopback HTTP. The advisory step leaves the required
+status unchanged. It reports gaps over 250 ms separately from correctness
+failures and uses a 90-second external deadline per test invocation, so a
+stalled worker cannot hide a timeout by preventing its own timers from running.
+
+On macOS or Linux, run `node packages/gp-api/scripts/event-loop-replay.mjs`
+after setting up gp-api for tests. Add `--eager` to run the diagnostic with
+prebuffered Peerly chunks instead. Historical validation used Civic Panel at
+`4ad69bbaed` and Peerly before #2968 at `92faaf116a`. Keep the step advisory
+until the runner results show enough headroom under normal CI load.
+
+The Peerly CDR stream yields before parsing its next 64 KiB batch so even
+prebuffered outbound rows leave room for other tasks. The existing total-byte
+cap and row validation still apply.
+
 ## Agent evals
 
 See [Writing agent evals](agent-evals.md) for known-answer and pairwise suites.
