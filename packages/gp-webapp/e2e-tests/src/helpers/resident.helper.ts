@@ -243,7 +243,15 @@ export const verifyResidentPhone = async (
     await dialog
       .getByRole('textbox', { name: /enter verification code/i })
       .fill(CLERK_TEST_PHONE_OTP_CODE)
-    await dialog.getByRole('button', { name: /^continue$/i }).click()
+    // Clerk auto-submits the sixth digit and closes the modal before a click
+    // can land, so the click is offered only while the prompt is still up: a
+    // modal that already closed means Clerk accepted the code on its own.
+    const continueButton = dialog.getByRole('button', { name: /^continue$/i })
+    const stillOpen = await continueButton
+      .waitFor({ state: 'visible', timeout: 3_000 })
+      .then(() => true)
+      .catch(() => false)
+    if (stillOpen) await continueButton.click()
     await expect(prompt).toBeHidden({ timeout: 30_000 })
     await expect(codeInput).toBeVisible({ timeout: 30_000 })
   }
