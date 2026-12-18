@@ -25,6 +25,7 @@ const baseUser: User = {
   personId: null,
   residentPersonId: null,
   peerlyAgentId: null,
+  phoneVerifiedAt: null,
 }
 
 const adminUser: User = {

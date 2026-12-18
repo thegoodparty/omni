@@ -19,6 +19,7 @@ import {
   ResidentMatchRequestSchema,
   ResidentMatchResponseSchema,
   ResidentPanelsResponseSchema,
+  ResidentPhoneSyncResponseSchema,
   ResidentProfileLookupResponseSchema,
   ResidentProfileUpsertResponseSchema,
   ResidentProfileWriteRequestSchema,
@@ -28,6 +29,7 @@ import {
   type ResidentMatchRequest,
   type ResidentMatchResponse,
   type ResidentPanelsResponse,
+  type ResidentPhoneSyncResponse,
   type ResidentProfileLookupResponse,
   type ResidentProfileUpsertResponse,
   type ResidentProfileWriteRequest,
@@ -50,7 +52,9 @@ import { ResidentMatchService } from './services/residentMatch.service'
 // `profile` is the onboarding step behind the join, on the same three gates
 // plus one of its own: the caller must hold a CivicPanelMembership on that
 // office's panel. The profile is written for the session's own user, so no
-// route here takes a user id at all.
+// route here takes a user id at all. `phone` is the same gate: the resident
+// verifies a number in Clerk and this copies Clerk's verified primary across,
+// so the request carries no phone at all.
 @Controller('resident-join')
 @UsePipes(ZodValidationPipe)
 @UseInterceptors(ZodResponseInterceptor)
@@ -115,6 +119,22 @@ export class ResidentJoinController {
     @ReqUser() user: User,
   ): Promise<ResidentProfileUpsertResponse> {
     return this.residentJoin.saveProfile(body, user)
+  }
+
+  // The phone step. The resident verified a number in Clerk, on their own
+  // signed-in account; this route reads Clerk's verified primary and records
+  // it. POST rather than PUT because it writes whatever Clerk currently holds
+  // rather than replacing a client-supplied value, and there is no phone field
+  // in the body: a typed number is not evidence.
+  @Post('phone')
+  @HttpCode(HttpStatus.OK)
+  @ResponseSchema(ResidentPhoneSyncResponseSchema)
+  async syncPhone(
+    @Body(new ZodValidationPipe(ResidentJoinRequestSchema))
+    body: ResidentJoinRequest,
+    @ReqUser() user: User,
+  ): Promise<ResidentPhoneSyncResponse> {
+    return this.residentJoin.syncPhone(body.officeSlug, user)
   }
 
   // The match step behind the address. One route for both halves, because both

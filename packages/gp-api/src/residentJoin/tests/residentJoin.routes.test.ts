@@ -616,6 +616,7 @@ describe('GET /v1/resident-join/profile', () => {
 
     expect(res.status).toBe(200)
     expect(res.data.profile).toBeNull()
+    expect(res.data.phone).toBeNull()
   })
 
   it('reads back exactly what the write stored', async () => {

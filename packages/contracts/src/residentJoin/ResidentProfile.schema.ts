@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { zCoerceDate } from '../shared/Date.schema'
 import { ZipSchema } from '../shared/Zip.schema'
+import { ResidentPhoneSchema } from './ResidentPhone.schema'
 
 // A resident's address, captured through Google Places but stored as the
 // components rather than the formatted string: the formatted line is a display
@@ -70,8 +71,14 @@ export type ResidentProfile = z.infer<typeof ResidentProfileSchema>
 // which is a different thing from this office holding consent: a resident who
 // joins a second office reads back their address with null consent and is sent
 // through the step again, without being asked for the address twice.
+//
+// `phone` is the resident's verified phone, null when they have not verified
+// one. It is a fact about the person — one per account, not per office — so a
+// second office reads back the same number; a number typed at sign-up has no
+// verification and reads as null here.
 export const ResidentProfileLookupResponseSchema = z.object({
   profile: ResidentProfileSchema.nullable(),
+  phone: ResidentPhoneSchema.nullable(),
 })
 export type ResidentProfileLookupResponse = z.infer<
   typeof ResidentProfileLookupResponseSchema

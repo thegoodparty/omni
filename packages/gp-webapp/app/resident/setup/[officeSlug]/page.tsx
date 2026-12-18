@@ -27,21 +27,29 @@ export const dynamic = 'force-dynamic'
 // refuse to save anything must not say whether the office exists.
 //
 // The steps live here rather than in the URL because they are one task with one
-// answer each: where the resident lives, and which person in the voter file
-// they are. `SETUP_STEPS` in `ResidentSetup` is the model, and the page only
-// decides where to start.
+// answer each: a phone number Clerk verifies, where the resident lives, and
+// which person in the voter file they are. `SETUP_STEPS` in `ResidentSetup` is
+// the model, and the page only decides where to start.
 //
-// The gate is consent for THIS office, not "does a profile exist". The address
-// is a fact about the person and is stored once, but consent is an agreement
-// with one office: a resident who joined a second office has a profile already,
-// and must still be asked to agree to the second one. The form is pre-filled
-// with the address they already gave, so the only new answer is the consent.
+// A phone number not verified on this account is the first gate. Nothing below
+// it can be corroborated without one, and the address step asks the resident to
+// agree to be contacted, which is a promise worth nothing at a number nobody
+// proved they hold. `phone.verifiedAt` non-null is the read: gp-api only records
+// a stamped row for a number Clerk answered `verified` for.
 //
-// A resident who HAS given consent for this office starts at the match step
-// instead, which is the answer to the question consent unlocks. That step asks
-// the match endpoint, which replies `settled` to a resident who already
-// answered anywhere and forwards them on to their shell, so this page never has
-// to read `residentPersonId` to know whether a question is left.
+// The gate after that is consent for THIS office, not "does a profile exist".
+// The address is a fact about the person and is stored once, but consent is an
+// agreement with one office: a resident who joined a second office has a
+// profile already, and must still be asked to agree to the second one. The form
+// is pre-filled with the address they already gave, so the only new answer is
+// the consent.
+//
+// A resident who has verified their phone AND given consent for this office
+// starts at the match step instead, which is the answer to the question consent
+// unlocks. That step asks the match endpoint, which replies `settled` to a
+// resident who already answered anywhere and forwards them on to their shell,
+// so this page never has to read `residentPersonId` to know whether a question
+// is left.
 //
 // A profile read that FAILS is not the same as one that returns nothing. The
 // write is an upsert, so rendering the empty form at somebody who already
@@ -95,13 +103,15 @@ export default async function ResidentSetupPage({
     )
   }
   const profile = existing.data.profile
+  const phoneVerified = existing.data.phone?.verifiedAt != null
+  const initialStep = !phoneVerified ? 1 : profile?.consentAcceptedAt ? 3 : 2
 
   return (
     <ResidentSetup
       officeSlug={officeSlug}
       officeName={office.officeName ?? 'your elected official'}
       initialAddress={profile}
-      initialStep={profile?.consentAcceptedAt ? 2 : 1}
+      initialStep={initialStep}
     />
   )
 }

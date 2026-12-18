@@ -34,6 +34,7 @@ const mockUser: User = {
   personId: null,
   residentPersonId: null,
   peerlyAgentId: null,
+  phoneVerifiedAt: null,
 }
 
 const mockCampaign = {

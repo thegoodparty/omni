@@ -51,6 +51,11 @@ vi.mock('./ResidentMatchStep', () => ({
     <div data-testid="resident-match-step">{officeSlug}</div>
   ),
 }))
+// The phone step drives Clerk's phone resources on the client. This suite is
+// about which step the page starts on, so the step is a labelled stub here.
+vi.mock('./ResidentPhoneForm', () => ({
+  default: () => <div data-testid="resident-phone-step" />,
+}))
 
 // The setup stepper scrolls the window back to the top on every step change,
 // which is a design rule, not something jsdom implements.
@@ -73,6 +78,11 @@ const ANSWERS = {
   googlePlaceId: null,
   consentVersion: 'placeholder-v1',
   consentAcceptedAt: new Date(),
+}
+
+const VERIFIED_PHONE = {
+  number: '+15551234567',
+  verifiedAt: new Date(),
 }
 
 // The page renders a step or it exits; either way the test sees one or the
@@ -99,21 +109,22 @@ beforeEach(() => {
   auth.mockResolvedValue({ userId: 'user_1' })
   unAuthFetch.mockResolvedValue({ office })
   getCurrentUserResidentPanels.mockResolvedValue([office])
-  serverRequest.mockResolvedValue({ ok: true, data: { profile: null } })
+  serverRequest.mockResolvedValue({
+    ok: true,
+    data: { profile: null, phone: null },
+  })
 })
 
 describe('ResidentSetupPage', () => {
   // This page is the ONE place that decides whether a resident still owes a
   // step, which is why every join path can point at it unconditionally: the
   // landing page, the panel's POST and a resident returning to their link all
-  // come here, and only somebody with no saved profile sees the form.
-  it('starts a resident who has answered nothing at the address step', async () => {
+  // come here, and only somebody who owes no step reaches the match.
+  it('starts a resident who has answered nothing at the phone step', async () => {
     await renderPage()
 
-    expect(
-      screen.getByRole('heading', { name: 'Where do you live?' }),
-    ).toBeVisible()
-    expect(screen.getByTestId('resident-address-form')).toBeVisible()
+    expect(screen.getByTestId('resident-phone-step')).toBeVisible()
+    expect(screen.queryByTestId('resident-address-form')).toBeNull()
     expect(screen.queryByTestId('resident-match-step')).toBeNull()
   })
 
@@ -158,11 +169,15 @@ describe('ResidentSetupPage', () => {
   })
 
   // Consent for this office is what the match step's question is unlocked by,
-  // so a resident who has given it starts there. The match step itself reads
+  // so a resident who has given it (and verified a phone, which everything
+  // after the phone step is gated on) starts there. The match step itself reads
   // whether a question is left: an answered resident is `settled` and forwarded
   // on, which is why this page does not read `residentPersonId`.
   it('starts a resident who consented for this office at the match step', async () => {
-    serverRequest.mockResolvedValue({ ok: true, data: { profile: ANSWERS } })
+    serverRequest.mockResolvedValue({
+      ok: true,
+      data: { profile: ANSWERS, phone: VERIFIED_PHONE },
+    })
 
     expect(await renderPage()).toBeNull()
     expect(screen.getByTestId('resident-match-step')).toBeVisible()
@@ -183,6 +198,7 @@ describe('ResidentSetupPage', () => {
           consentVersion: null,
           consentAcceptedAt: null,
         },
+        phone: VERIFIED_PHONE,
       },
     })
 
@@ -195,12 +211,63 @@ describe('ResidentSetupPage', () => {
     expect(screen.queryByTestId('resident-match-step')).toBeNull()
   })
 
+  // The phone is the first gate: nothing below it can be corroborated without
+  // a number the resident does not simply type into gp-api. A verified number
+  // is the only one that counts.
+  it('sends a resident with a verified phone but no consent for THIS office to the address step', async () => {
+    serverRequest.mockResolvedValue({
+      ok: true,
+      data: {
+        profile: { ...ANSWERS, consentAcceptedAt: null },
+        phone: VERIFIED_PHONE,
+      },
+    })
+
+    expect(await renderPage()).toBeNull()
+    expect(screen.getByTestId('resident-address-form')).toBeVisible()
+    expect(screen.queryByTestId('resident-match-step')).toBeNull()
+  })
+
+  it('sends a resident with no consent and no verified phone to the phone step', async () => {
+    serverRequest.mockResolvedValue({
+      ok: true,
+      data: {
+        profile: { ...ANSWERS, consentAcceptedAt: null },
+        phone: null,
+      },
+    })
+
+    expect(await renderPage()).toBeNull()
+    expect(screen.getByTestId('resident-phone-step')).toBeVisible()
+    expect(screen.queryByTestId('resident-address-form')).toBeNull()
+  })
+
+  // Consent for one office is not a reason to skip the phone step: the number
+  // is a fact about the resident's account, not about the office, so an
+  // unverified one (here, a row with no stamp) still owes the step.
+  it('sends a resident who consented here but has no verified phone to the phone step', async () => {
+    serverRequest.mockResolvedValue({
+      ok: true,
+      data: {
+        profile: ANSWERS,
+        phone: { number: '+15551234567', verifiedAt: null },
+      },
+    })
+
+    expect(await renderPage()).toBeNull()
+    expect(screen.getByTestId('resident-phone-step')).toBeVisible()
+    expect(screen.queryByTestId('resident-match-step')).toBeNull()
+  })
+
   // The inverse of the org switcher's rule, from the same helper: onboarding is
   // the setup page and the shell is where an org lives. A resident who finished
   // the match is forwarded by the match step, and the shell stays the only
   // place an org is.
   it('is never the shell: finishing the flow is the match step forwarding on', async () => {
-    serverRequest.mockResolvedValue({ ok: true, data: { profile: ANSWERS } })
+    serverRequest.mockResolvedValue({
+      ok: true,
+      data: { profile: ANSWERS, phone: VERIFIED_PHONE },
+    })
 
     const destination = await renderPage()
 
@@ -220,6 +287,7 @@ describe('ResidentSetupPage', () => {
     expect(screen.getByRole('alert')).toHaveTextContent(
       'We couldn\u2019t load what you saved. Refresh the page to try again.',
     )
+    expect(screen.queryByTestId('resident-phone-step')).toBeNull()
     expect(screen.queryByTestId('resident-address-form')).toBeNull()
     expect(screen.queryByTestId('resident-match-step')).toBeNull()
   })

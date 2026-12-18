@@ -79,6 +79,7 @@ const userDefaults = {
   personId: null,
   residentPersonId: null,
   peerlyAgentId: null,
+  phoneVerifiedAt: null,
 }
 
 const mockUser: User = {

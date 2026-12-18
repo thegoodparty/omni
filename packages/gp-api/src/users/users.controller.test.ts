@@ -32,6 +32,7 @@ const mockUser: User = {
   personId: null,
   residentPersonId: null,
   peerlyAgentId: null,
+  phoneVerifiedAt: null,
 }
 
 function getGuards(methodName: keyof UsersController) {

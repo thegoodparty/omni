@@ -12,6 +12,20 @@ vi.mock('next/navigation', () => ({
   useRouter: () => ({ replace }),
 }))
 
+// The phone step drives Clerk's phone resources; the flow under test is the
+// step model, so the step is stubbed to its one callback.
+vi.mock('./ResidentPhoneForm', () => ({
+  default: ({ onVerified }: { onVerified: () => void }) => (
+    <button
+      type="button"
+      data-testid="stub-phone-verified"
+      onClick={onVerified}
+    >
+      stub phone
+    </button>
+  ),
+}))
+
 // The stepper scrolls the window back to the top on every step change, which
 // is a design rule, not something jsdom implements.
 window.scrollTo = vi.fn()
@@ -67,7 +81,7 @@ const fillAddress = async (user: ReturnType<typeof userEvent.setup>) => {
   await user.click(screen.getByRole('option', { name: 'NC' }))
 }
 
-const renderSetup = (initialStep: 1 | 2 = 1) =>
+const renderSetup = (initialStep: 1 | 2 | 3 = 1) =>
   render(
     <ResidentSetup
       officeSlug="eo-city-council"
@@ -78,10 +92,10 @@ const renderSetup = (initialStep: 1 | 2 = 1) =>
   )
 
 describe('ResidentSetup', () => {
-  // The whole onboarding, in one page and one stepper: address and consent,
-  // then "Is this you?", then the shell. This is the flow the resident walks,
-  // so it is asserted as one walk rather than one step at a time.
-  it('walks a resident from the address through the match to the shell', async () => {
+  // The whole onboarding, in one page and one stepper: phone, address and
+  // consent, then "Is this you?", then the shell. This is the flow the resident
+  // walks, so it is asserted as one walk rather than one step at a time.
+  it('walks a resident from the phone through the address and the match to the shell', async () => {
     const user = userEvent.setup()
     const writes: unknown[] = []
     api.mock('PUT /v1/resident-join/profile', ({ body }) => {
@@ -94,18 +108,25 @@ describe('ResidentSetup', () => {
       'aria-valuenow',
       '1',
     )
+    expect(screen.getByRole('progressbar')).toHaveAttribute(
+      'aria-valuetext',
+      'Step 1 of 3',
+    )
+    await user.click(screen.getByTestId('stub-phone-verified'))
+
+    // The address is step two of the same page, not a new URL.
     await fillAddress(user)
     await user.click(screen.getByTestId('resident-consent'))
     await user.click(screen.getByTestId('resident-address-submit'))
 
-    // The match is step two of the same page, not a new URL.
+    // The match is step three of the same page, not a new URL.
     expect(await screen.findByText('Jane Doe')).toBeInTheDocument()
     expect(
       screen.getByRole('heading', { name: 'Is this you?' }),
     ).toBeInTheDocument()
     expect(screen.getByRole('progressbar')).toHaveAttribute(
       'aria-valuenow',
-      '2',
+      '3',
     )
     expect(writes).toEqual([
       expect.objectContaining({
@@ -130,7 +151,7 @@ describe('ResidentSetup', () => {
 
   // Consent is per office. A resident of two offices who has agreed to the
   // first arrives with their address pre-filled and still owes the second
-  // office's consent, which is what the first step is: the form, with the
+  // office's consent, which is what the address step is: the form, with the
   // address already in it.
   it('starts a second office at the address step, with the address pre-filled', () => {
     render(
@@ -147,7 +168,7 @@ describe('ResidentSetup', () => {
           consentVersion: null,
           consentAcceptedAt: null,
         }}
-        initialStep={1}
+        initialStep={2}
       />,
     )
 
@@ -159,13 +180,31 @@ describe('ResidentSetup', () => {
   // A resident who consented for this office already starts at the match,
   // which is the question that consent unlocks.
   it('starts a resident who already consented here at the match step', async () => {
-    renderSetup(2)
+    renderSetup(3)
 
     expect(await screen.findByText('Jane Doe')).toBeInTheDocument()
     expect(screen.getByRole('progressbar')).toHaveAttribute(
       'aria-valuenow',
-      '2',
+      '3',
     )
     expect(screen.queryByTestId('resident-address-form')).toBeNull()
+  })
+
+  // The phone comes first, before the address and before anything is compared:
+  // it is the second channel a match can be corroborated against.
+  it('starts a resident with no verified phone at the phone step, and verifying advances to the address', async () => {
+    const user = userEvent.setup()
+    renderSetup()
+
+    expect(screen.getByTestId('stub-phone-verified')).toBeInTheDocument()
+    expect(screen.queryByTestId('resident-address-form')).toBeNull()
+
+    await user.click(screen.getByTestId('stub-phone-verified'))
+
+    expect(await screen.findByTestId('resident-address-form')).toBeVisible()
+    expect(screen.getByRole('progressbar')).toHaveAttribute(
+      'aria-valuetext',
+      'Step 2 of 3',
+    )
   })
 })

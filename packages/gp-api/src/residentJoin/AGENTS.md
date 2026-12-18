@@ -10,6 +10,7 @@ answers their onboarding steps. Two resources, one module:
 | `GET /v1/resident-join/panels`  | session | nothing (every panel seat the caller holds)                           |
 | `GET /v1/resident-join/profile` | session | nothing                                                               |
 | `PUT /v1/resident-join/profile` | session | the caller's one `ResidentProfile` row, and this panel's seat consent |
+| `POST /v1/resident-join/phone`  | session | `User.phone` and `User.phoneVerifiedAt`, from Clerk's verified primary |
 | `POST /v1/resident-join/match`  | session | `User.residentPersonId`, on an explicit reject or nobody to show      |
 
 - **A resident belongs to the panel, not the organization.** Their seat is a
@@ -64,6 +65,19 @@ answers their onboarding steps. Two resources, one module:
   Nothing here writes an `OrganizationMembership` row at all. The response role
   literal is the enum's transitional `resident` value, which the contract
   migration drops.
+- **The phone is verified by Clerk, then read by the server.** The resident
+  verifies a phone number in Clerk on their already-signed-in account, and
+  `POST /v1/resident-join/phone` reads Clerk's verified PRIMARY number and
+  writes `User.phone` + `User.phoneVerifiedAt`. The request carries no phone
+  field at all: a number typed into a form is not evidence, and the `confirm`
+  gate must never accept one. Only a primary whose Clerk verification status
+  is `verified` is accepted; anything else is a 400, and a number that was
+  merely typed at sign-up stays with a null stamp. The phone is a fact about
+  the person (one per account, not per office), so it sits on `User` and every
+  office reads the same one — and `GET profile` returns it, or null when none
+  is verified. Confirming a voter-file match is STILL refused in this PR: a
+  verified phone is the second channel it needs, but turning it on is a
+  follow-up.
 - **The address is per user; the consent is per panel.** `ResidentProfile` is
   one row per person and holds only the address, because a resident who joins a
   second panel has not moved. `CivicPanelMembership.consentVersion` and
@@ -197,5 +211,6 @@ new Date()` server-side, on the caller's panel seat for that office. A
 
 The page and its copy live in gp-webapp (`app/join/` is the one public
 landing page; the onboarding is one page with a `SETUP_STEPS` stepper —
-address-and-consent, then the match — and the shell is under `app/resident/`);
-the product map entry is gp-api's `product-knowledge/productMap.ts`.
+phone-verification, then address-and-consent, then the match — and the shell
+is under `app/resident/`); the product map entry is gp-api's
+`product-knowledge/productMap.ts`.
