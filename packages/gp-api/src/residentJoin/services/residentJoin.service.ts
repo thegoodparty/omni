@@ -1,14 +1,18 @@
 import {
+  BadGatewayException,
   BadRequestException,
+  Inject,
   Injectable,
   NotFoundException,
 } from '@nestjs/common'
+import { ClerkClient } from '@clerk/backend'
 import {
   SERVE_CIVIC_PANEL_SIGN_UP_FLAG,
   type ResidentJoinOffice,
   type ResidentJoinLookupResponse,
   type ResidentJoinResponse,
   type ResidentPanelsResponse,
+  type ResidentPhoneSyncResponse,
   type ResidentProfileLookupResponse,
   type ResidentProfileUpsertResponse,
   type ResidentProfileWriteRequest,
@@ -28,6 +32,8 @@ import { isUniqueConstraintError } from '@/prisma/util/prismaErrors.util'
 import { FeaturesService } from '@/features/services/features.service'
 import { OrganizationsService } from '@/organizations/services/organizations.service'
 import { getUserFullName } from '@/users/util/users.util'
+import { CLERK_CLIENT_PROVIDER_TOKEN } from '@/vendors/clerk/providers/clerk-client.provider'
+import { clerkCall } from '@/vendors/clerk/util/clerkCall.util'
 
 type ResidentJoinableOffice = {
   organization: Organization
@@ -63,6 +69,8 @@ export class ResidentJoinService extends createPrismaBase(
     private readonly features: FeaturesService,
     private readonly organizations: OrganizationsService,
     private readonly contactStatus: ContactStatusService,
+    @Inject(CLERK_CLIENT_PROVIDER_TOKEN)
+    private readonly clerkClient: ClerkClient,
   ) {
     super()
   }
@@ -187,7 +195,7 @@ export class ResidentJoinService extends createPrismaBase(
     const { panelId } = await this.assertResident(officeSlug, user, {
       cached: true,
     })
-    const [profile, seat] = await Promise.all([
+    const [profile, seat, phoneRow] = await Promise.all([
       this.client.residentProfile.findUnique({
         where: { userId: user.id },
         select: RESIDENT_PROFILE_SELECT,
@@ -198,14 +206,25 @@ export class ResidentJoinService extends createPrismaBase(
         },
         select: { consentVersion: true, consentAcceptedAt: true },
       }),
+      this.client.user.findUnique({
+        where: { id: user.id },
+        select: { phone: true, phoneVerifiedAt: true },
+      }),
     ])
-    if (!profile) return { profile: null }
+    // Only a verified number crosses: a number typed into a form has no
+    // stamp and reads as null, so a later step can treat this as evidence.
+    const phone =
+      phoneRow?.phoneVerifiedAt && phoneRow.phone
+        ? { number: phoneRow.phone, verifiedAt: phoneRow.phoneVerifiedAt }
+        : null
+    if (!profile) return { profile: null, phone }
     return {
       profile: {
         ...profile,
         consentVersion: seat?.consentVersion ?? null,
         consentAcceptedAt: seat?.consentAcceptedAt ?? null,
       },
+      phone,
     }
   }
 
@@ -257,6 +276,53 @@ export class ResidentJoinService extends createPrismaBase(
         consentAcceptedAt: seat.consentAcceptedAt,
       },
     }
+  }
+
+  // Copies a phone the resident verified in Clerk onto their account. Clerk
+  // holds the proof: the number is typed on the already-signed-in resident's
+  // own Clerk profile and verified there by SMS, and the request carries no
+  // phone at all — a typed number is not evidence. Only Clerk's PRIMARY phone
+  // and only when Clerk says it is verified: a number merely sitting on the
+  // account proves nothing.
+  //
+  // Idempotent: a resident who already verified this number gets the same
+  // answer back, and the stamp is refreshed rather than refused.
+  async syncPhone(
+    officeSlug: string,
+    user: User,
+  ): Promise<ResidentPhoneSyncResponse> {
+    // The uncached gate, like the profile write: this authorises a real column
+    // write and must see a panel the moment it closes.
+    await this.assertResident(officeSlug, user, { cached: false })
+    if (!user.clerkId) {
+      throw new BadGatewayException('Could not read your phone number')
+    }
+    const { clerkId } = user
+    const clerkUser = await clerkCall(
+      'users.getUser',
+      { 'clerk.user_id': clerkId },
+      () => this.clerkClient.users.getUser(clerkId),
+    ).catch((err: Error) => {
+      this.logger.error(
+        { err, userId: user.id },
+        'Failed to read Clerk user for phone sync',
+      )
+      throw new BadGatewayException('Could not read your phone number')
+    })
+    // Clerk's own E.164 number, and Clerk has verified it: taken as-is, the way
+    // ClerkAuthService.nativePhoneOf does. An unverified primary is normal on
+    // the dev Clerk instance and must not count.
+    const primary = clerkUser.primaryPhoneNumber
+    if (!primary?.phoneNumber || primary.verification?.status !== 'verified') {
+      throw new BadRequestException('Verify your phone number first')
+    }
+    const number = primary.phoneNumber
+    const verifiedAt = new Date()
+    await this.client.user.update({
+      where: { id: user.id },
+      data: { phone: number, phoneVerifiedAt: verifiedAt },
+    })
+    return { phone: { number, verifiedAt } }
   }
 
   // The write line for a resident profile: the caller must hold a

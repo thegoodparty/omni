@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import type { AxiosInstance } from 'axios'
-import type { Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
 import {
   generateTestUserData,
+  uniquePhone,
   withGatewayRetry,
   DEFAULT_TEST_RACE,
   type TestUser,
@@ -174,9 +175,9 @@ export const residentJoinUrl = (officeSlug: string): string =>
   `/join/${encodeURIComponent(officeSlug)}`
 
 /**
- * The resident's onboarding stepper. One page for both steps — the address and
- * consent first, the match second — so a resident moves through them without
- * the URL changing.
+ * The resident's onboarding stepper. One page for all three steps — the phone
+ * verification first, the address and consent second, the match third — so a
+ * resident moves through them without the URL changing.
  */
 export const residentSetupUrl = (officeSlug: string): string =>
   `/resident/setup/${encodeURIComponent(officeSlug)}`
@@ -187,6 +188,43 @@ export const residentSetupUrl = (officeSlug: string): string =>
  */
 export const residentShellUrl = (officeSlug: string): string =>
   `/resident/${encodeURIComponent(officeSlug)}`
+
+// Clerk's fixed verification code for a test phone number on a dev instance.
+// Any fictional NANP number (555-0100 to 555-0199) takes it and receives no
+// real SMS; `uniquePhone` from `@goodparty_org/test-users` mints exactly that
+// block. Mirrors `CLERK_TEST_OTP_CODE` in clerk.helper.ts, which is for
+// `+clerk_test` emails.
+export const CLERK_TEST_PHONE_OTP_CODE = '424242'
+
+/**
+ * The phone step a resident owes before anything else at /resident/setup: a
+ * number typed into the step's own field, a code Clerk never actually sends
+ * (the number is fictional and the dev instance is in test mode), and the
+ * fixed code that verifies it. The number is verified by Clerk on the resident's
+ * own signed-in account; the step then asks gp-api to read the verified primary
+ * back and record it.
+ */
+export const verifyResidentPhone = async (
+  page: Page,
+  phone: string = uniquePhone(),
+): Promise<string> => {
+  await page.locator('#resident-phone').fill(phone)
+  await page.getByTestId('resident-phone-send').click()
+  const codeInput = page.getByTestId('resident-phone-otp-input')
+  await expect(codeInput).toBeVisible({ timeout: 30_000 })
+  await codeInput.fill(CLERK_TEST_PHONE_OTP_CODE)
+  await page.getByTestId('resident-phone-verify').click()
+  return phone
+}
+
+// The (XXX) XXX-XXXX shape the people read renders a resident's cell phone in
+// (databricksVoterSql.util's resident_cell_phone), from the 10 digits a
+// `uniquePhone()` value carries. Mirrored here because the e2e workspace
+// cannot import gp-api's SQL builder.
+export const formattedCellPhone = (phone: string): string => {
+  const digits = phone.replace(/\D/g, '').slice(-10)
+  return `(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`
+}
 
 /**
  * A resident identity with no campaign of its own. The sign-up creates the

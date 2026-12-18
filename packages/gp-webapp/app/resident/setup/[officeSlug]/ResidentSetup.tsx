@@ -5,19 +5,26 @@ import { Stepper } from '@styleguide'
 import type { ResidentProfile } from '@goodparty_org/contracts'
 import ResidentAddressForm from './ResidentAddressForm'
 import ResidentMatchStep from './ResidentMatchStep'
+import ResidentPhoneForm from './ResidentPhoneForm'
 
 // The resident's onboarding for one office, as one page with a step model
 // behind it rather than a route per step.
 //
-// Two steps, in this order, because each answers a different question and the
-// second reads the first: where you live (with this office's consent, which is
-// the same answer — may we write to you there), then "Is this you?", whose
-// match runs against the address just saved.
+// Three steps, in this order, because each answers a different question and
+// every step reads the one before it: a phone number Clerk verifies (the
+// second channel a match can be corroborated against, so it comes before
+// anything is compared), then where you live (with this office's consent,
+// which is the same answer — may we write to you there), then "Is this you?",
+// whose match runs against the address just saved and the phone just verified.
 //
 // The stepper draws only when there is more than one step (design rule 38: a
 // one-step flow has no stepper). It is shown from the first step because the
-// resident can see how much is left, which is what a two-step flow is for.
-export const SETUP_STEPS = ['Where you live', 'Is this you?'] as const
+// resident can see how much is left, which is what a three-step flow is for.
+export const SETUP_STEPS = [
+  'Where can we reach you?',
+  'Where you live',
+  'Is this you?',
+] as const
 
 export default function ResidentSetup({
   officeSlug,
@@ -28,11 +35,11 @@ export default function ResidentSetup({
   officeSlug: string
   officeName: string
   initialAddress: ResidentProfile | null
-  // Which step this office still owes. Consent for THIS office is the gate: a
-  // resident who agreed to another office has an address to pre-fill and still
-  // owes this office's consent, so they start at the first step and the second
-  // one is the match that consent unlocks.
-  initialStep: 1 | 2
+  // Which step this office still owes. Consent for THIS office gates the
+  // address, and a verified phone gates the address: a resident who agreed to
+  // another office has an address to pre-fill and still owes this office's
+  // consent, and one with no verified phone owes that before anything else.
+  initialStep: 1 | 2 | 3
 }): React.JSX.Element {
   const [currentStep, setCurrentStep] = useState(initialStep)
   const stepRef = useRef<HTMLDivElement>(null)
@@ -56,11 +63,17 @@ export default function ResidentSetup({
         />
         <div ref={stepRef}>
           {currentStep === 1 ? (
+            <ResidentPhoneForm
+              officeSlug={officeSlug}
+              officeName={officeName}
+              onVerified={() => setCurrentStep(2)}
+            />
+          ) : currentStep === 2 ? (
             <ResidentAddressForm
               officeSlug={officeSlug}
               officeName={officeName}
               initialAddress={initialAddress}
-              onSaved={() => setCurrentStep(2)}
+              onSaved={() => setCurrentStep(3)}
             />
           ) : (
             <ResidentMatchStep

@@ -4,6 +4,7 @@ import { ContactsModule } from '@/contacts/contacts.module'
 import { FeaturesModule } from '@/features/features.module'
 import { OrganizationsModule } from '@/organizations/organizations.module'
 import { PeopleQueryModule } from '@/peopleDb/peopleQuery.module'
+import { ClerkModule } from '@/vendors/clerk/clerk.module'
 import { ResidentJoinController } from './residentJoin.controller'
 import { ResidentMatchRateLimitGuard } from './guards/residentMatchRateLimit.guard'
 import { ResidentJoinService } from './services/residentJoin.service'
@@ -21,6 +22,9 @@ import { ResidentMatchService } from './services/residentMatch.service'
     // The resident's panel join writes the layered contact status through the
     // one service every other civic-panel write goes through.
     ContactInteractionModule,
+    // The phone step reads the resident's verified primary from Clerk; the
+    // request carries no phone.
+    ClerkModule,
   ],
   controllers: [ResidentJoinController],
   providers: [

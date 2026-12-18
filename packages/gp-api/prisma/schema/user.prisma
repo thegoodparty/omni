@@ -26,6 +26,11 @@ model User {
   // Peerly account. Set the first time they send a text, never cleared.
   peerlyAgentId               String?                          @map("peerly_agent_id")
   phone                       String?
+  // When Clerk verified this account's phone number. Null on a number typed
+  // into a form (the sign-up phone step) and never written from a request
+  // body: only the server-side Clerk read in ResidentJoinService sets it, and
+  // it is what lets a later step treat the number as evidence.
+  phoneVerifiedAt             DateTime?                        @map("phone_verified_at")
   zip                         String?
   /// [UserMetaData]
   metaData                    Json?                            @map("meta_data") @db.JsonB

@@ -1,0 +1,257 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import userEvent from '@testing-library/user-event'
+import { screen, waitFor } from '@testing-library/react'
+import { render } from 'helpers/test-utils/render'
+import { api } from 'helpers/test-utils/api-mocking'
+import ResidentPhoneForm from './ResidentPhoneForm'
+
+const {
+  onVerified,
+  createPhoneNumber,
+  prepareVerification,
+  attemptVerification,
+  destroy,
+  update,
+} = vi.hoisted(() => ({
+  onVerified: vi.fn(),
+  createPhoneNumber: vi.fn(),
+  prepareVerification: vi.fn(),
+  attemptVerification: vi.fn(),
+  destroy: vi.fn(),
+  update: vi.fn(),
+}))
+
+const mockUseUser = vi.fn()
+
+vi.mock('@clerk/nextjs', () => ({
+  useUser: () => mockUseUser(),
+}))
+
+// The number Clerk holds for this account: a phone resource the step creates
+// (or reuses) and then verifies, which is the whole Clerk half of the flow.
+const phoneResource = (phoneNumber: string, id = 'phone_1') => ({
+  id,
+  phoneNumber,
+  prepareVerification,
+  attemptVerification,
+  destroy,
+})
+
+let existingPhoneNumbers: ReturnType<typeof phoneResource>[] = []
+
+const signedIn = () => ({
+  isLoaded: true,
+  isSignedIn: true,
+  user: {
+    phoneNumbers: existingPhoneNumbers,
+    createPhoneNumber,
+    update,
+  },
+})
+
+beforeEach(() => {
+  onVerified.mockReset()
+  existingPhoneNumbers = []
+  createPhoneNumber
+    .mockReset()
+    .mockImplementation(async ({ phoneNumber }: { phoneNumber: string }) =>
+      phoneResource(phoneNumber),
+    )
+  prepareVerification
+    .mockReset()
+    .mockResolvedValue(phoneResource('+15551234567'))
+  attemptVerification
+    .mockReset()
+    .mockResolvedValue({ id: 'phone_1', phoneNumber: '+15551234567' })
+  destroy.mockReset().mockResolvedValue(undefined)
+  update.mockReset().mockResolvedValue(undefined)
+  mockUseUser.mockReset().mockImplementation(() => signedIn())
+  api.mock('POST /v1/resident-join/phone', {
+    status: 200,
+    data: {
+      phone: { number: '+15551234567', verifiedAt: new Date() },
+    },
+  })
+})
+
+const renderForm = () =>
+  render(
+    <ResidentPhoneForm
+      officeSlug="eo-city-council"
+      officeName="City Council"
+      onVerified={onVerified}
+    />,
+  )
+
+const sendCode = async (user: ReturnType<typeof userEvent.setup>) => {
+  await user.type(screen.getByPlaceholderText('(555) 123-4567'), '5551234567')
+  await user.click(screen.getByTestId('resident-phone-send'))
+  await waitFor(() =>
+    expect(screen.getByTestId('resident-phone-otp-input')).toBeInTheDocument(),
+  )
+}
+
+describe('ResidentPhoneForm', () => {
+  it('asks the question and sends the code in E.164', async () => {
+    const user = userEvent.setup()
+    renderForm()
+
+    expect(
+      screen.getByRole('heading', { name: 'Where can we reach you?' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        'We text you only about this office. Reply STOP to opt out.',
+      ),
+    ).toBeInTheDocument()
+
+    await sendCode(user)
+
+    expect(createPhoneNumber).toHaveBeenCalledWith({
+      phoneNumber: '+15551234567',
+    })
+    expect(prepareVerification).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the send disabled until the number is a full US number', async () => {
+    const user = userEvent.setup()
+    renderForm()
+
+    expect(screen.getByTestId('resident-phone-send')).toBeDisabled()
+
+    await user.type(screen.getByPlaceholderText('(555) 123-4567'), '555123')
+    expect(screen.getByTestId('resident-phone-send')).toBeDisabled()
+
+    await user.type(screen.getByPlaceholderText('(555) 123-4567'), '4567')
+    expect(screen.getByTestId('resident-phone-send')).toBeEnabled()
+  })
+
+  it('verifies the code with Clerk, records the number, and advances', async () => {
+    const user = userEvent.setup()
+    const bodies: unknown[] = []
+    api.mock('POST /v1/resident-join/phone', ({ body }) => {
+      bodies.push(body)
+      return {
+        status: 200,
+        data: {
+          phone: {
+            number: '+15551234567',
+            verifiedAt: new Date(),
+          },
+        },
+      }
+    })
+    renderForm()
+    await sendCode(user)
+
+    expect(screen.getByTestId('resident-phone-verify')).toBeDisabled()
+    await user.type(screen.getByTestId('resident-phone-otp-input'), '123456')
+    expect(screen.getByTestId('resident-phone-verify')).toBeEnabled()
+    await user.click(screen.getByTestId('resident-phone-verify'))
+
+    await waitFor(() => expect(onVerified).toHaveBeenCalledTimes(1))
+    expect(attemptVerification).toHaveBeenCalledWith({ code: '123456' })
+    expect(update).toHaveBeenCalledWith({ primaryPhoneNumberId: 'phone_1' })
+    expect(bodies).toEqual([{ officeSlug: 'eo-city-council' }])
+  })
+
+  // A number already on the account from an abandoned attempt is the same
+  // number again, and Clerk refuses a second copy of one it already holds.
+  it('reuses a matching phone number already on the Clerk account', async () => {
+    const user = userEvent.setup()
+    existingPhoneNumbers = [phoneResource('+15551234567')]
+    renderForm()
+
+    await sendCode(user)
+
+    expect(createPhoneNumber).not.toHaveBeenCalled()
+    expect(prepareVerification).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows the Clerk error and stays on the code step', async () => {
+    const user = userEvent.setup()
+    attemptVerification.mockRejectedValue({
+      errors: [{ longMessage: 'That code is not correct.' }],
+    })
+    renderForm()
+    await sendCode(user)
+
+    await user.type(screen.getByTestId('resident-phone-otp-input'), '123456')
+    await user.click(screen.getByTestId('resident-phone-verify'))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'That code is not correct.',
+    )
+    expect(update).not.toHaveBeenCalled()
+    expect(onVerified).not.toHaveBeenCalled()
+  })
+
+  it('falls back to its own message when Clerk gives none for a bad code', async () => {
+    const user = userEvent.setup()
+    attemptVerification.mockRejectedValue(new Error(''))
+    renderForm()
+    await sendCode(user)
+
+    await user.type(screen.getByTestId('resident-phone-otp-input'), '123456')
+    await user.click(screen.getByTestId('resident-phone-verify'))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'We could not verify that code. Please try again.',
+    )
+    expect(onVerified).not.toHaveBeenCalled()
+  })
+
+  it('says so and stays put when the number cannot be recorded', async () => {
+    const user = userEvent.setup()
+    api.mock('POST /v1/resident-join/phone', { status: 500, data: {} })
+    renderForm()
+    await sendCode(user)
+
+    await user.type(screen.getByTestId('resident-phone-otp-input'), '123456')
+    await user.click(screen.getByTestId('resident-phone-verify'))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'We could not save your number. Please try again.',
+    )
+    expect(onVerified).not.toHaveBeenCalled()
+  })
+
+  // A retry after the record failed must not verify the same number twice in
+  // Clerk: the code is spent, and the number is already verified there.
+  it('retries only the record when the number was already verified', async () => {
+    const user = userEvent.setup()
+    api.mock('POST /v1/resident-join/phone', { status: 500, data: {} })
+    renderForm()
+    await sendCode(user)
+
+    await user.type(screen.getByTestId('resident-phone-otp-input'), '123456')
+    await user.click(screen.getByTestId('resident-phone-verify'))
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'We could not save your number. Please try again.',
+    )
+
+    api.mock('POST /v1/resident-join/phone', {
+      status: 200,
+      data: {
+        phone: { number: '+15551234567', verifiedAt: new Date() },
+      },
+    })
+    await user.click(screen.getByTestId('resident-phone-verify'))
+
+    await waitFor(() => expect(onVerified).toHaveBeenCalledTimes(1))
+    expect(attemptVerification).toHaveBeenCalledTimes(1)
+  })
+
+  it('goes back to the number and drops the pending one', async () => {
+    const user = userEvent.setup()
+    renderForm()
+    await sendCode(user)
+
+    await user.click(screen.getByTestId('resident-phone-back'))
+
+    await waitFor(() =>
+      expect(screen.getByTestId('resident-phone-form')).toBeInTheDocument(),
+    )
+    expect(destroy).toHaveBeenCalledTimes(1)
+  })
+})

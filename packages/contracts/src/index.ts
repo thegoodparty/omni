@@ -1810,6 +1810,13 @@ export {
 } from './residentJoin/ResidentJoin.schema'
 
 export {
+  ResidentPhoneSchema,
+  type ResidentPhone,
+  ResidentPhoneSyncResponseSchema,
+  type ResidentPhoneSyncResponse,
+} from './residentJoin/ResidentPhone.schema'
+
+export {
   ResidentProfileAddressSchema,
   type ResidentProfileAddress,
   ResidentProfileWriteRequestSchema,

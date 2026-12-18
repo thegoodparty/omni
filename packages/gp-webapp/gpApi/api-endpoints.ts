@@ -93,6 +93,7 @@ import type {
   ResidentMatchResponse,
   ResidentProfileUpsertResponse,
   ResidentProfileWriteRequest,
+  ResidentPhoneSyncResponse,
   SetOnboardingFocusInput,
   SetOnboardingFocusResult,
   StatedFirstMeeting,
@@ -1126,7 +1127,9 @@ export type APIEndpoints = {
   // The resident's own onboarding answers, on the office whose civic panel they
   // hold a seat on. `profile` is null until the address step is saved at all; a
   // null consent inside it means THIS office has no agreement yet, which is
-  // what tells the webapp that step is still owed.
+  // what tells the webapp that step is still owed. `phone` is null unless the
+  // resident has a VERIFIED number on record, which is what tells the webapp
+  // the phone step is still owed.
   'GET /v1/resident-join/profile': {
     Request: ResidentJoinRequest
     Response: ResidentProfileLookupResponse
@@ -1139,6 +1142,14 @@ export type APIEndpoints = {
   'PUT /v1/resident-join/profile': {
     Request: ResidentProfileWriteRequest
     Response: ResidentProfileUpsertResponse
+  }
+
+  // The resident verified a phone with Clerk on their own account; gp-api reads
+  // Clerk's verified primary and writes it. No number in the body: a typed one
+  // is not evidence.
+  'POST /v1/resident-join/phone': {
+    Request: { officeSlug: string }
+    Response: ResidentPhoneSyncResponse
   }
 
   // The match step behind the address. No `decision` runs the match;

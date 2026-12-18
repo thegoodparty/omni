@@ -15,6 +15,8 @@ import {
   residentShellUrl,
   seedPanelOfficial,
   seedResidentAddress,
+  verifyResidentPhone,
+  formattedCellPhone,
 } from 'src/helpers/resident.helper'
 import { uniqueToken } from 'src/helpers/testIdentifiers.helper'
 import { eventually } from 'tests/utils/eventually'
@@ -45,13 +47,14 @@ const CLERK_TEST_OTP_CODE = '424242'
  *   shown to be absent, so the seat is the POST's and not the page's,
  * - Join → Clerk sign-up (with the email-code step handled if it appears) →
  *   `POST /v1/resident-join` → the `/resident/setup/<officeSlug>` stepper: the
- *   address + consent step, then the match step → the resident shell,
+ *   phone verification step (a fictional 555-0100 number, Clerk's fixed code),
+ *   the address + consent step, then the match step → the resident shell,
  * - the seat the POST writes is a `CivicPanelMembership` on that office's panel
  *   (`GET /v1/resident-join/panels` names the office) and NOT an
  *   organization membership (`GET /v1/organizations` does not),
  * - `PUT /v1/resident-join/profile` stores the address as components and stamps
  *   `consentAcceptedAt` on that panel seat server-side — read back by the
- *   resident's own session,
+ *   resident's own session, with the phone Clerk verified on the account too,
  * - the shell names this official, which `seedPanelOfficial` refuses to proceed
  *   without,
  * - `source: ['residentSignup']` is a legal filter for this office (never a 400)
@@ -259,7 +262,7 @@ test('a resident signs up through the office’s link, and the office holds thei
 
     releaseJoinRequest()
 
-    // --- the onboarding stepper, at the address + consent step -------------
+    // --- the onboarding stepper, at the phone step -------------------------
     await residentPage.waitForURL(
       `**${residentSetupUrl(official.officeSlug)}`,
       { timeout: 90_000 },
@@ -267,15 +270,15 @@ test('a resident signs up through the office’s link, and the office holds thei
     await expect(
       residentPage.getByRole('heading', {
         level: 1,
-        name: 'Where do you live?',
+        name: 'Where can we reach you?',
       }),
     ).toBeVisible({ timeout: 30_000 })
-    // One page, two steps: the stepper says the resident is on the first of
-    // the two answers this office owes — the address and consent, then the
-    // match.
+    // One page, three steps: the stepper says the resident is on the first of
+    // the three answers this office owes — the phone, then the address and
+    // consent, then the match.
     await expect(
       residentPage.getByRole('progressbar', { name: 'Progress' }),
-    ).toHaveAttribute('aria-valuetext', 'Step 1 of 2')
+    ).toHaveAttribute('aria-valuetext', 'Step 1 of 3')
 
     // The seat exists, and it is a CivicPanelMembership on this office's panel
     // — not an organization membership. A resident holds no org row at all.
@@ -299,7 +302,22 @@ test('a resident signs up through the office’s link, and the office holds thei
       'a resident is not an organization member',
     ).toBeUndefined()
 
+    // --- phone verification -----------------------------------------------
+    // Clerk verifies the number on the resident's own account; the step then
+    // asks gp-api to record Clerk's verified primary. The test number is in
+    // the fictional 555-0100 block and Clerk's code is the fixed 424242.
+    await verifyResidentPhone(residentPage)
+
     // --- address + consent ------------------------------------------------
+    await expect(
+      residentPage.getByRole('heading', {
+        level: 1,
+        name: 'Where do you live?',
+      }),
+    ).toBeVisible({ timeout: 30_000 })
+    await expect(
+      residentPage.getByRole('progressbar', { name: 'Progress' }),
+    ).toHaveAttribute('aria-valuetext', 'Step 2 of 3')
     await residentPage
       .locator('#resident-address-line1')
       .fill(voter.address.line1)
@@ -320,7 +338,7 @@ test('a resident signs up through the office’s link, and the office holds thei
     ).toBeVisible({ timeout: 30_000 })
     await expect(
       residentPage.getByRole('progressbar', { name: 'Progress' }),
-    ).toHaveAttribute('aria-valuetext', 'Step 2 of 2')
+    ).toHaveAttribute('aria-valuetext', 'Step 3 of 3')
     await expect(
       residentPage.getByRole('link', { name: 'Skip for now' }),
     ).toBeVisible()
@@ -379,6 +397,7 @@ test('a resident signs up through the office’s link, and the office holds thei
     expect(profileResponse.ok()).toBe(true)
     const profile = (await profileResponse.json()) as {
       profile: ResidentProfile | null
+      phone: { number: string; verifiedAt: string } | null
     }
     expect(profile.profile).toMatchObject({
       addressLine1: voter.address.line1,
@@ -391,6 +410,10 @@ test('a resident signs up through the office’s link, and the office holds thei
     // Stamped server-side on this office's panel seat: a client cannot supply
     // its own consent time.
     expect(profile.profile?.consentAcceptedAt).toBeTruthy()
+    // The phone Clerk verified is on the account. A number typed at sign-up
+    // would have no verified stamp and would read back as null here.
+    expect(profile.phone?.number).toMatch(/^\+1[2-9]\d{9}$/)
+    expect(profile.phone?.verifiedAt).toBeTruthy()
 
     // 4. The match's own write, only where the step really asked.
     //
@@ -590,6 +613,12 @@ test('a warehouse read of the office’s people returns the resident as a new co
       },
     )
 
+    // The phone step is the one answer this test cannot make over the API:
+    // Clerk owns the verification, and the only way to prove the number is the
+    // resident's is to verify it on their signed-in Clerk account. So the step
+    // runs through the UI; everything after it stays API-driven.
+    const phone = await verifyResidentPhone(residentPage)
+
     const profileResponse = await residentApi.put(
       '/api/v1/resident-join/profile',
       {
@@ -680,6 +709,7 @@ test('a warehouse read of the office’s people returns the resident as a new co
           source?: string
           firstName?: string | null
           isNewContact?: boolean
+          cellPhone?: string | null
         }>(`/v1/contacts/${residentPersonId}`, {
           validateStatus: () => true,
         })
@@ -693,6 +723,14 @@ test('a warehouse read of the office’s people returns the resident as a new co
           'a resident we minted the id for is a new contact',
         ).toBe(true)
         expect(residentRead.data.firstName).toBe(voter.firstName)
+        // The phone Clerk verified is folded into the unified view as the
+        // resident's cell, at top precedence. This is the assertion a preview
+        // cannot make: its database is unreachable by Databricks, so the read
+        // only ever sees a resident on dev.
+        expect(
+          residentRead.data.cellPhone,
+          'the resident’s verified phone is their cell in the unified view',
+        ).toBe(formattedCellPhone(phone))
       },
     )
 
