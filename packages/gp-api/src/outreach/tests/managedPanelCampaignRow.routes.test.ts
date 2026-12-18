@@ -278,6 +278,37 @@ describe('editing an approved invite', () => {
     expect((await edit(slug, row.id, EDITED)).status).toBe(HttpStatus.CONFLICT)
   })
 
+  // Between 00:00 and 08:00 UTC the UTC date is a day ahead of Pacific, so
+  // a fixture or guard that reads the UTC calendar lands a day off. Pin the
+  // clock inside that window so the boundary is checked on every run.
+  it.each([
+    { daysOut: 1, status: HttpStatus.CONFLICT },
+    { daysOut: 2, status: HttpStatus.OK },
+  ])(
+    'on a Pacific evening, $daysOut Pacific day(s) out gives $status',
+    async ({ daysOut, status }) => {
+      const now = new Date()
+      const pinned = new Date(now)
+      pinned.setUTCHours(0, 30, 0, 0)
+      if (pinned > now) pinned.setUTCDate(pinned.getUTCDate() - 1)
+      vi.useFakeTimers({ toFake: ['Date'], now: pinned })
+      onTestFinished(() => {
+        vi.useRealTimers()
+      })
+      expect(formatInTimeZone(pinned, 'America/Los_Angeles', DAY)).not.toBe(
+        formatInTimeZone(pinned, 'UTC', DAY),
+      )
+
+      const { slug, panel, row } = await approvedPanel()
+      await service.prisma.managedCivicPanel.update({
+        where: { id: panel.id },
+        data: { firstSendDate: format(pacificDay(daysOut), DAY) },
+      })
+
+      expect((await edit(slug, row.id, EDITED)).status).toBe(status)
+    },
+  )
+
   it('400s an invite without its join line', async () => {
     const { slug, row } = await approvedPanel()
     const res = await edit(slug, row.id, 'Hi there.\n\nReply STOP to opt out.')
