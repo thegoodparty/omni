@@ -5,6 +5,12 @@ on:
     branches: [main]
     types: [opened, reopened, synchronize, ready_for_review, edited]
   workflow_dispatch:
+    inputs:
+      suite:
+        description: Historical design review cases to replay
+        type: choice
+        default: smoke
+        options: [smoke, full]
 
 permissions: {}
 
@@ -20,13 +26,13 @@ jobs:
       )
     name: ${{ matrix.reviewer }} (advisory)
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: ${{ inputs.suite == 'full' && 40 || 10 }}
     # PR-triggered runs need the main-only environment to match the role's OIDC trust.
     environment:
       name: production
       deployment: false
     concurrency:
-      group: pr-review-${{ github.event.pull_request.number || 'smoke' }}-${{ matrix.reviewer }}
+      group: pr-review-${{ github.event.pull_request.number || 'manual' }}-${{ matrix.reviewer }}
       cancel-in-progress: false
     permissions:
       contents: read
@@ -42,10 +48,10 @@ jobs:
       REVIEW_BASE: ${{ github.event.pull_request.base.sha }}
       REVIEW_HEAD: ${{ github.event.pull_request.head.sha }}
       REVIEW_SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
-      REVIEW_SMOKE: ${{ github.event_name == 'workflow_dispatch' }}
+      REVIEW_MANUAL: ${{ github.event_name == 'workflow_dispatch' }}
     steps:
       - name: Set up the record directory
-        if: ${{ env.REVIEW_SMOKE == 'false' }}
+        if: ${{ env.REVIEW_MANUAL == 'false' }}
         run: echo "REVIEW_DIR=$RUNNER_TEMP/pr-review" >> "$GITHUB_ENV"
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -60,14 +66,14 @@ jobs:
       - name: Install trusted dependencies
         run: |
           unset ACTIONS_ID_TOKEN_REQUEST_TOKEN ACTIONS_ID_TOKEN_REQUEST_URL
-          if [[ "$REVIEW_SMOKE" == 'true' ]]; then
+          if [[ "$REVIEW_MANUAL" == 'true' ]]; then
             npm ci --ignore-scripts --no-audit --no-fund
             npm run build -w packages/contracts
           else
             npm ci -w packages/pr-review --omit=dev --ignore-scripts --no-audit --no-fund
           fi
       - name: Get a Bedrock-only AWS session
-        if: ${{ env.REVIEW_SAME_REPO == 'true' || env.REVIEW_SMOKE == 'true' }}
+        if: ${{ env.REVIEW_SAME_REPO == 'true' || env.REVIEW_MANUAL == 'true' }}
         id: bedrock
         continue-on-error: true
         uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5
@@ -76,7 +82,7 @@ jobs:
           aws-region: us-west-2
           allowed-account-ids: '333022194791'
           role-session-name: design-review-${{ github.run_id }}-${{ github.run_attempt }}
-          role-duration-seconds: 900
+          role-duration-seconds: ${{ inputs.suite == 'full' && 2100 || 900 }}
           output-credentials: true
           output-env-credentials: false
           inline-session-policy: >-
@@ -100,8 +106,11 @@ jobs:
                 }
               ]
             }
-      - name: Review the PR snapshot or run the smoke evals
+      - name: Review the PR snapshot or replay historical cases
+        # Leave time for setup and the JSONL upload outside the full replay's limit.
+        timeout-minutes: ${{ inputs.suite == 'full' && 30 || 10 }}
         env:
+          REVIEW_SUITE: ${{ inputs.suite }}
           REVIEW_BEDROCK_ENABLED: ${{ steps.bedrock.outcome == 'success' }}
           AWS_ACCESS_KEY_ID: ${{ steps.bedrock.outputs.aws-access-key-id }}
           AWS_SECRET_ACCESS_KEY: ${{ steps.bedrock.outputs.aws-secret-access-key }}
@@ -109,16 +118,28 @@ jobs:
           PR_REVIEW_MODEL: ${{ vars.DESIGN_REVIEW_MODEL }}
         run: |
           unset ACTIONS_ID_TOKEN_REQUEST_TOKEN ACTIONS_ID_TOKEN_REQUEST_URL
-          if [[ "$REVIEW_SMOKE" == 'false' ]]; then
+          if [[ "$REVIEW_MANUAL" == 'false' ]]; then
             exec npm run review -w packages/pr-review -- "$REVIEWER"
           fi
           if [[ "$REVIEW_BEDROCK_ENABLED" != 'true' ]]; then
-            echo '::error::Could not start the Bedrock session for the smoke evals.'
+            echo '::error::Could not start the Bedrock session for the eval replay.'
             exit 1
           fi
+          if [[ "$REVIEW_SUITE" == 'full' ]]; then
+            export DESIGN_REVIEW_EVAL_REPORT="$RUNNER_TEMP/design-review-eval.jsonl"
+            exec npm run eval -w packages/pr-review -- --reporter=verbose
+          fi
           npm run eval -w packages/pr-review -- --reporter=verbose -t ' (4040|4088|4167)-'
+      - name: Save full replay records
+        if: ${{ always() && env.REVIEW_MANUAL == 'true' && inputs.suite == 'full' }}
+        timeout-minutes: 2
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: design-review-eval-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/design-review-eval.jsonl
+          retention-days: 90
       - name: Record setup or execution failures
-        if: ${{ env.REVIEW_SMOKE == 'false' && !cancelled() && failure() }}
+        if: ${{ env.REVIEW_MANUAL == 'false' && !cancelled() && failure() }}
         env:
           PR_REVIEW_MODEL: ${{ vars.DESIGN_REVIEW_MODEL }}
           REVIEWER_SHA: ${{ github.sha }}
@@ -140,7 +161,7 @@ jobs:
           If this keeps happening, reply here with the reviewed SHA.
           EOF
       - name: Save the per-run record
-        if: ${{ env.REVIEW_SMOKE == 'false' && !cancelled() }}
+        if: ${{ env.REVIEW_MANUAL == 'false' && !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ${{ matrix.reviewer }}-${{ env.REVIEW_HEAD }}-${{ github.run_attempt }}
@@ -148,7 +169,7 @@ jobs:
           retention-days: 90
           if-no-files-found: error
       - name: Show the advisory result on the current PR
-        if: ${{ env.REVIEW_SMOKE == 'false' && !cancelled() }}
+        if: ${{ env.REVIEW_MANUAL == 'false' && !cancelled() }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: node packages/pr-review/src/publish.mjs
