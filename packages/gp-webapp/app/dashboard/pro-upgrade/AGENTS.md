@@ -365,7 +365,7 @@ this, and neither does the server-side `Account - Pro Subscription Confirmed`.
   Maybe later) with `channel`.
 - `Pro Upgrade - Expert Contact Opened` fires from every "Talk to our team"
   link to the sales contact page (a new tab), with `surface`: `sheet` or
-  `page` from the plans, `guidance` from the first step, `ein` from the EIN step, `filing-instructions` from
+  `page` from the plans, `guidance` from the first step, `ein` from the EIN step, `filing-details` from the filing details step, `filing-instructions` from
   the not-filed screen.
 - `Pro Upgrade - Plans Viewed` fires from `PlansContent` (`app/dashboard/plans/`)
   on mount, with `surface` (`sheet` or `page`), `highlightedPlan` and

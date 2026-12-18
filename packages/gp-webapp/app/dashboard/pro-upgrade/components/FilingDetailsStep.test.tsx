@@ -222,6 +222,21 @@ describe('FilingDetailsStep', () => {
     )
   })
 
+  it('links to our team in a new tab and records the click', async () => {
+    render(<FilingDetailsStep />)
+    await screen.findByText('What are your campaign filing details?')
+
+    const link = screen.getByRole('link', { name: /Talk to our team/ })
+    expect(link).toHaveAttribute('href', expect.stringMatching(/\/get-a-demo$/))
+    expect(link).toHaveAttribute('target', '_blank')
+
+    fireEvent.click(link)
+    expect(trackEvent).toHaveBeenCalledWith(
+      EVENTS.ProUpgrade.Compliance.ExpertContactOpened,
+      { surface: 'filing-details' },
+    )
+  })
+
   it('submits to createAgentic and advances to payment only after it lands', async () => {
     let resolveSubmit: () => void = () => undefined
     mockSubmit.mockReturnValue(
