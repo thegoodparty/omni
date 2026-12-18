@@ -72,12 +72,13 @@ The pipeline can stay `RUNNING` while one table fails. Check the event log, not 
 
 1. Find its errors in the event log (query above, filtered on the table name).
 2. If the log says a full refresh was requested, wait for it. It is usually applied within 10 minutes.
-3. Otherwise, refresh it by hand:
+3. Otherwise, refresh it by hand. Continuous mode rejects a selective refresh, so switch the pipeline to triggered mode for one update:
+   1. `databricks api get /api/2.0/pipelines/<id> | jq .spec > spec.json`.
+   2. PUT the spec back with `continuous` set to `false`. The PUT must include `run_as` (`{"service_principal_name": "<loader application id>"}`), or it is rejected.
+   3. `databricks pipelines start-update <id> --json '{"full_refresh_selection": ["<table>"], "refresh_selection": [<every other table>]}'`. Take the table names from `pg_class` in Postgres, not from Databricks, which keeps dropped tables.
+   4. When the update is `COMPLETED`, PUT the spec back with `continuous` set to `true`. This matches Terraform.
 
-```bash
-databricks pipelines stop <pipeline id>
-databricks pipelines start-update <pipeline id> --json '{"full_refresh_selection": ["<table>"]}'
-```
+A change to which columns or tables the pipeline selects needs the same steps in the same sitting as its Terraform apply. Otherwise the pipeline stops with `CANNOT_CHANGE_COLUMN_SELECTION_WITHOUT_FULL_REFRESH`, as it did for about 22 hours on 2026-12-17.
 
 ### Rotate the role's password
 
