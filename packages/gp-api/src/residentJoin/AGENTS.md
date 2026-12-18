@@ -3,15 +3,15 @@
 A resident signs themselves up for one elected official's civic panel, and then
 answers their onboarding steps. Two resources, one module:
 
-| Route                           | Auth    | Writes                                                                |
-| ------------------------------- | ------- | --------------------------------------------------------------------- |
-| `GET /v1/resident-join`         | public  | nothing                                                               |
-| `POST /v1/resident-join`        | session | a `CivicPanelMembership` on the office's `ManagedCivicPanel`          |
-| `GET /v1/resident-join/panels`  | session | nothing (every panel seat the caller holds)                           |
-| `GET /v1/resident-join/profile` | session | nothing                                                               |
-| `PUT /v1/resident-join/profile` | session | the caller's one `ResidentProfile` row, and this panel's seat consent |
-| `POST /v1/resident-join/phone`  | session | `User.phone` and `User.phoneVerifiedAt`, from Clerk's verified primary |
-| `POST /v1/resident-join/match`  | session | `User.residentPersonId`, on an explicit reject or nobody to show      |
+| Route                           | Auth    | Writes                                                                                             |
+| ------------------------------- | ------- | -------------------------------------------------------------------------------------------------- |
+| `GET /v1/resident-join`         | public  | nothing                                                                                            |
+| `POST /v1/resident-join`        | session | a `CivicPanelMembership` on the office's `ManagedCivicPanel`                                       |
+| `GET /v1/resident-join/panels`  | session | nothing (every panel seat the caller holds)                                                        |
+| `GET /v1/resident-join/profile` | session | nothing                                                                                            |
+| `PUT /v1/resident-join/profile` | session | the caller's one `ResidentProfile` row, and this panel's seat consent                              |
+| `POST /v1/resident-join/phone`  | session | `User.phone` and `User.phoneVerifiedAt`, from Clerk's verified primary                             |
+| `POST /v1/resident-join/match`  | session | `User.residentPersonId`: the matched voter on a confirm, a minted id on a reject or nobody to show |
 
 - **A resident belongs to the panel, not the organization.** Their seat is a
   `CivicPanelMembership` (`@@id([civicPanelId, userId])`) on
@@ -43,7 +43,7 @@ answers their onboarding steps. Two resources, one module:
 - **The match seeds the resident onto the panel's contact status.**
   `ResidentJoinService.seedPanelMember` writes
   `contactStatusService.changeStatus({ field: 'civic_panel', toValue: 'member',
-  source: 'resident_signup' })` for the minted person id, called from
+source: 'resident_signup' })` for the minted person id, called from
   `ResidentMatchService` in the same request that records the id — and from its
   `settled` early return too, which backfills a resident whose id predates this
   seed. The record's "On your civic panel" switch, the `civicPanelMember` filter
@@ -75,9 +75,9 @@ answers their onboarding steps. Two resources, one module:
   merely typed at sign-up stays with a null stamp. The phone is a fact about
   the person (one per account, not per office), so it sits on `User` and every
   office reads the same one — and `GET profile` returns it, or null when none
-  is verified. Confirming a voter-file match is STILL refused in this PR: a
-  verified phone is the second channel it needs, but turning it on is a
-  follow-up.
+  is verified. The match sends it as the row's `cell` so the statement compares
+  it against the file's numbers; confirming a match against it is the gate
+  below.
 - **The address is per user; the consent is per panel.** `ResidentProfile` is
   one row per person and holds only the address, because a resident who joins a
   second panel has not moved. `CivicPanelMembership.consentVersion` and
@@ -111,10 +111,11 @@ new Date()` server-side, on the caller's panel seat for that office. A
   set, both mint a uuid v7 the same way: an explicit reject is an answer, and
   nobody to show is a resident who gave their name and address and has no one
   in the file worth offering — leaving the column null would leave them with no
-  person at all, so the office cannot record or reach them. Both mint
-  write-once (`updateMany where residentPersonId: null`, re-read the winner,
-  unique violation answers `unavailable`). Confirming is off (below), so the
-  column is never set from a claim. Do not re-add a mint on mount.
+  person at all, so the office cannot record or reach them. A confirm writes the
+  matched candidate's real person id instead. All three go write-once
+  (`updateMany where residentPersonId: null`, re-read the winner, unique
+  violation answers `unavailable`), through the one `record` helper. Do not
+  re-add a mint on mount.
 - **The match runs inline and shows at most one candidate** (`ResidentMatchService`).
   It sends one row through the contact-import engine
   (`VoterQueryService.matchContactUploadRows` with `buildContactUploadMatchSql`),
@@ -125,14 +126,22 @@ new Date()` server-side, on the caller's panel seat for that office. A
   worth showing (a name alone, a nickname or a prefix); `new` is nobody to show
   or the candidate the resident rejected (both write the mint); `unavailable`
   is a read we could not finish (writes nothing, retryable).
-- **Confirming is off until a second channel can corroborate it.**
-  `decision: 'confirm'` is refused with a 400 and `confirmable` is always
-  `false`. Every field the gate would check is typed by the resident (their own
-  name, the address they entered), there is no phone on this path, and
-  `residentPersonId` is write-once and `@unique`: anyone could type a voter's
-  name and street and claim that voter's record permanently, locking the real
-  person out. The route and the contract stay so the PR that adds a verified
-  phone or code is additive. ADR `2026-12-13-confirm-needs-a-second-channel`.
+- **Confirming binds on the verified phone.** `confirmable` is true only when
+  the top candidate is the unique winner, its first name is not a typo, and
+  `phoneAgrees` — the checked comparison of the number the resident verified in
+  Clerk against the file's number for that candidate. `matchRowOf` sends the
+  verified phone normalized into the L2 shape (`normalizePhone`, `(xxx)
+xxx-xxxx`) because the statement compares `VoterTelephones_CellPhoneFormatted`
+  directly; an E.164 value would never agree. A number without a verification
+  stamp sends `null` as before, so a typed number proves nothing. The address is
+  typed by the resident and is NOT a second channel: a candidate that agrees on
+  address but not phone is not confirmable, and a tie (`decidesIt` false) stays
+  unconfirmable whatever agrees. `decision: 'confirm'` re-runs the match from
+  the caller's own stored name, address and verified phone — the request
+  carries no person id and no phone — and binds that candidate's person id
+  through `record(...)` as `settled`, answering `unavailable` when the read is.
+  A confirm whose gate does not hold is a 400. ADR
+  `2026-12-18-resident-confirm-on-a-verified-phone`.
 - **The resident path uses the stricter address predicate** (`strictAddress`).
   The import path compares a first street token by prefix (`street_key LIKE
 'oak%'`), which agrees 'Oak St' with 'Oakwood Ave'. The resident path compares
@@ -176,9 +185,10 @@ new Date()` server-side, on the caller's panel seat for that office. A
   would say which of the typed fields agreed. The candidate carries no internal
   person id, and the caller's OWN id still comes back as `residentPersonId`.
   What remains is `outcome`, which is an existence signal accepted as a residual
-  risk (ADR `2026-12-13-confirm-needs-a-second-channel`), bounded by the per-account
-  rate limit and the withheld fields. A verified second channel is what would let
-  the card show more.
+  risk (ADR `2026-12-18-resident-confirm-on-a-verified-phone`), bounded by the
+  per-account rate limit and the withheld fields. The verified phone makes the
+  confirm corroborated, but the card still shows no more: `age`, `addressLine`
+  and `match` stay withheld.
 - **The match route is rate limited per account** (`ResidentMatchRateLimitGuard`,
   an in-memory token bucket keyed on user id). Each call runs up to two
   warehouse statements and a resident who never answers can re-run it, so the
@@ -186,8 +196,9 @@ new Date()` server-side, on the caller's panel seat for that office. A
   be asked. This reverses an earlier removal that assumed the warehouse reaped
   abandoned statements; the guard is a stopgap until an edge rate limit exists.
 - **A name-only candidate is shown without a confirm.** `isWorthShowing` decides
-  what is offered (`reject` always works and mints), nothing is confirmable, for
-  the reason above.
+  what is offered (`reject` always works and mints); a candidate with nothing
+  agreeing is shown so the resident can recognise the name, and only "that's not
+  me" is offered.
 - **The budget reaches the warehouse.** Both reads (the match statement and the
   `findPeople` read-back) receive the caller's signal, and the match's own
   budget races the read and aborts it when the resident's 15s runs out. How long

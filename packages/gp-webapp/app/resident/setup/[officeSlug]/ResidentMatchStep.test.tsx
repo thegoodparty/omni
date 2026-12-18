@@ -26,6 +26,11 @@ const VERIFIED = {
   match: null,
 } as const
 
+const CONFIRMABLE = {
+  ...VERIFIED,
+  confirmable: true,
+} as const
+
 beforeEach(() => {
   replace.mockReset()
 })
@@ -53,11 +58,12 @@ describe('ResidentMatchStep', () => {
     expect(screen.queryByText(/We matched/)).not.toBeInTheDocument()
   })
 
-  // Confirming is off until a second channel can corroborate the answer: the
-  // name and address compared here are both typed by the resident. The card
-  // offers the one safe answer and says why the other is missing, rather than
-  // leaving a button that quietly does nothing.
-  it('offers only the reject answer and says why, even on a verified match', async () => {
+  // Confirming needs a second channel to corroborate the answer, and the API
+  // marks a candidate confirmable only when the resident's verified phone
+  // agrees with the phone on file for that person. Without it the card offers
+  // the one safe answer and says why the other is missing, rather than leaving
+  // a button that quietly does nothing.
+  it('offers only the reject answer and says why when the match is not confirmable', async () => {
     api.mock('POST /v1/resident-join/match', { status: 200, data: VERIFIED })
     renderStep()
     await screen.findByText('Jane Doe')
@@ -66,9 +72,65 @@ describe('ResidentMatchStep', () => {
     expect(screen.getByTestId('resident-match-reject')).toBeInTheDocument()
     expect(
       screen.getByText(
-        "We can only check this against your name and address, so we can't ask you to confirm it.",
+        "We couldn't match the phone you verified to this person, so we can't ask you to confirm it.",
       ),
     ).toBeInTheDocument()
+  })
+
+  it('confirms a confirmable candidate and lands on the shell', async () => {
+    const user = userEvent.setup()
+    api.mock('POST /v1/resident-join/match', { status: 200, data: CONFIRMABLE })
+    renderStep()
+    await screen.findByText('Jane Doe')
+    const writes: unknown[] = []
+
+    api.mock('POST /v1/resident-join/match', ({ body }) => {
+      writes.push(body)
+      return {
+        status: 200,
+        data: {
+          outcome: 'new',
+          residentPersonId: '0a0a0a0a-0000-4000-8000-00000000000a',
+          candidate: null,
+          match: null,
+          confirmable: false,
+        },
+      }
+    })
+    const confirm = screen.getByTestId('resident-match-confirm')
+    expect(confirm).toBeEnabled()
+    await user.click(confirm)
+
+    expect(writes).toEqual([
+      { officeSlug: 'eo-city-council', decision: 'confirm' },
+    ])
+    await waitFor(() =>
+      expect(replace).toHaveBeenCalledWith('/resident/eo-city-council'),
+    )
+  })
+
+  it('keeps the resident on the step when a confirm comes back unavailable', async () => {
+    const user = userEvent.setup()
+    api.mock('POST /v1/resident-join/match', { status: 200, data: CONFIRMABLE })
+    renderStep()
+    await screen.findByText('Jane Doe')
+
+    api.mock('POST /v1/resident-join/match', {
+      status: 200,
+      data: {
+        outcome: 'unavailable',
+        residentPersonId: null,
+        candidate: null,
+        match: null,
+        confirmable: false,
+      },
+    })
+    await user.click(screen.getByTestId('resident-match-confirm'))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'We could not save your answer. Please try again.',
+    )
+    expect(replace).not.toHaveBeenCalled()
   })
 
   it('rejects the candidate and lands on the shell', async () => {

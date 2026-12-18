@@ -35,8 +35,8 @@ export const ResidentMatchCandidateSchema = z.object({
   firstName: z.string().nullable(),
   lastName: z.string().nullable(),
   // Null on every response today. Kept on the shape so the card renders a
-  // candidate rather than a name, and so a later PR that can corroborate the
-  // answer (a verified channel, not typed fields) can fill it in.
+  // candidate rather than a name, and so a later change that decides a
+  // verified channel lets the card show more can fill it in.
   age: z.number().nullable(),
   // Always null today: withheld so the card never echoes the voter file's own
   // address line back to the resident.
@@ -66,7 +66,10 @@ export const ResidentMatchFactsSchema = z.object({
 })
 export type ResidentMatchFacts = z.infer<typeof ResidentMatchFactsSchema>
 
-// `confirm` hands back the person the previous answer showed. `reject` says the
+// `confirm` binds the person the previous answer showed, and only when the
+// candidate is the unique name match and the resident's Clerk-verified phone
+// agrees with the voter file's number for them (ADR
+// `2026-12-18-resident-confirm-on-a-verified-phone`). `reject` says the
 // candidate is somebody else: the resident was shown a candidate and answered,
 // so it mints `residentPersonId` and settles them. Nobody to show mints too
 // (ADR `2026-12-17-a-nobody-match-mints-the-residents-own-id`).
@@ -75,15 +78,16 @@ export const ResidentMatchDecisionSchema = z.enum(RESIDENT_MATCH_DECISIONS)
 export type ResidentMatchDecision = z.infer<typeof ResidentMatchDecisionSchema>
 
 // One route serves both halves: with no decision it runs the match; with a
-// decision it answers the candidate shown. Confirming is refused until a second
-// channel can corroborate the answer (ADR
-// `2026-12-13-confirm-needs-a-second-channel`); a reject is recorded and mints
-// the resident's own id.
+// decision it answers the candidate shown. Confirming binds that candidate only
+// against the phone number the resident verified with Clerk, which is the one
+// field here nobody can type into a request (ADR
+// `2026-12-18-resident-confirm-on-a-verified-phone`); a reject is recorded and
+// mints the resident's own id.
 //
-// The request carries no person id. `confirm` names nothing because confirming
-// is refused on `decision` alone — it needs a second channel the resident
-// cannot type here, so there is no id for the client to hand back. See ADR
-// `2026-12-13-confirm-needs-a-second-channel`.
+// The request carries no person id and no phone. `confirm` names nothing
+// because the server re-runs the match from the caller's own stored name,
+// address and verified phone, rather than trusting an id or a number the client
+// sends back. See ADR `2026-12-18-resident-confirm-on-a-verified-phone`.
 export const ResidentMatchRequestSchema = z.object({
   officeSlug: z.string().min(1).max(100),
   decision: ResidentMatchDecisionSchema.optional(),
@@ -94,18 +98,20 @@ export const ResidentMatchResponseSchema = z.object({
   outcome: ResidentMatchOutcomeSchema,
   // The civics Person this account is as a resident, once one is recorded.
   // Minted and written on an explicit reject, and when there was nobody to
-  // show; null on every other ending (`unavailable`, an open question).
+  // show; the voter-file person on a confirm; null on every other ending
+  // (`unavailable`, an open question).
   residentPersonId: z.string().nullable(),
   candidate: ResidentMatchCandidateSchema.nullable(),
   // Always null today: the fact flags are withheld so the response does not say
   // which of the typed fields agreed.
   match: ResidentMatchFactsSchema.nullable(),
-  // Whether the resident may say "yes" to the candidate we just showed. Always
-  // false today: confirming is off until a second channel can corroborate the
-  // answer, because every field the gate could check is typed by the resident.
-  // The route still takes `decision: 'confirm'` and refuses it with a 400, so
-  // the later PR that adds the channel is additive. See ADR
-  // `2026-12-13-confirm-needs-a-second-channel`.
+  // Whether the resident may say "yes" to the candidate we just showed. True
+  // only when that candidate is the unique name match, the first name is not a
+  // typo, and the resident's Clerk-verified phone agrees with the voter file's
+  // number for them — the second channel on which a confirm can bind (ADR
+  // `2026-12-18-resident-confirm-on-a-verified-phone`). An address agreement
+  // alone is typed by the resident and is not enough, so a name-and-address
+  // match stays unconfirmable.
   confirmable: z.boolean(),
 })
 export type ResidentMatchResponse = z.infer<typeof ResidentMatchResponseSchema>
