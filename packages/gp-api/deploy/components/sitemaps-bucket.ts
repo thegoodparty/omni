@@ -93,8 +93,8 @@ export const createSitemapsBucket = () => {
             StringEquals: {
               'token.actions.githubusercontent.com:aud': 'sts.amazonaws.com',
             },
-            StringLike: {
-              'token.actions.githubusercontent.com:sub': GP_MARKETING_SUBJECT,
+            StringEquals: {
+              'token.actions.githubusercontent.com:sub': 'repo:thegoodparty/gp-marketing:ref:refs/heads/main',
             },
           },
         },
