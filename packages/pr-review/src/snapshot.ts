@@ -9,6 +9,8 @@ type ReviewFile = {
 }
 
 type AddedLine = { path: string; line: number; source: string }
+type PatchLine = { index: number; line: number; source: string; code: string }
+type Edit = { deleted: PatchLine[]; added: PatchLine[] }
 
 export const DIFF_LIMIT = 400_000
 
@@ -22,29 +24,109 @@ export const git = (args: string[], maxBuffer = 2 * DIFF_LIMIT) =>
     stdio: ['ignore', 'pipe', 'pipe'],
   })
 
-const labelAdditions = (
-  path: string,
-  patch: string,
-  addedLines: Map<string, AddedLine>,
-) => {
-  const lines = patch.split('\n')
+const readEdits = (lines: string[]) => {
+  const edits: Edit[] = []
+  let edit: Edit | undefined
   let lineNumber: number | undefined
   for (const [index, line] of lines.entries()) {
     const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line)
     if (hunk) {
       lineNumber = Number(hunk[1])
+      edit = undefined
       continue
     }
-    if (lineNumber === undefined || !/^[+ ]/.test(line)) continue
-    if (line[0] === '+') {
-      const id = `L${addedLines.size + 1}`
-      const source = line.slice(1)
-      addedLines.set(id, { path, line: lineNumber, source })
-      lines[index] = `+[${id}] ${source}`
+    if (lineNumber === undefined) continue
+    if (!/^[+-]/.test(line)) {
+      if (line[0] === ' ') lineNumber++
+      if (line[0] !== '\\') edit = undefined
+      continue
     }
-    lineNumber++
+    if (!edit) {
+      edit = { deleted: [], added: [] }
+      edits.push(edit)
+    }
+    const source = line.slice(1)
+    const changed = {
+      index,
+      line: lineNumber,
+      source,
+      code: source.replace(/^[\t ]+/, ''),
+    }
+    if (line[0] === '+') {
+      edit.added.push(changed)
+      lineNumber++
+    } else {
+      edit.deleted.push(changed)
+    }
   }
-  return lines.join('\n')
+  return edits
+}
+
+const uniqueBlocks = (
+  edits: Edit[],
+  side: keyof Edit,
+  paired: Set<PatchLine>,
+) => {
+  const blocks = new Map<string, PatchLine[] | undefined>()
+  for (const edit of edits) {
+    const lines = edit[side]
+    for (let index = 0; index < lines.length - 1; index++) {
+      for (const size of [2, 3]) {
+        const block = lines.slice(index, index + size)
+        if (block.length !== size) continue
+        const content = block.map(({ code }) => code.replace(/[^a-z\d]/gi, ''))
+        if (content.filter(Boolean).length < 2 || content.join('').length < 20)
+          continue
+        const key = JSON.stringify(block.map(({ code }) => code))
+        if (blocks.has(key) || block.some((line) => paired.has(line))) {
+          blocks.set(key, undefined)
+        } else {
+          blocks.set(key, block)
+        }
+      }
+    }
+  }
+  return blocks
+}
+
+const unchangedAdditions = (edits: Edit[]) => {
+  const paired = new Set<PatchLine>()
+  for (const { added, deleted } of edits) {
+    if (
+      added.length !== deleted.length ||
+      !added.every(({ code }, index) => code === deleted[index].code)
+    )
+      continue
+    added.forEach((line) => paired.add(line))
+    deleted.forEach((line) => paired.add(line))
+  }
+
+  // Ambiguous blocks stay reviewable. In particular, a deletion must not
+  // suppress multiple newly added copies of the same code.
+  const deletedBlocks = uniqueBlocks(edits, 'deleted', paired)
+  const addedBlocks = uniqueBlocks(edits, 'added', paired)
+  const matches = new Map<PatchLine, Set<PatchLine>>()
+  for (const [key, added] of addedBlocks) {
+    const deleted = deletedBlocks.get(key)
+    if (!added || !deleted) continue
+    for (const [index, after] of added.entries()) {
+      const before = deleted[index]
+      for (const [line, other] of [
+        [after, before],
+        [before, after],
+      ]) {
+        const partners = matches.get(line)
+        if (partners) partners.add(other)
+        else matches.set(line, new Set([other]))
+      }
+    }
+  }
+  for (const [line, partners] of matches) {
+    if (partners.size !== 1) continue
+    const [other] = partners
+    if (matches.get(other)?.size === 1) paired.add(line)
+  }
+  return paired
 }
 
 export const snapshot = (
@@ -71,8 +153,7 @@ export const snapshot = (
     '--',
     ...roots,
   ]).split('\0')
-  const files: ReviewFile[] = []
-  const addedLines = new Map<string, AddedLine>()
+  const scopedFiles: { path: string; lines: string[]; edits: Edit[] }[] = []
   let bytes = 0
   for (let index = 0; index < changes.length - 1; ) {
     const status = changes[index++]
@@ -102,10 +183,32 @@ export const snapshot = (
       throw new Error('Expected a single-file diff')
     patch = scopePatch(path, patch)
     if (!patch) continue
-    patch = labelAdditions(path, patch, addedLines)
     bytes += Buffer.byteLength(patch)
     if (bytes > DIFF_LIMIT) throw new DiffTooLarge()
-    files.push({ path, patch })
+    const lines = patch.split('\n')
+    scopedFiles.push({ path, lines, edits: readEdits(lines) })
+  }
+
+  const unchanged = unchangedAdditions(
+    scopedFiles.flatMap(({ edits }) => edits),
+  )
+  const addedLines = new Map<string, AddedLine>()
+  const files: ReviewFile[] = []
+  for (const { path, lines, edits } of scopedFiles) {
+    for (const { added } of edits) {
+      for (const addition of added) {
+        const { index, line, source } = addition
+        const label = unchanged.has(addition)
+          ? 'unchanged'
+          : `L${addedLines.size + 1}`
+        if (label !== 'unchanged') addedLines.set(label, { path, line, source })
+        const marker = `[${label}] `
+        bytes += marker.length
+        if (bytes > DIFF_LIMIT) throw new DiffTooLarge()
+        lines[index] = `+${marker}${source}`
+      }
+    }
+    files.push({ path, patch: lines.join('\n') })
   }
   return { files, addedLines }
 }
