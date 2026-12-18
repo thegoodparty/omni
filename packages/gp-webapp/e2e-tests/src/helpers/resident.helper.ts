@@ -222,24 +222,29 @@ export const verifyResidentPhone = async (
   // only shown when the resident's last sign-in is older than Clerk's
   // reverification window, so the race below accepts either outcome: the code
   // field appearing straight away, or the prompt that leads to it.
+  //
+  // The prompt is matched by its heading text, not by the dialog's accessible
+  // name: Clerk's modal renders a bare `dialog` element with the heading
+  // inside it, so a named role query never matches.
   const codeInput = page.getByTestId('resident-phone-otp-input')
-  const dialog = page.getByRole('dialog', { name: /verification required/i })
+  const prompt = page.getByRole('heading', { name: /verification required/i })
   const opened = await Promise.race([
     codeInput
       .waitFor({ state: 'visible', timeout: 30_000 })
       .then(() => 'code')
       .catch(() => 'neither'),
-    dialog
+    prompt
       .waitFor({ state: 'visible', timeout: 30_000 })
-      .then(() => 'dialog')
+      .then(() => 'prompt')
       .catch(() => 'neither'),
   ])
-  if (opened === 'dialog') {
+  if (opened === 'prompt') {
+    const dialog = page.getByRole('dialog')
     await dialog
       .getByRole('textbox', { name: /enter verification code/i })
       .fill(CLERK_TEST_PHONE_OTP_CODE)
     await dialog.getByRole('button', { name: /^continue$/i }).click()
-    await expect(dialog).toBeHidden({ timeout: 30_000 })
+    await expect(prompt).toBeHidden({ timeout: 30_000 })
     await expect(codeInput).toBeVisible({ timeout: 30_000 })
   }
   await codeInput.fill(CLERK_TEST_PHONE_OTP_CODE)
