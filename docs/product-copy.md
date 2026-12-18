@@ -173,6 +173,9 @@ elevate, streamline, empower, curated, cutting-edge, best-in-class,
 game-changing, dive in, simply, just, please note that, in order to,
 utilize, comprehensive, holistic, granular, at your fingertips.
 
+One exception: empower is fine in branding, such as a GoodParty tagline set
+beside the logo. It stays out of product copy.
+
 Also cut the setup phrase that delays the point: "This feature allows you
 to", "Here you can", "We're excited to". Start with the point.
 
