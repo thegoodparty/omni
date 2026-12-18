@@ -165,18 +165,23 @@ export const ROUTES_WITHOUT_ROUTE_ALERTS: string[] = [
  * place: a Databricks voter query that outran its ceiling, with the message
  * "Narrow the audience and try again" and errorCode VOTER_QUERY_TIMEOUT. On
  * `contacts` that is a user building an audience too broad to count or list
- * (POST /v1/contacts/count, GET /v1/contacts), and the response tells them what
- * to do. In the 7 days to 2026-10-18 prod answered 193 such 504s on
- * GET /v1/contacts alone, so paging on each one trains people to ignore the
- * rule that also catches the faults on these routes.
+ * (POST /v1/contacts/count, GET /v1/contacts), and on `door-knocking` it is a
+ * turf list create whose district voter read outran the same wait; the response
+ * tells them what to do. In the 7 days to 2026-10-18 prod answered 193 such
+ * 504s on GET /v1/contacts alone, so paging on each one trains people to ignore
+ * the rule that also catches the faults on these routes. Door-knocking was left
+ * out while its pack-scan timeout was a fault; the pack route now streams a 200
+ * and reports failures in-band, so its voter-read routes share the same
+ * actionable 504.
  *
  * Only the 504 status is dropped. A warehouse that is down answers 502
  * (VOTER_DATA_UNREACHABLE), a handler bug answers 500, and a request the
- * gateway severs has no status at all; all three still page. door-knocking is
- * deliberately not listed: its pack-scan timeout is a fault there, not a
- * question the caller can answer by narrowing anything.
+ * gateway severs has no status at all; all three still page.
  */
-export const VOTER_QUERY_TIMEOUTS_NOT_PAGED: ControllerName[] = ['contacts']
+export const VOTER_QUERY_TIMEOUTS_NOT_PAGED: ControllerName[] = [
+  'contacts',
+  'door-knocking',
+]
 
 /*
  * EVENT RULES. A log rule with `threshold: 0` that pages on any occurrence of a
