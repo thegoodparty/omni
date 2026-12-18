@@ -203,6 +203,14 @@ export const CLERK_TEST_PHONE_OTP_CODE = '424242'
  * fixed code that verifies it. The number is verified by Clerk on the resident's
  * own signed-in account; the step then asks gp-api to read the verified primary
  * back and record it.
+ *
+ * `useReverification` may put Clerk's step-up prompt in front of this: adding a
+ * phone number is a Clerk sensitive action, and the prompt is shown whenever the
+ * resident's last sign-in is older than Clerk's reverification window. Its own
+ * heading is "Verification required", the code goes to the resident's own
+ * `+clerk_test` email, and the fixed 424242 clears it. The race below accepts
+ * either outcome, so a run the window already covers takes the code field
+ * straight away.
  */
 export const verifyResidentPhone = async (
   page: Page,
@@ -210,8 +218,30 @@ export const verifyResidentPhone = async (
 ): Promise<string> => {
   await page.locator('#resident-phone').fill(phone)
   await page.getByTestId('resident-phone-send').click()
+  // The step-up prompt stands between the click and the code field. It is
+  // only shown when the resident's last sign-in is older than Clerk's
+  // reverification window, so the race below accepts either outcome: the code
+  // field appearing straight away, or the prompt that leads to it.
   const codeInput = page.getByTestId('resident-phone-otp-input')
-  await expect(codeInput).toBeVisible({ timeout: 30_000 })
+  const dialog = page.getByRole('dialog', { name: /verification required/i })
+  const opened = await Promise.race([
+    codeInput
+      .waitFor({ state: 'visible', timeout: 30_000 })
+      .then(() => 'code')
+      .catch(() => 'neither'),
+    dialog
+      .waitFor({ state: 'visible', timeout: 30_000 })
+      .then(() => 'dialog')
+      .catch(() => 'neither'),
+  ])
+  if (opened === 'dialog') {
+    await dialog
+      .getByRole('textbox', { name: /enter verification code/i })
+      .fill(CLERK_TEST_PHONE_OTP_CODE)
+    await dialog.getByRole('button', { name: /^continue$/i }).click()
+    await expect(dialog).toBeHidden({ timeout: 30_000 })
+    await expect(codeInput).toBeVisible({ timeout: 30_000 })
+  }
   await codeInput.fill(CLERK_TEST_PHONE_OTP_CODE)
   await page.getByTestId('resident-phone-verify').click()
   return phone
