@@ -1,7 +1,7 @@
 'use client'
 
 import { type FormEvent, useState } from 'react'
-import { useUser } from '@clerk/nextjs'
+import { useReverification, useUser } from '@clerk/nextjs'
 import { AsYouType } from 'libphonenumber-js'
 import {
   Button,
@@ -73,6 +73,28 @@ export default function ResidentPhoneForm({
   const phoneReady = isValidPhone(phone)
   const formatted = new AsYouType('US').input(phone)
 
+  // Adding a phone number and setting it primary are Clerk sensitive actions:
+  // Clerk answers them with a reverification error when the resident's last
+  // sign-in is older than the reverification window, and the prebuilt Clerk
+  // components handle that for you. These calls go straight to the SDK, so the
+  // hook is what puts the step-up prompt in front of a resident who needs it
+  // and retries the call once they clear it.
+  const sendCode = useReverification(async (phoneNumber: string) => {
+    if (!user) return null
+    // An unverified leftover from an abandoned attempt is the same number
+    // again, and Clerk refuses a second copy of one already on the account.
+    const existing = user.phoneNumbers.find(
+      (p) => p.phoneNumber === phoneNumber,
+    )
+    const created = existing ?? (await user.createPhoneNumber({ phoneNumber }))
+    await created.prepareVerification()
+    return created
+  })
+
+  const setPrimaryPhone = useReverification(async (id: string) => {
+    await user?.update({ primaryPhoneNumberId: id })
+  })
+
   const handleSend = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
     if (submitting || !user || !phoneReady) return
@@ -82,13 +104,9 @@ export default function ResidentPhoneForm({
       const digits = phone.replace(/\D/g, '')
       const national = digits.length === 11 ? digits.slice(1) : digits
       const e164 = `+1${national}`
-      // An unverified leftover from an abandoned attempt is the same number
-      // again, and Clerk refuses a second copy of one already on the account.
-      const existing = user.phoneNumbers.find((p) => p.phoneNumber === e164)
-      const created =
-        existing ?? (await user.createPhoneNumber({ phoneNumber: e164 }))
-      await created.prepareVerification()
-      setPendingPhone(created)
+      const created = await sendCode(e164)
+      if (!created) return
+      setPendingPhone(created as PendingPhone)
       setVerifying(true)
     } catch (err) {
       setError(
@@ -122,7 +140,7 @@ export default function ResidentPhoneForm({
       }
     }
     try {
-      await user.update({ primaryPhoneNumberId: verified })
+      await setPrimaryPhone(verified)
     } catch (err) {
       setError(
         messageFrom(err, 'We could not save your number. Please try again.'),

@@ -22,9 +22,19 @@ const {
 }))
 
 const mockUseUser = vi.fn()
+const mockUseReverification = vi.fn()
 
+// Clerk's reverification hook is a pass-through here: the real one opens a
+// step-up modal only when Clerk answers a sensitive call with a reverification
+// error, which never happens against the mocked user below. The spy proves the
+// two sensitive calls are wrapped at all, which is what makes that modal
+// reachable for a real resident whose sign-in has gone stale.
 vi.mock('@clerk/nextjs', () => ({
   useUser: () => mockUseUser(),
+  useReverification: <F,>(fetcher: F): F => {
+    mockUseReverification(fetcher)
+    return fetcher
+  },
 }))
 
 // The number Clerk holds for this account: a phone resource the step creates
@@ -66,6 +76,7 @@ beforeEach(() => {
   destroy.mockReset().mockResolvedValue(undefined)
   update.mockReset().mockResolvedValue(undefined)
   mockUseUser.mockReset().mockImplementation(() => signedIn())
+  mockUseReverification.mockReset()
   api.mock('POST /v1/resident-join/phone', {
     status: 200,
     data: {
@@ -92,6 +103,42 @@ const sendCode = async (user: ReturnType<typeof userEvent.setup>) => {
 }
 
 describe('ResidentPhoneForm', () => {
+  // Adding a number and setting it primary are Clerk sensitive actions: a
+  // resident whose last sign-in is older than the reverification window gets a
+  // session_reverification_required answer, and only a fetcher wrapped in the
+  // hook opens the step-up modal and retries. Unwrapped, the resident sees
+  // Clerk's raw error and never reaches the code step.
+  it('wraps both sensitive Clerk calls in reverification', async () => {
+    const user = userEvent.setup()
+    renderForm()
+
+    await sendCode(user)
+
+    // The hook is called on every render, so the assertion is that it is
+    // wired at all: without either wrapper the sensitive call would be bare.
+    expect(mockUseReverification).toHaveBeenCalled()
+    expect(
+      mockUseReverification.mock.calls.map(([fetcher]) => typeof fetcher),
+    ).toEqual(expect.arrayContaining(['function', 'function']))
+  })
+
+  // The reverification modal was cancelled, or Clerk refused the step-up: the
+  // step says so and stays on the number rather than moving to a code step
+  // nobody sent.
+  it('shows an error and stays put when reverification is cancelled', async () => {
+    const user = userEvent.setup()
+    createPhoneNumber.mockRejectedValue({ code: 'reverification_cancelled' })
+    renderForm()
+
+    await user.type(screen.getByPlaceholderText('(555) 123-4567'), '5551234567')
+    await user.click(screen.getByTestId('resident-phone-send'))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'We could not send that code. Please try again.',
+    )
+    expect(screen.queryByTestId('resident-phone-otp-input')).toBeNull()
+  })
+
   it('asks the question and sends the code in E.164', async () => {
     const user = userEvent.setup()
     renderForm()
