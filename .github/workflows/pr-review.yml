@@ -53,13 +53,13 @@ jobs:
       - name: Set up the record directory
         if: ${{ env.REVIEW_MANUAL == 'false' }}
         run: echo "REVIEW_DIR=$RUNNER_TEMP/pr-review" >> "$GITHUB_ENV"
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
@@ -76,7 +76,7 @@ jobs:
         if: ${{ env.REVIEW_SAME_REPO == 'true' || env.REVIEW_MANUAL == 'true' }}
         id: bedrock
         continue-on-error: true
-        uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: us-west-2
@@ -139,7 +139,7 @@ jobs:
       - name: Save detailed replay records
         if: ${{ always() && env.REVIEW_MANUAL == 'true' && (inputs.suite == 'full' || inputs.suite == 'comparison') }}
         timeout-minutes: 2
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: design-review-eval-${{ github.run_attempt }}
           path: ${{ runner.temp }}/design-review-eval.jsonl
@@ -168,7 +168,7 @@ jobs:
           EOF
       - name: Save the per-run record
         if: ${{ env.REVIEW_MANUAL == 'false' && !cancelled() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.reviewer }}-${{ env.REVIEW_HEAD }}-${{ github.run_attempt }}
           path: ${{ env.REVIEW_DIR }}/review.json
