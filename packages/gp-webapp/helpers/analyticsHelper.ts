@@ -456,7 +456,7 @@ export const EVENTS = {
       // Carries `surface` (sheet or page), `highlightedPlan` and
       // `currentPlan`; the plan picked is Flow Started's `cta`.
       PlansViewed: 'Pro Upgrade - Plans Viewed',
-      // Carries `surface` (sheet, page, guidance, ein or
+      // Carries `surface` (sheet, page, guidance, ein, filing-details or
       // filing-instructions): a "Talk to our team" link, which opens the
       // sales contact page in a new tab.
       ExpertContactOpened: 'Pro Upgrade - Expert Contact Opened',

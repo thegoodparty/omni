@@ -308,7 +308,7 @@ const WIN_AREAS: ProductArea[] = [
     does: 'Upgrade to Pro, which is what unlocks filtering the voter file and Know Your Opponent.',
     inside: [
       'One flow: the candidate answers whether they have filed, gives their campaign EIN and their campaign filing details (plus a candidate profile if they have not written one), then pays',
-      'Under the list on the first screen, Missing any of these? Talk to our team opens our contact page on goodparty.org in a new tab. On the EIN step, No EIN yet? Talk to our team opens our contact page on goodparty.org in a new tab. A candidate who has not filed yet sees Have questions while you wait? Talk to our team, which opens the same page',
+      'Under the list on the first screen, Missing any of these? Talk to our team opens our contact page on goodparty.org in a new tab. On the filing details step, Have questions? Talk to our team opens the same page. On the EIN step, No EIN yet? Talk to our team opens our contact page on goodparty.org in a new tab. A candidate who has not filed yet sees Have questions while you wait? Talk to our team, which opens the same page',
       'Candidates who were already Pro without filing details on record add them under Campaign verification',
       'The same flow can open inside a text or robocall you are building, so upgrading does not lose the work',
       'The Welcome to Pro screen shows the receipt, with the card used and a download. With the new plans it is the one-time plan payment, and the invoice also appears under Billing history in Account Settings. A subscriber who started before plans sees the $10 monthly charge',
