@@ -563,47 +563,50 @@ export const routeErrorAlerts = (): Alert[] =>
     } satisfies Alert
   })
 
-// THE OTHER HALF OF ENG-11848: ONE PAGE PER SHED WAVE, NOT ONE PER ROUTE.
+// THE OTHER HALF OF ENG-11848: THE CAP IS WATCHED FOR A REFUSAL THAT NEVER
+// STOPS, NOT FOR A BIG WAVE.
 //
-// Excluding the refusal from the route rules is necessary and not sufficient.
-// A crawl wave that outruns the cap is worth knowing about — it is the state in
-// which a read is refused rather than delayed, and where a bigger wave would
-// start losing reads the crawl never comes back for — but a wave is ONE event,
-// and eleven routes paging on it makes an incident out of a design decision.
+// The route rules ignore a refusal (`notARetryLater` above), which is right for
+// a crawl wave and leaves one failure nothing else can see: a wedged cap, for
+// example read slots that are taken and never released, refusing every machine read for as
+// long as the process lives. Humans are not gated, so the health probe, the
+// fleet rule and every route rule stay green while gp-marketing's pages stop
+// re-rendering. This rule exists for that case and only that case.
 //
-// SO THIS RULE COUNTS THE REFUSALS THEMSELVES, ACROSS EVERY ROUTE, WITH A
-// FLOOR. The interceptor logs one warn line per refusal
-// (`Machine read refused: ...`, serviceReadConcurrency.interceptor.ts, mirrored
-// here because deploy/ has its own dependency tree and that module imports
-// Nest) and it carries no route dimension once summed, so a wave is a single
-// series and Grafana raises a single instance from it.
+// SO IT PAGES ON PERSISTENCE, NOT VOLUME (ENG-11943). It used to page above a
+// floor of refusals in ten minutes (1,500, then a proposed 3,000), calibrated
+// between a benign wave and the harmful one. No floor can do that job:
+//   - The harmful figure is stale. 5,072 refusals in about two minutes on
+//     2026-12-01 was the UNBOUNDED waiting room starving the event loop until
+//     ECS replaced 21 tasks. The interceptor now refuses immediately once its
+//     bounded waiting room is full, so a refusal is cheap and the count no
+//     longer tracks harm. The waves since prove it: 594 in ten minutes on
+//     2026-12-08 and 1,761 in 30.6 seconds on 2026-12-17 (about 58 a second,
+//     FASTER than 2026-12-01's ~42), both harmless.
+//   - A count in fixed ten-minute windows splits a short wave across two
+//     evaluations, so any floor above half the harmful wave (~2,536) could
+//     miss it, and anything below that sits within 1.5x of a benign wave.
+// What the 2026-12-01 incident actually looked like, tasks failing their
+// health check and being replaced, pages already: `gp-api-fleet-down` and the
+// synthetic probe rule (alerts.ts) on the health endpoint, and the route rules
+// on any 5xx that is not a refusal.
 //
-// THE FLOOR IS 1,500 REFUSALS IN TEN MINUTES, and it comes from the two waves
-// anyone has measured, both in prod: 594 refusals in the ten minutes of
-// 2026-12-08 09:53-10:02Z (the wave that produced the ELEVEN pages this rule
-// replaces; verified against Loki, `sum(count_over_time(... |= "Machine read
-// refused" [10m]))` peaks at 594 there and the 24h total is 594, so this was
-// the only shed in the day), and 5,072 in about two minutes on 2026-12-01
-// (the wave that replaced 21 ECS tasks, from the interceptor's own class
-// comment). 1,500 sits 2.5x above the benign wave and 3.4x below the harmful
-// one, which is wide enough to survive a crawl growing, and it is written down
-// as ONE observation of each rather than a curve: record every later wave's
-// peak here and re-derive the number once there is a spread.
+// Every measured wave was over within one or two windows. A cap that has been
+// refusing in four consecutive ten-minute windows (about 40 minutes: one
+// breaching evaluation plus `for: 30m`) is not a crawl wave; it is wedged, or
+// the crawl has outgrown the cap for good, and either is worth a look. The
+// assumption is that machine traffic is continuous enough for a wedged cap to
+// refuse in every window; a quiet window resets the clock.
 //
 // IT COSTS ONE READ, HOURS APART: a ten-minute window evaluated every ten
 // minutes reads the stream once a day, 1x ingest, where a minute window on a
-// minute interval would spend six. A ten-minute evaluation is right for a rule
-// whose subject is a MULTI-MINUTE wave — the price is a page up to ten minutes
-// after the wave starts, which is later than any route page and irrelevant
-// here, because nothing an operator would do about a shed is measured in
+// minute interval would spend six. Nothing about a wedged cap is measured in
 // minutes.
 //
-// `keepFiringFor` is two evaluation intervals: a wave that straddles a boundary
-// would otherwise page, resolve and page again for one crawl, and holding
-// longer than that would swallow a second, larger wave into the first page
-// instead of paging on it. `or vector(0)` is what makes the hold work at all
-// (an idle `sum(count_over_time(...))` returns no series, and `noDataState: OK`
-// resolves on no data rather than holding).
+// `keepFiringFor` is two evaluation intervals, so one quiet window inside a
+// wedge does not resolve and re-page. `or vector(0)` is what makes the hold
+// work at all (an idle `sum(count_over_time(...))` returns no series, and
+// `noDataState: OK` resolves on no data rather than holding).
 //
 // `| keep service_name` for the reason the route rules carry theirs: without
 // it the counted vector is one series per refusal line, and a wave is measured
@@ -617,13 +620,15 @@ const SHED_WINDOW: RouteWindow = {
   offsetSeconds: 30,
   offsetProse: '30 seconds',
 }
-export const SHED_REFUSAL_FLOOR = 1_500
+// Any refusal counts; persistence is the signal, not volume. See above.
+export const SHED_REFUSAL_FLOOR = 0
+export const SHED_PERSISTS_FOR = '30m'
 export const SHED_KEEP_FIRING_FOR = '20m'
 
 export const routeShedAlerts = (): Alert[] => [
   {
     slug: 'machine-read-shed',
-    name: 'Machine reads shed by the election read cap',
+    name: 'Election read cap refusing machine reads for 40 minutes',
     type: 'log' as const,
     expr: [
       `sum(count_over_time(`,
@@ -633,16 +638,15 @@ export const routeShedAlerts = (): Alert[] => [
       `[${SHED_WINDOW.range}])) or vector(0)`,
     ].join(' '),
     threshold: SHED_REFUSAL_FLOOR,
-    for: '0m',
+    for: SHED_PERSISTS_FOR,
     keepFiringFor: SHED_KEEP_FIRING_FOR,
     timeRangeSeconds: SHED_WINDOW.seconds,
     timeRangeOffsetSeconds: SHED_WINDOW.offsetSeconds,
     evaluationIntervalSeconds: SHED_WINDOW.seconds,
     message: [
-      `gp-api refused more than ${SHED_REFUSAL_FLOOR.toLocaleString('en-US')} machine election reads in the last ${SHED_WINDOW.prose}, across every route at once. The window ends ${SHED_WINDOW.offsetProse} before this check, so the newest refusals are not counted yet.`,
-      'Each refusal is the read cap working: a machine caller — in practice gp-marketing’s crawl — asked for more election-db reads at once than `SERVICE_READ_MAX_IN_FLIGHT` allows, waited one second for a slot and was told to come back in 10 (see the class comment in `serviceReadConcurrency.interceptor.ts`). It is NOT a route error: the per-route rules deliberately ignore a response that carries a `Retry-After` (`notARetryLater` in `route-alerts.ts`).',
-      'So the question here is volume, not breakage. A wave this size is the crawl driving the cap through its waiting room, and it is worth one look because the cap refusing at this rate is one step from the state that matters: reads being dropped while tasks are replaced, which is the 2026-12-01 incident (ENG-11826). Check whether ECS is scaling out at the same time and whether any route is answering 5xx for a reason other than the shed — those still page on their own.',
-      'Click *View in Grafana* to see the count over the last hour. The refusals themselves are in Loki: search `{service_name="gp-api", deployment_environment_name="prod"} |= "Machine read refused"` for the endpoints, instance ids and retry hints of this wave.',
+      `gp-api refused machine election reads in the last ${SHED_WINDOW.prose}, and in every ten-minute window for about half an hour before that, across every route at once. Each window ends ${SHED_WINDOW.offsetProse} before its check, so the newest refusals are not counted yet.`,
+      'A single refusal is the read cap working: a machine caller — in practice gp-marketing’s crawl — asked for more election-db reads at once than `SERVICE_READ_MAX_IN_FLIGHT` allows and was told to come back in 10 (see the class comment in `serviceReadConcurrency.interceptor.ts`). Crawl waves are over within minutes, so they do not page. Refusals that never stop are different: either the cap is wedged (read slots that are taken and never released, so that task refuses every machine read) or the crawl has outgrown the cap for good. Either way gp-marketing’s election pages stop re-rendering while every human-facing signal stays green, because humans are not gated and the route rules ignore a response that carries `Retry-After` (`notARetryLater` in `route-alerts.ts`).',
+      'Search Loki for `{service_name="gp-api", deployment_environment_name="prod"} |= "Machine read refused"` and group by instance. Refusals from one or two tasks while the rest are quiet point at a wedged cap: replace those tasks. Refusals spread across every task point at sustained load: look at gp-marketing’s crawl rate, and only then at `SERVICE_READ_MAX_IN_FLIGHT`.',
     ].join('\n\n'),
   },
 ]

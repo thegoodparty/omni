@@ -1177,7 +1177,7 @@ export const GLOBAL_ALERTS: Alert[] = [
     message: [
       'More than 10% of the requests to `{{ $labels.request_endpoint }}` that did not legitimately miss returned a server error, or no status at all, in the last 10 minutes (status ≥ 500 or null).',
       'These routes back the public candidate profiles on the marketing site. 404s are excluded because most requests here are meant to miss: the caller asks about every candidate, and a person who maps to no L2 district has no heat map to return.',
-      'A 503 that carries `Retry-After` is not counted at all: it is the election read cap turning a machine read away, which `machine-read-shed` watches.',
+      'A 503 that carries `Retry-After` is not counted at all: it is the election read cap turning a machine read away, which `machine-read-shed` watches for refusals that never stop.',
       'Click *View in Grafana* to find the failing requests. The voter-density route answers 502 when its election database read fails, so look for a P1001 or P2024 next to those requests.',
       'A **null** status means gp-api never wrote one: the request was killed in flight, usually by the gateway’s ~120s idle timeout. Check `responseTimeMs` on those lines — a cluster at ~120,000ms is the timeout rather than the handler, and points at how long the query takes rather than at what it returned.',
     ].join('\n\n'),
