@@ -302,12 +302,13 @@ the first fix PRs, dev and previews leave it blank) and
 `CASE_SCOUT_FIRST_NIGHT_WINDOW_HOURS` (1 to 336, read only with no marker;
 anything else reads 24); no environment sets the first-night window. The rest are set in
 `deploy/index.ts`, with the task role's grants on the bucket; each environment's bucket is its own gp-ai root
-(`environments/<env>/case-scout`). The webhook URL and signing secret
-(`CASE_SCOUT_DELEGATE_WEBHOOK_URL`, `CASE_SCOUT_DELEGATE_WEBHOOK_SECRET`) are
-read only when sending, and `deploy/gp-api-secret-keys.ts` declares them for
-dev and prod (`GP_API_DEV`, `GP_API_PROD`), never previews: a preview runs any
-open PR's code and never sends, so it must not hold the signing secret. A
-deploy stops on a declared key the secret lacks (`docs/secrets.md`). Only prod drops
+(`environments/<env>/case-scout`). The webhook URL (`CASE_SCOUT_DELEGATE_WEBHOOK_URL`)
+is a task definition env var in `deploy/index.ts`, set for dev and prod and
+blank on previews; the signing secret `CASE_SCOUT_DELEGATE_WEBHOOK_SECRET` is
+in `deploy/gp-api-secret-keys.ts` for dev and prod (`GP_API_DEV`,
+`GP_API_PROD`), never previews: a preview runs any open PR's code and never
+sends, so it must not hold the signing secret. A deploy stops on a declared key
+the secret lacks (`docs/secrets.md`). Only prod drops
 staff and test accounts and labels its handoff `prod`
 (`OTEL_SERVICE_ENVIRONMENT`).
 
