@@ -5,6 +5,7 @@ export default defineConfig({
     globals: true,
     include: ['evals/**/*.eval.ts'],
     maxConcurrency: 2,
-    testTimeout: 135_000,
+    testTimeout:
+      process.env.DESIGN_REVIEW_EVAL_COMPARISON === '1' ? 270_000 : 135_000,
   },
 })
