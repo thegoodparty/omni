@@ -7,10 +7,12 @@ import * as aws from '@pulumi/aws'
 const GITHUB_OIDC_PROVIDER_ARN =
   'arn:aws:iam::333022194791:oidc-provider/token.actions.githubusercontent.com'
 
-// gp-marketing's publish workflow presents this subject; kept as `:*` on
-// purpose so any ref (including workflow_dispatch single-shard runs) can
-// publish. Tightening to `:ref:refs/heads/develop` would block those.
-const GP_MARKETING_SUBJECT = 'repo:thegoodparty/gp-marketing:*'
+// gp-marketing's publish workflow runs from its default branch, develop, and
+// uses no GitHub environment. Prod gp-api only accepts that workflow's token
+// from refs/heads/develop too, so a run from any other ref could not generate
+// shards to publish anyway.
+const GP_MARKETING_SUBJECT =
+  'repo:thegoodparty/gp-marketing:ref:refs/heads/develop'
 
 /**
  * The public-read bucket gp-marketing's hourly people-sitemaps generator
@@ -92,9 +94,7 @@ export const createSitemapsBucket = () => {
           Condition: {
             StringEquals: {
               'token.actions.githubusercontent.com:aud': 'sts.amazonaws.com',
-            },
-            StringEquals: {
-              'token.actions.githubusercontent.com:sub': 'repo:thegoodparty/gp-marketing:ref:refs/heads/main',
+              'token.actions.githubusercontent.com:sub': GP_MARKETING_SUBJECT,
             },
           },
         },
