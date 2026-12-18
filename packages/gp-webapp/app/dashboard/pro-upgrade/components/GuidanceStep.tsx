@@ -4,6 +4,8 @@ import { useEffect } from 'react'
 import { Button } from '@styleguide'
 import { StepFooter } from 'app/dashboard/shared/StepFooter'
 import { Alert, AlertTitle } from '@styleguide/components/ui/alert'
+import { ExternalLinkIcon } from '@styleguide/components/ui/icons'
+import { getMarketingUrl } from 'helpers/linkhelper'
 import {
   CalendarClockIcon,
   CreditCardIcon,
@@ -147,7 +149,22 @@ const GuidanceStep = (): React.JSX.Element => {
       </ul>
 
       <p className="mt-5 text-sm text-base-muted-foreground">
-        Ready when you are.
+        Missing any of these?{' '}
+        <Button asChild variant="link" size="inline">
+          <a
+            href={getMarketingUrl('/get-a-demo')}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={() =>
+              trackEvent(EVENTS.ProUpgrade.Compliance.ExpertContactOpened, {
+                surface: 'guidance',
+              })
+            }
+          >
+            Talk to our team
+            <ExternalLinkIcon aria-hidden />
+          </a>
+        </Button>
       </p>
 
       <StepFooter>

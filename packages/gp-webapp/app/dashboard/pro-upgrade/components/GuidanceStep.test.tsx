@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { screen } from '@testing-library/react'
+import { fireEvent, screen } from '@testing-library/react'
 import { render } from 'helpers/test-utils/render'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import { useCampaign } from '@shared/hooks/useCampaign'
@@ -124,7 +124,20 @@ describe('GuidanceStep', () => {
       'About 1 to 2 weeksA PIN arrives once the carriers clear your campaign',
     ])
     expect(screen.queryByText('Your candidate profile')).not.toBeInTheDocument()
-    expect(screen.getByText('Ready when you are.')).toBeInTheDocument()
+  })
+
+  it('links to our team in a new tab and records the click', () => {
+    render(<GuidanceStep />)
+
+    const link = screen.getByRole('link', { name: /Talk to our team/ })
+    expect(link).toHaveAttribute('href', expect.stringMatching(/\/get-a-demo$/))
+    expect(link).toHaveAttribute('target', '_blank')
+
+    fireEvent.click(link)
+    expect(trackEvent).toHaveBeenCalledWith(
+      EVENTS.ProUpgrade.Compliance.ExpertContactOpened,
+      { surface: 'guidance' },
+    )
   })
 
   it('gathers the same things whichever channel launched it', () => {
