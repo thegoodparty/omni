@@ -1,3 +1,4 @@
+import { appendFileSync } from 'node:fs'
 import { defineExpectedResultEvalSuite } from '@goodparty_org/judge'
 import { expect } from 'vitest'
 import { z } from 'zod'
@@ -34,6 +35,7 @@ const cases = z
 
 const preflight = process.env.DESIGN_REVIEW_PREFLIGHT === '1'
 const model = preflight ? undefined : reviewModel()
+const reportPath = process.env.DESIGN_REVIEW_EVAL_REPORT
 
 type EvalOutput = Pick<ReviewResult, 'verdict'> & {
   findings: (Finding & { source: string })[]
@@ -66,6 +68,17 @@ export default defineExpectedResultEvalSuite<
     }
 
     const result = await runReview(designReviewer, refs, model)
+    if (reportPath) {
+      const record = {
+        pr: input.pr,
+        ...refs,
+        reviewerSha: process.env.GITHUB_SHA,
+        model: `bedrock/${modelId}`,
+        expectedVerdict: input.verdict,
+        ...result,
+      }
+      appendFileSync(reportPath, `${JSON.stringify(record)}\n`)
+    }
     const diagnostics = result.outputDiagnostics
       ? ` · ${JSON.stringify(result.outputDiagnostics)}`
       : ''
