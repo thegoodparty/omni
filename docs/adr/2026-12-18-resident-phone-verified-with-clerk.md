@@ -3,7 +3,7 @@ title: A resident's phone is verified by Clerk and read server-side, never typed
 status: active
 decided_by: [agent]
 date: 2026-12-18
-code: []
+code: ['#4679']
 scope:
   - packages/gp-api/src/residentJoin/**
   - packages/contracts/src/residentJoin/**
