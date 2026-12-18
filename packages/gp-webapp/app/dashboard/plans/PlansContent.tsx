@@ -1,5 +1,8 @@
 import { useEffect } from 'react'
+import { Button } from '@styleguide'
+import { ExternalLinkIcon } from '@styleguide/components/ui/icons'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
+import { getMarketingUrl } from 'helpers/linkhelper'
 import { usePlan } from '../shared/membership/deriveMembershipState'
 import { PlanCards } from './PlanCards'
 import { PlansTable } from './PlansTable'
@@ -74,6 +77,25 @@ export const PlansContent = ({
           offerFor={offerFor}
         />
       </div>
+      <p className="text-center text-sm text-muted-foreground">
+        {PLANS_COPY.expertQuestion}{' '}
+        {/* A new tab, so the plans stay open behind it. */}
+        <Button asChild variant="link" size="inline">
+          <a
+            href={getMarketingUrl('/get-a-demo')}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={() =>
+              trackEvent(EVENTS.ProUpgrade.Compliance.ExpertContactOpened, {
+                surface,
+              })
+            }
+          >
+            {PLANS_COPY.expertLink}
+            <ExternalLinkIcon aria-hidden />
+          </a>
+        </Button>
+      </p>
     </div>
   )
 }

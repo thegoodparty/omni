@@ -308,6 +308,7 @@ const WIN_AREAS: ProductArea[] = [
     does: 'Upgrade to Pro, which is what unlocks filtering the voter file and Know Your Opponent.',
     inside: [
       'One flow: the candidate answers whether they have filed, gives their campaign EIN and their campaign filing details (plus a candidate profile if they have not written one), then pays',
+      'On the EIN step, No EIN yet? Talk to our team opens our contact page on goodparty.org in a new tab. A candidate who has not filed yet sees Have questions while you wait? Talk to our team, which opens the same page',
       'Candidates who were already Pro without filing details on record add them under Campaign verification',
       'The same flow can open inside a text or robocall you are building, so upgrading does not lose the work',
       'The Welcome to Pro screen shows the receipt, with the card used and a download. With the new plans it is the one-time plan payment, and the invoice also appears under Billing history in Account Settings. A subscriber who started before plans sees the $10 monthly charge',
@@ -330,6 +331,7 @@ const WIN_AREAS: ProductArea[] = [
       'When the campaign agent drafts a text or call on the Free plan, the card shows the draft message, who it goes to and the send date when the agent suggests one. It has two buttons. Edit (or the message itself) opens the outreach flow with the draft, and the Pro pitch comes up when they try to send. On a text, Join Pro to send opens the flow with the Pro pitch over it; on a call, it opens the Pro pitch on its own. Both pitch Pro, whatever the race size',
       'The current plan is marked, and its button is off',
       'Pro and Team each have a button that starts the upgrade. A Pro campaign pays only the difference to join Team',
+      'Under the plans, Have questions? Talk to our team opens our contact page on goodparty.org in a new tab',
     ],
     gate: 'No tab. Reached from the Upgrade banner in the left rail, the Upgrade chip in the phone top bar, the Account page, and See all plans in a Pro or Team pitch. Only for campaigns on per-campaign pricing.',
   },

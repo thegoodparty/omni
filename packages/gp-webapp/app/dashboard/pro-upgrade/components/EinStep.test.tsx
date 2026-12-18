@@ -281,6 +281,20 @@ describe('EinStep', () => {
     expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled()
   })
 
+  it('links to our team in a new tab and records the click', () => {
+    render(<EinStep />)
+
+    const link = screen.getByRole('link', { name: /Talk to our team/ })
+    expect(link).toHaveAttribute('href', expect.stringMatching(/\/get-a-demo$/))
+    expect(link).toHaveAttribute('target', '_blank')
+
+    fireEvent.click(link)
+    expect(trackEvent).toHaveBeenCalledWith(
+      EVENTS.ProUpgrade.Compliance.ExpertContactOpened,
+      { surface: 'ein' },
+    )
+  })
+
   it('offers the how-to-get-an-EIN steps behind a collapsible', () => {
     render(<EinStep />)
 

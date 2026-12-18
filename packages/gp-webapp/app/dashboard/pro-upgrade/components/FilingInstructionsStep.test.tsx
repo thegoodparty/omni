@@ -227,4 +227,19 @@ describe('FilingInstructionsStep', () => {
       EVENTS.ProUpgrade.Compliance.FilingInstructionsExit,
     )
   })
+
+  it('links to our team in a new tab and records the click', async () => {
+    render(<FilingInstructionsStep />)
+    await screen.findByText('June 1, 2026 – June 30, 2026')
+
+    const link = screen.getByRole('link', { name: /Talk to our team/ })
+    expect(link).toHaveAttribute('href', expect.stringMatching(/\/get-a-demo$/))
+    expect(link).toHaveAttribute('target', '_blank')
+
+    fireEvent.click(link)
+    expect(trackEvent).toHaveBeenCalledWith(
+      EVENTS.ProUpgrade.Compliance.ExpertContactOpened,
+      { surface: 'filing-instructions' },
+    )
+  })
 })

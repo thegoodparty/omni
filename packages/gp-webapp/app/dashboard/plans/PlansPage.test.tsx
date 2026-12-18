@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { PLAN_PRICING, PRICE_PER_TEXT } from '@goodparty_org/contracts'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import PlansPage from './PlansPage'
@@ -397,5 +397,22 @@ describe('PlansPage', () => {
     render(<PlansPage highlightTeam={false} backTo={null} />)
 
     expect(screen.queryAllByRole('link', { name: /Join/ })).toHaveLength(0)
+  })
+
+  it('links to our team in a new tab and records the click', () => {
+    render(<PlansPage highlightTeam={false} backTo={null} />)
+    vi.mocked(trackEvent).mockClear()
+
+    const link = screen.getByRole('link', {
+      name: 'Talk to our team',
+    })
+    expect(link.getAttribute('href')).toMatch(/\/get-a-demo$/)
+    expect(link.getAttribute('target')).toBe('_blank')
+
+    fireEvent.click(link)
+    expect(trackEvent).toHaveBeenCalledWith(
+      EVENTS.ProUpgrade.Compliance.ExpertContactOpened,
+      { surface: 'page' },
+    )
   })
 })
