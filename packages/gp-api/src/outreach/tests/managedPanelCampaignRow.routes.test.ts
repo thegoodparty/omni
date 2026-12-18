@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { HttpStatus } from '@nestjs/common'
-import { addDays, format } from 'date-fns'
+import { addDays, format, parseISO } from 'date-fns'
+import { formatInTimeZone } from 'date-fns-tz'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
   CIVIC_PANEL_JOIN_LINE,
@@ -28,6 +29,13 @@ const ORG_SLUG_HEADER = 'X-Organization-Slug'
 const INVITE = `Hi {{first_name}}, it's Mayor Lee. I want to hear from you.\n\n${CIVIC_PANEL_JOIN_LINE}\n\nReply STOP to opt out.`
 const EDITED = `Hi {{first_name}}, it's Mayor Lee. Tell me what you think.\n\n${CIVIC_PANEL_JOIN_LINE}\n\nReply STOP to opt out.`
 const DAY = 'yyyy-MM-dd'
+
+// Days counted from today in Pacific, the day gp-api schedules against.
+const pacificDay = (days: number) =>
+  addDays(
+    parseISO(formatInTimeZone(new Date(), 'America/Los_Angeles', DAY)),
+    days,
+  )
 
 type HistoryRow = OutreachDetail & { id: number }
 
@@ -60,7 +68,7 @@ const approvedPanel = async () => {
   expect(res.status).toBe(HttpStatus.OK)
   const panel = await service.prisma.managedCivicPanel.update({
     where: { organizationSlug: slug },
-    data: { firstSendDate: format(addDays(new Date(), 20), DAY) },
+    data: { firstSendDate: format(pacificDay(20), DAY) },
   })
   const row = await service.prisma.outreach.findUniqueOrThrow({
     where: { managedCivicPanelId: panel.id },
@@ -264,7 +272,7 @@ describe('editing an approved invite', () => {
     const { slug, panel, row } = await approvedPanel()
     await service.prisma.managedCivicPanel.update({
       where: { id: panel.id },
-      data: { firstSendDate: format(addDays(new Date(), 1), DAY) },
+      data: { firstSendDate: format(pacificDay(1), DAY) },
     })
 
     expect((await edit(slug, row.id, EDITED)).status).toBe(HttpStatus.CONFLICT)
