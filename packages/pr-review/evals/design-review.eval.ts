@@ -7,6 +7,7 @@ import { modelId, reviewModel } from '../src/model'
 import { runReview, type Finding, type ReviewResult } from '../src/runner'
 import { git, snapshot } from '../src/snapshot'
 import fixtures from './design-review.cases.json'
+import { runSkillReview, skillRef } from './design-review.skill'
 
 const sha = z.string().regex(/^[a-f0-9]{40}$/)
 const cases = z
@@ -36,6 +37,7 @@ const cases = z
 const preflight = process.env.DESIGN_REVIEW_PREFLIGHT === '1'
 const model = preflight ? undefined : reviewModel()
 const reportPath = process.env.DESIGN_REVIEW_EVAL_REPORT
+const comparison = process.env.DESIGN_REVIEW_EVAL_COMPARISON === '1'
 
 type EvalOutput = Pick<ReviewResult, 'verdict'> & {
   findings: (Finding & { source: string })[]
@@ -50,7 +52,12 @@ export default defineExpectedResultEvalSuite<
     const base = input.base ?? git(['rev-parse', `${head}^1`]).trim()
     const refs = { base, head }
     const { roots, includesPath, scopePatch } = designReviewer
-    const { addedLines } = snapshot(refs, roots, includesPath, scopePatch)
+    const { addedLines, files } = snapshot(
+      refs,
+      roots,
+      includesPath,
+      scopePatch,
+    )
     const lines = [...addedLines.values()]
     for (const [suffix, code] of [...input.mustFind, ...input.mustIgnore]) {
       expect(
@@ -68,13 +75,17 @@ export default defineExpectedResultEvalSuite<
     }
 
     const result = await runReview(designReviewer, refs, model)
+    const metadata = {
+      pr: input.pr,
+      ...refs,
+      reviewerSha: process.env.GITHUB_SHA,
+      model: `bedrock/${modelId}`,
+      expectedVerdict: input.verdict,
+    }
     if (reportPath) {
       const record = {
-        pr: input.pr,
-        ...refs,
-        reviewerSha: process.env.GITHUB_SHA,
-        model: `bedrock/${modelId}`,
-        expectedVerdict: input.verdict,
+        ...metadata,
+        ...(comparison && { variant: 'ci' }),
         ...result,
       }
       appendFileSync(reportPath, `${JSON.stringify(record)}\n`)
@@ -86,6 +97,17 @@ export default defineExpectedResultEvalSuite<
       `bedrock/${modelId} · ${head} · ${result.reason ?? result.verdict}${diagnostics} · ${result.durationMs}ms · ${JSON.stringify(result.usage ?? {})}`,
       'review-run',
     )
+    if (comparison) {
+      const skill = await runSkillReview(refs, files, model)
+      if (reportPath) {
+        const record = { ...metadata, variant: 'skill', skillRef, ...skill }
+        appendFileSync(reportPath, `${JSON.stringify(record)}\n`)
+      }
+      await annotate(
+        `${skill.verdict} · ${skill.sourceReads} source reads · ${skill.durationMs}ms`,
+        'skill-review',
+      )
+    }
     const findings = result.findings.map((finding) => ({
       ...finding,
       source:
