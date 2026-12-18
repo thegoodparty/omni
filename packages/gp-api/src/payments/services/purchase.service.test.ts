@@ -94,7 +94,7 @@ describe('PurchaseService', () => {
     personId: null,
     residentPersonId: null,
     peerlyAgentId: null,
-  phoneVerifiedAt: null,
+    phoneVerifiedAt: null,
   }
 
   const mockCampaign: Campaign = {

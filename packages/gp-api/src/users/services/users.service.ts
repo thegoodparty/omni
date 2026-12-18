@@ -367,6 +367,17 @@ export class UsersService extends createPrismaBase(MODELS.User) {
         ) {
           fields.name = `${firstName ?? ''} ${lastName ?? ''}`.trim()
         }
+        // The verification stamp is a fact about the number it was written
+        // for. This route accepts a typed `phone` from the request body, so a
+        // change of number here must drop the stamp or a typed number would
+        // read back as verified — the exact claim the resident confirm gate
+        // must never accept.
+        if (
+          rawFields.phone !== undefined &&
+          rawFields.phone !== existing.phone
+        ) {
+          fields.phoneVerifiedAt = null
+        }
         if (incomingMetaData === undefined) {
           return fields
         }

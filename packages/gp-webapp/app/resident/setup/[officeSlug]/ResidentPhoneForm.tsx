@@ -104,13 +104,13 @@ export default function ResidentPhoneForm({
     if (submitting || !user || !pendingPhone || code.length !== 6) return
     setError(null)
     setSubmitting(true)
-    // A retry after the sync failed must not re-run the Clerk half: the number
-    // is already verified there, and only the record is missing.
+    // A retry after either half failed must not re-run the half that already
+    // worked: the code is spent once Clerk accepts it, so an attempt that
+    // verified is remembered before the primary-phone write that follows.
     let verified = verifiedId
     if (verified === null) {
       try {
         const attempt = await pendingPhone.attemptVerification({ code })
-        await user.update({ primaryPhoneNumberId: attempt.id })
         verified = attempt.id
         setVerifiedId(attempt.id)
       } catch (err) {
@@ -120,6 +120,15 @@ export default function ResidentPhoneForm({
         setSubmitting(false)
         return
       }
+    }
+    try {
+      await user.update({ primaryPhoneNumberId: verified })
+    } catch (err) {
+      setError(
+        messageFrom(err, 'We could not save your number. Please try again.'),
+      )
+      setSubmitting(false)
+      return
     }
     try {
       await clientRequest('POST /v1/resident-join/phone', { officeSlug })

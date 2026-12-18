@@ -225,4 +225,42 @@ describe('GET /v1/resident-join/profile phone', () => {
       verifiedAt: expect.any(String),
     })
   })
+
+  // The stamp is a fact about the number it was written for. PUT /v1/users/me
+  // accepts a typed phone, and a change there must drop the stamp or a typed
+  // number would read back as verified here.
+  it('drops the verification stamp when the number is typed in on the profile', async () => {
+    const slug = await asResident()
+    mockClerkUser(verifiedPrimary('+15551234567'))
+    await syncPhone(slug)
+
+    const put = await service.client.put('/v1/users/me', {
+      phone: '+15557654321',
+    })
+    expect(put.status).toBe(200)
+
+    const res = await readProfile(slug)
+
+    expect(res.status).toBe(200)
+    expect(res.data.phone).toBeNull()
+    const user = await storedUser()
+    expect(user.phone).toBe('+15557654321')
+    expect(user.phoneVerifiedAt).toBeNull()
+  })
+
+  // Re-saving the same number is not a change, so the stamp stands.
+  it('keeps the stamp when the profile save repeats the verified number', async () => {
+    const slug = await asResident()
+    mockClerkUser(verifiedPrimary('+15551234567'))
+    await syncPhone(slug)
+
+    const put = await service.client.put('/v1/users/me', {
+      phone: '+15551234567',
+    })
+    expect(put.status).toBe(200)
+
+    const res = await readProfile(slug)
+
+    expect(res.data.phone?.number).toBe('+15551234567')
+  })
 })
