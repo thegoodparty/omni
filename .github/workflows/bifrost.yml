@@ -1,0 +1,60 @@
+name: bifrost
+
+# The Bifrost provider's own unit tests and one live call through the gateway.
+# The unit tests are fakes and need no secret. The smoke runs only when
+# BIFROST_API_KEY is set: the smoke step is skipped with a notice otherwise, so
+# this workflow is never the reason a PR without a key is red.
+on:
+  pull_request:
+    paths:
+      - 'packages/bifrost/**'
+      - '.github/workflows/bifrost.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'packages/bifrost/**'
+      - '.github/workflows/bifrost.yml'
+  workflow_dispatch:
+    inputs:
+      model:
+        description: >-
+          Provider-qualified gateway model id for the live smoke. Defaults to a
+          Fireworks model, whose provider has no budget cap.
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bifrost-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bifrost:
+    name: Bifrost provider
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-node-workspace
+        with:
+          app: bifrost
+
+      - name: Test
+        run: npm test -w packages/bifrost
+
+      - name: Live smoke against the gateway
+        env:
+          BIFROST_API_KEY: ${{ secrets.BIFROST_API_KEY }}
+          BIFROST_SMOKE_MODEL: ${{ inputs.model }}
+        run: |
+          set -euo pipefail
+          if [ -z "${BIFROST_API_KEY:-}" ]; then
+            echo "::notice::BIFROST_API_KEY is not set, so the live smoke did not run. Add the secret to run it."
+            exit 0
+          fi
+          npm run smoke -w packages/bifrost
