@@ -1,10 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { GP_API_SECRET_KEYS } from './gp-api-secret-keys'
 
-const caseScoutWebhookKeys = [
-  'CASE_SCOUT_DELEGATE_WEBHOOK_SECRET',
-  'CASE_SCOUT_DELEGATE_WEBHOOK_URL',
-]
+const caseScoutWebhookKeys = ['CASE_SCOUT_DELEGATE_WEBHOOK_SECRET']
 
 describe('GP_API_SECRET_KEYS', () => {
   it('gives previews no Grafana Cloud token, so they export nothing', () => {

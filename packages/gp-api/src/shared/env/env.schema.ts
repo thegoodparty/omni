@@ -389,7 +389,8 @@ export const ENV_VAR_CONTRACT: Record<string, EnvVarSpec> = {
   // Unset, the nightly draft cap follows the merge-share ladder.
   CASE_SCOUT_NIGHTLY_CAP: { tier: 'optional' },
   CASE_SCOUT_FIRST_NIGHT_WINDOW_HOURS: { tier: 'optional', default: '24' },
-  // Secrets, read only when CASE_SCOUT_SEND_TO_DELEGATE is on.
+  // Read only when CASE_SCOUT_SEND_TO_DELEGATE is on. The URL is plain config
+  // (task definition env var); the whsec_ secret beside it is a credential.
   CASE_SCOUT_DELEGATE_WEBHOOK_URL: {
     tier: 'degradable',
     feature: 'case-scout-delegate-handoff',

@@ -1065,6 +1065,11 @@ jwIDAQAB
       VERCEL_PROJECT_ID: 'prj_PFN2Upwy18Fg5jjF0BTD3vcEq5eO',
       VERCEL_TEAM_ID: 'team_e4HAh1NYJW4yYc38qx66yTtG',
       WINNERS_ELECTION_YEAR: '2024',
+      CASE_SCOUT_DELEGATE_WEBHOOK_URL: select({
+        preview: '',
+        dev: 'https://delegate-swarm.infra.goodparty.org/api/webhooks/03c48c53-d414-4358-af42-41846609e128',
+        prod: 'https://delegate-swarm.infra.goodparty.org/api/webhooks/03c48c53-d414-4358-af42-41846609e128',
+      }),
       CLERK_PUBLISHABLE_KEY: select({
         preview: 'pk_test_bGVhZGluZy1jYW1lbC0zMS5jbGVyay5hY2NvdW50cy5kZXYk',
         dev: 'pk_test_bGVhZGluZy1jYW1lbC0zMS5jbGVyay5hY2NvdW50cy5kZXYk',

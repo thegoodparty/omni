@@ -5,9 +5,9 @@
 // against this list on every dev and prod deploy. Previews use the dev list
 // minus the Grafana Cloud token, so a preview sends nothing to Grafana: each
 // PR stack otherwise exports its own copy of every series. They also leave out
-// the case scout's Delegate webhook URL and signing secret: a preview runs any
-// open pull request's code and never sends, so it must not hold the key that
-// signs a handoff. The Scale to Win secret is dev and prod: dev's belongs to
+// the case scout's Delegate signing secret: a preview runs any open pull
+// request's code and never sends, so it must not hold the key that signs a
+// handoff. The Scale to Win secret is dev and prod: dev's belongs to
 // the S2W sandbox account, prod's to the main account. Previews leave it out,
 // since a preview runs any open pull request's code.
 // Previews use the dev Fireworks key for agent evals.
@@ -23,7 +23,6 @@ const SHARED = [
   'BRAVE_API_KEY',
   'CALLHUB_API_KEY',
   'CASE_SCOUT_DELEGATE_WEBHOOK_SECRET',
-  'CASE_SCOUT_DELEGATE_WEBHOOK_URL',
   'CLERK_SECRET_KEY',
   'CONTENTFUL_ACCESS_TOKEN',
   'DATABRICKS_CLIENT_SECRET',
@@ -68,7 +67,6 @@ const SHARED = [
 
 const NOT_ON_PREVIEW: readonly string[] = [
   'CASE_SCOUT_DELEGATE_WEBHOOK_SECRET',
-  'CASE_SCOUT_DELEGATE_WEBHOOK_URL',
   'OTEL_EXPORTER_OTLP_HEADERS',
   'S2W_API_KEY_SECRET',
 ]

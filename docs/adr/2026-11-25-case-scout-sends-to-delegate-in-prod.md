@@ -18,11 +18,11 @@ superseded_by: 2026-11-30-case-scout-prod-prs-merge-automatically.md
 
 `CASE_SCOUT_SEND_TO_DELEGATE` is on in dev and prod, so each night's gated,
 de-identified batch is POSTed to the Delegate webhook instead of only being
-held in the scout's bucket. The webhook URL and signing secret
-(`CASE_SCOUT_DELEGATE_WEBHOOK_URL`, `CASE_SCOUT_DELEGATE_WEBHOOK_SECRET`) are
-declared for `GP_API_DEV` and `GP_API_PROD` only. Previews keep the switch off
-and are given neither key: a preview runs any open pull request's code and
-never sends, so it must not hold the key that signs a handoff.
+held in the scout's bucket. The signing secret
+`CASE_SCOUT_DELEGATE_WEBHOOK_SECRET` is in `GP_API_DEV` and `GP_API_PROD`
+only; the URL is a task definition env var, set for dev and prod. Previews keep
+the switch off and are given neither: a preview runs any open pull request's
+code and never sends, so it must not hold the key that signs a handoff.
 
 ## Context
 
