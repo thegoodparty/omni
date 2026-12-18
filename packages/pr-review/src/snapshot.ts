@@ -3,11 +3,12 @@ import { fileURLToPath } from 'node:url'
 
 export type ReviewRefs = { base: string; head: string }
 
-export type ReviewFile = {
+type ReviewFile = {
   path: string
   patch: string
-  added: Map<number, string>
 }
+
+type AddedLine = { path: string; line: number; source: string }
 
 export const DIFF_LIMIT = 400_000
 
@@ -21,20 +22,29 @@ export const git = (args: string[], maxBuffer = 2 * DIFF_LIMIT) =>
     stdio: ['ignore', 'pipe', 'pipe'],
   })
 
-export const parsePatch = (path: string, patch: string): ReviewFile => {
-  const added = new Map<number, string>()
+const labelAdditions = (
+  path: string,
+  patch: string,
+  addedLines: Map<string, AddedLine>,
+) => {
+  const lines = patch.split('\n')
   let lineNumber: number | undefined
-  for (const line of patch.split('\n')) {
+  for (const [index, line] of lines.entries()) {
     const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line)
     if (hunk) {
       lineNumber = Number(hunk[1])
       continue
     }
     if (lineNumber === undefined || !/^[+ ]/.test(line)) continue
-    if (line[0] === '+') added.set(lineNumber, line.slice(1))
+    if (line[0] === '+') {
+      const id = `L${addedLines.size + 1}`
+      const source = line.slice(1)
+      addedLines.set(id, { path, line: lineNumber, source })
+      lines[index] = `+[${id}] ${source}`
+    }
     lineNumber++
   }
-  return { path, patch, added }
+  return lines.join('\n')
 }
 
 export const snapshot = (
@@ -42,7 +52,7 @@ export const snapshot = (
   roots: readonly string[],
   includesPath: (path: string) => boolean,
   scopePatch: (path: string, patch: string) => string,
-): ReviewFile[] => {
+) => {
   const diff = [
     'diff',
     '--no-ext-diff',
@@ -62,6 +72,7 @@ export const snapshot = (
     ...roots,
   ]).split('\0')
   const files: ReviewFile[] = []
+  const addedLines = new Map<string, AddedLine>()
   let bytes = 0
   for (let index = 0; index < changes.length - 1; ) {
     const status = changes[index++]
@@ -87,11 +98,14 @@ export const snapshot = (
     }
     if (/^Binary files .* differ$/m.test(patch))
       throw new Error('Binary source diff')
+    if (patch.includes('\ndiff --git '))
+      throw new Error('Expected a single-file diff')
     patch = scopePatch(path, patch)
     if (!patch) continue
+    patch = labelAdditions(path, patch, addedLines)
     bytes += Buffer.byteLength(patch)
     if (bytes > DIFF_LIMIT) throw new DiffTooLarge()
-    files.push(parsePatch(path, patch))
+    files.push({ path, patch })
   }
-  return files
+  return { files, addedLines }
 }

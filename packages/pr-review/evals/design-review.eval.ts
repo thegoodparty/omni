@@ -48,24 +48,20 @@ export default defineExpectedResultEvalSuite<
     const base = input.base ?? git(['rev-parse', `${head}^1`]).trim()
     const refs = { base, head }
     const { roots, includesPath, scopePatch } = designReviewer
-    const files = snapshot(refs, roots, includesPath, scopePatch)
-    const matches = (file: { path: string }, suffix: string) =>
-      file.path.endsWith(`/${suffix}`)
+    const { addedLines } = snapshot(refs, roots, includesPath, scopePatch)
+    const lines = [...addedLines.values()]
     for (const [suffix, code] of [...input.mustFind, ...input.mustIgnore]) {
       expect(
-        files.some(
-          (file) =>
-            matches(file, suffix) &&
-            [...file.added.values()].some((line) => line.includes(code)),
+        lines.some(
+          ({ path, source }) =>
+            path.endsWith(`/${suffix}`) && source.includes(code),
         ),
         `Fixture anchor missing: ${suffix}: ${code}`,
       ).toBe(true)
     }
 
     if (!model) {
-      expect(files.some(({ added }) => added.size > 0)).toBe(
-        input.verdict !== 'out_of_scope',
-      )
+      expect(addedLines.size > 0).toBe(input.verdict !== 'out_of_scope')
       return { verdict: input.verdict, findings: [] }
     }
 
@@ -77,10 +73,12 @@ export default defineExpectedResultEvalSuite<
       `bedrock/${modelId} · ${head} · ${result.reason ?? result.verdict}${diagnostics} · ${result.durationMs}ms · ${JSON.stringify(result.usage ?? {})}`,
       'review-run',
     )
-    const filesByPath = new Map(files.map((file) => [file.path, file]))
     const findings = result.findings.map((finding) => ({
       ...finding,
-      source: filesByPath.get(finding.path)?.added.get(finding.line) ?? '',
+      source:
+        lines.find(
+          ({ path, line }) => path === finding.path && line === finding.line,
+        )?.source ?? '',
     }))
     return { ...result, findings }
   },

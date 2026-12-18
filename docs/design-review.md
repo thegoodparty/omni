@@ -47,7 +47,7 @@ Use Node from `.nvmrc` and a checkout with the fixture commits. A PR's head may 
 
 The linked Actions run keeps `review.json` as an artifact for 90 days. It contains the PR, base, head and merge-base SHAs, trusted reviewer/rules SHA, verdict, and findings, plus model, duration, and token usage when available. Canceled or superseded jobs may not produce a record. If an incomplete result contains verified findings, they remain in the artifact and the comment says **Not evaluated**.
 
-For `invalid_output`, look for `outputDiagnostics` in `review.json` or the smoke replay's attempt logs. It records the model's completion reason when available and distinguishes a structured response failure from rejected findings. Each rejected finding contributes one reason: unknown finding kind, path outside the diff, line that wasn't added, or evidence missing from the cited line. These diagnostics contain no prompt, raw model response, or text from rejected findings.
+For `invalid_output`, look for `outputDiagnostics` in `review.json` or the smoke replay's attempt logs. It records the model's completion reason when available and distinguishes a structured response failure from rejected findings. Each rejected finding contributes one reason: unknown finding kind, unknown added-line ID, or evidence missing from the cited line. These diagnostics contain no prompt, raw model response, or text from rejected findings.
 
 The review job uses the `production` GitHub environment, which allows only `main`, so GitHub OIDC presents the environment subject trusted by `AWS_ROLE_ARN` on both PR events and manual smoke runs. The job creates no deployment record. Its short-lived AWS session is scoped to Bedrock inference through US Claude profiles and passed only to the review or eval step. No provider API key is needed.
 
@@ -58,3 +58,5 @@ Use the newest record per PR head when measuring the pilot. Count human-confirme
 ## Reusing the runner
 
 [`packages/pr-review/src/runner.ts`](../packages/pr-review/src/runner.ts) owns bounded snapshot loading, structured AI SDK output, evidence validation and verdict records. A reviewer supplies its trusted rules, file filters, finding kinds, and verdict rule. Register a new reviewer in `src/cli.ts` and the workflow matrix. Keep privileged jobs pinned to the trusted base; PR commits are fetched as Git objects and never checked out or executed. The publisher checks the live PR head before writing and rejects runs older than the current comment.
+
+The runner labels added lines in the scoped diff before sending it to the model. The labels count toward the diff size limit. The model copies a label and quotes the source after it; the runner verifies the quote and resolves the label to a file path and line number from the pinned snapshot before writing a finding.
