@@ -26,7 +26,7 @@ jobs:
       )
     name: ${{ matrix.reviewer }} (advisory)
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ inputs.suite == 'full' && 15 || 10 }}
+    timeout-minutes: ${{ inputs.suite == 'full' && 40 || 10 }}
     # PR-triggered runs need the main-only environment to match the role's OIDC trust.
     environment:
       name: production
@@ -82,7 +82,7 @@ jobs:
           aws-region: us-west-2
           allowed-account-ids: '333022194791'
           role-session-name: design-review-${{ github.run_id }}-${{ github.run_attempt }}
-          role-duration-seconds: 900
+          role-duration-seconds: ${{ inputs.suite == 'full' && 2100 || 900 }}
           output-credentials: true
           output-env-credentials: false
           inline-session-policy: >-
@@ -107,6 +107,8 @@ jobs:
               ]
             }
       - name: Review the PR snapshot or replay historical cases
+        # Leave time for setup and the JSONL upload outside the full replay's limit.
+        timeout-minutes: ${{ inputs.suite == 'full' && 30 || 10 }}
         env:
           REVIEW_SUITE: ${{ inputs.suite }}
           REVIEW_BEDROCK_ENABLED: ${{ steps.bedrock.outcome == 'success' }}
@@ -129,7 +131,8 @@ jobs:
           fi
           npm run eval -w packages/pr-review -- --reporter=verbose -t ' (4040|4088|4167)-'
       - name: Save full replay records
-        if: ${{ env.REVIEW_MANUAL == 'true' && inputs.suite == 'full' && !cancelled() }}
+        if: ${{ always() && env.REVIEW_MANUAL == 'true' && inputs.suite == 'full' }}
+        timeout-minutes: 2
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: design-review-eval-${{ github.run_attempt }}
