@@ -133,7 +133,7 @@ export class CrmUsersService {
   }
 
   private async findCrmContactIdByEmail(email: string) {
-    this.logger.debug({ email }, 'Looking up contact by email:')
+    this.logger.debug('Looking up contact by email:')
     try {
       const searchResultObj =
         await this.hubspot.client.crm.contacts.searchApi.doSearch({
@@ -150,12 +150,12 @@ export class CrmUsersService {
             },
           ],
         })
-      this.logger.debug(searchResultObj, 'Search result:')
+      this.logger.debug({ total: searchResultObj.total }, 'Search result:')
       const { total, results } = searchResultObj
 
       const firstResult = results[0]
       if (!total || !firstResult) {
-        throw new Error(`No contacts found for email: ${email}`)
+        throw new Error('No contacts found for lookup')
       }
 
       const {
@@ -169,17 +169,15 @@ export class CrmUsersService {
         // the survivor rather than falling through to a create that would
         // 409 against this same contact.
         this.logger.debug(
-          { email, crmContactEmail, crmContactId: firstResult.id },
           'CRM contact primary email differs from lookup email (merged contact) — adopting survivor',
-        )
+          )
       }
 
       return firstResult.id
     } catch (e) {
       this.logger.debug(
-        { e },
-        'could not find contact by email. user has never filled a form!',
-      )
+        'Could not find CRM contact; user may not have filled a form',
+        )
       return undefined
     }
   }
