@@ -72,8 +72,7 @@ const PRIMARY_ON_PHONE = 'w-full sm:w-auto'
 // Grows from its own width rather than sharing the row equally, so a row with
 // three quiet buttons wraps inside the card on a phone instead of running
 // off its edge.
-const QUIET_ON_PHONE =
-  'max-sm:grow max-sm:h-8 max-sm:px-4 max-sm:py-2 max-sm:text-sm'
+const QUIET_ON_PHONE = 'max-sm:grow'
 const QUIET_ROW_CLASS =
   'flex flex-wrap items-center gap-2 max-sm:mt-2 sm:contents'
 
@@ -356,7 +355,6 @@ const TaskStack = ({
           if (event.target === event.currentTarget) setArriving(false)
         }}
         className={cn(
-          'rounded-2xl border-components-input-border',
           arriving &&
             'animate-in fade-in zoom-in-95 slide-in-from-bottom-2 duration-300 motion-reduce:animate-none',
         )}
@@ -424,14 +422,14 @@ const TaskStack = ({
         {layersBehind === 2 && (
           <Card
             aria-hidden
-            className="absolute inset-x-6 top-4 bottom-0 rounded-2xl border-components-input-border py-0"
+            className="absolute inset-x-6 top-4 bottom-0 py-0"
           />
         )}
         {layersBehind >= 1 && (
           <Card
             aria-hidden
             className={cn(
-              'absolute inset-x-3 top-2 rounded-2xl border-components-input-border py-0',
+              'absolute inset-x-3 top-2 py-0',
               layersBehind === 2 ? 'bottom-2' : 'bottom-0',
             )}
           />
@@ -442,7 +440,7 @@ const TaskStack = ({
             if (event.target === event.currentTarget) setArriving(false)
           }}
           className={cn(
-            'relative min-h-20 gap-0 rounded-2xl border-components-input-border py-0',
+            'relative min-h-20 gap-0 py-0',
             leaving && 'pointer-events-none',
             leaving?.stage === 'exit' &&
               'animate-out fade-out fill-mode-forwards duration-300 motion-reduce:animate-none',
@@ -556,7 +554,7 @@ const TaskStack = ({
                     type="button"
                     variant="outline"
                     size="medium"
-                    className={QUIET_ON_PHONE}
+                    className="max-sm:w-full"
                     onClick={markDone}
                   >
                     <ConfettiBurst

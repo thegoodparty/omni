@@ -340,6 +340,17 @@ Rule 86 came from the hydrate-to-load-details naming review on 2026-12-14.
     (destructive or success) with a title, never a Card with a colored
     border. The record bar does not turn red as well. Decided by Eugene
     2026-12-17. (earned)
+88. On Home's task cards (Win next task, election result, Serve Chief of
+    Staff) the quiet buttons are `size="medium"` (40px), like the primary,
+    never shrunk on a phone by className. When a phone can't fit them in
+    one row next to each other, they stack full width under the primary,
+    8px apart, even if that makes three stacked buttons. Today that is the
+    election result card on every phone width and the Serve task card
+    without Mark done at 320. Where Mark done sits among the quiet buttons
+    (Win and Serve task cards), it takes the full width on a phone, so Ask
+    about this and Skip share the row under it.
+    Shorter copy (asked of Bryan for "Results aren't final yet") brings
+    them back to one row. Decided by Eugene 2026-12-18. (earned)
 89. Every AI chat input is one look, Storybook's: `ChatPill` with a 2px
     turning ring in the AI token colors (whole pixels only; 1.5px drew 2px on
     two sides and 1px on the others), `IconButton` medium as it ships for

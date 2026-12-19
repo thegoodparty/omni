@@ -43,7 +43,7 @@ export default function ManagerPromptCard({
   }
 
   return (
-    <Card className="gap-3 rounded-2xl border border-grayscale-300 p-5 shadow-sm lg:p-6">
+    <Card className="gap-3 p-5 lg:p-6">
       <div className="flex items-start justify-between gap-2">
         <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-primary">
           <SparklesIcon className="size-3.5" aria-hidden />
@@ -68,7 +68,7 @@ export default function ManagerPromptCard({
       <div className="flex justify-end pt-2">
         <Button
           type="button"
-          className="rounded-full"
+          className="max-sm:w-full"
           onClick={() => {
             track('start')
             onCta()

@@ -62,7 +62,9 @@ const BASELINES = {
   // -4: the remove X on a photo (briefing attachment, profile photo, poll
   // and text images) is IconButton neutral.
   // -1: MoreMenu's raw trigger is an IconButton.
-  rawElements: 92,
+  // -3: Chief of Staff TaskCard's Mark done, Skip and Bring it back are Button
+  // ghostMuted small.
+  rawElements: 89,
   hexClasses: 24,
   lucideImporters: 0,
   // 2026-11-11: initial baseline, measured on main.
@@ -109,7 +111,10 @@ const BASELINES = {
   // -10: the chat inputs use ChatPill and IconButton as they ship (one
   // turning 2px ring, no hand-sized icons or send button), and the chat
   // avatars are AiAvatar.
-  restyledComponents: 298,
+  // -21: Home's task cards, the Campaign Plan empty states and two outreach
+  // drawer cards use Card and EmptyState as they ship, and their quiet
+  // buttons are Button medium on a phone too (learned.md rule 88).
+  restyledComponents: 277,
 }
 
 const PACKAGE_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')

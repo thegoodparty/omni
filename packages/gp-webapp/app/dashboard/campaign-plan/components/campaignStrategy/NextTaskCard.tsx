@@ -323,7 +323,7 @@ const NextTaskCard = ({
   // below.
   surface: 'plan' | 'manager'
   // 'inverse' for a host that sets the section on a dark band: the heading
-  // and the collapse toggle switch to light text; the card stays white.
+  // switches to light text; the card stays white.
   tone?: 'default' | 'inverse'
   className?: string
   // Told when the front task moves to a new day, so the host can say where
@@ -502,13 +502,9 @@ const NextTaskCard = ({
       type="button"
       variant={primary ? 'default' : 'outline'}
       size="medium"
-      // Primary spans the card on a phone; in the quiet row it shares it, at
-      // the small size.
-      className={
-        primary
-          ? PRIMARY_ON_PHONE
-          : 'max-sm:flex-1 max-sm:h-8 max-sm:px-4 max-sm:py-2 max-sm:text-sm'
-      }
+      // It spans the card on a phone either way: in the quiet row that leaves
+      // Ask about this and Skip a row of their own (learned.md rule 88).
+      className={primary ? PRIMARY_ON_PHONE : 'max-sm:w-full'}
       onClick={markDone}
     >
       <ConfettiBurst
@@ -587,11 +583,7 @@ const NextTaskCard = ({
                 aria-label={
                   open ? 'Hide your next step' : 'Show your next step'
                 }
-                className={cn(
-                  'shrink-0',
-                  tone === 'inverse' &&
-                    'text-primary-foreground hover:bg-primary-foreground/10',
-                )}
+                className="shrink-0"
               >
                 <ChevronDownIcon
                   className={cn(
@@ -616,14 +608,14 @@ const NextTaskCard = ({
               {layersBehind === 2 && (
                 <Card
                   aria-hidden
-                  className="absolute inset-x-6 top-4 bottom-0 rounded-2xl border-components-input-border py-0"
+                  className="absolute inset-x-6 top-4 bottom-0 py-0"
                 />
               )}
               {layersBehind >= 1 && (
                 <Card
                   aria-hidden
                   className={cn(
-                    'absolute inset-x-3 top-2 rounded-2xl border-components-input-border py-0',
+                    'absolute inset-x-3 top-2 py-0',
                     layersBehind === 2 ? 'bottom-2' : 'bottom-0',
                   )}
                 />
@@ -641,14 +633,14 @@ const NextTaskCard = ({
               {layersBehind === 2 && (
                 <Card
                   aria-hidden
-                  className="absolute inset-x-6 top-4 bottom-0 rounded-2xl border-components-input-border py-0"
+                  className="absolute inset-x-6 top-4 bottom-0 py-0"
                 />
               )}
               {layersBehind >= 1 && (
                 <Card
                   aria-hidden
                   className={cn(
-                    'absolute inset-x-3 top-2 rounded-2xl border-components-input-border py-0',
+                    'absolute inset-x-3 top-2 py-0',
                     layersBehind === 2 ? 'bottom-2' : 'bottom-0',
                   )}
                 />
@@ -659,7 +651,7 @@ const NextTaskCard = ({
                   if (event.target === event.currentTarget) setArriving(false)
                 }}
                 className={cn(
-                  'relative min-h-20 gap-0 rounded-2xl border-components-input-border py-0',
+                  'relative min-h-20 gap-0 py-0',
                   isFreeOffer && FREE_OFFER_CARD_CLASS,
                   leaving && 'pointer-events-none',
                   leaving?.stage === 'exit' &&
@@ -773,14 +765,14 @@ const NextTaskCard = ({
                         </Button>
                       )}
                       {!action && !completesItself && renderMarkDone(true)}
-                      <div className="flex items-center gap-2 max-sm:mt-2 sm:contents">
+                      <div className="flex flex-wrap items-center gap-2 max-sm:mt-2 sm:contents">
                         {action && !completesItself && renderMarkDone(false)}
                         {chat && (
                           <Button
                             type="button"
                             variant="ghost"
                             size="medium"
-                            className="max-sm:flex-1 max-sm:h-8 max-sm:px-4 max-sm:py-2 max-sm:text-sm"
+                            className="max-sm:flex-1"
                             onClick={() => {
                               trackTaskAction(frontRow, 'ask', actionSource)
                               chat.discussTask(discussTaskMessage(frontTask))
@@ -812,7 +804,7 @@ const NextTaskCard = ({
                                   type="button"
                                   variant="ghost"
                                   size="medium"
-                                  className="max-sm:flex-1 sm:ml-auto max-sm:h-8 max-sm:px-4 max-sm:py-2 max-sm:text-sm"
+                                  className="max-sm:flex-1 sm:ml-auto"
                                 >
                                   Skip
                                 </Button>
@@ -847,7 +839,6 @@ const NextTaskCard = ({
                 if (event.target === event.currentTarget) setArriving(false)
               }}
               className={cn(
-                'rounded-2xl border-components-input-border',
                 arriving &&
                   'animate-in fade-in zoom-in-95 slide-in-from-bottom-2 duration-300 motion-reduce:animate-none',
               )}
