@@ -348,8 +348,9 @@ Rule 86 came from the hydrate-to-load-details naming review on 2026-12-14.
     under it, so a phone's width goes to the text. The chat drawer opens to
     92dvh, and the assistant's face is `AiAvatar`. The drawer header keeps a
     16px title and 12px subtitle, and the "can make mistakes" line stays
-    11px; both are off the scale on purpose. Decided by Eugene 2026-12-18.
-    (earned)
+    11px; both are off the scale on purpose. The open input draws no focus
+    ring of its own (no `seamlessFieldHost`): a designer's call, the turning
+    ring is the input's look. Decided by Eugene 2026-12-18. (earned)
 
 ---
 
