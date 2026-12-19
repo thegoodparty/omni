@@ -9,6 +9,7 @@ import { cn } from '@styleguide/lib/utils'
 const avatarVariants = cva('relative flex shrink-0 overflow-hidden', {
   variants: {
     size: {
+      xSmall: 'size-6',
       small: 'size-8',
       medium: 'size-10',
       large: 'size-12',
@@ -26,7 +27,7 @@ const avatarVariants = cva('relative flex shrink-0 overflow-hidden', {
   },
 })
 
-type AvatarSize = 'small' | 'medium' | 'large' | 'xLarge' | 'xxLarge'
+type AvatarSize = 'xSmall' | 'small' | 'medium' | 'large' | 'xLarge' | 'xxLarge'
 type AvatarShape = 'circle' | 'square'
 
 type AvatarContext = { size: AvatarSize; shape: AvatarShape }
@@ -37,6 +38,7 @@ const AvatarCtx = React.createContext<AvatarContext>({
 })
 
 const fallbackTextSize: Record<AvatarSize, string> = {
+  xSmall: 'text-xs',
   small: 'text-xs',
   medium: 'text-sm',
   large: 'text-base',
@@ -45,6 +47,7 @@ const fallbackTextSize: Record<AvatarSize, string> = {
 }
 
 const iconSize: Record<AvatarSize, string> = {
+  xSmall: '[&>svg]:size-3',
   small: '[&>svg]:size-4',
   medium: '[&>svg]:size-5',
   large: '[&>svg]:size-6',

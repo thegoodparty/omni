@@ -8,6 +8,7 @@ Generated from the `@summary` JSDoc tag on each component. Do not edit by hand:
 change the tag, then run `npm run docs:components -w packages/styleguide`.
 
 - **Accordion** (`accordion.tsx`): Use for a stack of sections the user expands one or more of, like a list of opponents. For a single show-more toggle, use Collapsible.
+- **AiAvatar** (`ai-avatar.tsx`): Use for an AI assistant's face, like the chat drawer header or the mark beside each reply. For a person, use Avatar.
 - **AiIcon** (`ai-icon.tsx`): Use to mark AI features, like the AI chat bar or a generate-with-AI action. For every other icon, use the approved Icons set.
 - **Alert** (`alert.tsx`): Use for a message that stays on the page, like a failed load or an account notice. Field errors go by the field; passing confirmations use Toaster.
 - **AlertDialog** (`alert-dialog.tsx`): Use to confirm an action that can't be undone, like a delete. For anything with input, use Dialog.

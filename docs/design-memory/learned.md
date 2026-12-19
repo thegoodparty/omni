@@ -340,6 +340,17 @@ Rule 86 came from the hydrate-to-load-details naming review on 2026-12-14.
     (destructive or success) with a title, never a Card with a colored
     border. The record bar does not turn red as well. Decided by Eugene
     2026-12-17. (earned)
+89. Every AI chat input is one look, Storybook's: `ChatPill` with a 2px
+    turning ring in the AI token colors (whole pixels only; 1.5px drew 2px on
+    two sides and 1px on the others), `IconButton` medium as it ships for
+    history, attach and mic, and `AiIcon` in the blue send button, closed or
+    open. The open input puts the message on its own line with the icons
+    under it, so a phone's width goes to the text. The chat drawer opens to
+    92dvh, and the assistant's face is `AiAvatar`. The drawer header keeps a
+    16px title and 12px subtitle, and the "can make mistakes" line stays
+    11px; both are off the scale on purpose. The open input draws no focus
+    ring of its own (no `seamlessFieldHost`): a designer's call, the turning
+    ring is the input's look. Decided by Eugene 2026-12-18. (earned)
 
 ---
 

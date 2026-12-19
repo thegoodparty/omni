@@ -2,11 +2,9 @@
 
 import { useRef, useState } from 'react'
 import { IconButton, Input } from '@styleguide'
-import {
-  MicIcon,
-  PaperclipIcon,
-  SparklesIcon,
-} from '@styleguide/components/ui/icons'
+import { AiIcon } from '@styleguide/components/ui/ai-icon'
+import { MicIcon, PaperclipIcon } from '@styleguide/components/ui/icons'
+import ChatPill from '../../../shared/ai-chat/ChatPill'
 import ChatHistoryPopover from '../../../chief-of-staff/components/chat/ChatHistoryPopover'
 import {
   ASSISTANT_PLACEHOLDER,
@@ -48,9 +46,9 @@ export default function AssistantBar({
       className="fixed inset-x-0 bottom-0 z-30 border-t border-border bg-sidebar/95 backdrop-blur supports-[backdrop-filter]:bg-sidebar/80 lg:left-64"
     >
       <div className="mx-auto flex w-full max-w-[608px] items-center px-4 py-4 lg:px-6">
-        <div className="relative w-full rounded-full bg-gradient-to-r from-red-500 to-blue-500 p-px">
+        <ChatPill className="w-full">
           <form
-            className="flex h-12 w-full items-center gap-1 rounded-full bg-card pr-1.5 pl-1.5"
+            className="flex w-full items-center gap-1"
             onSubmit={(e) => {
               e.preventDefault()
               const trimmed = value.trim()
@@ -70,14 +68,13 @@ export default function AssistantBar({
               placeholder={ASSISTANT_PLACEHOLDER}
               aria-label={ASSISTANT_PLACEHOLDER}
               data-testid="crm-assistant-input"
-              className="h-9 flex-1 border-0 bg-transparent px-2 text-[15px] shadow-none focus-visible:border-0 focus-visible:ring-0"
+              className="h-9 flex-1 text-ellipsis border-0 bg-transparent px-0 text-sm shadow-none focus-visible:border-0 focus-visible:ring-0"
             />
             <IconButton
               type="button"
-              size="small"
               variant="ghost"
               aria-label="Attach a file"
-              className="size-10 shrink-0"
+              className="shrink-0"
               onClick={() => fileInputRef.current?.click()}
             >
               <PaperclipIcon className="size-5" aria-hidden />
@@ -95,25 +92,23 @@ export default function AssistantBar({
             />
             <IconButton
               type="button"
-              size="small"
               variant="ghost"
               aria-label="Dictate a message"
-              className="size-10 shrink-0"
+              className="shrink-0"
               onClick={onOpen}
             >
               <MicIcon className="size-5" aria-hidden />
             </IconButton>
             <IconButton
               type="submit"
-              size="small"
               aria-label="Ask the assistant"
-              className="size-10 shrink-0 rounded-full bg-primary text-primary-foreground"
+              className="shrink-0"
               disabled={value.trim().length === 0}
             >
-              <SparklesIcon className="size-5" aria-hidden />
+              <AiIcon className="size-4" aria-hidden />
             </IconButton>
           </form>
-        </div>
+        </ChatPill>
       </div>
     </div>
   )
