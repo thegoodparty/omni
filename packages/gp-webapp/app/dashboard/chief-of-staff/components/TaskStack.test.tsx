@@ -556,8 +556,10 @@ describe('<TaskStack>', () => {
 
       const row = screen.getByTestId('task-card-actions')
       expect(row).toHaveClass('flex', 'flex-wrap')
+      const markDone = screen.getByRole('button', { name: /mark done/i })
+      expect(row).toContainElement(markDone)
+      expect(markDone).toHaveClass('max-sm:w-full')
       const quiet = [
-        screen.getByRole('button', { name: /mark done/i }),
         screen.getByRole('button', { name: 'Ask about this' }),
         screen.getByRole('button', { name: 'Skip' }),
       ]

@@ -186,19 +186,19 @@ const CampaignStrategySection = ({
           <Spinner />
         </div>
       ) : isError ? (
-        <EmptyState
-          className="mx-4 mt-6 rounded-2xl border-components-input-border sm:mx-auto sm:max-w-[calc(48rem-2rem)]"
-          message="We couldn’t load your tasks. Refresh the page to try again."
-        />
+        <div className="mx-auto w-full max-w-3xl px-4 pt-6">
+          <EmptyState message="We couldn’t load your tasks. Refresh the page to try again." />
+        </div>
       ) : !strategy ? (
         // The plan is being made: no tasks exist yet. The first ones land in
         // seconds to minutes, and the page polls, so they appear on their own.
-        <EmptyState
-          className="mx-4 mt-6 rounded-2xl border-components-input-border sm:mx-auto sm:max-w-[calc(48rem-2rem)]"
-          icon={<Spinner />}
-          title="Your campaign plan is being created"
-          message="This takes a few minutes. Your tasks will show up here on their own."
-        />
+        <div className="mx-auto w-full max-w-3xl px-4 pt-6">
+          <EmptyState
+            icon={<Spinner />}
+            title="Your campaign plan is being created"
+            message="This takes a few minutes. Your tasks will show up here on their own."
+          />
+        </div>
       ) : (
         <>
           <div className="mx-auto w-full max-w-3xl px-4 pt-6 pb-10">

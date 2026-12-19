@@ -62,7 +62,9 @@ const BASELINES = {
   // -4: the remove X on a photo (briefing attachment, profile photo, poll
   // and text images) is IconButton neutral.
   // -1: MoreMenu's raw trigger is an IconButton.
-  rawElements: 92,
+  // -3: Chief of Staff TaskCard's Mark done, Skip and Bring it back are Button
+  // ghostMuted small.
+  rawElements: 89,
   hexClasses: 24,
   lucideImporters: 0,
   // 2026-11-11: initial baseline, measured on main.
@@ -106,7 +108,10 @@ const BASELINES = {
   // Regenerate, Undo and Add it back, and Alert for a failed call or check.
   // -22: list cards and stat tiles use Card and Button small as they ship
   // (the suggested plan card keeps its tint).
-  restyledComponents: 308,
+  // -21: Home's task cards, the Campaign Plan empty states and two outreach
+  // drawer cards use Card and EmptyState as they ship, and their quiet
+  // buttons are Button medium on a phone too (learned.md rule 88).
+  restyledComponents: 287,
 }
 
 const PACKAGE_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')

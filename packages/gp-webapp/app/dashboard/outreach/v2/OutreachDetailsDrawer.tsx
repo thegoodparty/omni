@@ -1701,7 +1701,7 @@ export const OutreachDetailsDrawer = ({
             {/* A poll draft has no composed message yet, only its question. */}
             {isPoll && (row.message || row.script) && (
               <DetailsSection title="Message">
-                <Card className="rounded-lg p-3">
+                <Card className="p-3">
                   <p className="text-sm whitespace-pre-wrap text-foreground">
                     {row.message || row.script}
                   </p>
@@ -1720,7 +1720,7 @@ export const OutreachDetailsDrawer = ({
                         (greeting + body + opt-out footer) — render it
                         verbatim, line breaks included. */}
                     <div className="space-y-3">
-                      <Card className="rounded-lg p-3">
+                      <Card className="p-3">
                         <p className="text-sm whitespace-pre-wrap text-foreground">
                           {servePreviewScript ?? messageScript}
                         </p>
@@ -1841,7 +1841,7 @@ export const OutreachDetailsDrawer = ({
 
             {isPhoneBanking && phoneBanking && !isCompleted && (
               <DetailsSection title="Progress">
-                <Card className="gap-3 rounded-lg p-3">
+                <Card className="gap-3 p-3">
                   <div className="flex items-center justify-between">
                     <span className="text-sm text-muted-foreground">
                       {phoneBanking.peopleCalled.toLocaleString()} of{' '}
