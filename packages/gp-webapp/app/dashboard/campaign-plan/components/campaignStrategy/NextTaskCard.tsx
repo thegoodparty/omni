@@ -323,7 +323,7 @@ const NextTaskCard = ({
   // below.
   surface: 'plan' | 'manager'
   // 'inverse' for a host that sets the section on a dark band: the heading
-  // and the collapse toggle switch to light text; the card stays white.
+  // switches to light text; the card stays white.
   tone?: 'default' | 'inverse'
   className?: string
   // Told when the front task moves to a new day, so the host can say where
@@ -502,9 +502,9 @@ const NextTaskCard = ({
       type="button"
       variant={primary ? 'default' : 'outline'}
       size="medium"
-      // Primary spans the card on a phone; in the quiet row it shares it, at
-      // the small size.
-      className={primary ? PRIMARY_ON_PHONE : 'max-sm:flex-1'}
+      // It spans the card on a phone either way: in the quiet row that leaves
+      // Ask about this and Skip a row of their own (learned.md rule 88).
+      className={primary ? PRIMARY_ON_PHONE : 'max-sm:w-full'}
       onClick={markDone}
     >
       <ConfettiBurst
@@ -765,7 +765,7 @@ const NextTaskCard = ({
                         </Button>
                       )}
                       {!action && !completesItself && renderMarkDone(true)}
-                      <div className="flex items-center gap-2 max-sm:mt-2 sm:contents">
+                      <div className="flex flex-wrap items-center gap-2 max-sm:mt-2 sm:contents">
                         {action && !completesItself && renderMarkDone(false)}
                         {chat && (
                           <Button
