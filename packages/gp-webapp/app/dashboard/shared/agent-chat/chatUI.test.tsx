@@ -47,10 +47,12 @@ describe('ChatComposer', () => {
     ).not.toBeInTheDocument()
   })
 
-  it('sends with the sparkle icon when dictation is enabled', () => {
+  it('sends with the AI icon when dictation is enabled', () => {
     render(<ChatComposer {...baseProps} dictation={makeDictation()} />)
 
-    expect(sendButton().querySelector('.lucide-sparkles')).toBeInTheDocument()
+    expect(
+      sendButton().querySelector('[data-slot="ai-icon"]'),
+    ).toBeInTheDocument()
     expect(sendButton().querySelector('.lucide-send')).not.toBeInTheDocument()
   })
 

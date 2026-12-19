@@ -682,11 +682,16 @@
 :root {
   --ai-gradient-from: var(--color-brand-red-400);
   --ai-gradient-to: var(--color-brand-blue-400);
+  /* Behind the logo in AiAvatar: one pair for every chat. */
+  --ai-avatar-gradient-from: var(--color-brand-blue-100);
+  --ai-avatar-gradient-to: var(--color-brand-red-100);
 }
 
 .dark {
   --ai-gradient-from: var(--color-brand-red-400);
   --ai-gradient-to: var(--color-brand-blue-400);
+  --ai-avatar-gradient-from: var(--color-brand-blue-100);
+  --ai-avatar-gradient-to: var(--color-brand-red-100);
 }
 
 @keyframes collapsible-down {

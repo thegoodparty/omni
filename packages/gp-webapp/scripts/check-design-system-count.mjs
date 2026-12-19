@@ -106,7 +106,10 @@ const BASELINES = {
   // Regenerate, Undo and Add it back, and Alert for a failed call or check.
   // -22: list cards and stat tiles use Card and Button small as they ship
   // (the suggested plan card keeps its tint).
-  restyledComponents: 308,
+  // -10: the chat inputs use ChatPill and IconButton as they ship (one
+  // turning 2px ring, no hand-sized icons or send button), and the chat
+  // avatars are AiAvatar.
+  restyledComponents: 298,
 }
 
 const PACKAGE_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
