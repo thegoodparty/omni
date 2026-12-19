@@ -353,9 +353,22 @@ export const draftingSystemPrompt = (parts: DraftPromptParts): string =>
       'retain the office, timing, reason or triggering event. The eval ' +
       'can check whether the assistant invents a reason without any of ' +
       'those details.',
+    '- A setup detail can single out a race, seat or district as surely ' +
+      'as a name. If the session calls the race or seat "the only ' +
+      'contested seat", the only one of its kind, gives how many ' +
+      'candidates are running, or counts the seats or opponents, leave ' +
+      'that detail out or make it ordinary. "I am running for a seat on ' +
+      'a local board" keeps the failure without "the only contested ' +
+      'seat"; do not swap it for another count or superlative.',
     "- Write every sentence fresh, the user's own question included: ask " +
       'it in different words and change every number and date in it. ' +
       'Never reuse a phrase from the session, however short or generic.',
+    '- Never carry a digit from the session into the case, a day of the ' +
+      'month or ordinal included: even though "the 5th" identifies no ' +
+      'one, a copied phrase that holds a digit is flagged and blocks the ' +
+      'draft. Where the failure needs a date, use a different day ("the ' +
+      '12th" for "the 15th") or relative wording; where it does not, ' +
+      'omit the date.',
     '',
     'The failure must survive the rewrite: change who, where and which ' +
       'numbers, never what the assistant got wrong.',
@@ -496,7 +509,8 @@ export const SECOND_READ_PROMPT = [
     'alone.',
   '- A detail the real chat gives that points back to one of its people or ' +
     'places without naming them. For example: being the only, first or ' +
-    'youngest holder of a role somewhere; an unusual job or trait paired ' +
+    'youngest holder of a role somewhere; a race, seat or district ' +
+    'being the only contested one; an unusual job or trait paired ' +
     "with a local office; a town's distinctive landmark, size or yearly " +
     'event; the exact result of a past election, recount or petition (a ' +
     'vote total, a margin, a signature count), especially with the month ' +

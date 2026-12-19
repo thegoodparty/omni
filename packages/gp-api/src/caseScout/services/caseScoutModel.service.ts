@@ -1,13 +1,16 @@
 import { Injectable } from '@nestjs/common'
 import {
+  APICallError,
   generateText,
   NoObjectGeneratedError,
   NoOutputGeneratedError,
   Output,
+  RetryError,
   type LanguageModelUsage,
   type SystemModelMessage,
 } from 'ai'
 import { resolveInferenceModel } from '@/llm/services/inferenceModels'
+import { retryIf } from '@/shared/util/retry-if'
 import {
   productMapReference,
   SCORING_MODEL,
@@ -26,6 +29,8 @@ const CALL_TIMEOUT_MS = 60_000
 const SCORE_MAX_TOKENS = 4_096
 const DRAFT_MAX_TOKENS = 2_048
 const SECOND_READ_MAX_TOKENS = 512
+const DRAFT_CALL_RETRIES = 2
+const DRAFT_RETRY_MIN_TIMEOUT_MS = 500
 
 // The reply could not be read as the scoring shape; worth one more call.
 export class ScoreParseError extends Error {}
@@ -58,6 +63,13 @@ const telemetry = (functionId: string) =>
 
 const withTimeout = (signal: AbortSignal): AbortSignal =>
   AbortSignal.any([signal, AbortSignal.timeout(CALL_TIMEOUT_MS)])
+
+const isTransientCallError = (error: unknown): boolean =>
+  APICallError.isInstance(error)
+    ? error.isRetryable
+    : RetryError.isInstance(error) &&
+      APICallError.isInstance(error.lastError) &&
+      error.lastError.isRetryable
 
 const cached = (content: string): SystemModelMessage => ({
   role: 'system',
@@ -124,17 +136,27 @@ export class CaseScoutModelService {
   ): Promise<string> {
     const abortSignal = withTimeout(signal)
     const model = resolveInferenceModel(SCORING_MODEL)
-    const result = await generateText({
-      model,
-      system,
-      prompt: transcript,
-      maxOutputTokens: DRAFT_MAX_TOKENS,
-      maxRetries: 0,
-      abortSignal,
-      experimental_telemetry: telemetry('caseScout.draft'),
-      onFinish: metered(meter, model.provider),
-    })
-    return result.text
+    return retryIf(
+      async () => {
+        const result = await generateText({
+          model,
+          system,
+          prompt: transcript,
+          maxOutputTokens: DRAFT_MAX_TOKENS,
+          maxRetries: 0,
+          abortSignal,
+          experimental_telemetry: telemetry('caseScout.draft'),
+          onFinish: metered(meter, model.provider),
+        })
+        return result.text
+      },
+      {
+        shouldRetry: (err) => !abortSignal.aborted && isTransientCallError(err),
+        retries: DRAFT_CALL_RETRIES,
+        minTimeout: DRAFT_RETRY_MIN_TIMEOUT_MS,
+        factor: 2,
+      },
+    )
   }
 
   async secondRead(
