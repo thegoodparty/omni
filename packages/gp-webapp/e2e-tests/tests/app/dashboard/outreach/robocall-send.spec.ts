@@ -442,10 +442,20 @@ const composeAndAuthorizeRobocall = async (
   await fillStripeCard(page)
 
   // The button sits below the fold of the drawer's own scroll container,
-  // where a click without scrolling first never reaches it.
+  // where a click without scrolling first never reaches it. The scroll can
+  // land a frame before the scrolled layout is painted, so wait for two
+  // animation frames: a click on the stale frame hits blank space and never
+  // reaches the form (ENG-12001).
   const authorizeButton = page.getByRole('button', { name: /^Authorize \$/ })
   await expect(authorizeButton).toBeEnabled({ timeout: 15_000 })
   await authorizeButton.scrollIntoViewIfNeeded()
+  await expect(authorizeButton).toBeInViewport()
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  )
   const authorizeRequest = page.waitForRequest(
     (req) =>
       req.method() === 'POST' &&
