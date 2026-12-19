@@ -4,7 +4,13 @@ import type { Ref, ReactNode } from 'react'
 import { useRef } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { AiAvatar, cn, IconButton, Textarea } from '@styleguide'
+import {
+  AiAvatar,
+  cn,
+  IconButton,
+  seamlessFieldHost,
+  Textarea,
+} from '@styleguide'
 import { AiIcon } from '@styleguide/components/ui/ai-icon'
 import {
   PaperclipIcon,
@@ -578,7 +584,10 @@ export function ChatComposer({
       <>
         {fileInput}
         <form onSubmit={handleSubmit}>
-          <ChatPill rounded="3xl" innerClassName="flex-col gap-1 py-1 pr-1">
+          <ChatPill
+            rounded="3xl"
+            innerClassName={cn('flex-col gap-1 py-1 pr-1', seamlessFieldHost)}
+          >
             {chipRow}
             {field}
             {tools}
@@ -592,7 +601,10 @@ export function ChatComposer({
     <>
       {fileInput}
       <form
-        className="flex min-h-12 flex-col gap-1 rounded-3xl border border-border bg-card py-1 pr-1 pl-1.5"
+        className={cn(
+          'flex min-h-12 flex-col gap-1 rounded-3xl border border-border bg-card py-1 pr-1 pl-1.5',
+          seamlessFieldHost,
+        )}
         onSubmit={handleSubmit}
       >
         {chipRow}
