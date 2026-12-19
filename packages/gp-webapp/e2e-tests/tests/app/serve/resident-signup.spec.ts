@@ -17,6 +17,9 @@ import {
   seedResidentAddress,
   verifyResidentPhone,
   formattedCellPhone,
+  attachVerifiedResidentPhone,
+  clerkPhoneIsTaken,
+  residentClerkUserId,
 } from 'src/helpers/resident.helper'
 import { uniqueToken } from 'src/helpers/testIdentifiers.helper'
 import { eventually } from 'tests/utils/eventually'
@@ -534,10 +537,10 @@ test('a resident signs up through the office’s link, and the office holds thei
  * person the file does not hold. A resident the file DOES hold would read `l2`
  * and `isNewContact` false.
  *
- * The matched case is not reachable yet: `POST /v1/resident-join/match` refuses
- * `decision: 'confirm'` with a 400 until a second channel can corroborate it
- * (ADR 2026-12-13), and reject mints a fresh uuid rather than binding to the
- * candidate. Every real sign-up today is therefore a net-new, unmatched one.
+ * The matched case (a confirm) is its own `@dev-only` test below: confirming
+ * binds the real voter when the candidate is the unique name match and the
+ * resident's Clerk-verified phone agrees with the file's number for them, and
+ * reject mints a fresh uuid rather than binding to the candidate.
  *
  * `@dev-only` because a PR preview writes its data to its own `gpdb_pr_<n>`
  * database, which Databricks cannot reach, so a preview's read can never see
@@ -782,6 +785,228 @@ test('a warehouse read of the office’s people returns the resident as a new co
     await expect(panelSwitch).toBeVisible()
     await expect(panelSwitch).toHaveAttribute('aria-checked', 'true')
   } finally {
+    await residentContext.close()
+  }
+})
+
+/**
+ * The resident confirms their own voter-file match, and the office's contacts
+ * reads show the voter's record with the resident's answers folded in.
+ *
+ * This is the assertion the whole resident sign-up is for. A reject (the test
+ * above) mints a fresh id and makes the resident a net-new contact; a confirm
+ * binds the REAL voter's person id, so the person the office already has in
+ * its voter file is the one they reach — with the email and the phone the
+ * resident supplied layered on top. That only happens when the candidate is
+ * the unique name match and the resident's Clerk-verified phone AGREES with the
+ * file's number for that voter.
+ *
+ * The fictional `555-01xx` number a sign-up states use can never equal a real
+ * voter's, and a real number would send a real SMS. So the test attaches the
+ * voter's own L2 number to the resident's Clerk account through the Backend
+ * API, which accepts it already verified with no code handshake, and then
+ * posts the app's own phone route — the same path a resident's verified number
+ * takes.
+ *
+ * `@dev-only` for the same reason as the other read-side tests: the people read
+ * reaches dev's Postgres through the federated join, which a PR preview's own
+ * database cannot feed.
+ *
+ * The `finally` frees the resident, and with it the claimed `@unique`
+ * `residentPersonId`. A failed run that left it bound would collide with the
+ * next run's seed of the same voter.
+ */
+test('a resident who confirms their match is bound to the real voter, and the office’s contacts read shows their record @dev-only', async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(10 * 60 * 1000)
+
+  const official = await seedPanelOfficial({ page })
+  // A voter WITH a cell phone in the L2 shape: the confirm gate needs the
+  // resident's verified phone to agree with this exact string.
+  const voter = await seedResidentAddress(
+    official.client,
+    RESIDENT_OFFICE_RACE,
+    {
+      requireCellPhone: true,
+      phoneTaken: clerkPhoneIsTaken,
+    },
+  )
+  if (!voter.fromDistrict || !voter.cellPhone) {
+    throw new Error(
+      'The people read returned no voter with a cell phone in this district, ' +
+        'so the resident cannot be confirmed and the assertion cannot run.',
+    )
+  }
+  const form = residentFormData({
+    firstName: voter.firstName,
+    lastName: voter.lastName,
+  })
+
+  const baseURL = test.info().project.use.baseURL
+  if (!baseURL) throw new Error('BASE_URL is not set')
+  const residentContext = await browser.newContext({
+    storageState: test.info().project.use.storageState,
+    baseURL,
+    userAgent: test.info().project.use.userAgent,
+    serviceWorkers: 'block',
+  })
+  const residentApi = residentContext.request
+  const residentPage = await residentContext.newPage()
+
+  try {
+    await setupClerkTestingToken({ page: residentPage })
+    await residentContext.addCookies([
+      { name: 'cookiesAccepted', value: 'true', url: baseURL },
+    ])
+
+    // The resident signs up through the office's own link, named after the
+    // voter so the match has somebody to offer.
+    await residentPage.goto(residentJoinUrl(official.officeSlug))
+    await residentPage.getByTestId('join-start').click()
+    await residentPage.getByTestId('join-form').waitFor()
+    await residentPage.locator('input[name=firstName]').fill(form.firstName)
+    await residentPage.locator('input[name=lastName]').fill(form.lastName)
+    await residentPage.locator('input[name=emailAddress]').fill(form.email)
+    await residentPage.locator('input[name=password]').fill(form.password)
+    await residentPage.getByTestId('join-terms').click()
+    await residentPage.getByTestId('join-submit').click()
+
+    const codeInput = residentPage.getByTestId('join-otp-input')
+    const askedForCode = await codeInput
+      .waitFor({ state: 'visible', timeout: 10_000 })
+      .then(() => true)
+      .catch(() => false)
+    if (askedForCode) {
+      await codeInput.fill(CLERK_TEST_OTP_CODE)
+      await residentPage.getByTestId('join-verify-submit').click()
+    }
+
+    // The seat, the phone, the address+consent and the match are all done over
+    // the app's own routes; the confirm itself is then driven through the UI so
+    // the button the resident actually sees is what is exercised.
+    await residentPage.waitForURL(
+      `**${residentSetupUrl(official.officeSlug)}`,
+      { timeout: 90_000 },
+    )
+
+    // The resident's Clerk account gets the VOTER'S number, already verified.
+    await attachVerifiedResidentPhone(
+      residentApi,
+      await residentClerkUserId(residentPage),
+      official.officeSlug,
+      voter.cellPhone,
+    )
+
+    const profileResponse = await residentApi.put(
+      '/api/v1/resident-join/profile',
+      {
+        data: {
+          officeSlug: official.officeSlug,
+          addressLine1: voter.address.line1,
+          addressLine2: null,
+          city: voter.address.city,
+          state: voter.address.state,
+          zip: voter.address.zip,
+          consentVersion: RESIDENT_CONSENT_VERSION,
+        },
+      },
+    )
+    expect(profileResponse.ok()).toBe(true)
+
+    // The phone is verified and consent is given, so the setup page starts at
+    // the match step. "Yes, that's me" is offered only if the match marked the
+    // candidate confirmable — i.e. the phone AGREED with the file's number.
+    await residentPage.goto(residentSetupUrl(official.officeSlug))
+    const confirmButton = residentPage.getByTestId('resident-match-confirm')
+    await expect(
+      confirmButton,
+      'the verified phone agreeing made the candidate confirmable',
+    ).toBeVisible({ timeout: 60_000 })
+    await expect(confirmButton).toBeEnabled()
+    await confirmButton.click()
+    await residentPage.waitForURL(
+      (url) => url.pathname === residentShellUrl(official.officeSlug),
+      { timeout: 90_000 },
+    )
+
+    // The match is now settled on the real voter: the resident's own session
+    // answers `settled` with the voter's id, not a minted uuid.
+    const settled = await residentApi.post('/api/v1/resident-join/match', {
+      data: { officeSlug: official.officeSlug },
+    })
+    expect(settled.ok()).toBe(true)
+    const settledBody = (await settled.json()) as {
+      outcome: string
+      residentPersonId: string | null
+    }
+    expect(settledBody.outcome).toBe('settled')
+    expect(
+      settledBody.residentPersonId,
+      'confirming bound the resident to the real voter, not to a new person',
+    ).toBe(voter.id)
+
+    // The office's own contacts read now returns that SAME person, as the voter
+    // they were (not a net-new residentSignedUp contact), with the resident's
+    // email and verified phone folded in on top. Wrapped in `eventually`
+    // because the federated read lags the Postgres write behind it.
+    await eventually(
+      {
+        that: 'the office’s contacts read returns the matched voter with the resident’s answers',
+        retries: 10,
+      },
+      async () => {
+        const read = await official.client.get<{
+          source?: string
+          firstName?: string | null
+          isNewContact?: boolean
+          email?: string | null
+          cellPhone?: string | null
+        }>(`/v1/contacts/${voter.id}`, { validateStatus: () => true })
+        expect(read.status).toBe(200)
+        expect(
+          read.data.source,
+          'a confirmed resident is the voter the file already held, so ContactSource is l2',
+        ).toBe('l2')
+        expect(
+          read.data.isNewContact,
+          'the matched voter is not a new contact',
+        ).toBe(false)
+        expect(
+          read.data.email,
+          'the resident’s sign-up email is folded onto the voter’s record',
+        ).toBe(form.email.toLowerCase())
+        expect(
+          read.data.cellPhone,
+          'the resident’s verified phone is folded onto the voter’s record',
+        ).toBe(formattedCellPhone(voter.cellPhone!))
+      },
+    )
+
+    // The typeahead the official actually uses finds the voter: the CRM’s own
+    // "first last" search, kept to 8 hits.
+    const searched = await official.client.get<{
+      people: Array<{ id: string }>
+    }>('/v1/contacts', {
+      params: {
+        search: `${voter.firstName} ${voter.lastName}`,
+        resultsPerPage: 8,
+      },
+    })
+    expect(
+      searched.data.people.some((person) => person.id === voter.id),
+      'the confirmed voter shows up in the official’s typeahead search',
+    ).toBe(true)
+  } finally {
+    // Free the claimed voter id before the context goes away: the resident row
+    // is a test user, but its `residentPersonId` is a REAL voter id and is
+    // `@unique`, so a leftover would collide with the next run.
+    await official.client
+      .delete('/v1/test-fixtures/users', {
+        data: { emails: [form.email] },
+      })
+      .catch(() => undefined)
     await residentContext.close()
   }
 })
