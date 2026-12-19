@@ -64,10 +64,9 @@ export default function ChatHistoryPopover({
           <PopoverTrigger asChild>
             <IconButton
               type="button"
-              size="small"
               variant="ghost"
               aria-label="Previous conversations"
-              className="size-10 shrink-0"
+              className="shrink-0"
             >
               <ClockIcon className="size-5" aria-hidden />
             </IconButton>

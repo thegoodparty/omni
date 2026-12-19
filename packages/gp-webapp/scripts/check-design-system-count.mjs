@@ -108,10 +108,13 @@ const BASELINES = {
   // Regenerate, Undo and Add it back, and Alert for a failed call or check.
   // -22: list cards and stat tiles use Card and Button small as they ship
   // (the suggested plan card keeps its tint).
+  // -10: the chat inputs use ChatPill and IconButton as they ship (one
+  // turning 2px ring, no hand-sized icons or send button), and the chat
+  // avatars are AiAvatar.
   // -21: Home's task cards, the Campaign Plan empty states and two outreach
   // drawer cards use Card and EmptyState as they ship, and their quiet
   // buttons are Button medium on a phone too (learned.md rule 88).
-  restyledComponents: 287,
+  restyledComponents: 277,
 }
 
 const PACKAGE_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')

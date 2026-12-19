@@ -47,6 +47,7 @@ import { useOrdinanceQualityLoopFlag } from '@shared/experiments/ordinanceQualit
 import { useSnackbar } from '@shared/utils/Snackbar'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import { ConfirmDeleteDialog } from '../../shared/ConfirmDeleteDialog'
+import { AiIcon } from '@styleguide/components/ui/ai-icon'
 import ChatPill from '../../shared/ai-chat/ChatPill'
 import {
   cancelQualityLoop,
@@ -933,10 +934,10 @@ export default function DraftDetail({
                   type="button"
                   size="medium"
                   aria-label="Ask about this draft"
-                  className="shrink-0 bg-primary text-primary-foreground"
+                  className="shrink-0"
                   onClick={() => openChat()}
                 >
-                  <SparklesIcon className="size-5" aria-hidden />
+                  <AiIcon className="size-4" aria-hidden />
                 </IconButton>
               </ChatPill>
             )}
@@ -945,7 +946,7 @@ export default function DraftDetail({
       </div>
 
       <Drawer open={chatOpen} onOpenChange={setChatOpen} direction="bottom">
-        <DrawerContent className="h-[85vh] data-[vaul-drawer-direction=bottom]:max-h-[90vh]">
+        <DrawerContent className="h-[92dvh] data-[vaul-drawer-direction=bottom]:max-h-[92dvh]">
           <DrawerHeader className="border-b border-border px-4 py-3 text-left">
             <DrawerTitle className="text-base font-semibold">
               Chat about this draft

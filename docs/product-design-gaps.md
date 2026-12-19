@@ -3302,6 +3302,24 @@ next free C-ID and status `proposed`.
 - **Priority:** low · **Status:** approved by Eugene 2026-12-17 · ClickUp: —
 - **Owner:** design
 
+### C-60 AiAvatar (and Avatar xSmall)
+
+- **Solves:** the AI chats drew the assistant's face by hand twice (a 32px
+  span in the drawer header and a 24px one beside each reply), each a heart
+  in a gray-ringed circle, with no shared size or background.
+- **Job:** `AiAvatar`, the face of an AI assistant: the GoodParty heart on
+  the light brand gradient (one theme token pair,
+  `--ai-avatar-gradient-from` / `-to`, so every chat matches) or on one flat
+  color (`muted`, `card`, `blue`, `red`); `src` for a picture (a character),
+  which fills the circle and falls back to the logo; `grayscale` (black and
+  white at 50% opacity) for an assistant that can't answer now. Sizes are
+  `Avatar`'s, and `Avatar` gains `xSmall` (24px) so both run 24 to 64px.
+- **Replaces today:** `ChiefOfStaffChatSurface` header avatar,
+  `agent-chat/chatUI.tsx` `AssistantAvatar`.
+- **Exists in DS?** Added with the AI chat input refactor.
+- **Priority:** low · **Status:** approved by Eugene 2026-12-18 · ClickUp: —
+- **Owner:** design
+
 ## Existing DS components to adopt
 
 These exist in the styleguide but aren't used where they should be. Adopt

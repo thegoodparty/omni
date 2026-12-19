@@ -7,7 +7,7 @@ import {
   DrawerContent,
   DrawerHeader,
   DrawerTitle,
-  GoodPartyOrgLogo,
+  AiAvatar,
 } from '@styleguide'
 import ChiefOfStaffChatBody, {
   type ChatSuggestion,
@@ -133,17 +133,15 @@ export default function ChiefOfStaffChatSurface({
   return (
     <Drawer open={open} onOpenChange={onOpenChange}>
       <DrawerContent
-        className="flex h-[90vh] flex-col p-0"
+        className="flex h-[92dvh] flex-col p-0 data-[vaul-drawer-direction=bottom]:max-h-[92dvh]"
         aria-describedby={undefined}
       >
         {/* DrawerHeader stacks its children in a column, so the row lives in
             one child. Its close button sits beside this row; the row is 32px
             tall so the close's -mt-1 centers on it. */}
-        <DrawerHeader className="border-b border-border px-4 py-5">
+        <DrawerHeader className="border-b border-border">
           <div className="flex h-8 items-center gap-3">
-            <span className="flex size-8 shrink-0 items-center justify-center rounded-full border border-border bg-background">
-              <GoodPartyOrgLogo className="h-3.5 w-4" />
-            </span>
+            <AiAvatar size="small" />
             <div className="flex min-w-0 flex-1 flex-col text-left">
               <DrawerTitle className="truncate text-base leading-5">
                 {title}

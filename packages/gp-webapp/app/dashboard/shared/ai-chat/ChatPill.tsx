@@ -27,10 +27,14 @@ export default function ChatPill({
   children,
 }: Props): React.JSX.Element {
   const radius = rounded === '3xl' ? 'rounded-3xl' : 'rounded-full'
+  // The surface sits 2px inside the ring, so its corners are 2px tighter;
+  // with the same radius the ring would thicken at every corner.
+  const innerRadius =
+    rounded === '3xl' ? 'rounded-[calc(1.5rem-2px)]' : 'rounded-full'
   return (
     <div
       className={cn(
-        'relative p-[1.5px] animate-spin-gradient motion-reduce:animate-none',
+        'relative p-0.5 animate-spin-gradient motion-reduce:animate-none',
         radius,
         className,
       )}
@@ -39,7 +43,7 @@ export default function ChatPill({
       <div
         className={cn(
           'flex min-h-12 w-full gap-1 bg-card py-0.5 pl-1.5 pr-1',
-          radius,
+          innerRadius,
           innerClassName,
         )}
       >

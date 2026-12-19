@@ -4,12 +4,12 @@ import type { Ref, ReactNode } from 'react'
 import { useRef } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { cn, GoodPartyOrgLogo, IconButton, Textarea } from '@styleguide'
+import { AiAvatar, cn, IconButton, Textarea } from '@styleguide'
+import { AiIcon } from '@styleguide/components/ui/ai-icon'
 import {
   PaperclipIcon,
   SearchIcon,
   SendIcon,
-  SparklesIcon,
   XMarkIcon,
 } from '@styleguide/components/ui/icons'
 import type { LiveSegment } from './streaming'
@@ -56,14 +56,10 @@ export const ASSISTANT_BUBBLE =
   '[&_th]:!border-foreground/30 [&_td]:!table-cell [&_td]:px-2 [&_td]:py-1.5 ' +
   '[&_td]:align-top'
 
-// The agent's face is the GoodParty mark, not a generic AI glyph. Neutral
-// circle (not the primary tint) so the multicolor logo reads cleanly.
+// The agent's face is the GoodParty mark, not a generic AI glyph, on the same
+// light brand gradient as the chat drawer's header.
 export function AssistantAvatar(): React.JSX.Element {
-  return (
-    <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full border border-border bg-background">
-      <GoodPartyOrgLogo className="h-3 w-3.5" />
-    </span>
-  )
+  return <AiAvatar size="xSmall" className="mt-0.5" />
 }
 
 // An assistant turn: avatar + a vertical column of blocks (bubbles, tool pills,
@@ -492,11 +488,13 @@ export function ChatComposer({
       </div>
     ) : null
 
-  const controls = (
-    <>
-      {leadingSlot}
+  // Two rows: the message on its own line across the whole pill, and the
+  // tools under it, so a phone's width goes to the text, not the icons.
+  const field = (
+    <div className="px-2.5 pt-2">
       <Textarea
         ref={inputRef}
+        variant="seamless"
         autoGrow
         rows={1}
         maxRows={6}
@@ -507,8 +505,15 @@ export function ChatComposer({
         placeholder={placeholder}
         aria-label={ariaLabel}
         disabled={disabled}
-        className="min-w-0 flex-1 border-0 bg-transparent px-2 py-2.5 text-sm leading-snug shadow-none focus-visible:ring-0"
+        // 14px like the product's other fields at every width (styleguide
+        // ships 16px on a phone; that question is open product-wide).
+        className="min-w-0 text-sm"
       />
+    </div>
+  )
+  const tools = (
+    <div className="flex w-full items-center gap-1">
+      {leadingSlot}
       {attachmentsEnabled ? (
         // Ghost like the mic: a secondary affordance, not a primary action.
         <IconButton
@@ -517,34 +522,38 @@ export function ChatComposer({
           aria-label="Attach a file"
           disabled={disabled}
           onClick={() => fileInputRef.current?.click()}
-          className="static shrink-0 rounded-full"
+          className="static shrink-0"
         >
           <PaperclipIcon className="size-5" aria-hidden />
         </IconButton>
       ) : null}
-      {dictation ? (
-        <DictationMicButton
-          dictation={dictation}
-          idleLabel="Dictate a message"
-          recordingLabel="Stop dictation"
-          disabled={disabled}
-          size="medium"
-          className="static shrink-0 rounded-full"
-        />
-      ) : null}
-      <IconButton
-        type="submit"
-        className="shrink-0 rounded-full"
-        disabled={disabled || !!dictation?.active || value.trim().length === 0}
-        aria-label="Send"
-      >
+      <div className="ml-auto flex items-center gap-1">
         {dictation ? (
-          <SparklesIcon className="size-5" aria-hidden />
-        ) : (
-          <SendIcon className="size-5" aria-hidden />
-        )}
-      </IconButton>
-    </>
+          <DictationMicButton
+            dictation={dictation}
+            idleLabel="Dictate a message"
+            recordingLabel="Stop dictation"
+            disabled={disabled}
+            size="medium"
+            className="static shrink-0"
+          />
+        ) : null}
+        <IconButton
+          type="submit"
+          className="shrink-0"
+          disabled={
+            disabled || !!dictation?.active || value.trim().length === 0
+          }
+          aria-label="Send"
+        >
+          {dictation ? (
+            <AiIcon className="size-4" aria-hidden />
+          ) : (
+            <SendIcon className="size-5" aria-hidden />
+          )}
+        </IconButton>
+      </div>
+    </div>
   )
   const handleSubmit = (e: React.FormEvent): void => {
     e.preventDefault()
@@ -569,12 +578,10 @@ export function ChatComposer({
       <>
         {fileInput}
         <form onSubmit={handleSubmit}>
-          <ChatPill
-            rounded="3xl"
-            innerClassName="flex-col gap-0 py-1 pr-1 pl-4"
-          >
+          <ChatPill rounded="3xl" innerClassName="flex-col gap-1 py-1 pr-1">
             {chipRow}
-            <div className="flex w-full items-end gap-1">{controls}</div>
+            {field}
+            {tools}
           </ChatPill>
         </form>
       </>
@@ -585,11 +592,12 @@ export function ChatComposer({
     <>
       {fileInput}
       <form
-        className="flex min-h-12 flex-col gap-0 rounded-3xl border border-border bg-card py-1 pr-1 pl-4"
+        className="flex min-h-12 flex-col gap-1 rounded-3xl border border-border bg-card py-1 pr-1 pl-1.5"
         onSubmit={handleSubmit}
       >
         {chipRow}
-        <div className="flex items-end gap-1">{controls}</div>
+        {field}
+        {tools}
       </form>
     </>
   )
