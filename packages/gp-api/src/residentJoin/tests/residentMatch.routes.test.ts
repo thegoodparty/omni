@@ -149,6 +149,22 @@ const residentPersonId = async () => {
   return row.residentPersonId
 }
 
+// The stored phone a verified Clerk primary leaves behind: E.164, and a
+// non-null stamp. The match normalizes it into the L2 shape before sending it.
+const verifyPhone = async (number: string) => {
+  await service.prisma.user.update({
+    where: { id: service.user.id },
+    data: { phone: number, phoneVerifiedAt: new Date() },
+  })
+}
+
+// A candidate whose only agreement is the verified phone: enough for the offer
+// to be verified, and enough for the confirm gate to hold.
+const phoneCandidate = (
+  personId: string,
+  patch: Partial<ContactUploadMatchCandidateRow> = {},
+) => candidate(personId, { phoneAgrees: true, addressAgrees: false, ...patch })
+
 // A resident who has answered the address and is looking at one candidate.
 const matchWithCandidate = async (officeSlug: string) => {
   mockCandidates([candidate(PERSON_A)])
@@ -179,7 +195,8 @@ describe('POST /v1/resident-join/match', () => {
     expect(res.data).toMatchObject({
       outcome: 'verified',
       residentPersonId: null,
-      // Shown, but not claimable until a second channel can corroborate it.
+      // Shown, but not claimable: the caller has no verified phone to confirm
+      // it against.
       confirmable: false,
       candidate: {
         firstName: 'Jane',
@@ -342,23 +359,151 @@ describe('POST /v1/resident-join/match', () => {
     expect(read).not.toHaveBeenCalled()
   })
 
-  // Confirming is OFF until a second channel can corroborate the answer: every
-  // field the gate could check is typed by the resident themselves, so binding
-  // a write-once `@unique` column on it would let anyone claim a stranger's
-  // voter record permanently, and the real voter would be locked out with no
-  // way back. The route refuses instead of binding, and says why.
-  it('refuses a confirm and writes nothing', async () => {
+  // Confirming binds when the candidate is the unique name match and the
+  // Clerk-verified phone agrees with the voter file's number for them. The
+  // phone reaches the statement normalized into the L2 shape it compares
+  // against (`(xxx) xxx-xxxx`); an E.164 value would never agree.
+  it('sends the verified phone into the statement in the L2 shape', async () => {
     const slug = await asResident()
     await nameCaller('Jane', 'Doe')
+    await verifyPhone('+17185550190')
     await writeAddress(slug)
-    mockCandidates([candidate(PERSON_A)])
+    const read = mockCandidates([])
+
+    await match(slug)
+
+    expect(read).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.anything(),
+      [
+        expect.objectContaining({
+          cell: '(718) 555-0190',
+          landline: null,
+        }),
+      ],
+      expect.anything(),
+    )
+  })
+
+  // A stored number that is not a NANP number (an extension, or a foreign
+  // value) cannot be compared against the file's numbers, so it is sent as
+  // null rather than as a string that could never equal them.
+  it('sends no phone when the verified number is not a NANP number', async () => {
+    const slug = await asResident()
+    await nameCaller('Jane', 'Doe')
+    await verifyPhone('+442079460958')
+    await writeAddress(slug)
+    const read = mockCandidates([])
+
+    await match(slug)
+
+    expect(read).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.anything(),
+      [expect.objectContaining({ cell: null, landline: null })],
+      expect.anything(),
+    )
+  })
+
+  // A number that was merely typed at sign-up has no verification stamp, so it
+  // never enters the statement, nothing agrees on phone, and the card offers
+  // only "that's not me".
+  it('sends no phone and refuses a confirm without a verified number', async () => {
+    const slug = await asResident()
+    await nameCaller('Jane', 'Doe')
+    await service.prisma.user.update({
+      where: { id: service.user.id },
+      data: { phone: '+17185550190' },
+    })
+    await writeAddress(slug)
+    const read = mockCandidates([phoneCandidate(PERSON_A)])
     mockPeople([{ id: PERSON_A, firstName: 'Jane', lastName: 'Doe' }])
+
     const offered = await match(slug)
-    // The offer itself is unchanged: the candidate is still shown with the
-    // facts that agreed.
+
+    expect(read).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.anything(),
+      [expect.objectContaining({ cell: null, landline: null })],
+      expect.anything(),
+    )
+    expect(offered.data).toMatchObject({ confirmable: false })
+
+    const res = await match(slug, { decision: 'confirm' })
+
+    expect(res.status).toBe(400)
+    expect(await residentPersonId()).toBeNull()
+  })
+
+  // The gate the whole change is: unique name match, first name not a typo,
+  // and the verified phone agreeing. A confirm binds that candidate's real
+  // person id, seeds the panel status, and is idempotent on a replay.
+  it('confirms the candidate whose verified phone agrees', async () => {
+    const slug = await asResident()
+    await nameCaller('Jane', 'Doe')
+    await verifyPhone('+17185550190')
+    await writeAddress(slug)
+    mockCandidates([phoneCandidate(PERSON_A)])
+    mockPeople([{ id: PERSON_A, firstName: 'Jane', lastName: 'Doe' }])
+
+    const offered = await match(slug)
+
     expect(offered.data).toMatchObject({
       outcome: 'verified',
-      candidate: { firstName: 'Jane' },
+      confirmable: true,
+      residentPersonId: null,
+    })
+
+    const res = await match(slug, { decision: 'confirm' })
+
+    expect(res.status).toBe(200)
+    expect(res.data).toEqual({
+      outcome: 'settled',
+      residentPersonId: PERSON_A,
+      candidate: null,
+      match: null,
+      confirmable: false,
+    })
+    expect(await residentPersonId()).toBe(PERSON_A)
+    expect(
+      await service.prisma.contactCurrentStatus.findUnique({
+        where: {
+          organizationSlug_personId_field: {
+            organizationSlug: slug,
+            personId: PERSON_A,
+            field: 'civic_panel',
+          },
+        },
+      }),
+    ).toMatchObject({ value: 'member' })
+
+    const replay = await match(slug, { decision: 'confirm' })
+
+    expect(replay.data).toEqual({
+      outcome: 'settled',
+      residentPersonId: PERSON_A,
+      candidate: null,
+      match: null,
+      confirmable: false,
+    })
+    expect(await residentPersonId()).toBe(PERSON_A)
+  })
+
+  // The address is typed on the form, so it is not a second channel: a
+  // candidate whose only agreement is the address stays unconfirmable even on an
+  // account with a verified phone.
+  it('refuses a confirm for a candidate whose only agreement is the address', async () => {
+    const slug = await asResident()
+    await nameCaller('Jane', 'Doe')
+    await verifyPhone('+17185550190')
+    await writeAddress(slug)
+    mockCandidates([candidate(PERSON_A, { addressAgrees: true })])
+    mockPeople([{ id: PERSON_A, firstName: 'Jane', lastName: 'Doe' }])
+
+    const offered = await match(slug)
+
+    expect(offered.data).toMatchObject({
+      outcome: 'verified',
       confirmable: false,
     })
 
@@ -366,27 +511,144 @@ describe('POST /v1/resident-join/match', () => {
 
     expect(res.status).toBe(400)
     expect(res.data.message).toBe(
-      'Confirming needs a second way to verify it is you, which we do not collect yet',
+      'We can only confirm this match against the phone number you verified',
     )
     expect(await residentPersonId()).toBeNull()
   })
 
-  // Every candidate is unclaimable, not only the weak ones, because the gate
-  // would only ever be checking the resident's own typed name and address.
-  it('never reports a candidate as confirmable, however strong the match', async () => {
+  // A tie is not a match however the phone reads: binding the wrong half of a
+  // Sr/Jr pair to a write-once `@unique` column locks the right one out.
+  it('refuses a confirm on a tied candidate even when the phone agrees', async () => {
     const slug = await asResident()
     await nameCaller('Jane', 'Doe')
+    await verifyPhone('+17185550190')
     await writeAddress(slug)
-    mockCandidates([candidate(PERSON_A, { phoneAgrees: true })])
+    mockCandidates([
+      phoneCandidate(PERSON_A, { candidateCount: 2 }),
+      phoneCandidate(PERSON_B, { candidateCount: 2 }),
+    ])
     mockPeople([{ id: PERSON_A, firstName: 'Jane', lastName: 'Doe' }])
 
-    const res = await match(slug)
+    const offered = await match(slug)
 
-    expect(res.data).toMatchObject({
-      outcome: 'verified',
+    expect(offered.data).toMatchObject({
+      outcome: 'needs_confirmation',
+      confirmable: false,
+    })
+
+    const res = await match(slug, { decision: 'confirm' })
+
+    expect(res.status).toBe(400)
+    expect(await residentPersonId()).toBeNull()
+  })
+
+  // A confirm re-runs the match from the caller's own data, so a candidate the
+  // current read no longer corroborates is refused rather than bound on the
+  // card the resident saw earlier.
+  it('re-runs the match on a confirm, so a gate that no longer holds refuses', async () => {
+    const slug = await asResident()
+    await nameCaller('Jane', 'Doe')
+    await verifyPhone('+17185550190')
+    await writeAddress(slug)
+    mockCandidates([phoneCandidate(PERSON_A)])
+    mockPeople([{ id: PERSON_A, firstName: 'Jane', lastName: 'Doe' }])
+    const offered = await match(slug)
+    expect(offered.data.confirmable).toBe(true)
+
+    mockCandidates([candidate(PERSON_A, { addressAgrees: true })])
+
+    const res = await match(slug, { decision: 'confirm' })
+
+    expect(res.status).toBe(400)
+    expect(await residentPersonId()).toBeNull()
+  })
+
+  // The request carries no candidate id and no phone; the Zod schema strips
+  // anything extra, and the server binds only the candidate the caller's own
+  // data names.
+  it('ignores a person id or phone smuggled in the request body', async () => {
+    const slug = await asResident()
+    await nameCaller('Jane', 'Doe')
+    await verifyPhone('+17185550190')
+    await writeAddress(slug)
+    mockCandidates([phoneCandidate(PERSON_A)])
+    mockPeople([{ id: PERSON_A, firstName: 'Jane', lastName: 'Doe' }])
+
+    const res = await match(slug, {
+      decision: 'confirm',
+      personId: PERSON_B,
+      residentPersonId: PERSON_B,
+      phone: '+17185550000',
+      phoneAgrees: true,
+    })
+
+    expect(res.status).toBe(200)
+    expect(res.data.residentPersonId).toBe(PERSON_A)
+    expect(await residentPersonId()).toBe(PERSON_A)
+  })
+
+  // A body that smuggles an id cannot bind it when the real gate fails either.
+  it('never binds a smuggled id when the gate does not hold', async () => {
+    const slug = await asResident()
+    await nameCaller('Jane', 'Doe')
+    await verifyPhone('+17185550190')
+    await writeAddress(slug)
+    mockCandidates([candidate(PERSON_A, { addressAgrees: true })])
+    mockPeople([{ id: PERSON_A, firstName: 'Jane', lastName: 'Doe' }])
+
+    const res = await match(slug, {
+      decision: 'confirm',
+      personId: PERSON_A,
+      paid: true,
+    })
+
+    expect(res.status).toBe(400)
+    expect(await residentPersonId()).toBeNull()
+  })
+
+  // A read we could not finish wrote nothing, so a confirm stays retryable
+  // rather than binding a guess.
+  it('answers unavailable on a confirm when the read is unreachable', async () => {
+    const slug = await asResident()
+    await nameCaller('Jane', 'Doe')
+    await verifyPhone('+17185550190')
+    await writeAddress(slug)
+    const spy = vi
+      .spyOn(service.app.get(VoterQueryService), 'matchContactUploadRows')
+      .mockRejectedValue(new Error('warehouse down'))
+    onTestFinished(() => spy.mockRestore())
+
+    const res = await match(slug, { decision: 'confirm' })
+
+    expect(res.status).toBe(200)
+    expect(res.data).toEqual({
+      outcome: 'unavailable',
+      residentPersonId: null,
+      candidate: null,
       match: null,
       confirmable: false,
     })
+    expect(await residentPersonId()).toBeNull()
+  })
+
+  // A confirm on an account with no verified phone has no second channel to
+  // check, so the route refuses and says why.
+  it('refuses a confirm with no verified phone', async () => {
+    const slug = await asResident()
+    await nameCaller('Jane', 'Doe')
+    await writeAddress(slug)
+    mockCandidates([phoneCandidate(PERSON_A)])
+    mockPeople([{ id: PERSON_A, firstName: 'Jane', lastName: 'Doe' }])
+    const offered = await match(slug)
+    expect(offered.data.confirmable).toBe(false)
+
+    const res = await match(slug, { decision: 'confirm' })
+
+    expect(res.status).toBe(400)
+    expect(res.data.message).toBe(
+      'We can only confirm this match against the phone number you verified',
+    )
+    expect(await residentPersonId()).toBeNull()
   })
 
   // Two voters in one district can score the same (a Sr/Jr pair at one house,
@@ -413,9 +675,8 @@ describe('POST /v1/resident-join/match', () => {
   })
 
   // A name-only candidate is shown so the resident can recognise the name, and
-  // it is not confirmable for the same reason every candidate is not: the only
-  // fields to check are the resident's own. "That's not me" is the answer a
-  // name-only card takes.
+  // it is not confirmable: nothing about the phone agreed, so "That's not me"
+  // is the only answer the card takes.
   it('shows a name-only candidate without a confirm', async () => {
     const slug = await asResident()
     await nameCaller('Jane', 'Doe')
@@ -435,21 +696,6 @@ describe('POST /v1/resident-join/match', () => {
       candidate: { firstName: 'Jane' },
       confirmable: false,
     })
-  })
-
-  // A confirm is refused on the decision alone, before anything is read, so no
-  // request body can make it probe which ids are taken.
-  it('refuses a confirm without reading anything', async () => {
-    const slug = await asResident()
-    await nameCaller('Jane', 'Doe')
-    await writeAddress(slug)
-    mockCandidates([candidate(PERSON_A)])
-    mockPeople([{ id: PERSON_A, firstName: 'Jane', lastName: 'Doe' }])
-
-    const res = await match(slug, { decision: 'confirm' })
-
-    expect(res.status).toBe(400)
-    expect(await residentPersonId()).toBeNull()
   })
 
   // A name-only match must not hand back a stranger's street, age, or first
@@ -854,14 +1100,17 @@ describe('POST /v1/resident-join/match', () => {
     expect(await residentPersonId()).toBeNull()
   })
 
-  it('rejects a confirm with no person to confirm', async () => {
+  it('rejects a confirm with nobody to confirm', async () => {
     const slug = await asResident()
     await nameCaller('Jane', 'Doe')
+    await verifyPhone('+17185550190')
     await writeAddress(slug)
+    mockCandidates([])
 
     const res = await match(slug, { decision: 'confirm' })
 
     expect(res.status).toBe(400)
+    expect(await residentPersonId()).toBeNull()
   })
 
   it('404s an office the caller holds no panel seat on', async () => {
@@ -933,13 +1182,37 @@ describe('POST /v1/resident-join/match', () => {
     expect(await residentPersonId()).toBeNull()
   })
 
-  // The name gate is the import engine's, kept rather than relaxed: a
-  // candidate whose surname differs is not this resident, even with the
-  // address agreeing.
-  // A provider-created account can reach this step with no name (`firstName ??
-  // ''`), and this flow has no name field. A missing name means the engine
-  // cannot score the resident, which is an incomplete input, not "nobody
-  // matches": it is `unavailable`, which writes nothing and stays retryable.
+  // A confirm carries no address either, so the same out-of-order gate applies
+  // to it as to the offer.
+  it('refuses a confirm before the address step is answered', async () => {
+    const slug = await asResident()
+    await nameCaller('Jane', 'Doe')
+    const panel = await service.prisma.managedCivicPanel.findUniqueOrThrow({
+      where: { organizationSlug: slug },
+      select: { id: true },
+    })
+    await service.prisma.civicPanelMembership.update({
+      where: {
+        civicPanelId_userId: {
+          civicPanelId: panel.id,
+          userId: service.user.id,
+        },
+      },
+      data: { consentVersion: 'v1', consentAcceptedAt: new Date() },
+    })
+
+    const res = await match(slug, { decision: 'confirm' })
+
+    expect(res.status).toBe(400)
+    expect(res.data.message).toBe('Answer the address step first')
+    expect(await residentPersonId()).toBeNull()
+  })
+
+  // A provider-created account can reach this step with an empty name
+  // (`firstName ?? ''`), and this flow has no name field. A missing name means
+  // the engine cannot score the resident, which is an incomplete input, not
+  // "nobody matches": it is `unavailable`, which writes nothing and stays
+  // retryable.
   it('writes nothing when the resident has no name to match on', async () => {
     const slug = await asResident()
     await nameCaller('', '')
