@@ -10,6 +10,7 @@ import {
   GLOBAL_ALERTS,
   ROUTES_WITHOUT_ROUTE_ALERTS,
   SERVER_ERRORS_ONLY,
+  VOTER_QUERY_TIMEOUTS_NOT_PAGED,
 } from '../alerts'
 import { alertTimeRange } from '../grafana'
 import { buildAlertDescription } from './alert-notification'
@@ -707,19 +708,29 @@ describe('which statuses count as an error', () => {
   })
 
   // A 504 is a voter query that outran its ceiling and told the user to narrow
-  // the audience. It must stop paging on the contacts routes only: the same
-  // status on any other server-errors route (door-knocking's pack scan) is
-  // still a fault, and 500, 502 and a null status still page everywhere.
+  // the audience. It must stop paging only on the routes in
+  // VOTER_QUERY_TIMEOUTS_NOT_PAGED: any other server-errors route still pages,
+  // and 500, 502 and a null status still page everywhere.
   it('drops 504 only on the routes in VOTER_QUERY_TIMEOUTS_NOT_PAGED', () => {
-    const { expr } = alertFor('route-errors-server-errors')
-    const contacts = ROUTE_MAP.contacts.map(({ endpoint }) => endpoint)
-    expect(contacts.length).toBeGreaterThan(0)
+    const { expr, message } = alertFor('route-errors-server-errors')
+    const excluded = VOTER_QUERY_TIMEOUTS_NOT_PAGED.flatMap((controller) =>
+      ROUTE_MAP[controller].map(({ endpoint }) => endpoint),
+    )
+    expect(excluded.length).toBeGreaterThan(0)
+    expect(excluded).toContain('POST /v1/door-knocking/turfs')
+
+    const pattern = new RegExp(routeEndpointPattern([...new Set(excluded)]))
+    expect(pattern.test('POST /v1/door-knocking/turfs')).toBe(true)
+    expect(pattern.test('GET /v1/campaigns/tcr-compliance/mine')).toBe(false)
+    for (const controller of VOTER_QUERY_TIMEOUTS_NOT_PAGED) {
+      expect(message).toContain(controller)
+    }
 
     expect(expr).toContain(
       '( response_statusCode >= 500 and response_statusCode != 504 and response_retryAfter = "" )',
     )
     expect(expr).toContain(
-      `( response_statusCode = 504 and request_endpoint !~ \`${routeEndpointPattern([...new Set(contacts)])}\` and response_retryAfter = "" )`,
+      `( response_statusCode = 504 and request_endpoint !~ \`${routeEndpointPattern([...new Set(excluded)])}\` and response_retryAfter = "" )`,
     )
     expect(expr).toContain('response_statusCode = ""')
   })
