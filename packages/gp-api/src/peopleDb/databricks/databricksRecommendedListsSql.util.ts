@@ -50,6 +50,10 @@ export type RecommendedListCountScope = {
   affinityColumn?: AffinityColumn
 }
 
+// One variant's count, or the failure that kept it from being sized. Kept per
+// variant so one expensive or oversized card cannot take down the others.
+export type RecommendedListCountOutcome = { count: number } | { error: Error }
+
 // Nothing to AND onto the district scope below: each variant's own predicates
 // are COUNT_IF arguments, not WHERE clauses.
 const NO_FILTERS: FilterData = {

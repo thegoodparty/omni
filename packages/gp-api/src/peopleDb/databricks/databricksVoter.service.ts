@@ -65,7 +65,9 @@ import type { PeopleDataset } from '../services/peopleDataset.service'
 import type { FilterData } from '../schemas/filters.schema'
 import {
   buildRankPrecinctsSql,
+  buildRecommendedListCountsSql,
   buildRecommendedListCountsSqlBatches,
+  type RecommendedListCountOutcome,
   type RecommendedListCountScope,
 } from './databricksRecommendedListsSql.util'
 import {
@@ -196,6 +198,9 @@ export type PrecinctLandlinesResult = {
   precincts: PrecinctLandlines[]
   truncated: boolean
 }
+
+const toError = (error: unknown): Error =>
+  error instanceof Error ? error : new Error(String(error))
 
 const toRecord = (
   columns: readonly string[],
@@ -515,31 +520,78 @@ export class DatabricksVoterService {
     }))
   }
 
-  // Every variant's count from one statement, in the order given. The
+  // Every variant's count from the statement scan, in the order given. The
   // recommended-lists endpoint used to ask for one statement per variant, so
   // a single page view put up to thirteen district-wide aggregates on the
   // warehouse at once; this is the same collapse buildListDetailAggregatesSql
   // applies to the reachability tiles. Only an org whose inlined id sets
   // exceed one statement's byte budget gets more than one, and each still
   // carries a whole batch of variants.
+  //
+  // Failure is per variant, not per request: batches run concurrently, and a
+  // batch whose shared statement fails (a slow variant's predicate timing it
+  // out, or an id set over the statement limit) retries its variants one at a
+  // time. Only the variants that fail on their own come back as failures, so
+  // one expensive or oversized card cannot take down the rest of the page.
   async countsForFilters(
     district: DbxDistrict,
     variants: ReadonlyArray<RecommendedListCountScope>,
-  ): Promise<number[]> {
+  ): Promise<RecommendedListCountOutcome[]> {
     if (variants.length === 0) return []
-    const counts = variants.map(() => 0)
     const batches = buildRecommendedListCountsSqlBatches({
       district,
       variants,
     })
-    for (const { statement, variantIndices } of batches) {
+    const outcomes: RecommendedListCountOutcome[] = variants.map(() => ({
+      error: new Error('Recommended list count was not read'),
+    }))
+    const readRow = async (statement: DbxStatement) => {
       const { rows } = await this.run(statement)
-      const row = rows[0] ?? []
-      variantIndices.forEach((variantIndex, columnIndex) => {
-        counts[variantIndex] = Number(row[columnIndex] ?? 0)
-      })
+      return rows[0] ?? []
     }
-    return counts
+
+    await Promise.all(
+      batches.map(async ({ statement, variantIndices }) => {
+        try {
+          const row = await readRow(statement)
+          variantIndices.forEach((variantIndex, columnIndex) => {
+            outcomes[variantIndex] = {
+              count: Number(row[columnIndex] ?? 0),
+            }
+          })
+          return
+        } catch (error) {
+          // A one-variant batch has nowhere to fall back to, and it is also
+          // the shape a single oversized variant takes. Record its failure
+          // alone and let the other batches stand.
+          if (variantIndices.length === 1) {
+            const variantIndex = variantIndices[0]
+            if (variantIndex !== undefined) {
+              outcomes[variantIndex] = { error: toError(error) }
+            }
+            return
+          }
+        }
+
+        for (const variantIndex of variantIndices) {
+          const variant = variants[variantIndex]
+          if (!variant) continue
+          try {
+            const row = await readRow(
+              buildRecommendedListCountsSql({
+                district,
+                variants: [variant],
+              }),
+            )
+            outcomes[variantIndex] = { count: Number(row[0] ?? 0) }
+          } catch (error) {
+            outcomes[variantIndex] = { error: toError(error) }
+          }
+        }
+      }),
+    )
+
+    return outcomes
   }
 
   // The door-knocking precinct picker: the variant's matching voters in the

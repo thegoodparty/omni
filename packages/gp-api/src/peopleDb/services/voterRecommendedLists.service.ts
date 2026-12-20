@@ -5,7 +5,10 @@ import {
   type PrecinctLandlinesResult,
   type RankPrecinctsResult,
 } from '../databricks/databricksVoter.service'
-import type { RecommendedListCountScope } from '../databricks/databricksRecommendedListsSql.util'
+import type {
+  RecommendedListCountOutcome,
+  RecommendedListCountScope,
+} from '../databricks/databricksRecommendedListsSql.util'
 import { VoterReadLogService } from '../databricks/voterReadLog.service'
 import type { DbxDistrict } from '../databricks/databricksVoterSql.util'
 import type { FilterData } from '../schemas/filters.schema'
@@ -41,7 +44,7 @@ export class VoterRecommendedListsService {
   countsForFilters(
     district: DbxDistrict,
     variants: ReadonlyArray<RecommendedListCountScope>,
-  ): Promise<number[]> {
+  ): Promise<RecommendedListCountOutcome[]> {
     if (variants.length === 0) return Promise.resolve([])
     return this.readLog.measure({
       op: 'rec-counts',

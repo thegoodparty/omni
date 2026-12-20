@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { BadGatewayException, BadRequestException } from '@nestjs/common'
+import {
+  BadGatewayException,
+  BadRequestException,
+  GatewayTimeoutException,
+} from '@nestjs/common'
 import { convertVoterFileFilterToFilters } from '@/contacts/utils/voterFileFilter.utils'
 import { createMockLogger } from '@/shared/test-utils/mockLogger.util'
 import {
@@ -71,7 +75,7 @@ describe('RecommendedListsService.recommend', () => {
   const countEveryVariant = (count: number) =>
     countsForFilters.mockImplementation(
       async (_district: DbxDistrict, scopes: unknown[]) =>
-        scopes.map(() => count),
+        scopes.map(() => ({ count })),
     )
 
   // The id'd-supporter universes are the ones whose resolution carries an
@@ -86,9 +90,9 @@ describe('RecommendedListsService.recommend', () => {
         _district: DbxDistrict,
         scopes: Array<{ idOverrides?: { include: string[] } }>,
       ) =>
-        scopes.map(({ idOverrides }) =>
-          idOverrides ? supporterCount : otherCount,
-        ),
+        scopes.map(({ idOverrides }) => ({
+          count: idOverrides ? supporterCount : otherCount,
+        })),
     )
 
   beforeEach(() => {
@@ -112,7 +116,7 @@ describe('RecommendedListsService.recommend', () => {
     // size across them.
     countsForFilters = vi.fn(
       async (_district: DbxDistrict, scopes: unknown[]) =>
-        scopes.map(() => 2_000),
+        scopes.map(() => ({ count: 2_000 })),
     )
     rankPrecincts = vi.fn().mockResolvedValue({
       precincts: rankedPrecincts(DOOR_PRECINCT_COUNT),
@@ -638,9 +642,9 @@ describe('RecommendedListsService.recommend', () => {
           _district: DbxDistrict,
           scopes: Array<{ filters: FilterData }>,
         ) =>
-          scopes.map(({ filters }) =>
-            filters.filters.includes('hasCellPhone') ? 1_000 : 9_999,
-          ),
+          scopes.map(({ filters }) => ({
+            count: filters.filters.includes('hasCellPhone') ? 1_000 : 9_999,
+          })),
       )
 
       const [first] = await service.recommend(
@@ -821,9 +825,7 @@ describe('RecommendedListsService.recommend', () => {
   })
 
   // Scope resolution is still one draft at a time, so a variant whose own
-  // resolution fails still costs only its card. The counts share a scan and
-  // therefore a fate; that is the price of not asking the warehouse the same
-  // question three times.
+  // resolution fails still costs only its card.
   it('drops a variant whose own resolution fails, keeping the others', async () => {
     bucketForCampaign.mockResolvedValue('progressive')
     resolveSavedFilterForQuery.mockImplementation(
@@ -851,6 +853,32 @@ describe('RecommendedListsService.recommend', () => {
     ])
   })
 
+  // A count that fails on its own costs only its card; the other variants
+  // still come back from their own reads.
+  it('drops a variant whose count fails, keeping the others', async () => {
+    bucketForCampaign.mockResolvedValue('progressive')
+    countsForFilters.mockImplementation(
+      async (_district: DbxDistrict, scopes: Array<{ filters: FilterData }>) =>
+        scopes.map(({ filters }) =>
+          filters.filters.includes('independentAffinity')
+            ? { error: new GatewayTimeoutException('slow variant timed out') }
+            : { count: 2_000 },
+        ),
+    )
+
+    const results = await service.recommend(
+      organization,
+      campaign,
+      'sms',
+      'persuade',
+    )
+
+    expect(results.map((result) => result.variant)).toEqual([
+      'persuadeIdeology',
+      'persuadeUndecided',
+    ])
+  })
+
   // A warehouse outage nulls every variant. Returning [] for that is the
   // service telling a candidate they have no recommendations, which is a
   // different claim from "we could not look".
@@ -858,6 +886,19 @@ describe('RecommendedListsService.recommend', () => {
     bucketForCampaign.mockResolvedValue('progressive')
     const outage = new BadGatewayException('Voter data is unavailable')
     countsForFilters.mockRejectedValue(outage)
+
+    await expect(
+      service.recommend(organization, campaign, 'sms', 'persuade'),
+    ).rejects.toBe(outage)
+  })
+
+  it('rethrows when every variant count fails, rather than emptying', async () => {
+    bucketForCampaign.mockResolvedValue('progressive')
+    const outage = new GatewayTimeoutException('slow variant timed out')
+    countsForFilters.mockImplementation(
+      async (_district: DbxDistrict, scopes: unknown[]) =>
+        scopes.map(() => ({ error: outage })),
+    )
 
     await expect(
       service.recommend(organization, campaign, 'sms', 'persuade'),

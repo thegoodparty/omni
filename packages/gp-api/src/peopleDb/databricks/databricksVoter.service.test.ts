@@ -1059,7 +1059,7 @@ describe('DatabricksVoterService', () => {
         { filters: noFilters() },
       ])
 
-      expect(counts).toEqual([42])
+      expect(counts).toEqual([{ count: 42 }])
       expect(findDistrictById).not.toHaveBeenCalled()
     })
 
@@ -1074,7 +1074,7 @@ describe('DatabricksVoterService', () => {
         { filters: noFilters() },
       ])
 
-      expect(counts).toEqual([42, 7])
+      expect(counts).toEqual([{ count: 42 }, { count: 7 }])
       expect(query).toHaveBeenCalledTimes(1)
     })
 
@@ -1101,7 +1101,57 @@ describe('DatabricksVoterService', () => {
       const counts = await service.countsForFilters(DISTRICT, variants)
 
       expect(query.mock.calls.length).toBeGreaterThan(1)
-      expect(counts).toEqual(variants.map((_, index) => index + 1))
+      expect(counts).toEqual(variants.map((_, index) => ({ count: index + 1 })))
+    })
+
+    it('retries a failed shared statement per variant so one slow variant costs one card', async () => {
+      query
+        .mockRejectedValueOnce(new PeopleDbxTimeoutError(60_000))
+        .mockResolvedValueOnce({ columns: ['count_0'], rows: [['11']] })
+        .mockRejectedValueOnce(new PeopleDbxTimeoutError(60_000))
+        .mockResolvedValueOnce({ columns: ['count_0'], rows: [['33']] })
+
+      const counts = await service.countsForFilters(DISTRICT, [
+        { filters: filtersSchema.parse({ hasCellPhone: true }) },
+        { filters: filtersSchema.parse({ voterStatus: { in: ['Super'] } }) },
+        { filters: noFilters() },
+      ])
+
+      expect(query).toHaveBeenCalledTimes(4)
+      expect(counts[0]).toEqual({ count: 11 })
+      expect(counts[1]).toMatchObject({
+        error: expect.any(GatewayTimeoutException),
+      })
+      expect(counts[2]).toEqual({ count: 33 })
+    })
+
+    it('isolates a single oversized variant in its own failed batch', async () => {
+      const oversizedIds = Array.from(
+        { length: 320_000 },
+        (_, index) =>
+          `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
+      )
+      const oversizedMarker = `'${oversizedIds[0] ?? ''}'`
+      query.mockImplementation(async (statement: { sql: string }) => {
+        if (statement.sql.includes(oversizedMarker)) {
+          throw new PeopleDbxStatementTooLargeError(17 * 1024 * 1024)
+        }
+        return { columns: ['count_0'], rows: [['42']] }
+      })
+
+      const counts = await service.countsForFilters(DISTRICT, [
+        { filters: noFilters() },
+        {
+          filters: filtersSchema.parse({ voterStatus: { in: ['Super'] } }),
+          idOverrides: { include: oversizedIds },
+        },
+      ])
+
+      expect(query).toHaveBeenCalledTimes(2)
+      expect(counts[0]).toEqual({ count: 42 })
+      expect(counts[1]).toMatchObject({
+        error: expect.any(BadRequestException),
+      })
     })
 
     it('asks the warehouse nothing when there is no variant to size', async () => {

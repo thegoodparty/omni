@@ -501,8 +501,10 @@ Behavior:
   `COUNT_IF` statement that scans the district once, with one column per
   variant. When an org's inlined id sets would push that statement past the
   byte budget, the variants split across a few under-budget statements rather
-  than one oversized statement failing every card. Door knocking is the
-  exception, where each variant needs its own precinct ranking instead.
+  than one oversized statement failing every card. A statement that fails is
+  retried per variant, so a slow or oversized variant still costs only its own
+  card. Door knocking is the exception, where each variant needs its own
+  precinct ranking instead.
   Show a loading state. The vote goal resolves alongside the district lookup in
   the hop before the counts, since the size floor gates on them. No caching in
   v1, which is why the scan matters: a page view recomputes every size it

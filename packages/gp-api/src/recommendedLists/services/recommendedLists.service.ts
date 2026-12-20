@@ -21,6 +21,7 @@ import {
   type FilterData,
 } from '@/peopleDb/schemas/filters.schema'
 import type { DbxDistrict } from '@/peopleDb/databricks/databricksVoterSql.util'
+import type { RecommendedListCountOutcome } from '@/peopleDb/databricks/databricksRecommendedListsSql.util'
 import { calcRobocallAmountInCents } from '@/shared/util/robocallPricing.util'
 import { calcTextAmountInCents } from '@/shared/util/textPricing.util'
 import type { VoterFilterBase } from '@/shared/schemas/voterFilterBase.schema'
@@ -573,10 +574,10 @@ export class RecommendedListsService {
 
     const counted = resolved.filter(isResolved)
 
-    let counts: number[] = []
+    let countOutcomes: RecommendedListCountOutcome[] = []
     if (counted.length > 0) {
       try {
-        counts = await this.reads.countsForFilters(
+        countOutcomes = await this.reads.countsForFilters(
           district,
           counted.map(({ scope }) => scope),
         )
@@ -592,7 +593,15 @@ export class RecommendedListsService {
     let next = 0
     return resolved.map((draft) => {
       if (!isResolved(draft)) return draft
-      const count = counts[next++] ?? 0
+      const outcome = countOutcomes[next++]
+      if (!outcome || 'error' in outcome) {
+        return this.sizeFailure(
+          outcome?.error ?? new Error('Recommended list count missing'),
+          draft.draft.variant,
+          channel,
+        )
+      }
+      const count = outcome.count
       return qualifies(
         count,
         channel,

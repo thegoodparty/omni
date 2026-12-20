@@ -31,7 +31,7 @@ describe('VoterRecommendedListsService', () => {
   let service: VoterRecommendedListsService
 
   beforeEach(() => {
-    countsForFilters = vi.fn().mockResolvedValue([400])
+    countsForFilters = vi.fn().mockResolvedValue([{ count: 400 }])
     rankPrecincts = vi.fn().mockResolvedValue({
       precincts: [],
       totalVoters: 0,
@@ -56,7 +56,7 @@ describe('VoterRecommendedListsService', () => {
 
     await expect(
       service.countsForFilters(district, scopes as never),
-    ).resolves.toEqual([400])
+    ).resolves.toEqual([{ count: 400 }])
 
     expect(measure).toHaveBeenCalledWith(
       expect.objectContaining({
