@@ -161,20 +161,14 @@ export const ROUTES_WITHOUT_ROUTE_ALERTS: string[] = [
 ]
 
 /*
- * Controllers whose 504 does not page. gp-api answers 504 with errorCode
- * VOTER_QUERY_TIMEOUT when a Databricks voter query outran its ceiling. Since
- * 13 December 2026 every non-agent inline voter read is cancelled at 10
- * seconds, so the ceiling now catches compile or capacity queue time as well as
- * an audience too broad to count or list: a read that waits past 10 seconds
- * usually succeeds on the next try. On `contacts` that is a user building an
- * audience too broad to count or list (POST /v1/contacts/count,
- * GET /v1/contacts), and the response tells them what to do; in the 7 days to
- * 2026-10-18 prod answered 193 such 504s on GET /v1/contacts alone. On
- * `phone-banking`, GET /v1/phone-banking/lists/:id refreshes live voter details
- * for a saved list; on 19 December 2026 one such read was cancelled at 10.26s
- * and answered 504, then the same list loaded in 2.55s on immediate retry.
- * Paging on each one trains people to ignore the rule that also catches the
- * faults on these routes.
+ * Controllers whose 504 does not page. gp-api itself answers 504 in exactly one
+ * place: a Databricks voter query that outran its ceiling, with the message
+ * "Narrow the audience and try again" and errorCode VOTER_QUERY_TIMEOUT. On
+ * `contacts` that is a user building an audience too broad to count or list
+ * (POST /v1/contacts/count, GET /v1/contacts), and the response tells them what
+ * to do. In the 7 days to 2026-10-18 prod answered 193 such 504s on
+ * GET /v1/contacts alone, so paging on each one trains people to ignore the
+ * rule that also catches the faults on these routes.
  *
  * Only the 504 status is dropped. A warehouse that is down answers 502
  * (VOTER_DATA_UNREACHABLE), a handler bug answers 500, and a request the
@@ -182,10 +176,7 @@ export const ROUTES_WITHOUT_ROUTE_ALERTS: string[] = [
  * deliberately not listed: its pack-scan timeout is a fault there, not a
  * question the caller can answer by narrowing anything.
  */
-export const VOTER_QUERY_TIMEOUTS_NOT_PAGED: ControllerName[] = [
-  'contacts',
-  'phone-banking',
-]
+export const VOTER_QUERY_TIMEOUTS_NOT_PAGED: ControllerName[] = ['contacts']
 
 /*
  * EVENT RULES. A log rule with `threshold: 0` that pages on any occurrence of a

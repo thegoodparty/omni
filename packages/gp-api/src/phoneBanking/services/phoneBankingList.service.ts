@@ -749,10 +749,16 @@ export class PhoneBankingListService extends createPrismaBase(
       return new Map(people.map((person) => [person.id, person]))
     } catch (err) {
       // A 504 from the 10-second inline wait is queue shedding, not a bad
-      // list. The frozen rows already carry name and phone, so render them
-      // with null live fields instead of failing the whole GET. A 502
-      // (warehouse unreachable) and a 500 still fail the request.
-      if (isVoterQueryTimeout(err)) return new Map()
+      // list. The frozen entries carry the dial number and each person's
+      // name, so render them with null live fields instead of failing the
+      // whole GET. A 502 (warehouse unreachable) and a 500 still fail.
+      if (isVoterQueryTimeout(err)) {
+        this.logger.warn(
+          { personCount: personIds.length, districtId },
+          'Phone-banking live voter refresh timed out; serving frozen snapshot',
+        )
+        return new Map()
+      }
       throw err
     }
   }

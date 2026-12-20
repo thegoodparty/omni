@@ -1020,6 +1020,7 @@ describe('phone banking routes', () => {
       )
 
       expect(res.status).toBe(200)
+      expect(res.data.entries[0]?.phone).toBe('3075559995')
       const person = res.data.entries[0]?.persons[0]
       expect(person).toMatchObject({
         personId,
