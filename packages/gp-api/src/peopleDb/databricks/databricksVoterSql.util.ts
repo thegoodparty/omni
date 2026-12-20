@@ -802,7 +802,24 @@ const EARLY_ABSENTEE_VOTED_TABLE = TABLE('gp_api_voter_eav_general_2026')
 // own estimate Spark broadcasts the table, and once it holds enough ids the
 // broadcast no longer fits an executor (EXECUTOR_BROADCAST_JOIN_OOM, 1.5 GiB
 // relation, ENG-11522). A merge join has no such ceiling.
-const EARLY_ABSENTEE_VOTED_IDS_SQL = `SELECT /*+ MERGE(eav) */ eav.id FROM ${EARLY_ABSENTEE_VOTED_TABLE} eav`
+//
+// Cut to the district's state by L2's id, which is `LAL` + the state code
+// (all 47M rows agree with gp_api_voters.State). The table has no State column
+// and the merge join reads every row it is given, so unscoped each read
+// sort-merged the whole country: nine turfs saved together ran 8-11s and
+// outran the 10s inline wait, where scoped they ran 3.5-6s (ENG-12000). The
+// code is inlined rather than bound so callers' parameter order is unchanged,
+// which is why it must be exactly two capital letters; anything else falls back
+// to the unscoped read, which is slower but still correct.
+const earlyAbsenteeStateClause = (state?: string): string | null =>
+  state && /^[A-Z]{2}$/.test(state)
+    ? `eav.LALVOTERID LIKE 'LAL${state}%'`
+    : null
+
+const earlyAbsenteeVotedIdsSql = (state?: string): string => {
+  const scope = earlyAbsenteeStateClause(state)
+  return `SELECT /*+ MERGE(eav) */ eav.id FROM ${EARLY_ABSENTEE_VOTED_TABLE} eav${scope ? ` WHERE ${scope}` : ''}`
+}
 
 // "Voted in election": L2's early and absentee voters OR the people the
 // campaign recorded as already voted. The campaign half is resolved in
@@ -812,6 +829,7 @@ const EARLY_ABSENTEE_VOTED_IDS_SQL = `SELECT /*+ MERGE(eav) */ eav.id FROM ${EAR
 const buildVotedInElectionFilter = (
   op: FilterOperator | undefined,
   reportedIdsOp: FilterOperator | undefined,
+  state?: string,
 ): string | null => {
   if (!op) return null
   const selected =
@@ -828,13 +846,14 @@ const buildVotedInElectionFilter = (
       ? idList(reportedIdsOp.values)
       : null
   if (hasYes) {
-    const l2 = `${col('id')} IN (${EARLY_ABSENTEE_VOTED_IDS_SQL})`
+    const l2 = `${col('id')} IN (${earlyAbsenteeVotedIdsSql(state)})`
     return reported ? `(${l2} OR ${col('id')} IN (${reported}))` : l2
   }
   // NOT EXISTS rather than NOT IN: NOT IN becomes a null-aware anti join, which
   // Spark can only run as a broadcast, so the merge hint would be ignored.
   // voter ids are never null, so the two exclude the same people.
-  const l2 = `NOT EXISTS (SELECT /*+ MERGE(eav) */ 1 FROM ${EARLY_ABSENTEE_VOTED_TABLE} eav WHERE eav.id = ${col('id')})`
+  const scope = earlyAbsenteeStateClause(state)
+  const l2 = `NOT EXISTS (SELECT /*+ MERGE(eav) */ 1 FROM ${EARLY_ABSENTEE_VOTED_TABLE} eav WHERE eav.id = ${col('id')}${scope ? ` AND ${scope}` : ''})`
   return reported ? `(${l2} AND ${col('id')} NOT IN (${reported}))` : l2
 }
 
@@ -1040,6 +1059,8 @@ export const buildVoterFiltersSql = (
   contactsMadeIdOverrides?: IdOverrides,
   affinityColumn?: AffinityColumn,
   contactOverlay = false,
+  // The district's state, which scopes the early/absentee read.
+  state?: string,
 ): string | null => {
   const { filters, filterOperators } = filterData
   const andClauses: string[] = []
@@ -1139,6 +1160,7 @@ export const buildVoterFiltersSql = (
         sql = buildVotedInElectionFilter(
           op,
           filterOperators.votedInElectionReportedIds,
+          state,
         )
         break
       case 'votedInElectionReportedIds':
@@ -1299,6 +1321,7 @@ export const buildScopeSql = (bag: Bag, args: DbxScopeArgs): string => {
     args.contactsMadeIdOverrides,
     affinityColumnForDataset(args),
     district.dataset.overlayOrgSlug !== undefined,
+    district.state,
   )
   if (filterSql) parts.push(filterSql)
 
@@ -1428,6 +1451,7 @@ export const buildFilterSetCountsSql = (
           affinityColumn: set.affinityColumn,
         }),
         district.dataset.overlayOrgSlug !== undefined,
+        district.state,
       ),
     ].filter((clause): clause is string => !!clause)
     return `COUNT_IF(${predicate.length ? predicate.join(' AND ') : 'TRUE'}) AS count_${i}`
@@ -1454,6 +1478,7 @@ export const buildOverlapCountSql = (
         undefined,
         affinityColumnForDataset(args),
         args.district.dataset.overlayOrgSlug !== undefined,
+        args.district.state,
       ) ?? 'TRUE',
   )
   const savedSetsClause =
@@ -1479,7 +1504,7 @@ export const buildPersonSql = (
   // separately, which would add a warehouse round trip to every open.
   const projection = [
     ...args.columns.map((column) => projectColumn(args.district, column)),
-    `(${col('id')} IN (${EARLY_ABSENTEE_VOTED_IDS_SQL})) AS ${ident(PERSON_EARLY_ABSENTEE_VOTED_COLUMN)}`,
+    `(${col('id')} IN (${earlyAbsenteeVotedIdsSql(args.district.state)})) AS ${ident(PERSON_EARLY_ABSENTEE_VOTED_COLUMN)}`,
   ].join(', ')
   const scope = buildScopeSql(bag, args)
   // Lowercased for the same reason idList is: this column is a STRING and
