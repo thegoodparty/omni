@@ -345,7 +345,9 @@ const recordAuthorizeDiagnostics = async (page: Page) => {
             : null
           return {
             button: btn?.outerHTML.slice(0, 500),
-            buttonRect: rect?.toJSON(),
+            buttonRect: rect
+              ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
+              : null,
             elementAtButtonCenter: hit?.outerHTML.slice(0, 300),
             activeElement: document.activeElement?.outerHTML.slice(0, 300),
             alerts: [...document.querySelectorAll('[role=alert]')].map(
@@ -554,7 +556,7 @@ const composeAndAuthorizeRobocall = async (
   )
   const diagnostics = await recordAuthorizeDiagnostics(page)
   await authorizeButton.click()
-  let request
+  let request: Request
   try {
     request = await authorizeRequest
   } catch (err) {
