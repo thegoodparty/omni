@@ -1078,6 +1078,32 @@ describe('DatabricksVoterService', () => {
       expect(query).toHaveBeenCalledTimes(1)
     })
 
+    it('splits large override sets into several statements, keeping order', async () => {
+      const largeIds = Array.from(
+        { length: 40_000 },
+        (_, index) =>
+          `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
+      )
+      const variants = Array.from({ length: 13 }, () => ({
+        filters: filtersSchema.parse({ voterStatus: { in: ['Super'] } }),
+        idOverrides: { include: largeIds },
+      }))
+      let next = 1
+      query.mockImplementation(async (statement: { sql: string }) => {
+        const columns = Array.from(
+          { length: (statement.sql.match(/ AS count_\d+/g) ?? []).length },
+          (_, index) => `count_${index}`,
+        )
+        const row = columns.map(() => String(next++))
+        return { columns, rows: [row] }
+      })
+
+      const counts = await service.countsForFilters(DISTRICT, variants)
+
+      expect(query.mock.calls.length).toBeGreaterThan(1)
+      expect(counts).toEqual(variants.map((_, index) => index + 1))
+    })
+
     it('asks the warehouse nothing when there is no variant to size', async () => {
       await expect(service.countsForFilters(DISTRICT, [])).resolves.toEqual([])
       expect(query).not.toHaveBeenCalled()

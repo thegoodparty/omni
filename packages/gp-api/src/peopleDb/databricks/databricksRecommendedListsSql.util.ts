@@ -7,6 +7,7 @@ import {
   buildVoterFiltersSql,
   col,
   createBag,
+  type Bag,
   type DbxDistrict,
   type DbxScopeArgs,
   type DbxStatement,
@@ -57,6 +58,30 @@ const NO_FILTERS: FilterData = {
   filterOperators: {},
 }
 
+// The Statement Execution API rejects a statement over 16 MiB, and every
+// variant inlines its own id sets (~40 bytes per id). Leave headroom below
+// that ceiling so a large district's override sets cannot push several
+// variants' columns over it and fail every counted card at once.
+export const RECOMMENDED_LIST_STATEMENT_BUDGET_BYTES = 12 * 1024 * 1024
+
+const buildVariantColumn = (
+  bag: Bag,
+  district: DbxDistrict,
+  variant: RecommendedListCountScope,
+  index: number,
+  hasOverlay: boolean,
+): string => {
+  const clause = buildVoterFiltersSql(
+    bag,
+    variant.filters,
+    variant.idOverrides,
+    undefined,
+    affinityColumnForDataset({ district, ...variant }),
+    hasOverlay,
+  )
+  return `COUNT_IF(${clause ?? 'TRUE'}) AS count_${index}`
+}
+
 // Every variant's count from ONE scan of the district. A request sizes as many
 // as thirteen variants, and one statement per variant put that many concurrent
 // aggregates on a four-cluster serverless warehouse per page view -- the same
@@ -78,18 +103,98 @@ export const buildRecommendedListCountsSql = (args: {
     filters: NO_FILTERS,
   })
   const hasOverlay = args.district.dataset.overlayOrgSlug !== undefined
-  const columns = args.variants.map((variant, index) => {
-    const clause = buildVoterFiltersSql(
-      bag,
-      variant.filters,
-      variant.idOverrides,
-      undefined,
-      affinityColumnForDataset({ district: args.district, ...variant }),
-      hasOverlay,
-    )
-    return `COUNT_IF(${clause ?? 'TRUE'}) AS count_${index}`
-  })
+  const columns = args.variants.map((variant, index) =>
+    buildVariantColumn(bag, args.district, variant, index, hasOverlay),
+  )
   const sql =
     `SELECT ${columns.join(', ')}` + ` FROM ${args.district.table} v ${scope}`
   return { sql, params: bag.params }
+}
+
+export type RecommendedListCountsBatch = {
+  statement: DbxStatement
+  variantIndices: number[]
+}
+
+// A large org's inlined id sets are too big to repeat across every variant in
+// one statement, so pack the variants greedily into statements under the byte
+// budget. Each batch is still one district scan; only an id-heavy org pays for
+// a second statement.
+export const buildRecommendedListCountsSqlBatches = (args: {
+  district: DbxDistrict
+  variants: ReadonlyArray<RecommendedListCountScope>
+}): RecommendedListCountsBatch[] => {
+  if (args.variants.length === 0) return []
+  const hasOverlay = args.district.dataset.overlayOrgSlug !== undefined
+  const batches: RecommendedListCountsBatch[] = []
+  let bag = createBag()
+  let scope = buildScopeSql(bag, {
+    district: args.district,
+    filters: NO_FILTERS,
+  })
+  let columns: string[] = []
+  let variantIndices: number[] = []
+  let statementBytes = Buffer.byteLength(
+    `SELECT  FROM ${args.district.table} v ${scope}`,
+    'utf8',
+  )
+
+  const flush = () => {
+    if (variantIndices.length === 0) return
+    batches.push({
+      statement: {
+        sql:
+          `SELECT ${columns.join(', ')}` +
+          ` FROM ${args.district.table} v ${scope}`,
+        params: bag.params,
+      },
+      variantIndices,
+    })
+    bag = createBag()
+    scope = buildScopeSql(bag, {
+      district: args.district,
+      filters: NO_FILTERS,
+    })
+    columns = []
+    variantIndices = []
+    statementBytes = Buffer.byteLength(
+      `SELECT  FROM ${args.district.table} v ${scope}`,
+      'utf8',
+    )
+  }
+
+  for (const [variantIndex, variant] of args.variants.entries()) {
+    const paramsBefore = bag.params.length
+    let column = buildVariantColumn(
+      bag,
+      args.district,
+      variant,
+      columns.length,
+      hasOverlay,
+    )
+    let columnBytes = Buffer.byteLength(column, 'utf8')
+    const separatorBytes = columns.length > 0 ? 2 : 0
+    if (
+      columns.length > 0 &&
+      statementBytes + separatorBytes + columnBytes >
+        RECOMMENDED_LIST_STATEMENT_BUDGET_BYTES
+    ) {
+      // Drop the trial column's bound params before flushing this batch.
+      bag.params.length = paramsBefore
+      flush()
+      column = buildVariantColumn(
+        bag,
+        args.district,
+        variant,
+        columns.length,
+        hasOverlay,
+      )
+      columnBytes = Buffer.byteLength(column, 'utf8')
+    }
+    statementBytes += (columns.length > 0 ? 2 : 0) + columnBytes
+    columns.push(column)
+    variantIndices.push(variantIndex)
+  }
+  flush()
+  return batches
 }

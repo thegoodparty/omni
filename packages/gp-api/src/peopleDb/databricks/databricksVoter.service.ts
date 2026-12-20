@@ -65,7 +65,7 @@ import type { PeopleDataset } from '../services/peopleDataset.service'
 import type { FilterData } from '../schemas/filters.schema'
 import {
   buildRankPrecinctsSql,
-  buildRecommendedListCountsSql,
+  buildRecommendedListCountsSqlBatches,
   type RecommendedListCountScope,
 } from './databricksRecommendedListsSql.util'
 import {
@@ -519,17 +519,27 @@ export class DatabricksVoterService {
   // recommended-lists endpoint used to ask for one statement per variant, so
   // a single page view put up to thirteen district-wide aggregates on the
   // warehouse at once; this is the same collapse buildListDetailAggregatesSql
-  // applies to the reachability tiles.
+  // applies to the reachability tiles. Only an org whose inlined id sets
+  // exceed one statement's byte budget gets more than one, and each still
+  // carries a whole batch of variants.
   async countsForFilters(
     district: DbxDistrict,
     variants: ReadonlyArray<RecommendedListCountScope>,
   ): Promise<number[]> {
     if (variants.length === 0) return []
-    const { rows } = await this.run(
-      buildRecommendedListCountsSql({ district, variants }),
-    )
-    const row = rows[0] ?? []
-    return variants.map((_, index) => Number(row[index] ?? 0))
+    const counts = variants.map(() => 0)
+    const batches = buildRecommendedListCountsSqlBatches({
+      district,
+      variants,
+    })
+    for (const { statement, variantIndices } of batches) {
+      const { rows } = await this.run(statement)
+      const row = rows[0] ?? []
+      variantIndices.forEach((variantIndex, columnIndex) => {
+        counts[variantIndex] = Number(row[columnIndex] ?? 0)
+      })
+    }
+    return counts
   }
 
   // The door-knocking precinct picker: the variant's matching voters in the

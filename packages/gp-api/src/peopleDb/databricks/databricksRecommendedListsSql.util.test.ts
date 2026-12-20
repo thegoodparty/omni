@@ -3,7 +3,9 @@ import { filtersSchema, type FilterData } from '../schemas/filters.schema'
 import {
   buildRankPrecinctsSql,
   buildRecommendedListCountsSql,
+  buildRecommendedListCountsSqlBatches,
   DOOR_PRECINCT_COUNT,
+  RECOMMENDED_LIST_STATEMENT_BUDGET_BYTES,
   type RecommendedListCountScope,
 } from './databricksRecommendedListsSql.util'
 import { buildCountSql, type DbxDistrict } from './databricksVoterSql.util'
@@ -195,5 +197,55 @@ describe('buildRecommendedListCountsSql', () => {
 
     expect(sql).not.toContain("O'Brien")
     expect(params.map((p) => p.value)).toContain("O'Brien County")
+  })
+})
+
+describe('buildRecommendedListCountsSqlBatches', () => {
+  const variant = (
+    filters: Record<string, unknown>,
+  ): RecommendedListCountScope => ({
+    filters: filtersSchema.parse(filters),
+  })
+  const largeIds = Array.from(
+    { length: 40_000 },
+    (_, index) => `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
+  )
+  const largeOverrideVariant = (): RecommendedListCountScope => ({
+    filters: filtersSchema.parse({ voterStatus: { in: ['Super'] } }),
+    idOverrides: { include: largeIds },
+  })
+
+  it('splits large override sets across statements under the byte budget', () => {
+    const variants = Array.from({ length: 13 }, largeOverrideVariant)
+
+    const batches = buildRecommendedListCountsSqlBatches({
+      district: CONGRESSIONAL,
+      variants,
+    })
+
+    expect(batches.length).toBeGreaterThan(1)
+    expect(batches.flatMap((batch) => batch.variantIndices)).toEqual(
+      variants.map((_, index) => index),
+    )
+    for (const { statement } of batches) {
+      expect(Buffer.byteLength(statement.sql, 'utf8')).toBeLessThanOrEqual(
+        RECOMMENDED_LIST_STATEMENT_BUDGET_BYTES,
+      )
+      expect(statement.sql.match(/ FROM /g)).toHaveLength(1)
+    }
+  })
+
+  it('keeps an ordinary request in one statement', () => {
+    const variants = [variant({ hasCellPhone: true }), variant({})]
+
+    const batches = buildRecommendedListCountsSqlBatches({
+      district: CONGRESSIONAL,
+      variants,
+    })
+
+    expect(batches).toHaveLength(1)
+    expect(batches[0]?.variantIndices).toEqual([0, 1])
+    expect(batches[0]?.statement.sql).toContain('AS count_0')
+    expect(batches[0]?.statement.sql).toContain('AS count_1')
   })
 })

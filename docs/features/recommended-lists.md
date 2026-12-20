@@ -497,10 +497,12 @@ Behavior:
 
 - **Nothing is persisted at recommendation time.** The `VoterFileFilter` row is
   created on submit, through the existing audience-step name flow.
-- **Every count is one statement.** One request sizes all of its variants from
-  a single scan of the district: each variant becomes a `COUNT_IF` column, so
-  the statement count does not grow with the variant count. Door knocking is
-  the exception, where each variant needs its own precinct ranking instead.
+- **Every count shares a scan.** One request sizes its variants from a single
+  `COUNT_IF` statement that scans the district once, with one column per
+  variant. When an org's inlined id sets would push that statement past the
+  byte budget, the variants split across a few under-budget statements rather
+  than one oversized statement failing every card. Door knocking is the
+  exception, where each variant needs its own precinct ranking instead.
   Show a loading state. The vote goal resolves alongside the district lookup in
   the hop before the counts, since the size floor gates on them. No caching in
   v1, which is why the scan matters: a page view recomputes every size it
