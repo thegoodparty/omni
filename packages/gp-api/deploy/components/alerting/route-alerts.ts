@@ -481,14 +481,18 @@ const whenRouteIsNamed = (text: string) =>
 
 // A 504 from gp-api is a voter query that outran its ceiling, answered with
 // "narrow the audience" (see VOTER_QUERY_TIMEOUTS_NOT_PAGED). It is dropped for
-// those routes inside the existing server-errors rule rather than by a rule of
-// its own, because a third rule is a third Loki read.
-const serverErrorFilterFor = (group: RouteAlertGroup) => {
-  const silenced = group.endpoints.filter((endpoint) =>
+// those routes inside the existing rules rather than by a rule of its own,
+// because a third rule is a third Loki read. The constant is not limited to
+// SERVER_ERRORS_ONLY controllers, so the exclusion applies to both groups.
+const silencedVoterTimeoutEndpoints = (group: RouteAlertGroup) =>
+  group.endpoints.filter((endpoint) =>
     VOTER_QUERY_TIMEOUTS_NOT_PAGED.some((controller) =>
       ROUTE_MAP[controller].some((route) => route.endpoint === endpoint),
     ),
   )
+
+const serverErrorFilterFor = (group: RouteAlertGroup) => {
+  const silenced = silencedVoterTimeoutEndpoints(group)
   if (silenced.length === 0) return serverErrorFilter
   return orNoStatus(
     [
@@ -496,6 +500,29 @@ const serverErrorFilterFor = (group: RouteAlertGroup) => {
       `( response_statusCode = 504 and ${ROUTE_LABEL} !~ \`${routeEndpointPattern(silenced)}\` and ${notARetryLater} )`,
     ].join(' or '),
   )
+}
+
+const anyErrorFilterFor = (group: RouteAlertGroup) => {
+  const silenced = silencedVoterTimeoutEndpoints(group)
+  if (silenced.length === 0) return anyErrorFilter
+  const excludedCodes = EXCLUDED_STATUS_CODES.map(
+    (code) => `response_statusCode != ${code}`,
+  )
+  return orNoStatus(
+    [
+      `( response_statusCode >= 400 and response_statusCode != 504 and ${excludedCodes.join(' and ')} and ${notARetryLater} )`,
+      `( response_statusCode = 504 and ${ROUTE_LABEL} !~ \`${routeEndpointPattern(silenced)}\` and ${notARetryLater} )`,
+    ].join(' or '),
+  )
+}
+
+const voterTimeoutProse = (group: RouteAlertGroup) => {
+  const silenced = silencedVoterTimeoutEndpoints(group)
+  if (silenced.length === 0) return ''
+  const controllers = VOTER_QUERY_TIMEOUTS_NOT_PAGED.filter((controller) =>
+    ROUTE_MAP[controller].some((route) => silenced.includes(route.endpoint)),
+  )
+  return ` A 504 on the routes for ${controllers.join(', ')} is also excluded: it is a voter query that outran its ceiling and told the user to narrow the audience (VOTER_QUERY_TIMEOUTS_NOT_PAGED in alerts.ts).`
 }
 
 /**
@@ -514,7 +541,7 @@ export const routeErrorAlerts = (): Alert[] =>
   routeAlertGroups().map((group) => {
     const statusFilter = group.serverErrorsOnly
       ? serverErrorFilterFor(group)
-      : anyErrorFilter
+      : anyErrorFilterFor(group)
 
     const window = MINUTE_WINDOW
     const windowProse = `in the ${window.prose} ending ${window.offsetProse} before this check`
@@ -553,8 +580,8 @@ export const routeErrorAlerts = (): Alert[] =>
       message: whenRouteIsNamed(
         [
           group.serverErrorsOnly
-            ? `\`{{ $labels.request_endpoint }}\` returned server errors, or no status at all, ${windowProse} (status ≥ 500 or null). 4xx responses are deliberately excluded on this route's controller — see SERVER_ERRORS_ONLY in alerts.ts.${group.serverErrorsOnly && VOTER_QUERY_TIMEOUTS_NOT_PAGED.length > 0 ? ' A 504 on the contacts routes is also excluded: it is a voter query that outran its ceiling and told the user to narrow the audience (VOTER_QUERY_TIMEOUTS_NOT_PAGED in alerts.ts).' : ''}`
-            : `\`{{ $labels.request_endpoint }}\` returned unexpected error responses, or no status at all, ${windowProse} (status ≥ 400 excluding ${EXCLUDED_STATUS_PROSE}, or null).`,
+            ? `\`{{ $labels.request_endpoint }}\` returned server errors, or no status at all, ${windowProse} (status ≥ 500 or null). 4xx responses are deliberately excluded on this route's controller — see SERVER_ERRORS_ONLY in alerts.ts.${voterTimeoutProse(group)}`
+            : `\`{{ $labels.request_endpoint }}\` returned unexpected error responses, or no status at all, ${windowProse} (status ≥ 400 excluding ${EXCLUDED_STATUS_PROSE}, or null).${voterTimeoutProse(group)}`,
           `The rule reads ${window.offsetProse} behind real time so that log lines reaching Loki a few seconds late are still counted, which means this page arrives up to ${window.offsetProse} later than the error would otherwise allow.`,
           `<${errorLinesLink}|Open this route's error lines> to read the exception each failing request logged (type, message, stack trace) before deciding what to fix. *View in Grafana* shows only the count that fired.`,
           `A **null** status means gp-api never wrote one: the request was killed in flight, usually by the gateway’s ~120s idle timeout. Only those running longer than ${NO_STATUS_PROSE} are counted — a shorter one is the caller hanging up, which is not a fault and is far more common. Check \`responseTimeMs\` on those lines; a cluster at ~120,000ms is the timeout, not the handler.`,

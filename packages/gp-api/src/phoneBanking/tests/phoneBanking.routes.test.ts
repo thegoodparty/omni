@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto'
+import { GatewayTimeoutException } from '@nestjs/common'
 import FormData from 'form-data'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { Person } from '@goodparty_org/contracts'
 import { useTestService } from '@/test-service'
 import { VoterQueryService } from '@/peopleDb/services/voterQuery.service'
+import { VOTER_QUERY_TIMEOUT_ERROR_CODE } from '@/shared/constants/voterData.consts'
 import {
   Campaign,
   ContactStatusField,
@@ -982,6 +984,84 @@ describe('phone banking routes', () => {
         landline: null,
         interaction: null,
       })
+    })
+
+    it('returns the frozen snapshot when the live voter refresh times out', async () => {
+      const personId = randomUUID()
+      mockPeoplePage([
+        fakePerson({
+          id: personId,
+          firstName: 'Frozen',
+          lastName: 'Row',
+          cellPhone: '3075559995',
+        }),
+      ])
+      const build = await service.client.post(
+        '/v1/phone-banking/lists',
+        buildBody(),
+        orgHeaders(),
+      )
+      const listId = build.data.id
+
+      vi.spyOn(
+        service.app.get(VoterQueryService),
+        'findPeople',
+      ).mockRejectedValueOnce(
+        new GatewayTimeoutException({
+          message:
+            'The voter query took too long to run. Narrow the audience and try again.',
+          errorCode: VOTER_QUERY_TIMEOUT_ERROR_CODE,
+        }),
+      )
+
+      const res = await service.client.get(
+        `/v1/phone-banking/lists/${listId}`,
+        orgHeaders(),
+      )
+
+      expect(res.status).toBe(200)
+      const person = res.data.entries[0]?.persons[0]
+      expect(person).toMatchObject({
+        personId,
+        name: 'Frozen Row',
+        firstName: 'Frozen',
+        age: null,
+        party: null,
+        address: null,
+        cellPhone: null,
+        landline: null,
+        interaction: null,
+      })
+    })
+
+    it('still fails when the timeout is not a voter-query timeout', async () => {
+      const personId = randomUUID()
+      mockPeoplePage([
+        fakePerson({
+          id: personId,
+          firstName: 'Other',
+          lastName: 'Timeout',
+          cellPhone: '3075559996',
+        }),
+      ])
+      const build = await service.client.post(
+        '/v1/phone-banking/lists',
+        buildBody(),
+        orgHeaders(),
+      )
+      const listId = build.data.id
+
+      vi.spyOn(
+        service.app.get(VoterQueryService),
+        'findPeople',
+      ).mockRejectedValueOnce(new GatewayTimeoutException('upstream timed out'))
+
+      const res = await service.client.get(
+        `/v1/phone-banking/lists/${listId}`,
+        { ...orgHeaders(), validateStatus: () => true },
+      )
+
+      expect(res.status).toBe(504)
     })
 
     it('serves a list frozen before firstName existed, falling back to null rather than 500ing', async () => {

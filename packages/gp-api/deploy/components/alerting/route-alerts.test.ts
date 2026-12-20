@@ -10,6 +10,7 @@ import {
   GLOBAL_ALERTS,
   ROUTES_WITHOUT_ROUTE_ALERTS,
   SERVER_ERRORS_ONLY,
+  VOTER_QUERY_TIMEOUTS_NOT_PAGED,
 } from '../alerts'
 import { alertTimeRange } from '../grafana'
 import { buildAlertDescription } from './alert-notification'
@@ -706,21 +707,69 @@ describe('which statuses count as an error', () => {
     }
   })
 
-  // A 504 is a voter query that outran its ceiling and told the user to narrow
-  // the audience. It must stop paging on the contacts routes only: the same
-  // status on any other server-errors route (door-knocking's pack scan) is
-  // still a fault, and 500, 502 and a null status still page everywhere.
+  // A 504 is a voter query that outran its ceiling (the 10-second inline wait
+  // since 13 December 2026, or a broad audience) and told the user to narrow
+  // the audience. It must stop paging only on the routes in
+  // VOTER_QUERY_TIMEOUTS_NOT_PAGED: any other route still pages, and 500, 502
+  // and a null status still page everywhere. Both rule groups carry the
+  // exclusion because the constant is not limited to SERVER_ERRORS_ONLY.
   it('drops 504 only on the routes in VOTER_QUERY_TIMEOUTS_NOT_PAGED', () => {
-    const { expr } = alertFor('route-errors-server-errors')
-    const contacts = ROUTE_MAP.contacts.map(({ endpoint }) => endpoint)
-    expect(contacts.length).toBeGreaterThan(0)
+    const excluded = VOTER_QUERY_TIMEOUTS_NOT_PAGED.flatMap((controller) =>
+      ROUTE_MAP[controller].map(({ endpoint }) => endpoint),
+    )
+    expect(excluded.length).toBeGreaterThan(0)
+    expect(excluded).toContain('GET /v1/phone-banking/lists/:id')
 
-    expect(expr).toContain(
-      '( response_statusCode >= 500 and response_statusCode != 504 and response_retryAfter = "" )',
+    for (const group of GROUPS) {
+      const { expr, message } = alertFor(group.slug)
+      const silenced = group.endpoints.filter((endpoint) =>
+        excluded.includes(endpoint),
+      )
+      if (silenced.length === 0) continue
+
+      const pattern = new RegExp(routeEndpointPattern([...new Set(silenced)]))
+      const unlisted = group.endpoints.find(
+        (endpoint) => !excluded.includes(endpoint),
+      )
+      expect(unlisted, group.slug).toBeDefined()
+      expect(pattern.test(unlisted as string), group.slug).toBe(false)
+
+      expect(expr, group.slug).toContain(
+        `( response_statusCode = 504 and request_endpoint !~ \`${routeEndpointPattern([...new Set(silenced)])}\` and response_retryAfter = "" )`,
+      )
+      expect(expr, group.slug).toContain('response_statusCode = ""')
+      if (group.serverErrorsOnly) {
+        expect(expr, group.slug).toContain(
+          '( response_statusCode >= 500 and response_statusCode != 504 and response_retryAfter = "" )',
+        )
+      } else {
+        expect(expr, group.slug).toMatch(
+          /response_statusCode >= 400 and response_statusCode != 504/,
+        )
+      }
+      for (const controller of VOTER_QUERY_TIMEOUTS_NOT_PAGED) {
+        if (
+          ROUTE_MAP[controller].some((route) =>
+            silenced.includes(route.endpoint),
+          )
+        ) {
+          expect(message, group.slug).toContain(controller)
+        }
+      }
+    }
+  })
+
+  it('drops the 504 on the phone-banking list route and keeps it elsewhere', () => {
+    const group = groupFor('phone-banking')
+    const { expr } = alertFor(group.slug)
+    const excluded = VOTER_QUERY_TIMEOUTS_NOT_PAGED.flatMap((controller) =>
+      ROUTE_MAP[controller].map(({ endpoint }) => endpoint),
     )
-    expect(expr).toContain(
-      `( response_statusCode = 504 and request_endpoint !~ \`${routeEndpointPattern([...new Set(contacts)])}\` and response_retryAfter = "" )`,
-    )
+    const pattern = new RegExp(routeEndpointPattern([...new Set(excluded)]))
+
+    expect(pattern.test('GET /v1/phone-banking/lists/:id')).toBe(true)
+    expect(pattern.test('GET /v1/campaigns/tcr-compliance/mine')).toBe(false)
+    expect(expr).toContain('response_statusCode = 504')
     expect(expr).toContain('response_statusCode = ""')
   })
 
@@ -759,14 +808,17 @@ describe('which statuses count as an error', () => {
   // this pins them together without naming the codes a third time.
   it('tells the reader the same exclusions the filter applies', () => {
     const alert = anyErrorAlert()
-    const filtered = [
-      ...alert.expr.matchAll(/response_statusCode != (\d+)/g),
-    ].map(([, code]) => code)
+    const filtered = [...alert.expr.matchAll(/response_statusCode != (\d+)/g)]
+      .map(([, code]) => code)
+      // 504 is excluded only on the designed voter-query timeout routes, so
+      // its prose is separate from the unconditional status vocabulary.
+      .filter((code) => code !== '504')
     const [, prose] =
       /status ≥ 400 excluding ([\d/]+)/.exec(alert.message) ?? []
 
     expect(filtered.length).toBeGreaterThan(0)
     expect(prose?.split('/')).toEqual(filtered)
+    expect(alert.message).toContain('504')
   })
 
   // The blind spot this closes: a request the gateway kills mid-flight logs

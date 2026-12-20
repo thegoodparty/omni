@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  GatewayTimeoutException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common'
@@ -45,6 +46,7 @@ import {
 } from '../../generated/prisma'
 import { PhoneBankingAccessService } from './phoneBankingAccess.service'
 import { type AffinityColumn } from '@/peopleDb/affinityColumns.const'
+import { VOTER_QUERY_TIMEOUT_ERROR_CODE } from '@/shared/constants/voterData.consts'
 
 // Mirrors p2pPhoneListUpload.service.ts's SEGMENT_PAGE_SIZE — the page size
 // the resolved audience is paged through during a build.
@@ -97,6 +99,17 @@ type ListWithEntries = Prisma.PhoneBankingListGetPayload<{
 }>
 
 type PersonName = { personId: string; name: string; firstName: string | null }
+
+const isVoterQueryTimeout = (err: unknown): boolean => {
+  if (!(err instanceof GatewayTimeoutException)) return false
+  const response = err.getResponse()
+  return (
+    typeof response === 'object' &&
+    response !== null &&
+    'errorCode' in response &&
+    response.errorCode === VOTER_QUERY_TIMEOUT_ERROR_CODE
+  )
+}
 
 // The history-envelope scope, mirroring OutreachSocialService's isolation
 // boundary (ENG-10976): the controller derives this from WHICH route was
@@ -721,18 +734,27 @@ export class PhoneBankingListService extends createPrismaBase(
 
     const { districtId, dataset } =
       await this.contacts.resolveEligibleDistrict(organization)
-    const { people } = await this.voterQuery.findPeople(
-      ListPeopleDTO.create({
-        districtId,
-        filters: { id: { in: personIds } },
-        resultsPerPage: personIds.length,
-        page: 1,
-        groupByHousehold: false,
-        skipCount: true,
-      }),
-      dataset,
-    )
-    return new Map(people.map((person) => [person.id, person]))
+    try {
+      const { people } = await this.voterQuery.findPeople(
+        ListPeopleDTO.create({
+          districtId,
+          filters: { id: { in: personIds } },
+          resultsPerPage: personIds.length,
+          page: 1,
+          groupByHousehold: false,
+          skipCount: true,
+        }),
+        dataset,
+      )
+      return new Map(people.map((person) => [person.id, person]))
+    } catch (err) {
+      // A 504 from the 10-second inline wait is queue shedding, not a bad
+      // list. The frozen rows already carry name and phone, so render them
+      // with null live fields instead of failing the whole GET. A 502
+      // (warehouse unreachable) and a 500 still fail the request.
+      if (isVoterQueryTimeout(err)) return new Map()
+      throw err
+    }
   }
 
   private async fetchInteractions(
