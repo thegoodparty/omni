@@ -121,12 +121,15 @@ jobs:
       # The pre-merge guard (DATA-2432) reads only this committed copy of the OKR
       # definitions, so it never needs the network. The commit step below already adds
       # instrumentation_data/, which carries the refreshed copy into the state PR.
+      # Non-fatal so the rest of the run still lands, but the gate step near the end
+      # fails the run on it: this refresh is the only way a metric change in
+      # gp-data-platform reaches Analytics Approval.
       - name: Refresh vendored OKR definitions
         id: refresh_okr
         working-directory: packages/runbooks/scripts/python
         continue-on-error: true
         env:
-          GP_DATA_PLATFORM_READ_TOKEN: ${{ secrets.GP_DATA_PLATFORM_READ_TOKEN }}
+          GP_DATA_PLATFORM_READ_TOKEN: ${{ github.token }}
         # refresh-vendored exits 0 when only one of the two files failed, so any
         # stderr output also counts as a failure worth surfacing.
         run: |
@@ -170,11 +173,12 @@ jobs:
           # degrades to the rules tier via run_triage's "skipped: ANTHROPIC_API_KEY
           # unset" status and the run continues.
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_PRODUCT_ANALYTICS_API_KEY }}
-          # Read-only cross-repo token for gp-data-platform's sem_*.yml, the kernel the
-          # OKR dormancy checks derive their watch set from (DATA-2421). Unset until an
-          # omni repo admin adds it; load_anchors then disables those checks and the
-          # digest posts a red "OKR dormancy checks degraded" item saying so.
-          GP_DATA_PLATFORM_READ_TOKEN: ${{ secrets.GP_DATA_PLATFORM_READ_TOKEN }}
+          # gp-data-platform's sem_*.yml, the kernel the OKR dormancy checks derive
+          # their watch set from (DATA-2421). That repo is public, so the run's own
+          # token reads it, and there is no personal token to expire (DATA-2925). A
+          # failed read posts a red "OKR dormancy checks degraded" item and the gate
+          # step below turns the run red.
+          GP_DATA_PLATFORM_READ_TOKEN: ${{ github.token }}
         run: |
           # --gap-slack degrades to a health-only post when the file is absent (e.g. the
           # gap sweep step above failed) — never fails this step. --gap-slack is only read
@@ -201,7 +205,7 @@ jobs:
         env:
           # The assembler reads the OKR anchors from gp-data-platform's sem files, like
           # the monitor above; without it every OKR dormancy check is disabled here.
-          GP_DATA_PLATFORM_READ_TOKEN: ${{ secrets.GP_DATA_PLATFORM_READ_TOKEN }}
+          GP_DATA_PLATFORM_READ_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           # Non-fatal must not mean invisible: a failure here stops the shared page
@@ -305,6 +309,33 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
+      # DATA-2925. A failed sem read used to leave the run green: the refresh step is
+      # non-fatal and the monitor degrades by design. Runs after the commit and the
+      # report upload so the rest of the state still lands, and before the Slack notice
+      # so failure() carries the cause there.
+      - name: Fail on a degraded semantic-layer read
+        id: sem_gate
+        working-directory: packages/runbooks/scripts/python
+        env:
+          REFRESH_OUTCOME: ${{ steps.refresh_okr.outcome }}
+        run: |
+          set -euo pipefail
+          report=instrumentation_data/analytics_event_health_report.json
+          reasons=""
+          if [ "$REFRESH_OUTCOME" = "failure" ]; then
+            reasons="the vendored OKR definitions were not refreshed, so Analytics Approval cannot see a metric change"
+          fi
+          if [ ! -f "$report" ] || [ "$(jq -r '.okr_markers_unavailable // false' "$report")" = "true" ]; then
+            reasons="${reasons:+$reasons; }the monitor could not read the semantic layer, so the OKR dormancy checks did not run"
+          fi
+          if [ -n "$reasons" ]; then
+            msg="Semantic layer not read from gp-data-platform: $reasons. The run summary and the digest name the cause."
+            echo "::error::$msg"
+            echo ":x: $msg" >> "$GITHUB_STEP_SUMMARY"
+            echo "reason=$reasons" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+
       - name: Notify Slack on failure
         # `continue-on-error` on the two snapshot steps, the surface drift step and the
         # OKR refresh step leaves the job green, so `failure()` alone would never see
@@ -318,8 +349,10 @@ jobs:
           && env.SLACK_APP_BOT_TOKEN != ''
           && env.SLACK_EVENT_LIFECYCLE_CHANNEL_ID != ''
           && env.DRY_RUN != 'true'
+        env:
+          REASON: ${{ steps.sem_gate.outputs.reason }}
         run: |
           curl -sf -X POST https://slack.com/api/chat.postMessage \
             -H "Authorization: Bearer $SLACK_APP_BOT_TOKEN" \
             -H 'Content-type: application/json; charset=utf-8' \
-            --data "{\"channel\":\"$SLACK_EVENT_LIFECYCLE_CHANNEL_ID\",\"text\":\"Analytics governance run failed: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}\"}"
+            --data "{\"channel\":\"$SLACK_EVENT_LIFECYCLE_CHANNEL_ID\",\"text\":\"Analytics governance run failed: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}${REASON:+ ($REASON)}\"}"
