@@ -2,7 +2,12 @@ import { appendFileSync } from 'node:fs'
 import { defineExpectedResultEvalSuite } from '@goodparty_org/judge'
 import { expect } from 'vitest'
 import { z } from 'zod'
-import { designFindingKinds, designReviewer } from '../src/design'
+import {
+  designFindingKinds,
+  designReviewer,
+  designReviewInstructions,
+  designReviewRules,
+} from '../src/design'
 import { modelId, reviewModel } from '../src/model'
 import { runReview, type Finding, type ReviewResult } from '../src/runner'
 import { git, snapshot } from '../src/snapshot'
@@ -17,6 +22,7 @@ const cases = z
       pr: z.number().int().positive(),
       head: sha,
       base: sha.optional(),
+      rulesSha: sha,
       verdict: z.enum(['would_block', 'would_allow', 'out_of_scope']),
       why: z.string().min(1),
       mustFind: z
@@ -74,9 +80,17 @@ export default defineExpectedResultEvalSuite<
   EvalOutput
 >('design_review', {
   run: async (input: EvalCase, { annotate }) => {
-    const { head } = input
+    const { head, rulesSha } = input
     const base = input.base ?? git(['rev-parse', `${head}^1`]).trim()
     const refs = { base, head }
+    const rules = designReviewRules((path) =>
+      git(['show', `${rulesSha}:${path}`]),
+    )
+    const reviewDate = new Date(
+      git(['show', '-s', '--format=%cI', rulesSha]).trim(),
+    )
+      .toISOString()
+      .slice(0, 10)
     const { roots, includesPath, scopePatch } = designReviewer
     const { addedLines, files } = snapshot(
       refs,
@@ -116,10 +130,17 @@ export default defineExpectedResultEvalSuite<
       return { verdict: input.verdict, findings: [] }
     }
 
-    const result = await runReview(designReviewer, refs, model)
+    const instructions = designReviewInstructions(rules, reviewDate)
+    const result = await runReview(
+      { ...designReviewer, instructions: () => instructions },
+      refs,
+      model,
+    )
     const metadata = {
       pr: input.pr,
       ...refs,
+      rulesSha,
+      reviewDate,
       reviewerSha: process.env.GITHUB_SHA,
       model: `bedrock/${modelId}`,
       expectedVerdict: input.verdict,
@@ -153,7 +174,10 @@ export default defineExpectedResultEvalSuite<
       'review-run',
     )
     if (comparison) {
-      const skill = await runSkillReview(refs, files, model)
+      const skill = await runSkillReview(refs, files, model, {
+        rules,
+        reviewDate,
+      })
       if (reportPath) {
         const record = { ...metadata, variant: 'skill', skillRef, ...skill }
         appendFileSync(reportPath, `${JSON.stringify(record)}\n`)
@@ -167,6 +191,7 @@ export default defineExpectedResultEvalSuite<
       const { onePass, twoPass } = await runDispositionReplays(
         { files, addedLines },
         model,
+        instructions,
       )
       for (const [variant, review] of [
         ['dispositions', onePass],
