@@ -1,0 +1,50 @@
+name: gp-api heartbeat benchmark
+
+on:
+  push:
+    branches: [nikao/gp-api-heartbeat-benchmark]
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node-workspace
+        with:
+          app: gp-api
+          workspace: packages/gp-api
+          build-contracts: 'true'
+          build-nest-common: 'true'
+          prisma-generate-script: generate:prisma:gp-api
+          route-types: 'true'
+      - name: Pull test Postgres
+        run: |
+          for attempt in 1 2 3; do
+            docker pull public.ecr.aws/docker/library/postgres:16-alpine && exit 0
+            sleep "$((attempt * 10))"
+          done
+          exit 1
+      - name: Compare balanced heartbeat arms on one runner
+        shell: bash
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          node packages/gp-api/scripts/measure-route-test-heartbeat.mjs --shard "$SHARD" \
+            | tee "$RUNNER_TEMP/heartbeat-timing.jsonl"
+      - name: Retain paired timings
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: heartbeat-timing-shard-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/heartbeat-timing.jsonl
+          retention-days: 7
