@@ -50,7 +50,7 @@ import {
 } from '../meetingScheduleAgent/meetingSchedule.schema'
 import { BriefingItemLinksService } from './briefingItemLinks.service'
 import { StatedFirstMeetingService } from './statedFirstMeeting.service'
-import { parseMeetingRecurrence } from '../util/meetingRecurrence.util'
+import { meetingOccurrencesInWindow } from '../util/meetingRecurrence.util'
 import {
   dayInZone,
   type MeetingOnDay,
@@ -422,11 +422,9 @@ export class MeetingBriefingsService extends createPrismaBase(
 
     try {
       const anchorDay = formatInTimeZone(from, schedule.timezone, 'yyyy-MM-dd')
-      const rule = parseMeetingRecurrence(schedule, anchorDay)
-
-      return rule
-        .between(from, to, true)
-        .map((d) => formatInTimeZone(d, 'UTC', 'yyyy-MM-dd'))
+      return meetingOccurrencesInWindow(schedule, anchorDay, from, to).map(
+        (d) => formatInTimeZone(d, 'UTC', 'yyyy-MM-dd'),
+      )
     } catch {
       return []
     }

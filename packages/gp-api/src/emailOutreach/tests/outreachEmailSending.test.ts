@@ -275,10 +275,11 @@ describe('sweep lease', () => {
 
     expect(performance.now() - startedAt).toBeLessThan(10_000)
     expect(sendBulk).toHaveBeenCalledTimes(1)
-    const lease = await service.prisma.emailSweepLease.findUniqueOrThrow({
-      where: { id: 1 },
-    })
-    expect(lease.expiresAt?.getTime()).toBeLessThanOrEqual(Date.now())
+    const [lease] = await service.prisma.$queryRaw<{ expired: boolean }[]>`
+      SELECT expires_at <= now()::timestamp(3) AS expired
+      FROM email_sweep_lease WHERE id = 1
+    `
+    expect(lease?.expired).toBe(true)
   })
 })
 

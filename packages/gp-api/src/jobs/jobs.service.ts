@@ -188,6 +188,7 @@ export class JobsService
   private requeuedAtGraceEnd = new Set<string>()
   // Test only: aborted by releaseRunningForTest at each per-test reset.
   private testRelease = new AbortController()
+  private startRouteTestJob?: (name: QueueName) => () => void
 
   constructor(
     @Inject(JOBS_REGISTRY) private readonly jobs: Jobs,
@@ -632,6 +633,11 @@ export class JobsService
     }
   }
 
+  observeRouteTestJobs(start?: (name: QueueName) => () => void): void {
+    if (!IS_TEST) throw new Error('observeRouteTestJobs is test only')
+    this.startRouteTestJob = start
+  }
+
   /**
    * Test only: end every running job's hold on its worker, as the end of
    * the shutdown grace does. Each job's signal aborts and its worker returns
@@ -818,20 +824,25 @@ export class JobsService
             )
           })
           try {
-            const working = definition.worker(
-              {
-                id: job.id,
-                data: definition.schema.parse(job.data),
-                retryCount: job.retryCount,
-                retryLimit: job.retryLimit,
-                signal: AbortSignal.any([
-                  job.signal,
-                  this.shutdown.signal,
-                  testRelease,
-                ]),
-              },
-              context,
-            )
+            const run = {
+              id: job.id,
+              data: definition.schema.parse(job.data),
+              retryCount: job.retryCount,
+              retryLimit: job.retryLimit,
+              signal: AbortSignal.any([
+                job.signal,
+                this.shutdown.signal,
+                testRelease,
+              ]),
+            }
+            const endHandler = this.startRouteTestJob?.(name)
+            let working: Promise<void> | undefined
+            try {
+              working = definition.worker(run, context)
+            } finally {
+              if (!working) endHandler?.()
+            }
+            if (endHandler) void working.then(endHandler, endHandler)
             // A handler still running when the grace ends is left to run,
             // as pg-boss leaves one past its timeout, and its outcome no
             // longer settles anything.

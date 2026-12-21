@@ -1,0 +1,337 @@
+diff --git a/node_modules/rrule/dist/es5/rrule.js b/node_modules/rrule/dist/es5/rrule.js
+index b671aaa..dea565a 100644
+--- a/node_modules/rrule/dist/es5/rrule.js
++++ b/node_modules/rrule/dist/es5/rrule.js
+@@ -1824,18 +1824,18 @@ var DateTime = /** @class */ (function (_super) {
+             }
+         }
+     };
+-    DateTime.prototype.addWeekly = function (days, wkst) {
++    DateTime.prototype.addWeekly = function (days, wkst, bounded) {
+         if (wkst > this.getWeekday()) {
+             this.day += -(this.getWeekday() + 1 + (6 - wkst)) + days * 7;
+         }
+         else {
+             this.day += -(this.getWeekday() - wkst) + days * 7;
+         }
+-        this.fixDay();
++        this.fixDay(bounded);
+     };
+-    DateTime.prototype.addDaily = function (days) {
++    DateTime.prototype.addDaily = function (days, bounded) {
+         this.day += days;
+-        this.fixDay();
++        this.fixDay(bounded);
+     };
+     DateTime.prototype.addHours = function (hours, filtered, byhour) {
+         if (filtered) {
+@@ -1893,7 +1893,7 @@ var DateTime = /** @class */ (function (_super) {
+             }
+         }
+     };
+-    DateTime.prototype.fixDay = function () {
++    DateTime.prototype.fixDay = function (bounded) {
+         if (this.day <= 28) {
+             return;
+         }
+@@ -1901,6 +1901,17 @@ var DateTime = /** @class */ (function (_super) {
+         if (this.day <= daysinmonth) {
+             return;
+         }
++        if (bounded && this.day > 366) {
++            if (this.day > (MAXYEAR - this.year + 1) * 366) {
++                this.year = MAXYEAR + 1;
++                return;
++            }
++            var normalized = new Date(Date.UTC(this.year, this.month - 1, this.day));
++            this.year = normalized.getUTCFullYear();
++            this.month = normalized.getUTCMonth() + 1;
++            this.day = normalized.getUTCDate();
++            return;
++        }
+         while (this.day > daysinmonth) {
+             this.day -= daysinmonth;
+             ++this.month;
+@@ -1922,9 +1933,9 @@ var DateTime = /** @class */ (function (_super) {
+             case Frequency.MONTHLY:
+                 return this.addMonths(interval);
+             case Frequency.WEEKLY:
+-                return this.addWeekly(interval, wkst);
++                return this.addWeekly(interval, wkst, !!options.iterationBudget);
+             case Frequency.DAILY:
+-                return this.addDaily(interval);
++                return this.addDaily(interval, !!options.iterationBudget);
+             case Frequency.HOURLY:
+                 return this.addHours(interval, filtered, byhour);
+             case Frequency.MINUTELY:
+@@ -2983,11 +2994,47 @@ function iter(iterResult, options) {
+         return emitResult(iterResult);
+     }
+     var counterDate = DateTime.fromDate(dtstart);
++    var work = options.iterationBudget;
++    var endDate = work && iterResult.maxDate;
++    var zoned = work && options.tzid && options.tzid.toUpperCase() !== 'UTC';
++    var earliestZonedDate = zoned && iterResult.minDate ? iterResult.minDate.getTime() - 2 * ONE_DAY : null;
++    if (work && freq === RRule.DAILY && iterResult.minDate &&
++        (!count || hasOneOccurrencePerDay(options))) {
++        // Keep the DTSTART phase and leave room for date rollover and rezoning.
++        var days = Math.floor((iterResult.minDate - dtstart) / ONE_DAY) - (zoned ? 3 : 1);
++        var skipped = Math.floor(days / interval);
++        if (skipped > 0) {
++            if (count && count <= skipped) return emitResult(iterResult);
++            if (count) count -= skipped;
++            counterDate.addDaily(skipped * interval, true);
++            if (counterDate.year > MAXYEAR) return emitResult(iterResult);
++        }
++    }
+     var ii = new iterinfo(options);
+     ii.rebuild(counterDate.year, counterDate.month);
+     var timeset = makeTimeset(ii, counterDate, options);
++    if (endDate && zoned) {
++        // Rezoning subtracts the difference between the target and host
++        // offsets. Allow for the full difference before checking a period.
++        endDate = new Date(endDate.getTime() + 2 * ONE_DAY);
++    }
++    if (until && (!endDate || until < endDate)) {
++        endDate = until;
++    }
+     for (;;) {
++        if (work) {
++            // YEARLY and MONTHLY expand the full period. WEEKLY starts at
++            // DTSTART in the first period and at WKST after advancing.
++            var firstDay = datetime(counterDate.year, freq === RRule.YEARLY ? 1 : counterDate.month, freq <= RRule.MONTHLY ? 1 : counterDate.day);
++            if (endDate && firstDay > endDate) {
++                return emitResult(iterResult);
++            }
++            work(1);
++        }
+         var _a = ii.getdayset(freq)(counterDate.year, counterDate.month, counterDate.day), dayset = _a[0], start = _a[1], end = _a[2];
++        if (work) {
++            work((end - start) * (1 + (bysetpos ? bysetpos.length : 0)));
++        }
+         var filtered = removeFilteredDays(dayset, start, end, ii, options);
+         if (notEmpty(bysetpos)) {
+             var poslist = buildPoslist(bysetpos, timeset, start, end, ii, dayset);
+@@ -2997,6 +3044,5 @@ function iter(iterResult, options) {
+                     return emitResult(iterResult);
+                 }
+                 if (res >= dtstart) {
+-                    var rezonedDate = rezoneIfNeeded(res, options);
+-                    if (!iterResult.accept(rezonedDate)) {
++                    if (!acceptCandidate(iterResult, res, options, zoned, earliestZonedDate)) {
+                         return emitResult(iterResult);
+@@ -3018,12 +3064,12 @@ function iter(iterResult, options) {
+                 }
+                 var date = fromOrdinal(ii.yearordinal + currentDay);
+                 for (var k = 0; k < timeset.length; k++) {
++                    if (work) work(1);
+                     var time = timeset[k];
+                     var res = combine(date, time);
+                     if (until && res > until) {
+                         return emitResult(iterResult);
+                     }
+                     if (res >= dtstart) {
+-                        var rezonedDate = rezoneIfNeeded(res, options);
+-                        if (!iterResult.accept(rezonedDate)) {
++                        if (!acceptCandidate(iterResult, res, options, zoned, earliestZonedDate)) {
+                             return emitResult(iterResult);
+@@ -3073,6 +3119,17 @@ function isFiltered(ii, currentDay, options) {
+-function rezoneIfNeeded(date, options) {
+-    return new DateWithZone(date, options.tzid).rezonedDate();
++function acceptCandidate(iterResult, date, options, zoned, earliestZonedDate) {
++    // Old candidates still consume COUNT, even when no timezone can move them into the window.
++    if (earliestZonedDate !== null && date.getTime() < earliestZonedDate) return true;
++    if (zoned) options.iterationBudget(128);
++    return iterResult.accept(new DateWithZone(date, options.tzid).rezonedDate());
+ }
++function hasOneOccurrencePerDay(options) {
++    var dtstart = options.dtstart, byhour = options.byhour, byminute = options.byminute, bysecond = options.bysecond;
++    return byhour.length === 1 && byhour[0] === dtstart.getUTCHours() &&
++        byminute.length === 1 && byminute[0] === dtstart.getUTCMinutes() &&
++        bysecond.length === 1 && bysecond[0] === dtstart.getUTCSeconds() &&
++        ![options.bymonth, options.byweekno, options.byweekday, options.bymonthday,
++            options.bynmonthday, options.byyearday, options.bysetpos].some(notEmpty);
++}
+ function emitResult(iterResult) {
+     return iterResult.getValue();
+ }
+diff --git a/node_modules/rrule/dist/esm/datetime.js b/node_modules/rrule/dist/esm/datetime.js
+index c118718..d29cf2d 100644
+--- a/node_modules/rrule/dist/esm/datetime.js
++++ b/node_modules/rrule/dist/esm/datetime.js
+@@ -71,18 +71,18 @@ var DateTime = /** @class */ (function (_super) {
+             }
+         }
+     };
+-    DateTime.prototype.addWeekly = function (days, wkst) {
++    DateTime.prototype.addWeekly = function (days, wkst, bounded) {
+         if (wkst > this.getWeekday()) {
+             this.day += -(this.getWeekday() + 1 + (6 - wkst)) + days * 7;
+         }
+         else {
+             this.day += -(this.getWeekday() - wkst) + days * 7;
+         }
+-        this.fixDay();
++        this.fixDay(bounded);
+     };
+-    DateTime.prototype.addDaily = function (days) {
++    DateTime.prototype.addDaily = function (days, bounded) {
+         this.day += days;
+-        this.fixDay();
++        this.fixDay(bounded);
+     };
+     DateTime.prototype.addHours = function (hours, filtered, byhour) {
+         if (filtered) {
+@@ -140,7 +140,7 @@ var DateTime = /** @class */ (function (_super) {
+             }
+         }
+     };
+-    DateTime.prototype.fixDay = function () {
++    DateTime.prototype.fixDay = function (bounded) {
+         if (this.day <= 28) {
+             return;
+         }
+@@ -148,6 +148,17 @@ var DateTime = /** @class */ (function (_super) {
+         if (this.day <= daysinmonth) {
+             return;
+         }
++        if (bounded && this.day > 366) {
++            if (this.day > (MAXYEAR - this.year + 1) * 366) {
++                this.year = MAXYEAR + 1;
++                return;
++            }
++            var normalized = new Date(Date.UTC(this.year, this.month - 1, this.day));
++            this.year = normalized.getUTCFullYear();
++            this.month = normalized.getUTCMonth() + 1;
++            this.day = normalized.getUTCDate();
++            return;
++        }
+         while (this.day > daysinmonth) {
+             this.day -= daysinmonth;
+             ++this.month;
+@@ -169,9 +180,9 @@ var DateTime = /** @class */ (function (_super) {
+             case Frequency.MONTHLY:
+                 return this.addMonths(interval);
+             case Frequency.WEEKLY:
+-                return this.addWeekly(interval, wkst);
++                return this.addWeekly(interval, wkst, !!options.iterationBudget);
+             case Frequency.DAILY:
+-                return this.addDaily(interval);
++                return this.addDaily(interval, !!options.iterationBudget);
+             case Frequency.HOURLY:
+                 return this.addHours(interval, filtered, byhour);
+             case Frequency.MINUTELY:
+diff --git a/node_modules/rrule/dist/esm/iter/index.js b/node_modules/rrule/dist/esm/iter/index.js
+index 2dbadcf..37738a1 100644
+--- a/node_modules/rrule/dist/esm/iter/index.js
++++ b/node_modules/rrule/dist/esm/iter/index.js
+@@ -1,5 +1,5 @@
+ import { freqIsDailyOrGreater } from '../types';
+-import { combine, fromOrdinal, MAXYEAR } from '../dateutil';
++import { combine, datetime, fromOrdinal, MAXYEAR, ONE_DAY } from '../dateutil';
+ import Iterinfo from '../iterinfo/index';
+ import { RRule } from '../rrule';
+ import { buildTimeset } from '../parseoptions';
+@@ -14,11 +14,47 @@ export function iter(iterResult, options) {
+         return emitResult(iterResult);
+     }
+     var counterDate = DateTime.fromDate(dtstart);
++    var work = options.iterationBudget;
++    var endDate = work && iterResult.maxDate;
++    var zoned = work && options.tzid && options.tzid.toUpperCase() !== 'UTC';
++    var earliestZonedDate = zoned && iterResult.minDate ? iterResult.minDate.getTime() - 2 * ONE_DAY : null;
++    if (work && freq === RRule.DAILY && iterResult.minDate &&
++        (!count || hasOneOccurrencePerDay(options))) {
++        // Keep the DTSTART phase and leave room for date rollover and rezoning.
++        var days = Math.floor((iterResult.minDate - dtstart) / ONE_DAY) - (zoned ? 3 : 1);
++        var skipped = Math.floor(days / interval);
++        if (skipped > 0) {
++            if (count && count <= skipped) return emitResult(iterResult);
++            if (count) count -= skipped;
++            counterDate.addDaily(skipped * interval, true);
++            if (counterDate.year > MAXYEAR) return emitResult(iterResult);
++        }
++    }
+     var ii = new Iterinfo(options);
+     ii.rebuild(counterDate.year, counterDate.month);
+     var timeset = makeTimeset(ii, counterDate, options);
++    if (endDate && zoned) {
++        // Rezoning subtracts the difference between the target and host
++        // offsets. Allow for the full difference before checking a period.
++        endDate = new Date(endDate.getTime() + 2 * ONE_DAY);
++    }
++    if (until && (!endDate || until < endDate)) {
++        endDate = until;
++    }
+     for (;;) {
++        if (work) {
++            // YEARLY and MONTHLY expand the full period. WEEKLY starts at
++            // DTSTART in the first period and at WKST after advancing.
++            var firstDay = datetime(counterDate.year, freq === RRule.YEARLY ? 1 : counterDate.month, freq <= RRule.MONTHLY ? 1 : counterDate.day);
++            if (endDate && firstDay > endDate) {
++                return emitResult(iterResult);
++            }
++            work(1);
++        }
+         var _a = ii.getdayset(freq)(counterDate.year, counterDate.month, counterDate.day), dayset = _a[0], start = _a[1], end = _a[2];
++        if (work) {
++            work((end - start) * (1 + (bysetpos ? bysetpos.length : 0)));
++        }
+         var filtered = removeFilteredDays(dayset, start, end, ii, options);
+         if (notEmpty(bysetpos)) {
+             var poslist = buildPoslist(bysetpos, timeset, start, end, ii, dayset);
+@@ -28,6 +64,5 @@ export function iter(iterResult, options) {
+                     return emitResult(iterResult);
+                 }
+                 if (res >= dtstart) {
+-                    var rezonedDate = rezoneIfNeeded(res, options);
+-                    if (!iterResult.accept(rezonedDate)) {
++                    if (!acceptCandidate(iterResult, res, options, zoned, earliestZonedDate)) {
+                         return emitResult(iterResult);
+@@ -49,12 +84,12 @@ export function iter(iterResult, options) {
+                 }
+                 var date = fromOrdinal(ii.yearordinal + currentDay);
+                 for (var k = 0; k < timeset.length; k++) {
++                    if (work) work(1);
+                     var time = timeset[k];
+                     var res = combine(date, time);
+                     if (until && res > until) {
+                         return emitResult(iterResult);
+                     }
+                     if (res >= dtstart) {
+-                        var rezonedDate = rezoneIfNeeded(res, options);
+-                        if (!iterResult.accept(rezonedDate)) {
++                        if (!acceptCandidate(iterResult, res, options, zoned, earliestZonedDate)) {
+                             return emitResult(iterResult);
+@@ -104,6 +139,17 @@ function isFiltered(ii, currentDay, options) {
+-function rezoneIfNeeded(date, options) {
+-    return new DateWithZone(date, options.tzid).rezonedDate();
++function acceptCandidate(iterResult, date, options, zoned, earliestZonedDate) {
++    // Old candidates still consume COUNT, even when no timezone can move them into the window.
++    if (earliestZonedDate !== null && date.getTime() < earliestZonedDate) return true;
++    if (zoned) options.iterationBudget(128);
++    return iterResult.accept(new DateWithZone(date, options.tzid).rezonedDate());
+ }
++function hasOneOccurrencePerDay(options) {
++    var dtstart = options.dtstart, byhour = options.byhour, byminute = options.byminute, bysecond = options.bysecond;
++    return byhour.length === 1 && byhour[0] === dtstart.getUTCHours() &&
++        byminute.length === 1 && byminute[0] === dtstart.getUTCMinutes() &&
++        bysecond.length === 1 && bysecond[0] === dtstart.getUTCSeconds() &&
++        ![options.bymonth, options.byweekno, options.byweekday, options.bymonthday,
++            options.bynmonthday, options.byyearday, options.bysetpos].some(notEmpty);
++}
+ function emitResult(iterResult) {
+     return iterResult.getValue();
+ }
+diff --git a/node_modules/rrule/dist/esm/types.d.ts b/node_modules/rrule/dist/esm/types.d.ts
+index d71ff91..0660881 100644
+--- a/node_modules/rrule/dist/esm/types.d.ts
++++ b/node_modules/rrule/dist/esm/types.d.ts
+@@ -39,6 +39,7 @@ export interface Options {
+     byeaster: number | null;
+ }
+ export interface ParsedOptions extends Options {
++    iterationBudget?: (work: number) => void;
+     dtstart: Date;
+     wkst: number;
+     bysetpos: number[];

@@ -1,8 +1,11 @@
 import type { MeetingSchedule as MeetingScheduleContract } from '@/generated/agent-job-contracts'
-import { isValid } from 'date-fns'
-import { RRuleSet } from 'rrule'
 import { z } from 'zod'
-import { parseMeetingRecurrence } from '../util/meetingRecurrence.util'
+import {
+  hasPotentialMeetingOccurrence,
+  MEETING_RRULE_FREQUENCY,
+  MEETING_RRULE_MAX_LENGTH,
+  MEETING_TIME,
+} from '../util/meetingRecurrence.util'
 
 // The original input contract, in gp-api's names, plus the run's date.
 // `elected_office_id` is left out: the office that owns the location hint and
@@ -37,10 +40,10 @@ const MeetingScheduleFoundSchema = z.strictObject({
   rrule: z
     .string()
     .min(1)
-    .max(500)
-    .regex(/^FREQ=(DAILY|WEEKLY|MONTHLY|YEARLY)/),
+    .max(MEETING_RRULE_MAX_LENGTH)
+    .regex(MEETING_RRULE_FREQUENCY),
   human: z.string().min(1).max(500),
-  time: z.string().regex(/^([01][0-9]|2[0-3]):[0-5][0-9]$/),
+  time: z.string().regex(MEETING_TIME),
   timezone: z
     .string()
     .max(64)
@@ -85,33 +88,11 @@ export const isUsableFoundSchedule = (schedule: {
   time: string
   timezone: string
 }): boolean => {
-  if (
-    !/^FREQ=(DAILY|WEEKLY|MONTHLY|YEARLY)/.test(schedule.rrule) ||
-    !/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(schedule.time)
-  ) {
-    return false
-  }
+  if (!MEETING_RRULE_FREQUENCY.test(schedule.rrule)) return false
+
   try {
-    const rule = parseMeetingRecurrence(schedule, '2000-01-01')
-    const rules =
-      rule instanceof RRuleSet ? [...rule.rrules(), ...rule.exrules()] : [rule]
-    if (
-      rules.some(
-        ({ options: { interval, count } }) =>
-          !Number.isInteger(interval) ||
-          interval <= 0 ||
-          (count !== null && (!Number.isInteger(count) || count <= 0)),
-      )
-    ) {
-      return false
-    }
     new Intl.DateTimeFormat('en-US', { timeZone: schedule.timezone })
-    let hasOccurrence = false
-    rule.all((occurrence) => {
-      hasOccurrence ||= isValid(occurrence)
-      return false
-    })
-    return hasOccurrence
+    return hasPotentialMeetingOccurrence(schedule)
   } catch {
     return false
   }

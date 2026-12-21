@@ -272,6 +272,7 @@ describe('drawing a managed panel wave', () => {
   it('leaves out members, earlier waves and opt-outs', async () => {
     const { slug, id } = await enroll()
     const [member] = await joinPanel(slug, 1)
+    if (member === undefined) throw new Error('Expected a joined panel member')
     const optedOut = randomUUID()
     await service.prisma.contactInteractionText.create({
       data: {
@@ -294,9 +295,11 @@ describe('drawing a managed panel wave', () => {
     expect(second.wave.wave).toBe(2)
     const [request] = sample.mock.calls[0] ?? []
     expect(filterKeys(request as FilterArg)).toContain('hasCellPhone')
-    expect(notInIds(request as FilterArg)).toEqual(
-      expect.arrayContaining([member, optedOut, ...firstIds]),
+    const excludedIds = new Set(notInIds(request as FilterArg))
+    const missingExclusions = [member, optedOut, ...firstIds].filter(
+      (id) => !excludedIds.has(id),
     )
+    expect(missingExclusions).toEqual([])
     const list = await service.prisma.voterFileFilter.findUniqueOrThrow({
       where: { id: second.wave.voterFileFilterId ?? -1 },
     })
