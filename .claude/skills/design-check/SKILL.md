@@ -1,6 +1,6 @@
 ---
 name: design-check
-description: Check what was just made (a branch in progress, a PR, or a prototype) for UI that leaves the design system - raw values, restyled styleguide components, hand-rolled UI where a component exists, new components or variants - and settle each finding with the person in the chat - swap to what exists, add the new one, or keep it. Never blocks a merge. Use after building or changing UI. For taste (hierarchy, copy, flow) or cleaning up a whole section, this is the wrong skill.
+description: Check what was just made (a branch in progress, a PR, or a prototype) for UI that leaves the design system - raw values, restyled styleguide components, hand-rolled UI where a component exists, new components or variants, a design rule broken - and settle each finding with the person in the chat - swap to what exists, add the new one, or keep it. Never blocks a merge. Use after building or changing UI. For taste (hierarchy, copy, flow) or cleaning up a whole section, this is the wrong skill.
 ---
 
 # Design check
@@ -18,7 +18,7 @@ a PR or a prototype. Read only UI code (`.tsx`, and `.ts` class constants) in
 gp-webapp and the styleguide. Code that only moved or was re-indented is not
 new. The sent email's own colors and widths are the email, not product UI.
 
-Look for four things, and name each finding in plain words, not codes:
+Look for five things, and name each finding in plain words, not codes:
 
 1. **Raw value** where a token or scale step exists: a color, an arbitrary
    size (`max-h-[600px]` is `max-h-150`), an opacity-dimmed token, a palette
@@ -26,14 +26,20 @@ Look for four things, and name each finding in plain words, not codes:
 2. **Restyled component:** a styleguide component's look changed from outside
    (`className`, a class constant, `style`). Outside layout is fine.
 3. **Hand-rolled UI** for a job `COMPONENTS.md` has a component for: a raw
-   element or a div doing a button, field label, card, badge, skeleton,
-   choice group or progress bar, or a hand-drawn message that a request or
-   action failed (`Alert`). An error about one field's value stays next to the
+   element or a div doing a button, a text link (`Button variant="link"`,
+   with `asChild` for an outside page), field (a raw `<input>`, file inputs
+   too), field label, card, badge, skeleton, choice group or progress bar, or
+   a hand-drawn message that a request or action failed (`Alert`). An error about one field's value stays next to the
    field, and a styleguide component used as it ships (a toast) is not this.
 4. **New component or variant** in the styleguide.
+5. **Rule break:** a job a `learned.md` rule or a Part 4 entry settles, done
+   another way: a different size or variant than the one named for that job
+   (an info or help trigger beside text is `IconButton size="xSmall"`), or a
+   piece the rule requires left out (a tooltip on an icon-only button).
 
-Skip what Part 4 or the rulebook already settles. Keep only findings you are
-sure of: a false alarm costs as much as a miss.
+Skip what Part 4 or the rulebook already settles, including the inside of a
+component Part 4 approves (its own file is how it ships). Keep only findings
+you are sure of: a false alarm costs as much as a miss.
 
 ## 2. Propose one fix each
 
