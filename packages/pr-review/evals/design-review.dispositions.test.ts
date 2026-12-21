@@ -4,6 +4,7 @@ import { runDispositionReplays } from './design-review.dispositions'
 
 const alertPath = 'packages/gp-webapp/AlertExample.tsx'
 const otherPath = 'packages/gp-webapp/Other.tsx'
+const instructions = 'Apply the rules from the fixture base.'
 const source = '<Alert className="mb-4" />'
 const snapshot = {
   files: [
@@ -51,7 +52,11 @@ it('adjudicates the same scan independently and keeps allowed leads out of findi
       reply({ complete: true, decisions: [allowed] }),
     ],
   })
-  const { onePass, twoPass } = await runDispositionReplays(snapshot, { model })
+  const { onePass, twoPass } = await runDispositionReplays(
+    snapshot,
+    { model },
+    instructions,
+  )
   expect(onePass).toMatchObject({
     verdict: 'would_block',
     findings: [{ path: alertPath, line: 10 }],
@@ -68,6 +73,8 @@ it('adjudicates the same scan independently and keeps allowed leads out of findi
   })
   const [scan, verifier] = model.doGenerateCalls
   expect(verifier.abortSignal).toBe(scan.abortSignal)
+  expect(JSON.stringify(scan.prompt)).toContain(instructions)
+  expect(JSON.stringify(verifier.prompt)).toContain(instructions)
   expect(JSON.stringify(verifier.prompt)).not.toContain(otherPath)
 })
 
@@ -75,7 +82,11 @@ it('skips verification when a complete scan has no leads', async () => {
   const model = new MockLanguageModelV3({
     doGenerate: [reply({ complete: true, candidates: [] })],
   })
-  const { onePass, twoPass } = await runDispositionReplays(snapshot, { model })
+  const { onePass, twoPass } = await runDispositionReplays(
+    snapshot,
+    { model },
+    instructions,
+  )
   expect(onePass).toEqual(twoPass)
   expect(twoPass.verdict).toBe('would_allow')
   expect(model.doGenerateCalls).toHaveLength(1)
@@ -85,7 +96,11 @@ it('records incomplete scans in both arms without starting verification', async 
   const model = new MockLanguageModelV3({
     doGenerate: [reply({ complete: false, candidates: [] })],
   })
-  const { onePass, twoPass } = await runDispositionReplays(snapshot, { model })
+  const { onePass, twoPass } = await runDispositionReplays(
+    snapshot,
+    { model },
+    instructions,
+  )
   expect(onePass).toEqual(twoPass)
   expect(twoPass).toMatchObject({
     verdict: 'not_evaluated',
@@ -119,9 +134,11 @@ it.each([
         reply({ complete: true, decisions }),
       ],
     })
-    const { onePass, twoPass } = await runDispositionReplays(snapshot, {
-      model,
-    })
+    const { onePass, twoPass } = await runDispositionReplays(
+      snapshot,
+      { model },
+      instructions,
+    )
     expect(onePass.verdict).toBe('would_allow')
     expect(twoPass).toMatchObject({
       verdict: 'not_evaluated',
