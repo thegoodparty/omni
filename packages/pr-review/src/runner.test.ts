@@ -32,23 +32,22 @@ const findingDetails = {
 const modelFinding = { lineId: badgeLineId, ...findingDetails }
 const finding = { path: badgeLine.path, line: 198, ...findingDetails }
 
-const reply = (
+const mockOutput = (
   text: string,
   finish: 'stop' | 'length' | 'tool-calls' = 'stop',
-) => {
-  const model = new MockLanguageModelV3({
-    doGenerate: {
-      content: [{ type: 'text', text }],
-      finishReason: { unified: finish, raw: finish },
-      usage: {
-        inputTokens: { total: 30, noCache: 30, cacheRead: 0, cacheWrite: 0 },
-        outputTokens: { total: 12, text: 12, reasoning: 0 },
-      },
-      warnings: [],
-    },
-  })
-  return { model }
-}
+) => ({
+  content: [{ type: 'text' as const, text }],
+  finishReason: { unified: finish, raw: finish },
+  usage: {
+    inputTokens: { total: 30, noCache: 30, cacheRead: 0, cacheWrite: 0 },
+    outputTokens: { total: 12, text: 12, reasoning: 0 },
+  },
+  warnings: [],
+})
+
+const reply = (text: string, finish?: Parameters<typeof mockOutput>[1]) => ({
+  model: new MockLanguageModelV3({ doGenerate: [mockOutput(text, finish)] }),
+})
 
 it('resolves the label on the TeamBadge addition to its exact Git line', async () => {
   const badgeFile = files.find(({ path }) => path === badgeLine.path)!
@@ -200,6 +199,158 @@ it('records why findings failed verification without including rejected finding 
     finishReason: 'stop',
     rejectedFindings: ['unknown_kind', 'unknown_line_id', 'evidence_mismatch'],
   })
+  expect(model.model.doGenerateCalls).toHaveLength(1)
+})
+
+const reviewWithRejectedCitation = mockOutput(
+  JSON.stringify({
+    complete: true,
+    findings: [
+      {
+        ...modelFinding,
+        evidence: 'h-[30px]  w-[85px]',
+        issue: 'The badge width is fixed.',
+      },
+      modelFinding,
+    ],
+  }),
+)
+const correctedCitation = {
+  index: 1,
+  lineId: badgeLineId,
+  evidence: 'w-[85px]',
+}
+
+it('repairs only the rejected citation and preserves verified findings and usage', async () => {
+  const model = new MockLanguageModelV3({
+    doGenerate: [
+      reviewWithRejectedCitation,
+      mockOutput(
+        JSON.stringify({ complete: true, citations: [correctedCitation] }),
+      ),
+    ],
+  })
+  const result = await runReview(designReviewer, badgeChange, { model })
+  expect(result).toMatchObject({
+    verdict: 'would_block',
+    outputDiagnostics: {
+      citationRepair: 'succeeded',
+      rejectedFindings: ['evidence_mismatch'],
+    },
+    usage: { inputTokens: 60, outputTokens: 24, totalTokens: 84 },
+  })
+  expect(result.findings).toEqual([
+    { ...finding, evidence: 'w-[85px]', issue: 'The badge width is fixed.' },
+    finding,
+  ])
+  expect(model.doGenerateCalls).toHaveLength(2)
+  const [first, repair] = model.doGenerateCalls
+  expect(repair.abortSignal).toBe(first.abortSignal)
+})
+
+it.each([
+  { output: { complete: true, citations: [] }, reason: 'invalid_output' },
+  {
+    output: { complete: true, citations: [{ ...correctedCitation, index: 2 }] },
+    reason: 'invalid_output',
+  },
+  {
+    output: {
+      complete: true,
+      citations: [{ ...correctedCitation, lineId: 'unchanged' }],
+    },
+    reason: 'invalid_output',
+  },
+  {
+    output: {
+      complete: true,
+      citations: [{ ...correctedCitation, evidence: 'w-[86px]' }],
+    },
+    reason: 'invalid_output',
+  },
+  {
+    output: { complete: false, citations: [correctedCitation] },
+    reason: 'incomplete_review',
+  },
+  {
+    output: { complete: true, citations: [correctedCitation] },
+    finish: 'length' as const,
+    reason: 'invalid_output',
+  },
+])(
+  'keeps only the verified findings when a repair returns $reason',
+  async ({ output, finish, reason }) => {
+    const model = new MockLanguageModelV3({
+      doGenerate: [
+        reviewWithRejectedCitation,
+        mockOutput(JSON.stringify(output), finish),
+      ],
+    })
+    const result = await runReview(designReviewer, badgeChange, { model })
+    expect(result).toMatchObject({
+      verdict: 'not_evaluated',
+      reason,
+      outputDiagnostics: { citationRepair: 'failed' },
+      findings: [finding],
+    })
+    expect(model.doGenerateCalls).toHaveLength(2)
+  },
+)
+
+it('does not start a new inference budget when the repair times out', async () => {
+  const controller = new AbortController()
+  const timeout = vi
+    .spyOn(AbortSignal, 'timeout')
+    .mockReturnValue(controller.signal)
+  const doGenerate = vi
+    .fn()
+    .mockResolvedValueOnce(reviewWithRejectedCitation)
+    .mockImplementationOnce(() => {
+      controller.abort()
+      return mockOutput(
+        JSON.stringify({ complete: true, citations: [correctedCitation] }),
+      )
+    })
+  const model = new MockLanguageModelV3({ doGenerate })
+  try {
+    const result = await runReview(designReviewer, badgeChange, { model })
+    expect(result).toMatchObject({
+      verdict: 'not_evaluated',
+      reason: 'timeout',
+      outputDiagnostics: { citationRepair: 'failed' },
+      findings: [finding],
+    })
+    expect(timeout.mock.calls).toEqual([[120_000]])
+    expect(doGenerate).toHaveBeenCalledTimes(2)
+  } finally {
+    timeout.mockRestore()
+  }
+})
+
+it('does not allow a review when repair drops its only finding', async () => {
+  const model = new MockLanguageModelV3({
+    doGenerate: [
+      mockOutput(
+        JSON.stringify({
+          complete: true,
+          findings: [{ ...modelFinding, lineId: 'L999999' }],
+        }),
+      ),
+      mockOutput(JSON.stringify({ complete: true, citations: [] })),
+    ],
+  })
+  await expect(
+    runReview(designReviewer, badgeChange, { model }),
+  ).resolves.toMatchObject({
+    verdict: 'not_evaluated',
+    reason: 'invalid_output',
+    findings: [],
+    outputDiagnostics: {
+      citationRepair: 'failed',
+      rejectedFindings: ['unknown_line_id'],
+    },
+  })
+  expect(model.doGenerateCalls).toHaveLength(2)
 })
 
 it('does not call a partial review clean', async () => {
@@ -214,7 +365,7 @@ it('does not call a partial review clean', async () => {
 
 it.each([
   {
-    complete: true,
+    complete: false,
     findings: [modelFinding, { ...modelFinding, lineId: 'L999999' }],
     reason: 'invalid_output',
   },

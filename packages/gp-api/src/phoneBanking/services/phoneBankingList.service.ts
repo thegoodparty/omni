@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  GatewayTimeoutException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common'
@@ -45,6 +46,7 @@ import {
 } from '../../generated/prisma'
 import { PhoneBankingAccessService } from './phoneBankingAccess.service'
 import { type AffinityColumn } from '@/peopleDb/affinityColumns.const'
+import { VOTER_QUERY_TIMEOUT_ERROR_CODE } from '@/shared/constants/voterData.consts'
 
 // Mirrors p2pPhoneListUpload.service.ts's SEGMENT_PAGE_SIZE — the page size
 // the resolved audience is paged through during a build.
@@ -97,6 +99,17 @@ type ListWithEntries = Prisma.PhoneBankingListGetPayload<{
 }>
 
 type PersonName = { personId: string; name: string; firstName: string | null }
+
+const isVoterQueryTimeout = (err: unknown): boolean => {
+  if (!(err instanceof GatewayTimeoutException)) return false
+  const response = err.getResponse()
+  return (
+    typeof response === 'object' &&
+    response !== null &&
+    'errorCode' in response &&
+    response.errorCode === VOTER_QUERY_TIMEOUT_ERROR_CODE
+  )
+}
 
 // The history-envelope scope, mirroring OutreachSocialService's isolation
 // boundary (ENG-10976): the controller derives this from WHICH route was
@@ -721,18 +734,38 @@ export class PhoneBankingListService extends createPrismaBase(
 
     const { districtId, dataset } =
       await this.contacts.resolveEligibleDistrict(organization)
-    const { people } = await this.voterQuery.findPeople(
-      ListPeopleDTO.create({
-        districtId,
-        filters: { id: { in: personIds } },
-        resultsPerPage: personIds.length,
-        page: 1,
-        groupByHousehold: false,
-        skipCount: true,
-      }),
-      dataset,
-    )
-    return new Map(people.map((person) => [person.id, person]))
+    const query = () =>
+      this.voterQuery.findPeople(
+        ListPeopleDTO.create({
+          districtId,
+          filters: { id: { in: personIds } },
+          resultsPerPage: personIds.length,
+          page: 1,
+          groupByHousehold: false,
+          skipCount: true,
+        }),
+        dataset,
+      )
+
+    // A 504 from the 10-second inline wait is usually queue time, not a bad
+    // list: the read that timed out on 19 December 2026 loaded in 2.55s on
+    // retry. Retry once, then render the frozen entries (dial number and
+    // names) with null live fields rather than failing the whole GET. A 502
+    // (warehouse unreachable) and a 500 still fail.
+    for (let attempt = 1; ; attempt++) {
+      try {
+        const { people } = await query()
+        return new Map(people.map((person) => [person.id, person]))
+      } catch (err) {
+        if (!isVoterQueryTimeout(err)) throw err
+        if (attempt < 2) continue
+        this.logger.warn(
+          { personCount: personIds.length, districtId },
+          'Phone-banking live voter refresh timed out twice; serving frozen snapshot',
+        )
+        return new Map()
+      }
+    }
   }
 
   private async fetchInteractions(

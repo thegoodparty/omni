@@ -21,15 +21,15 @@ const nameOf = (candidate: ResidentMatchCandidate): string =>
 // fact flags would say precisely which of their typed fields agreed.
 
 // The second setup step, after the address and consent for this office: one
-// person we think the resident might be, and one question. There is only one
-// answer today — "That's not me" — because confirming needs a second channel
-// to corroborate an answer, and this flow has none: the name and address it
-// compares are both typed by the resident. Confirming on those alone would let
-// anyone claim a stranger's voter record permanently. So the card offers the
-// one answer that is safe, and says plainly why the other is missing rather
-// than leaving a button that quietly does nothing. Rejecting is an answer: the
-// route records it and settles the resident as their own person. Being shown
-// nobody is not a question, so the step forwards on and a later visit retries.
+// person we think the resident might be, and one question. Confirming is
+// offered only when the API marks the candidate confirmable: the resident's
+// Clerk-verified phone agrees with the phone on file for that person, so a
+// "yes" is corroborated by a channel they did not type here. Otherwise the
+// card offers "That's not me" alone and says plainly why the confirm is
+// missing, rather than leaving a button that quietly does nothing. Rejecting is
+// an answer: the route records it and settles the resident as their own
+// person. Being shown nobody is not a question, so the step forwards on and a
+// later visit retries.
 //
 // It is a client component that makes its own request because the match runs
 // inline and the resident watches it happen: the answer has to appear here,
@@ -124,8 +124,8 @@ export default function ResidentMatchStep({
         </h1>
         <p className="text-sm leading-5 text-muted-foreground">
           {confirmable
-            ? `Confirming helps ${officeName} reach the right person.`
-            : `We can only check this against your name and address, so we can't ask you to confirm it.`}
+            ? `Confirming helps ${officeName} reach you.`
+            : `We couldn't match the phone you verified to this person, so we can't ask you to confirm it.`}
         </p>
       </div>
 
@@ -157,12 +157,12 @@ export default function ResidentMatchStep({
       )}
 
       <div className="flex flex-col gap-3">
-        {/* The confirm is off until a second channel can corroborate the
-            answer: the name and address compared here are both typed by the
-            resident, so a "yes" would let anyone claim a stranger's voter
-            record permanently. The caption above says so in one line, rather
-            than leaving a button that quietly does nothing. "That's not me"
-            still works, and is the one answer recorded: it settles the
+        {/* The confirm is offered only when the API marks the candidate
+            confirmable: the resident's verified phone agrees with the voter
+            file's number for that person, so the answer is corroborated by a
+            channel they did not type here. Otherwise the caption above says
+            why the button is missing, rather than leaving one that quietly
+            does nothing. "That's not me" always works, and settles the
             resident as their own person. */}
         {confirmable && (
           <Button

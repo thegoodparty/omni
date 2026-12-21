@@ -535,6 +535,53 @@ describe('buildVoterFiltersSql', () => {
       )
     })
 
+    // The table is nationwide and a district never crosses a state line, so
+    // the read is cut to the district's state by the LALVOTERID prefix (L2's
+    // id is `LAL` + the state code). Unscoped, every evaluate sort-merged all
+    // 47M rows and nine turfs saved together outran the 10s wait (ENG-12000).
+    it('scopes both directions to the state when one is given', () => {
+      const yes = buildVoterFiltersSql(
+        createBag(),
+        parseFilters({ votedInElection: { eq: 'Yes' } }),
+        undefined,
+        undefined,
+        undefined,
+        false,
+        'TX',
+      )
+      expect(yes).toBe(
+        "v.`id` IN (SELECT /*+ MERGE(eav) */ eav.id FROM goodparty_data_catalog.mart_gp_api.gp_api_voter_eav_general_2026 eav WHERE eav.LALVOTERID LIKE 'LALTX%')",
+      )
+      const no = buildVoterFiltersSql(
+        createBag(),
+        parseFilters({ votedInElection: { eq: 'No' } }),
+        undefined,
+        undefined,
+        undefined,
+        false,
+        'TX',
+      )
+      expect(no).toBe(
+        "NOT EXISTS (SELECT /*+ MERGE(eav) */ 1 FROM goodparty_data_catalog.mart_gp_api.gp_api_voter_eav_general_2026 eav WHERE eav.id = v.`id` AND eav.LALVOTERID LIKE 'LALTX%')",
+      )
+    })
+
+    it('leaves the read unscoped for a state that is not a two-letter code', () => {
+      expect(
+        buildVoterFiltersSql(
+          createBag(),
+          parseFilters({ votedInElection: { eq: 'Yes' } }),
+          undefined,
+          undefined,
+          undefined,
+          false,
+          "T'X",
+        ),
+      ).toBe(
+        'v.`id` IN (SELECT /*+ MERGE(eav) */ eav.id FROM goodparty_data_catalog.mart_gp_api.gp_api_voter_eav_general_2026 eav)',
+      )
+    })
+
     it('emits no clause when both values are selected', () => {
       expect(
         buildVoterFiltersSql(
@@ -1287,7 +1334,7 @@ describe('buildPersonSql', () => {
     const { sql } = buildPersonSql({ ...scope, columns: ['id'], id: ID })
 
     expect(sql).toContain(
-      'SELECT v.`id` AS `id`, (v.`id` IN (SELECT /*+ MERGE(eav) */ eav.id FROM goodparty_data_catalog.mart_gp_api.gp_api_voter_eav_general_2026 eav)) AS `early_absentee_voted` FROM',
+      "SELECT v.`id` AS `id`, (v.`id` IN (SELECT /*+ MERGE(eav) */ eav.id FROM goodparty_data_catalog.mart_gp_api.gp_api_voter_eav_general_2026 eav WHERE eav.LALVOTERID LIKE 'LALCA%')) AS `early_absentee_voted` FROM",
     )
   })
 

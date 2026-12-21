@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import type { AxiosInstance } from 'axios'
-import { expect, type Page } from '@playwright/test'
+import { expect, type APIRequestContext, type Page } from '@playwright/test'
 import {
+  clerkThrottle,
   generateTestUserData,
   uniquePhone,
   withGatewayRetry,
@@ -10,6 +11,7 @@ import {
 } from '@goodparty_org/test-users'
 import { authenticateTestUser } from 'tests/utils/api-registration'
 import { setFlagOverrides } from 'src/helpers/campaignStory.helper'
+import { clerkBackend } from 'src/helpers/clerkBackend.helper'
 
 /**
  * Helpers for the resident sign-up stack (`app/join/`, `app/resident/`) and
@@ -269,6 +271,86 @@ export const formattedCellPhone = (phone: string): string => {
   return `(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`
 }
 
+// Clerk stores and answers a phone in E.164 (`+13075550123`); the resident
+// match compares the voter file's L2-formatted number, so a test that needs the
+// two to agree converts between the shapes.
+export const e164FromFormattedPhone = (phone: string): string => {
+  const digits = phone.replace(/\D/g, '').slice(-10)
+  return `+1${digits}`
+}
+
+/**
+ * Whether the dev Clerk instance already holds this phone on some user. A
+ * number is claimed by one account only, so a seed that would attach it to a
+ * second user has to move on to the next voter instead of failing the attach.
+ * The Backend API's own list query, through `clerkThrottle` because it spends
+ * the same instance-wide budget every Clerk call does.
+ */
+export const clerkPhoneIsTaken = async (
+  formattedPhone: string,
+): Promise<boolean> => {
+  const { data } = await clerkThrottle(() =>
+    clerkBackend.users.getUserList({
+      phoneNumber: [e164FromFormattedPhone(formattedPhone)],
+      limit: 1,
+    }),
+  )
+  return data.length > 0
+}
+
+/**
+ * Give the resident's own Clerk account a phone that is ALREADY verified, with
+ * no SMS sent, and record it through the app's own route.
+ *
+ * The resident match confirms only when the phone the resident verified equals
+ * the voter file's number for that voter, and the fictional `555-01xx` numbers
+ * every sign-up states use can never equal a real voter's. A real number would
+ * send a real SMS, so the test attaches the voter's own L2 number through the
+ * Backend API, which accepts `verified: true` and answers a verified
+ * `phone_number` with no code handshake at all. `POST /v1/resident-join/phone`
+ * then reads it back the same way a resident's verified number is read.
+ */
+export const attachVerifiedResidentPhone = async (
+  residentApi: APIRequestContext,
+  clerkUserId: string,
+  officeSlug: string,
+  formattedPhone: string,
+): Promise<void> => {
+  await clerkThrottle(() =>
+    clerkBackend.phoneNumbers.createPhoneNumber({
+      userId: clerkUserId,
+      phoneNumber: e164FromFormattedPhone(formattedPhone),
+      verified: true,
+      primary: true,
+    }),
+  )
+  const synced = await residentApi.post('/api/v1/resident-join/phone', {
+    data: { officeSlug },
+  })
+  expect(
+    synced.ok(),
+    'the resident route records the Clerk-verified phone',
+  ).toBe(true)
+  const { phone } = (await synced.json()) as {
+    phone: { number: string; verifiedAt: string }
+  }
+  expect(phone.number).toBe(e164FromFormattedPhone(formattedPhone))
+}
+
+/**
+ * The resident's own Clerk user id, read off the browser's Clerk session. The
+ * ClerkProvider wraps every page through the root layout, and the resident is
+ * signed in by the time this runs.
+ */
+export const residentClerkUserId = async (page: Page): Promise<string> => {
+  await page.waitForFunction(() => window.Clerk?.user != null, null, {
+    timeout: 30_000,
+  })
+  const id = await page.evaluate(() => window.Clerk?.user?.id)
+  if (!id) throw new Error('The resident has no Clerk session in the browser')
+  return id
+}
+
 /**
  * A resident identity with no campaign of its own. The sign-up creates the
  * Clerk account through the page's own form rather than provisioning it through
@@ -312,6 +394,25 @@ export type SeededVoter = {
   // in the office's own ZIP.
   fromDistrict: boolean
   address: { line1: string; city: string; state: string; zip: string }
+  // The L2 `VoterTelephones_CellPhoneFormatted` shape (`(xxx) xxx-xxxx`) when
+  // the seed required one, else null. This is the exact string the resident
+  // match compares the Clerk-verified phone against, so a confirm has to start
+  // from it.
+  cellPhone: string | null
+}
+
+export type SeedResidentVoterOptions = {
+  // Require the chosen voter to carry an L2 cell phone in the `(xxx) xxx-xxxx`
+  // shape the match statement compares against, and throw when the district
+  // has none (or the warehouse cannot be read). Without it the helper keeps
+  // its original behaviour: a stand-in address on an unreachable warehouse,
+  // and no phone requirement at all.
+  requireCellPhone?: boolean
+  // A number the Clerk instance already holds belongs to another account, and
+  // Clerk refuses a second user claiming it. The caller passes its own check so
+  // this helper can move on to the next candidate instead of seeding a voter
+  // whose phone cannot be attached.
+  phoneTaken?: (formattedPhone: string) => Promise<boolean>
 }
 
 /**
@@ -333,6 +434,7 @@ export type SeededVoter = {
 export const seedResidentAddress = async (
   client: AxiosInstance,
   race: { zip: string; office: string },
+  options: SeedResidentVoterOptions = {},
 ): Promise<SeededVoter> => {
   const response = await client.get<{
     people: Array<{
@@ -340,6 +442,7 @@ export const seedResidentAddress = async (
       firstName: string | null
       lastName: string | null
       isNewContact: boolean
+      cellPhone: string | null
       address: {
         line1: string | null
         city: string | null
@@ -359,6 +462,12 @@ export const seedResidentAddress = async (
   // one too, and treating that as "no voter data" would let this spec pass on
   // the stand-in address while hiding a real outage.
   if (status === 502 && data?.errorCode === 'VOTER_DATA_UNREACHABLE') {
+    if (options.requireCellPhone) {
+      throw new Error(
+        'The people read could not reach a warehouse, so no voter with a cell ' +
+          'phone exists to seed the resident from.',
+      )
+    }
     // A district with no reachable warehouse still signs residents up; the
     // address is theirs to type, and this one is in the race's own ZIP so the
     // office's district predicate still covers it.
@@ -367,6 +476,7 @@ export const seedResidentAddress = async (
       firstName: '',
       lastName: '',
       fromDistrict: false,
+      cellPhone: null,
       address: {
         line1: '1001 W Lincolnway',
         city: 'Cheyenne',
@@ -397,10 +507,18 @@ export const seedResidentAddress = async (
     person.address.city !== null &&
     person.address.state !== null &&
     person.address.zip !== null
+  // The match compares the resident's verified phone against this column
+  // verbatim, so an unformatted or exchange-0 number could never agree.
+  const hasUsableCellPhone = (person: (typeof data.people)[number]) =>
+    /^\([2-9]\d{2}\) [2-9]\d{2}-\d{4}$/.test(person.cellPhone ?? '')
   let voter = undefined as (typeof data.people)[number] | undefined
   for (const person of data.people
     .filter(hasPlainNameAndAddress)
+    .filter((person) => !options.requireCellPhone || hasUsableCellPhone(person))
     .slice(0, 12)) {
+    if (options.phoneTaken && person.cellPhone) {
+      if (await options.phoneTaken(person.cellPhone)) continue
+    }
     // The typeahead's own query, verbatim: the CRM searches "first last" and
     // keeps the first 8 hits by id.
     //
@@ -428,7 +546,9 @@ export const seedResidentAddress = async (
   }
   if (!voter?.address.line1 || !voter.address.city) {
     throw new Error(
-      'No district voter with an uncommon name and a full address to seed from',
+      options.requireCellPhone
+        ? 'No district voter with an uncommon name, a full address and a usable cell phone to seed from'
+        : 'No district voter with an uncommon name and a full address to seed from',
     )
   }
   if (!voter.address.state || !voter.address.zip) {
@@ -439,6 +559,7 @@ export const seedResidentAddress = async (
     firstName: voter.firstName ?? '',
     lastName: voter.lastName ?? '',
     fromDistrict: true,
+    cellPhone: voter.cellPhone,
     address: {
       line1: voter.address.line1,
       city: voter.address.city,

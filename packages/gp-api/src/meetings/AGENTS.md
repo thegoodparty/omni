@@ -42,6 +42,26 @@ The product reader accepts a stored `not_found` result as terminal. A stored `fo
 
 Usability checks, the list and briefing windows share `util/meetingRecurrence.util.ts`. A monthly rule consisting of `FREQ` and `BYDAY` can mix plain weekdays and ordinal weekdays: `TU,3TH` means every Tuesday and the third Thursday. The parser unions the two groups because `rrule` intersects them. Rules with other parts such as `COUNT` or `BYSETPOS` are passed to `rrule` intact, so limits are not applied separately to each group.
 
+Meeting recurrences support daily through yearly rules, including legacy date
+exceptions and explicit starts. The stored rule may be up to 2,048 characters
+and generate up to 64 times per day. The pinned `rrule` patch checks the end of
+a projection before scanning each calendar period and counts work even when
+the filters match nothing. Daily rules can skip prior periods while preserving
+their interval phase; with `COUNT`, they do this only when each skipped period
+is known to consume exactly one occurrence. The other rules scan from their
+start, including explicit starts on stored schedules.
+
+Usability rejects provably empty rules and leaves a sparse schedule eligible if
+it uses up the 8,192-unit validation budget before it can be confirmed.
+Projection allows 65,536 units across all included and excluded rules: one per
+period and scanned day, with extra charges for position filters, time candidates
+and timezone conversions. It still counts matches before the window toward
+`COUNT`, but only converts to the target timezone when the match could reach
+the window. The supported lookback depends on the rule's work: for example, a
+monthly rule with `BYSETPOS` and a 1907 start can exhaust the budget projecting
+into 2027. A search that exceeds its budget yields no projected dates rather
+than a partial calendar. Neither check rewrites a stored artifact.
+
 ## End-to-end flow
 
 ```

@@ -19,7 +19,10 @@ import {
   nameKey,
   rankCandidates,
 } from '@/contactUploads/util/contactUploadMatching.util'
-import { normalizeZip } from '@/contactUploads/util/contactUploadCsv.util'
+import {
+  normalizePhone,
+  normalizeZip,
+} from '@/contactUploads/util/contactUploadCsv.util'
 import { ResidentJoinService } from './residentJoin.service'
 import type { Organization, ResidentProfile, User } from '@/generated/prisma'
 
@@ -55,10 +58,13 @@ const matchRowOf = (
     firstKey,
     firstAliases: firstNameAliases(firstKey),
     lastKey: nameKey(user.lastName),
-    // This flow collects no phone, so nothing is ever compared against the
-    // file's numbers and `phoneAgrees` stays false. Sending one would be
-    // claiming a comparison that never happened.
-    cell: null,
+    // The phone the resident verified in Clerk, formatted into the L2 shape
+    // the statement compares `VoterTelephones_CellPhoneFormatted` against
+    // (`(xxx) xxx-xxxx`); an E.164 value would never equal it. A number with no
+    // verification stamp is one typed into a form and proves nothing, so it
+    // sends null and `phoneAgrees` stays false. A Clerk-verified number is a
+    // mobile, so nothing is ever sent as a landline.
+    cell: user.phoneVerifiedAt ? normalizePhone(user.phone) : null,
     landline: null,
     house,
     houseKey,
@@ -89,10 +95,12 @@ const matchRowOf = (
 // `User.residentPersonId` is written on an explicit reject of a candidate the
 // resident was shown, and on nobody to show (an empty or unshowable candidate
 // set) — both mint the resident their own uuid v7 under the write-once guard
-// (ADR `2026-12-17-a-nobody-match-mints-the-residents-own-id`). Confirming is
-// off until a second channel can corroborate it (ADR
-// `2026-12-13-confirm-needs-a-second-channel`), so the column is never set from
-// a claim.
+// (ADR `2026-12-17-a-nobody-match-mints-the-residents-own-id`). A confirm binds
+// the candidate's REAL person id, and only when the candidate is the unique
+// name match and the Clerk-verified phone agrees with the file's number for
+// them: the phone is the one field the resident does not type here, so it is
+// the second channel the gate binds on (ADR
+// `2026-12-18-resident-confirm-on-a-verified-phone`).
 @Injectable()
 export class ResidentMatchService extends createPrismaBase(MODELS.User) {
   constructor(
@@ -143,23 +151,28 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
     }
 
     if (decision === 'confirm') {
-      // Confirming is OFF until a second channel can corroborate it. Every
-      // field the gate would check is typed by the resident themselves — their
-      // own editable name and the address they entered — so anyone could join
-      // a panel and type a target voter's name and street. There is no phone
-      // on this path (`matchRowOf` sends none), so "name and address agreed"
-      // is a statement about what was typed, not about who is asking.
+      // A confirm binds a write-once, `@unique` column to somebody's record, so
+      // it cannot rest on a claim: the request carries no person id and no
+      // phone (`ResidentMatchRequestSchema`), and the match re-runs from the
+      // caller's OWN stored name, address and Clerk-verified phone rather than
+      // from anything the body could say.
       //
-      // Binding on that would claim a write-once, `@unique` column for the
-      // wrong person permanently: the real voter then hits the unique
-      // constraint and is told `unavailable` with no way back. A claim nobody
-      // can undo is worse than a button that is not there, so the route stays
-      // in place (the later PR is additive) and refuses. A verified phone or
-      // code — the corroboration this needs — is the follow-up that turns this
-      // back on; see the ADR `2026-12-13-confirm-needs-a-second-channel`.
-      throw new BadRequestException(
-        'Confirming needs a second way to verify it is you, which we do not collect yet',
-      )
+      // The gate is the one that decided `confirmable` on the offer: the unique
+      // name match, a first name not a typo, and the verified phone agreeing
+      // with the file's number for that candidate. The typed address is not a
+      // second channel, so a candidate whose only agreement is the address is
+      // not confirmable. A read we could not finish wrote nothing and stays
+      // retryable, the same answer the offer gives.
+      const offered = await this.offerTo(organization, user)
+      if (!offered) return UNAVAILABLE
+      if (!offered.response?.confirmable || !offered.personId) {
+        throw new BadRequestException(
+          'We can only confirm this match against the phone number you verified',
+        )
+      }
+      // The candidate's real voter-file person id, read back from the statement
+      // run on the caller's own data — never an id or phone from the body.
+      return this.record(organization, user, offered.personId, 'settled')
     }
 
     // The resident knows who they are and the candidate is not them: our own
@@ -194,6 +207,8 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
     user: User,
   ): Promise<{
     candidate: ResidentMatchCandidate | null
+    // The voter-file person the card names, which is what a confirm binds.
+    personId: string | null
     // Null when no candidate survived to show: the caller mints instead.
     response: ResidentMatchResponse | null
   } | null> {
@@ -234,7 +249,8 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
     // rather than ask. A surviving candidate with no read-back person is the
     // same answer. `new` here is the caller's cue to mint — the same ending as
     // nobody at all (the caller records the mint).
-    if (!top || !shown) return { candidate: null, response: null }
+    if (!top || !shown)
+      return { candidate: null, personId: null, response: null }
 
     // A tie is not a match. The import engine requires the top candidate to
     // outscore every other, and the resident path needs that more than the
@@ -274,8 +290,23 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
       addressLine: null,
     }
 
+    // The second channel is the phone the resident verified in Clerk against
+    // the file's number for this candidate (`phoneAgrees`, a checked comparison
+    // of the number the statement was sent). The address is typed on the form,
+    // so `addressAgrees` alone is not corroboration. Requiring the verified
+    // stamp here as well keeps the gate honest on its own terms: a row that
+    // claims a phone agreement for an account with no verified number is not
+    // something to bind on.
+    const confirmable =
+      decidesIt &&
+      top.candidate.firstNameMatch !== 'typo' &&
+      top.candidate.phoneAgrees &&
+      Boolean(user.phoneVerifiedAt) &&
+      normalizePhone(user.phone) !== null
+
     return {
       candidate: shown,
+      personId: top.candidate.personId,
       response: {
         // `verified` vs `needs_confirmation` and `new` remain the one existence
         // signal this step cannot avoid: the screen exists to ask "Is this
@@ -288,10 +319,7 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
         residentPersonId: null,
         candidate: disclosed,
         match: null,
-        // Always false until a second channel can corroborate the answer. The
-        // card offers only "That's not me", which is the one answer typed
-        // fields can honestly support.
-        confirmable: false,
+        confirmable,
       },
     }
   }
@@ -419,10 +447,11 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
     }
   }
 
-  // Records the resident's own answer. Null when the id is already another
-  // account's, which reads to the resident the same as an unfinished match:
-  // nothing recorded, and they can come back. The collision is logged without
-  // the id, which belongs to somebody else.
+  // Records the resident's own answer: the minted id for a reject or nobody to
+  // show, and the candidate's own person id for a confirm. Null when the id is
+  // already another account's, which reads to the resident the same as an
+  // unfinished match: nothing recorded, and they can come back. The collision
+  // is logged without the id, which belongs to somebody else.
   //
   // Written only while the column is still null, so two overlapping answers
   // cannot overwrite each other: a double-clicked reject would otherwise mint

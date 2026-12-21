@@ -1,6 +1,13 @@
 import { readFileSync } from 'fs'
 import { join } from 'path'
-import { expect, test, type Page } from 'src/fixtures/test'
+import {
+  expect,
+  test,
+  type ConsoleMessage,
+  type Page,
+  type Request,
+  type Response,
+} from 'src/fixtures/test'
 import {
   blockSlowScripts,
   NavigationHelper,
@@ -283,6 +290,92 @@ const setupRobocallCampaign = async (
   return { client, campaignId }
 }
 
+// Records what happens between the Authorize click and the authorize POST:
+// console output and errors from every frame (Stripe's included), and every
+// Stripe API call with the body of any that failed. attach() saves it with
+// the form's state and a full-page screenshot.
+const recordAuthorizeDiagnostics = async (page: Page) => {
+  const events: string[] = []
+  const stamp = (line: string) =>
+    events.push(`${new Date().toISOString()} ${line}`)
+  const onConsole = (msg: ConsoleMessage) =>
+    stamp(`console.${msg.type()} [${msg.location().url}] ${msg.text()}`)
+  const onPageError = (err: Error) => stamp(`pageerror ${err.stack ?? err}`)
+  const onRequest = (req: Request) => {
+    if (/stripe\.com\/v1\//.test(req.url()))
+      stamp(`request ${req.method()} ${req.url().split('?')[0]}`)
+  }
+  const onRequestFailed = (req: Request) => {
+    if (/stripe|goodparty/.test(req.url()))
+      stamp(
+        `requestfailed ${req.url().split('?')[0]} ${req.failure()?.errorText}`,
+      )
+  }
+  const onResponse = async (res: Response) => {
+    if (!/stripe\.com\/v1\//.test(res.url())) return
+    const body = res.ok() ? '' : await res.text().catch(() => '')
+    stamp(`response ${res.status()} ${res.url().split('?')[0]} ${body}`)
+  }
+  page.on('console', onConsole)
+  page.on('pageerror', onPageError)
+  page.on('request', onRequest)
+  page.on('requestfailed', onRequestFailed)
+  page.on('response', onResponse)
+
+  return {
+    stop: () => {
+      page.off('console', onConsole)
+      page.off('pageerror', onPageError)
+      page.off('request', onRequest)
+      page.off('requestfailed', onRequestFailed)
+      page.off('response', onResponse)
+    },
+    attach: async (button: ReturnType<Page['getByRole']>) => {
+      const state = await page
+        .evaluate(() => {
+          const btn = [...document.querySelectorAll('button')].find((b) =>
+            /^Authorize \$/.test(b.textContent?.trim() ?? ''),
+          )
+          const rect = btn?.getBoundingClientRect()
+          const hit = rect
+            ? document.elementFromPoint(
+                rect.x + rect.width / 2,
+                rect.y + rect.height / 2,
+              )
+            : null
+          return {
+            button: btn?.outerHTML.slice(0, 500),
+            buttonRect: rect
+              ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
+              : null,
+            elementAtButtonCenter: hit?.outerHTML.slice(0, 300),
+            activeElement: document.activeElement?.outerHTML.slice(0, 300),
+            alerts: [...document.querySelectorAll('[role=alert]')].map(
+              (a) => a.textContent,
+            ),
+            formValid: btn?.form?.checkValidity(),
+            invalidFields: [...(btn?.form?.elements ?? [])]
+              .filter((el) => !(el as HTMLInputElement).checkValidity?.())
+              .map((el) => el.outerHTML.slice(0, 200)),
+          }
+        })
+        .catch((e: Error) => ({ evaluateError: e.message }))
+      await test.info().attach('authorize-diagnostics.json', {
+        body: JSON.stringify(
+          { events, state, buttonVisible: await button.isVisible() },
+          null,
+          2,
+        ),
+        contentType: 'application/json',
+      })
+      await test.info().attach('authorize-page.png', {
+        body: await page.screenshot({ fullPage: true }),
+        contentType: 'image/png',
+      })
+    },
+  }
+}
+
 const composeAndAuthorizeRobocall = async (
   page: Page,
   client: AxiosInstance,
@@ -442,18 +535,41 @@ const composeAndAuthorizeRobocall = async (
   await fillStripeCard(page)
 
   // The button sits below the fold of the drawer's own scroll container,
-  // where a click without scrolling first never reaches it.
+  // where a click without scrolling first never reaches it. The scroll can
+  // land a frame before the scrolled layout is painted, so wait for two
+  // animation frames: a click on the stale frame hits blank space and never
+  // reaches the form (ENG-12001).
   const authorizeButton = page.getByRole('button', { name: /^Authorize \$/ })
   await expect(authorizeButton).toBeEnabled({ timeout: 15_000 })
   await authorizeButton.scrollIntoViewIfNeeded()
+  await expect(authorizeButton).toBeInViewport()
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  )
   const authorizeRequest = page.waitForRequest(
     (req) =>
       req.method() === 'POST' &&
       AUTHORIZE_PATH.test(new URL(req.url()).pathname),
   )
+  const diagnostics = await recordAuthorizeDiagnostics(page)
   await authorizeButton.click()
+  let request: Request
+  try {
+    request = await authorizeRequest
+  } catch (err) {
+    // ENG-12001: the click has landed with nothing sent, not even Stripe's
+    // confirm. Keep what Stripe and the page said so the next failure can
+    // be diagnosed.
+    await diagnostics.attach(authorizeButton)
+    throw err
+  } finally {
+    diagnostics.stop()
+  }
   const outreachId = Number(
-    AUTHORIZE_PATH.exec(new URL((await authorizeRequest).url()).pathname)?.[1],
+    AUTHORIZE_PATH.exec(new URL(request.url()).pathname)?.[1],
   )
 
   // Wait for the success screen — Stripe confirm + gp-api authorize can take

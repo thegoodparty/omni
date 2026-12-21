@@ -1,4 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { formatInTimeZone } from 'date-fns-tz'
+import { rrulestr } from 'rrule'
+import { isUsableFoundSchedule } from '../meetingScheduleAgent/meetingSchedule.schema'
 import {
   dayInZone,
   meetingStart,
@@ -101,6 +104,241 @@ describe('recurrenceDays', () => {
       ).toHaveLength(2)
     },
   )
+
+  it('bounds the calendar search for an impossible yearly rule', () => {
+    const schedule = {
+      rrule: 'FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30',
+      time: '19:00',
+      timezone: EASTERN,
+    }
+
+    const utc = vi.spyOn(Date, 'UTC')
+    try {
+      expect(isUsableFoundSchedule(schedule)).toBe(false)
+      expect(recurrenceDays(schedule, '2027-01-01', '2027-05-31')).toEqual([])
+      expect(utc.mock.calls.length).toBeLessThan(64)
+    } finally {
+      utc.mockRestore()
+    }
+  })
+
+  it('stops validation at an UNTIL with no matching date before it', () => {
+    const schedule = {
+      rrule:
+        'FREQ=DAILY;BYMONTH=2;BYMONTHDAY=29;BYDAY=MO;UNTIL=20010101T000000Z',
+      time: '19:00',
+      timezone: EASTERN,
+    }
+
+    const utc = vi.spyOn(Date, 'UTC')
+    try {
+      expect(isUsableFoundSchedule(schedule)).toBe(false)
+      expect(utc.mock.calls.length).toBeLessThan(3000)
+    } finally {
+      utc.mockRestore()
+    }
+  })
+
+  it('keeps searching sparse valid leap-day rules when they reach a window', () => {
+    const schedule = {
+      rrule: 'FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=29;BYDAY=TH',
+      time: '19:00',
+      timezone: EASTERN,
+    }
+
+    expect(isUsableFoundSchedule(schedule)).toBe(true)
+    expect(recurrenceDays(schedule, '2023-01-01', '2023-03-01')).toEqual([])
+    expect(recurrenceDays(schedule, '2024-02-01', '2024-02-29')).toEqual([
+      '2024-02-29',
+    ])
+  })
+
+  it('keeps an annual interval and a sparse positive ordinal from its start', () => {
+    const schedule = {
+      rrule:
+        'FREQ=YEARLY;INTERVAL=50;BYMONTH=2;BYDAY=5TU;DTSTART=20500101T190000',
+      time: '19:00',
+      timezone: EASTERN,
+    }
+
+    expect(isUsableFoundSchedule(schedule)).toBe(true)
+    expect(recurrenceDays(schedule, '2400-02-01', '2400-02-29')).toEqual([
+      '2400-02-29',
+    ])
+  })
+
+  it('starts the final monthly period at its first day, preserving UNTIL', () => {
+    const schedule = {
+      rrule: 'FREQ=MONTHLY;BYMONTHDAY=1;UNTIL=20270201T190000Z',
+      time: '19:00',
+    }
+
+    expect(recurrenceDays(schedule, '2027-01-28', '2027-02-01')).toEqual([
+      '2027-02-01',
+    ])
+    expect(recurrenceDays(schedule, '2027-01-28', '2027-03-01')).toEqual([
+      '2027-02-01',
+    ])
+  })
+
+  it('starts the final yearly period in January even with a December anchor', () => {
+    expect(
+      recurrenceDays(
+        { rrule: 'BYMONTH=1;BYMONTHDAY=1;FREQ=YEARLY', time: '19:00' },
+        '2026-12-28',
+        '2027-01-01',
+      ),
+    ).toEqual(['2027-01-01'])
+  })
+
+  it('preserves COUNT with custom week starts and date exceptions', () => {
+    expect(
+      recurrenceDays(
+        {
+          rrule:
+            'FREQ=WEEKLY;WKST=SU;INTERVAL=2;BYDAY=SU,TH;COUNT=3\n' +
+            'EXDATE:20270107T190000Z\nRDATE:20270108T190000Z',
+          time: '19:00',
+        },
+        '2027-01-06',
+        '2027-02-01',
+      ),
+    ).toEqual(['2027-01-08', '2027-01-17', '2027-01-21'])
+  })
+
+  it('skips a wide daily interval without scanning intermediate months', () => {
+    const utc = vi.spyOn(Date, 'UTC')
+    try {
+      expect(
+        recurrenceDays(
+          { rrule: 'FREQ=DAILY;INTERVAL=1000000', time: '19:00' },
+          '2027-01-01',
+          '2027-01-02',
+        ),
+      ).toEqual(['2027-01-01'])
+      expect(utc.mock.calls.length).toBeLessThan(64)
+    } finally {
+      utc.mockRestore()
+    }
+  })
+
+  it('projects 90 days from a daily schedule that started in 2000', () => {
+    const dates = recurrenceDays(
+      { rrule: 'FREQ=DAILY;DTSTART=20000101T190000', time: '19:00' },
+      '2026-11-01',
+      '2027-01-29',
+    )
+
+    expect(dates).toHaveLength(90)
+    expect(dates[0]).toBe('2026-11-01')
+    expect(dates.at(-1)).toBe('2027-01-29')
+  })
+
+  it.each([
+    [
+      'FREQ=YEARLY;DTSTART=19000101T190000;BYMONTH=1;BYMONTHDAY=2',
+      ['2027-01-02'],
+    ],
+    ['FREQ=MONTHLY;DTSTART=19500101T190000;BYDAY=3TU', ['2027-01-19']],
+    [
+      'FREQ=WEEKLY;DTSTART=19700101T190000;BYDAY=TU,TH',
+      ['2027-01-05', '2027-01-07', '2027-01-12', '2027-01-14', '2027-01-19'],
+    ],
+  ])('projects an older explicit start: %s', (rrule, expected) => {
+    expect(
+      recurrenceDays({ rrule, time: '19:00' }, '2027-01-01', '2027-01-19'),
+    ).toEqual(expected)
+  })
+
+  it('consumes COUNT before the window without rezoning each old date', () => {
+    const rrule =
+      'FREQ=DAILY;DTSTART;TZID=America/Los_Angeles:20000101T120000;' +
+      'BYDAY=TU,TH;COUNT=2820'
+
+    expect(
+      recurrenceDays({ rrule, time: '12:00' }, '2027-01-01', '2027-01-19'),
+    ).toEqual(['2027-01-05', '2027-01-07'])
+  })
+
+  it('bounds projection when old rules still need too much calendar work', () => {
+    const rrule =
+      'FREQ=MONTHLY;DTSTART=19070101T190000;BYDAY=TU,TH;BYSETPOS=1;COUNT=2000'
+
+    expect(() =>
+      recurrenceDays({ rrule, time: '19:00' }, '2027-01-01', '2027-01-19'),
+    ).toThrow('Meeting recurrence work budget exceeded')
+  })
+
+  it.each([
+    [3270, ['2026-11-01', '2026-11-04', '2026-11-07']],
+    [3267, []],
+  ])(
+    'preserves the remaining COUNT=%s on an older daily rule',
+    (count, dates) => {
+      expect(
+        recurrenceDays(
+          {
+            rrule: `FREQ=DAILY;DTSTART=20000101T190000;INTERVAL=3;COUNT=${count}`,
+            time: '19:00',
+          },
+          '2026-11-01',
+          '2027-01-29',
+        ),
+      ).toEqual(dates)
+    },
+  )
+
+  it('supports a date exception after a bare legacy rule', () => {
+    expect(
+      recurrenceDays(
+        { rrule: 'FREQ=DAILY\nEXDATE:20270104T190000Z', time: '19:00' },
+        '2027-01-04',
+        '2027-01-05',
+      ),
+    ).toEqual(['2027-01-05'])
+  })
+
+  it('bounds exclusion rules even when none of their dates exist', () => {
+    const utc = vi.spyOn(Date, 'UTC')
+    try {
+      expect(
+        recurrenceDays(
+          {
+            rrule:
+              'FREQ=DAILY;COUNT=2\nEXRULE:FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30',
+            time: '19:00',
+          },
+          '2027-01-04',
+          '2027-01-05',
+        ),
+      ).toEqual(['2027-01-04', '2027-01-05'])
+      expect(utc.mock.calls.length).toBeLessThan(64)
+    } finally {
+      utc.mockRestore()
+    }
+  })
+
+  it('keeps a zoned legacy start on the date projected by rrule', () => {
+    const rrule =
+      'FREQ=DAILY;DTSTART;TZID=Pacific/Kiritimati:20270108T010000;COUNT=1'
+    const [occurrence] = rrulestr(
+      `DTSTART:20270101T190000\nRRULE:${rrule}`,
+    ).all()
+    if (!occurrence) throw new Error('Expected a legacy occurrence')
+    const day = formatInTimeZone(occurrence, 'UTC', 'yyyy-MM-dd')
+
+    expect(recurrenceDays({ rrule, time: '19:00' }, day, day)).toEqual([day])
+  })
+
+  it('refuses a sub-daily frequency even if the rule starts with DAILY', () => {
+    expect(() =>
+      recurrenceDays(
+        { rrule: 'FREQ=DAILY;FREQ=HOURLY;COUNT=1', time: '19:00' },
+        '2027-01-01',
+        '2027-01-02',
+      ),
+    ).toThrow('Unsupported meeting recurrence options')
+  })
 
   it('keeps an evening meeting on its own day', () => {
     // 11:30 pm Eastern is already the next day in UTC.
