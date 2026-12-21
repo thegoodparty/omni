@@ -3,7 +3,7 @@ title: Publish gp-api event-loop advisories from trusted main
 status: active
 decided_by: [nikao]
 date: 2026-12-21
-code: []
+code: ['#4695']
 scope:
   - .github/workflows/gp-api-advisory.yml
   - scripts/pr-gp-api-advisory.py
