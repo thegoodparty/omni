@@ -12,6 +12,7 @@ import {
   type DbxScopeArgs,
   type DbxStatement,
 } from './databricksVoterSql.util'
+import { RECOMMENDED_LIST_STATEMENT_BUDGET_BYTES } from './recommendedListStatementBudget.const'
 
 // How many precincts a door-knocking recommendation covers. Fixed, and
 // fixed at three because our precincts are typically small enough that
@@ -62,12 +63,6 @@ const NO_FILTERS: FilterData = {
   filterOperators: {},
 }
 
-// The Statement Execution API rejects a statement over 16 MiB, and every
-// variant inlines its own id sets (~40 bytes per id). Leave headroom below
-// that ceiling so a large district's override sets cannot push several
-// variants' columns over it and fail every counted card at once.
-export const RECOMMENDED_LIST_STATEMENT_BUDGET_BYTES = 12 * 1024 * 1024
-
 const buildVariantColumn = (
   bag: Bag,
   district: DbxDistrict,
@@ -90,9 +85,9 @@ const buildVariantColumn = (
 // as thirteen variants, and one statement per variant put that many concurrent
 // aggregates on a four-cluster serverless warehouse per page view -- the same
 // fan-out buildListDetailAggregatesSql was built to remove for the reachability
-// tiles. Sharing the scan costs the variants their independence: a failed
-// statement now fails every counted variant rather than one card, which is the
-// price of not asking the warehouse the same question thirteen times.
+// tiles. A failure the shared scan cannot pin on one variant fails the whole
+// call; only size or timeout failures fall back to per-variant statements in
+// the service.
 //
 // COUNT_IF keeps each predicate in the aggregate instead of the WHERE, so no
 // predicate can skip files; the scan is the district either way, which is what

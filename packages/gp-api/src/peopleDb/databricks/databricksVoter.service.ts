@@ -122,10 +122,12 @@ import {
   type ContactUploadMatchInputRow,
 } from './contactUploadMatchSql.util'
 import {
+  PeopleDbxClientAbortedError,
   PeopleDbxStatementClient,
   PeopleDbxStatementTooLargeError,
   PeopleDbxTimeoutError,
   PeopleDbxUnavailableError,
+  requestAbortSignal,
 } from './peopleDbxStatement.client'
 
 const STATE_DISTRICT_TYPE = 'State'
@@ -528,11 +530,13 @@ export class DatabricksVoterService {
   // exceed one statement's byte budget gets more than one, and each still
   // carries a whole batch of variants.
   //
-  // Failure is per variant, not per request: batches run concurrently, and a
-  // batch whose shared statement fails (a slow variant's predicate timing it
-  // out, or an id set over the statement limit) retries its variants one at a
-  // time. Only the variants that fail on their own come back as failures, so
-  // one expensive or oversized card cannot take down the rest of the page.
+  // Failure is per variant only where the failure can belong to one variant:
+  // a slow predicate (timeout) or an oversized id set retries its variants
+  // individually. Timeout retries run concurrently so the fallback costs at
+  // most one more statement ceiling instead of N in series. A client abort,
+  // an unreachable warehouse or any other shared failure rethrows instead of
+  // fanning out more statements, and every retry stops once the request's
+  // abort signal fires.
   async countsForFilters(
     district: DbxDistrict,
     variants: ReadonlyArray<RecommendedListCountScope>,
@@ -561,6 +565,33 @@ export class DatabricksVoterService {
           })
           return
         } catch (error) {
+          if (
+            error instanceof PeopleDbxClientAbortedError ||
+            requestAbortSignal.getStore()?.aborted === true
+          ) {
+            throw error instanceof PeopleDbxClientAbortedError
+              ? error
+              : new PeopleDbxClientAbortedError()
+          }
+          // A warehouse that is down (or an auth failure) says nothing about
+          // any one variant, and retrying each would add N more statements to
+          // an already failing warehouse.
+          if (
+            error instanceof PeopleDbxUnavailableError ||
+            error instanceof BadGatewayException
+          ) {
+            throw error
+          }
+          const tooLarge =
+            error instanceof PeopleDbxStatementTooLargeError ||
+            error instanceof BadRequestException
+          const timedOut =
+            error instanceof PeopleDbxTimeoutError ||
+            error instanceof GatewayTimeoutException
+          // Any other shared failure would repeat the same broken statement
+          // once per variant, so fail the call as a whole.
+          if (!tooLarge && !timedOut) throw error
+
           // A one-variant batch has nowhere to fall back to, and it is also
           // the shape a single oversized variant takes. Record its failure
           // alone and let the other batches stand.
@@ -571,22 +602,48 @@ export class DatabricksVoterService {
             }
             return
           }
-        }
 
-        for (const variantIndex of variantIndices) {
-          const variant = variants[variantIndex]
-          if (!variant) continue
-          try {
-            const row = await readRow(
-              buildRecommendedListCountsSql({
-                district,
-                variants: [variant],
-              }),
-            )
-            outcomes[variantIndex] = { count: Number(row[0] ?? 0) }
-          } catch (error) {
-            outcomes[variantIndex] = { error: toError(error) }
+          const retryOne = async (variantIndex: number) => {
+            const variant = variants[variantIndex]
+            if (!variant) return
+            if (requestAbortSignal.getStore()?.aborted === true) {
+              throw new PeopleDbxClientAbortedError()
+            }
+            try {
+              const row = await readRow(
+                buildRecommendedListCountsSql({
+                  district,
+                  variants: [variant],
+                }),
+              )
+              outcomes[variantIndex] = { count: Number(row[0] ?? 0) }
+            } catch (retryError) {
+              if (
+                retryError instanceof PeopleDbxClientAbortedError ||
+                requestAbortSignal.getStore()?.aborted === true
+              ) {
+                throw retryError instanceof PeopleDbxClientAbortedError
+                  ? retryError
+                  : new PeopleDbxClientAbortedError()
+              }
+              if (
+                retryError instanceof PeopleDbxUnavailableError ||
+                retryError instanceof BadGatewayException
+              ) {
+                throw retryError
+              }
+              outcomes[variantIndex] = { error: toError(retryError) }
+            }
           }
+
+          if (timedOut) {
+            await Promise.all(variantIndices.map((i) => retryOne(i)))
+            return
+          }
+          for (const variantIndex of variantIndices) {
+            await retryOne(variantIndex)
+          }
+          return
         }
       }),
     )

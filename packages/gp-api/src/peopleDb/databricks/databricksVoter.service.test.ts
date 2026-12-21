@@ -6,6 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { appEnvOverrides } from '@/shared/test-utils/appEnvOverrides'
 import {
   aggregatesSchema,
   listPeopleSchema,
@@ -16,11 +17,14 @@ import { filtersSchema, type FilterData } from '../schemas/filters.schema'
 import { DatabricksVoterService } from './databricksVoter.service'
 import { buildVoterSelectSql } from '../voter.select'
 import type { DbxDistrict } from './databricksVoterSql.util'
+import { buildRecommendedListCountsSql } from './databricksRecommendedListsSql.util'
 import {
+  PeopleDbxClientAbortedError,
   PeopleDbxStatementClient,
   PeopleDbxStatementTooLargeError,
   PeopleDbxTimeoutError,
   PeopleDbxUnavailableError,
+  requestAbortSignal,
 } from './peopleDbxStatement.client'
 
 const DISTRICT_ID = '635757db-1111-4111-8111-111111111111'
@@ -1078,16 +1082,25 @@ describe('DatabricksVoterService', () => {
       expect(query).toHaveBeenCalledTimes(1)
     })
 
-    it('splits large override sets into several statements, keeping order', async () => {
-      const largeIds = Array.from(
-        { length: 40_000 },
-        (_, index) =>
-          `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
-      )
+    const overrideIds = [
+      '00000000-0000-4000-8000-000000000011',
+      '00000000-0000-4000-8000-000000000012',
+      '00000000-0000-4000-8000-000000000013',
+    ]
+
+    it('splits override sets into several statements, keeping order', async () => {
       const variants = Array.from({ length: 13 }, () => ({
         filters: filtersSchema.parse({ voterStatus: { in: ['Super'] } }),
-        idOverrides: { include: largeIds },
+        idOverrides: { include: overrideIds },
       }))
+      appEnvOverrides.RECOMMENDED_LIST_STATEMENT_BUDGET_BYTES =
+        Buffer.byteLength(
+          buildRecommendedListCountsSql({
+            district: DISTRICT,
+            variants: variants.slice(0, 3),
+          }).sql,
+          'utf8',
+        )
       let next = 1
       query.mockImplementation(async (statement: { sql: string }) => {
         const columns = Array.from(
@@ -1102,6 +1115,86 @@ describe('DatabricksVoterService', () => {
 
       expect(query.mock.calls.length).toBeGreaterThan(1)
       expect(counts).toEqual(variants.map((_, index) => ({ count: index + 1 })))
+    })
+
+    it('retries timed-out variants concurrently so the fallback costs one ceiling', async () => {
+      let releaseRetry:
+        | ((value: { columns: string[]; rows: string[][] }) => void)
+        | undefined
+      const pendingRetry = new Promise<{
+        columns: string[]
+        rows: string[][]
+      }>((resolve) => {
+        releaseRetry = resolve
+      })
+      query
+        .mockRejectedValueOnce(new PeopleDbxTimeoutError(60_000))
+        .mockReturnValueOnce(pendingRetry)
+        .mockResolvedValueOnce({ columns: ['count_0'], rows: [['22']] })
+
+      const countsPromise = service.countsForFilters(DISTRICT, [
+        { filters: filtersSchema.parse({ hasCellPhone: true }) },
+        { filters: noFilters() },
+      ])
+
+      await vi.waitFor(() => expect(query).toHaveBeenCalledTimes(3))
+      releaseRetry?.({ columns: ['count_0'], rows: [['11']] })
+      await expect(countsPromise).resolves.toEqual([
+        { count: 11 },
+        { count: 22 },
+      ])
+    })
+
+    it('does not fan out when the client cancelled the shared statement', async () => {
+      query.mockRejectedValueOnce(new PeopleDbxClientAbortedError())
+
+      await expect(
+        service.countsForFilters(DISTRICT, [
+          { filters: filtersSchema.parse({ hasCellPhone: true }) },
+          { filters: noFilters() },
+        ]),
+      ).rejects.toThrow(PeopleDbxClientAbortedError)
+      expect(query).toHaveBeenCalledTimes(1)
+    })
+
+    it('does not fan out when the warehouse is unreachable', async () => {
+      query.mockRejectedValueOnce(new PeopleDbxUnavailableError('down'))
+
+      await expect(
+        service.countsForFilters(DISTRICT, [
+          { filters: filtersSchema.parse({ hasCellPhone: true }) },
+          { filters: noFilters() },
+        ]),
+      ).rejects.toThrow(BadGatewayException)
+      expect(query).toHaveBeenCalledTimes(1)
+    })
+
+    it('does not repeat a shared failure no variant can explain', async () => {
+      query.mockRejectedValueOnce(new Error('SQL compilation failed'))
+
+      await expect(
+        service.countsForFilters(DISTRICT, [
+          { filters: filtersSchema.parse({ hasCellPhone: true }) },
+          { filters: noFilters() },
+        ]),
+      ).rejects.toThrow('SQL compilation failed')
+      expect(query).toHaveBeenCalledTimes(1)
+    })
+
+    it('stops retrying once the request abort signal fires', async () => {
+      const aborter = new AbortController()
+      query.mockRejectedValueOnce(new PeopleDbxTimeoutError(60_000))
+      aborter.abort()
+
+      await expect(
+        requestAbortSignal.run(aborter.signal, () =>
+          service.countsForFilters(DISTRICT, [
+            { filters: filtersSchema.parse({ hasCellPhone: true }) },
+            { filters: noFilters() },
+          ]),
+        ),
+      ).rejects.toThrow(PeopleDbxClientAbortedError)
+      expect(query).toHaveBeenCalledTimes(1)
     })
 
     it('retries a failed shared statement per variant so one slow variant costs one card', async () => {
@@ -1126,12 +1219,15 @@ describe('DatabricksVoterService', () => {
     })
 
     it('isolates a single oversized variant in its own failed batch', async () => {
-      const oversizedIds = Array.from(
-        { length: 320_000 },
-        (_, index) =>
-          `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
-      )
-      const oversizedMarker = `'${oversizedIds[0] ?? ''}'`
+      const oversizedMarker = `'${overrideIds[0] ?? ''}'`
+      appEnvOverrides.RECOMMENDED_LIST_STATEMENT_BUDGET_BYTES =
+        Buffer.byteLength(
+          buildRecommendedListCountsSql({
+            district: DISTRICT,
+            variants: [{ filters: noFilters() }],
+          }).sql,
+          'utf8',
+        )
       query.mockImplementation(async (statement: { sql: string }) => {
         if (statement.sql.includes(oversizedMarker)) {
           throw new PeopleDbxStatementTooLargeError(17 * 1024 * 1024)
@@ -1143,7 +1239,7 @@ describe('DatabricksVoterService', () => {
         { filters: noFilters() },
         {
           filters: filtersSchema.parse({ voterStatus: { in: ['Super'] } }),
-          idOverrides: { include: oversizedIds },
+          idOverrides: { include: overrideIds },
         },
       ])
 

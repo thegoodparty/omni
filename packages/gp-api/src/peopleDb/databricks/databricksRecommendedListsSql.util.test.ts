@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'vitest'
+import { appEnvOverrides } from '@/shared/test-utils/appEnvOverrides'
 import { filtersSchema, type FilterData } from '../schemas/filters.schema'
 import {
   buildRankPrecinctsSql,
   buildRecommendedListCountsSql,
   buildRecommendedListCountsSqlBatches,
   DOOR_PRECINCT_COUNT,
-  RECOMMENDED_LIST_STATEMENT_BUDGET_BYTES,
   type RecommendedListCountScope,
 } from './databricksRecommendedListsSql.util'
+import { RECOMMENDED_LIST_STATEMENT_BUDGET_BYTES } from './recommendedListStatementBudget.const'
 import { buildCountSql, type DbxDistrict } from './databricksVoterSql.util'
 import { DEFAULT_AFFINITY_COLUMN } from '../affinityColumns.const'
 
@@ -206,17 +207,29 @@ describe('buildRecommendedListCountsSqlBatches', () => {
   ): RecommendedListCountScope => ({
     filters: filtersSchema.parse(filters),
   })
-  const largeIds = Array.from(
-    { length: 40_000 },
-    (_, index) => `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
-  )
-  const largeOverrideVariant = (): RecommendedListCountScope => ({
+  const overrideIds = [
+    '00000000-0000-4000-8000-000000000001',
+    '00000000-0000-4000-8000-000000000002',
+    '00000000-0000-4000-8000-000000000003',
+  ]
+  const overrideVariant = (): RecommendedListCountScope => ({
     filters: filtersSchema.parse({ voterStatus: { in: ['Super'] } }),
-    idOverrides: { include: largeIds },
+    idOverrides: { include: overrideIds },
   })
+  const sqlBytes = (variants: RecommendedListCountScope[]) =>
+    Buffer.byteLength(
+      buildRecommendedListCountsSql({
+        district: CONGRESSIONAL,
+        variants,
+      }).sql,
+      'utf8',
+    )
 
-  it('splits large override sets across statements under the byte budget', () => {
-    const variants = Array.from({ length: 13 }, largeOverrideVariant)
+  it('splits override sets across statements under the byte budget', () => {
+    const variants = Array.from({ length: 13 }, overrideVariant)
+    appEnvOverrides.RECOMMENDED_LIST_STATEMENT_BUDGET_BYTES = sqlBytes([
+      overrideVariant(),
+    ])
 
     const batches = buildRecommendedListCountsSqlBatches({
       district: CONGRESSIONAL,
@@ -232,7 +245,44 @@ describe('buildRecommendedListCountsSqlBatches', () => {
         RECOMMENDED_LIST_STATEMENT_BUDGET_BYTES,
       )
       expect(statement.sql.match(/ FROM /g)).toHaveLength(1)
+      const placeholders = [...statement.sql.matchAll(/:p(\d+)/g)].map(
+        ([, index]) => `p${index}`,
+      )
+      const paramNames = statement.params.map(({ name }) => name)
+      expect(new Set(placeholders)).toEqual(new Set(paramNames))
+      for (const placeholder of new Set(placeholders)) {
+        expect(paramNames.filter((name) => name === placeholder)).toHaveLength(
+          1,
+        )
+      }
     }
+  })
+
+  it('packs two variants at the budget and splits one byte over it', () => {
+    const variants = [variant({ hasCellPhone: true }), variant({})]
+    const twoVariantBytes = sqlBytes(variants)
+    appEnvOverrides.RECOMMENDED_LIST_STATEMENT_BUDGET_BYTES = twoVariantBytes
+
+    expect(
+      buildRecommendedListCountsSqlBatches({
+        district: CONGRESSIONAL,
+        variants,
+      }),
+    ).toHaveLength(1)
+
+    appEnvOverrides.RECOMMENDED_LIST_STATEMENT_BUDGET_BYTES =
+      twoVariantBytes - 1
+
+    expect(
+      buildRecommendedListCountsSqlBatches({
+        district: CONGRESSIONAL,
+        variants,
+      }),
+    ).toHaveLength(2)
+  })
+
+  it('pins the production statement budget below the warehouse limit', () => {
+    expect(RECOMMENDED_LIST_STATEMENT_BUDGET_BYTES).toBe(12 * 1024 * 1024)
   })
 
   it('keeps an ordinary request in one statement', () => {
