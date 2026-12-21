@@ -153,7 +153,7 @@ export class CrmUsersService {
 
       const firstResult = results[0]
       if (!total || !firstResult) {
-        throw new Error('No contacts found for lookup')
+        return undefined
       }
 
       // A search-by-email hit whose primary email differs is the merge-
@@ -163,7 +163,11 @@ export class CrmUsersService {
       // the survivor rather than falling through to a create that would
       // 409 against this same contact.
       return firstResult.id
-    } catch {
+    } catch (e) {
+      this.logger.warn(
+        { err: e instanceof Error ? e.message : String(e) },
+        'HubSpot contact lookup failed',
+      )
       return undefined
     }
   }
