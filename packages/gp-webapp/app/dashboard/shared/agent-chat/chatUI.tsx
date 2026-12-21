@@ -505,9 +505,9 @@ export function ChatComposer({
         placeholder={placeholder}
         aria-label={ariaLabel}
         disabled={disabled}
-        // 14px like the product's other fields at every width (styleguide
-        // ships 16px on a phone; that question is open product-wide).
-        className="min-w-0 text-sm"
+        // No text size here: the styleguide's 16px on a phone stops iPhone
+        // Safari zooming the page when the field is focused.
+        className="min-w-0"
       />
     </div>
   )
