@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "review": "tsx src/cli.ts",
-    "test": "vitest run src",
+    "test": "vitest run src evals",
     "eval": "vitest run --config vitest.eval.config.ts"
   },
   "dependencies": {
