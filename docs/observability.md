@@ -135,6 +135,29 @@ on, so a job's `process <queue>` span links to the request that sent it,
 and the jobs dashboard reads Grafana's span metrics. See
 `packages/gp-api/src/jobs/AGENTS.md` § Metrics, dashboard and alerts.
 
+## Peerly report sizing and processing
+
+Use `grafanacloud-prom` and scope to `gp-api` and one deployment environment.
+The `report` label is `cdr` or `question_responses`; all labels are fixed:
+
+| OpenTelemetry instrument | What it measures |
+| --- | --- |
+| `peerly.report.attempts` | One outcome (`complete`, `capped`, or `failed`) per service call, after internal retries. |
+| `peerly.report.body.size` | Complete bodies only: streamed CDR bytes (500 MiB cap) or ZIP archive bytes (100 MiB cap). |
+| `peerly.report.rows` | CSV data rows in complete reports. CDR also records the rows retained after outbound filtering. |
+| `peerly.report.phase.duration` | Elapsed milliseconds for each phase reached, labeled with the attempt's final outcome. |
+
+CDR `stream_parse` includes time waiting for body chunks, yielding between
+batches, parsing, and validating retained rows. Question responses time
+`zip_decode` (archive read and CSV extraction) and `csv_parse` (including
+validation) separately. Phase timings exclude report-link requests and are
+wall time, so compare HTTP latency and event-loop gaps before attributing a
+long phase to event-loop blocking. Size and row distributions exclude partial
+attempts; read the attempt outcomes alongside them. The ZIP body size measures
+the archive and does not bound the size of the decoded CSV.
+Metrics are best-effort: instrumentation errors are logged without changing
+the report result.
+
 ## Operational errors are alerts, not Slack posts
 
 An error someone on call would act on gets a log line and a prod alert rule,

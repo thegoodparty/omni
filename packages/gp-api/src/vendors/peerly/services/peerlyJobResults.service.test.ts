@@ -1,6 +1,13 @@
 import { BadGatewayException, GatewayTimeoutException } from '@nestjs/common'
 import { Test, TestingModule } from '@nestjs/testing'
 import { HttpService } from '@nestjs/axios'
+import { metrics } from '@opentelemetry/api'
+import {
+  AggregationTemporality,
+  InMemoryMetricExporter,
+  MeterProvider,
+  PeriodicExportingMetricReader,
+} from '@opentelemetry/sdk-metrics'
 import { AxiosError } from 'axios'
 import {
   EVENT_LOOP_REPLAY_PROBE_PATH,
@@ -13,7 +20,7 @@ import { createServer, get, type IncomingMessage } from 'node:http'
 import { Readable } from 'node:stream'
 import { of, throwError } from 'rxjs'
 import { createMockLogger } from 'src/shared/test-utils/mockLogger.util'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   MAX_CDR_REPORT_BYTES,
   PeerlyJobResultsService,
@@ -91,6 +98,9 @@ const zipOf = async (csv: string): Promise<Buffer> => {
 
 describe('PeerlyJobResultsService', () => {
   let peerlyResultsService: PeerlyJobResultsService
+  let metricExporter: InMemoryMetricExporter
+  let meterProvider: MeterProvider
+  let meter: ReturnType<MeterProvider['getMeter']>
   let mockPeerlyHttp: {
     get: ReturnType<typeof vi.fn>
     validateResponse: ReturnType<typeof vi.fn>
@@ -103,7 +113,31 @@ describe('PeerlyJobResultsService', () => {
     })
   }
 
+  const metricPoints = async () => {
+    await meterProvider.forceFlush()
+    return metricExporter
+      .getMetrics()
+      .flatMap(({ scopeMetrics }) => scopeMetrics)
+      .flatMap((scope) => scope.metrics)
+      .flatMap(({ descriptor, dataPoints }) =>
+        dataPoints.map(({ attributes, value }) => ({
+          name: descriptor.name,
+          attributes,
+          value: typeof value === 'number' ? value : value.sum,
+        })),
+      )
+  }
+
   beforeEach(async () => {
+    metricExporter = new InMemoryMetricExporter(AggregationTemporality.DELTA)
+    meterProvider = new MeterProvider({
+      readers: [
+        new PeriodicExportingMetricReader({
+          exporter: metricExporter,
+          exportIntervalMillis: 3_600_000,
+        }),
+      ],
+    })
     mockPeerlyHttp = {
       get: vi.fn(),
       // Mirrors the real validateResponse: run the DTO, convert failures to
@@ -128,6 +162,8 @@ describe('PeerlyJobResultsService', () => {
     }
     mockDownloadHttp = { get: vi.fn() }
 
+    meter = meterProvider.getMeter('gp-api')
+    vi.spyOn(metrics, 'getMeter').mockReturnValue(meter)
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         PeerlyJobResultsService,
@@ -136,15 +172,22 @@ describe('PeerlyJobResultsService', () => {
         { provide: HttpService, useValue: mockDownloadHttp },
       ],
     }).compile()
-
     peerlyResultsService = module.get(PeerlyJobResultsService)
+  })
+
+  afterEach(async () => {
+    vi.mocked(metrics.getMeter).mockRestore()
+    await meterProvider.shutdown()
   })
 
   describe('fetchInboundCdrRows', () => {
     const CDR_LINK = 'https://storage.googleapis.com/cdr-reports-v2/x.csv'
+    const nearCapReplay = process.env.EVENT_LOOP_REPLAY_PEERLY_NEAR_CAP === '1'
+    const replayBytes = nearCapReplay ? 450 * 1024 * 1024 : 61_000_000
+    const replaySize = nearCapReplay ? '450 MiB' : '61 MB'
 
     it.skipIf(!process.env.EVENT_LOOP_REPLAY_LOG).each(['loopback', 'eager'])(
-      'replays a 61 MB Peerly report over %s',
+      `replays a ${replaySize} Peerly report over %s`,
       async (delivery) => {
         mockReportLink(CDR_LINK)
         const sent = { Direction: 'sent', Content: 'x'.repeat(140) }
@@ -155,8 +198,11 @@ describe('PeerlyJobResultsService', () => {
             .split('\n')
             .slice(1)
             .join('\n')
-        const blocks = Math.floor(61_000_000 / block.length)
-        const csv = Buffer.from(CDR_HEADERS.join(',') + block.repeat(blocks))
+        const header = CDR_HEADERS.join(',')
+        const blocks = Math.floor((replayBytes - header.length) / block.length)
+        const csv = Buffer.allocUnsafe(header.length + block.length * blocks)
+        csv.write(header)
+        csv.fill(block, header.length)
         const fetchRows = (body: Readable) => {
           mockDownloadHttp.get.mockReturnValue(of({ data: body }))
           return peerlyResultsService.fetchInboundCdrRows(JOB_ID, WINDOW)
@@ -198,7 +244,8 @@ describe('PeerlyJobResultsService', () => {
             },
             new URL(EVENT_LOOP_REPLAY_PROBE_PATH, origin),
           )
-          expect(csv.length).toBeGreaterThan(60_900_000)
+          expect(csv.length).toBeGreaterThan(replayBytes - block.length)
+          expect(csv.length).toBeLessThanOrEqual(replayBytes)
           expect(rows).toHaveLength(blocks)
           expect(rows[0]?.Content).toBe('synthetic reply')
         } finally {
@@ -239,6 +286,72 @@ describe('PeerlyJobResultsService', () => {
       expect(rows[0]?.From).toBe('13255550101')
       expect(rows[0]?.Content).toBe('STOP')
       expect(rows[0]?.['Media Url']).toBe('')
+      expect(await metricPoints()).toEqual([
+        {
+          name: 'peerly.report.attempts',
+          attributes: { report: 'cdr', outcome: 'complete' },
+          value: 1,
+        },
+        {
+          name: 'peerly.report.body.size',
+          attributes: { report: 'cdr' },
+          value: Buffer.byteLength(cdrCsv),
+        },
+        {
+          name: 'peerly.report.rows',
+          attributes: { report: 'cdr', row_kind: 'input' },
+          value: 3,
+        },
+        {
+          name: 'peerly.report.rows',
+          attributes: { report: 'cdr', row_kind: 'retained' },
+          value: 1,
+        },
+        {
+          name: 'peerly.report.phase.duration',
+          attributes: {
+            report: 'cdr',
+            outcome: 'complete',
+            phase: 'stream_parse',
+          },
+          value: expect.any(Number),
+        },
+      ])
+    })
+
+    it('returns parsed rows if metric initialization throws', async () => {
+      vi.mocked(metrics.getMeter).mockImplementationOnce(() => {
+        throw new Error('Metrics provider unavailable')
+      })
+      mockReportLink(CDR_LINK)
+      mockDownloadHttp.get.mockReturnValue(of({ data: streamOf(cdrCsv) }))
+
+      const rows = await peerlyResultsService.fetchInboundCdrRows(
+        JOB_ID,
+        WINDOW,
+      )
+
+      expect(rows.map((row) => row.Content)).toEqual(['STOP'])
+    })
+
+    it('preserves the report failure if recording a metric throws', async () => {
+      const createCounter = vi.spyOn(meter, 'createCounter').mockReturnValue({
+        add: () => {
+          throw new Error('Metrics recording failed')
+        },
+      })
+      mockPeerlyHttp.get.mockRejectedValue(
+        new AxiosError('Timed out', AxiosError.ETIMEDOUT),
+      )
+
+      try {
+        await expect(
+          peerlyResultsService.fetchInboundCdrRows(JOB_ID, WINDOW),
+        ).rejects.toBeInstanceOf(GatewayTimeoutException)
+        expect(createCounter).toHaveBeenCalled()
+      } finally {
+        createCounter.mockRestore()
+      }
     })
 
     it('strips columns the schema does not model', async () => {
@@ -313,6 +426,22 @@ describe('PeerlyJobResultsService', () => {
       await expect(
         peerlyResultsService.fetchInboundCdrRows(JOB_ID, WINDOW),
       ).rejects.toBeInstanceOf(BadGatewayException)
+      expect(await metricPoints()).toEqual([
+        {
+          name: 'peerly.report.attempts',
+          attributes: { report: 'cdr', outcome: 'failed' },
+          value: 1,
+        },
+        {
+          name: 'peerly.report.phase.duration',
+          attributes: {
+            report: 'cdr',
+            outcome: 'failed',
+            phase: 'stream_parse',
+          },
+          value: expect.any(Number),
+        },
+      ])
     })
 
     it('throws a BadGatewayException when an inbound row is missing expected columns', async () => {
@@ -380,6 +509,22 @@ describe('PeerlyJobResultsService', () => {
       await expect(
         peerlyResultsService.fetchInboundCdrRows(JOB_ID, WINDOW),
       ).rejects.toBeInstanceOf(BadGatewayException)
+      expect(await metricPoints()).toEqual([
+        {
+          name: 'peerly.report.attempts',
+          attributes: { report: 'cdr', outcome: 'capped' },
+          value: 1,
+        },
+        {
+          name: 'peerly.report.phase.duration',
+          attributes: {
+            report: 'cdr',
+            outcome: 'capped',
+            phase: 'stream_parse',
+          },
+          value: expect.any(Number),
+        },
+      ])
     })
   })
 
@@ -397,7 +542,8 @@ describe('PeerlyJobResultsService', () => {
         ],
       )
       mockReportLink('https://ivr-platform-reports.s3.amazonaws.com/x.csv.zip')
-      mockDownloadHttp.get.mockReturnValue(of({ data: await zipOf(qrCsv) }))
+      const archive = await zipOf(qrCsv)
+      mockDownloadHttp.get.mockReturnValue(of({ data: archive }))
 
       const rows = await peerlyResultsService.fetchQuestionResponseRows(
         JOB_ID,
@@ -419,6 +565,41 @@ describe('PeerlyJobResultsService', () => {
       expect(rows[0]?.lead_phone).toBe('13255550101')
       expect(rows[0]?.optout).toBe('true')
       expect(rows[0]).not.toHaveProperty('Do you support Jane?')
+      expect(await metricPoints()).toEqual([
+        {
+          name: 'peerly.report.attempts',
+          attributes: { report: 'question_responses', outcome: 'complete' },
+          value: 1,
+        },
+        {
+          name: 'peerly.report.body.size',
+          attributes: { report: 'question_responses' },
+          value: archive.length,
+        },
+        {
+          name: 'peerly.report.rows',
+          attributes: { report: 'question_responses', row_kind: 'input' },
+          value: 1,
+        },
+        {
+          name: 'peerly.report.phase.duration',
+          attributes: {
+            report: 'question_responses',
+            outcome: 'complete',
+            phase: 'zip_decode',
+          },
+          value: expect.any(Number),
+        },
+        {
+          name: 'peerly.report.phase.duration',
+          attributes: {
+            report: 'question_responses',
+            outcome: 'complete',
+            phase: 'csv_parse',
+          },
+          value: expect.any(Number),
+        },
+      ])
     })
 
     it('sends a per-call timeout and turns off retries when asked', async () => {
@@ -462,6 +643,46 @@ describe('PeerlyJobResultsService', () => {
       await expect(
         peerlyResultsService.fetchQuestionResponseRows(JOB_ID, WINDOW),
       ).rejects.toBeInstanceOf(BadGatewayException)
+      expect(await metricPoints()).toEqual([
+        {
+          name: 'peerly.report.attempts',
+          attributes: { report: 'question_responses', outcome: 'failed' },
+          value: 1,
+        },
+        {
+          name: 'peerly.report.phase.duration',
+          attributes: {
+            report: 'question_responses',
+            outcome: 'failed',
+            phase: 'zip_decode',
+          },
+          value: expect.any(Number),
+        },
+      ])
+    })
+
+    it('counts an Axios download cap as capped without recording a size', async () => {
+      mockReportLink('https://ivr-platform-reports.s3.amazonaws.com/x.csv.zip')
+      mockDownloadHttp.get.mockReturnValue(
+        throwError(
+          () =>
+            new AxiosError(
+              'maxContentLength size of 104857600 exceeded',
+              AxiosError.ERR_BAD_RESPONSE,
+            ),
+        ),
+      )
+
+      await expect(
+        peerlyResultsService.fetchQuestionResponseRows(JOB_ID, WINDOW),
+      ).rejects.toBeInstanceOf(BadGatewayException)
+      expect(await metricPoints()).toEqual([
+        {
+          name: 'peerly.report.attempts',
+          attributes: { report: 'question_responses', outcome: 'capped' },
+          value: 1,
+        },
+      ])
     })
   })
 })

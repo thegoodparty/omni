@@ -4,6 +4,7 @@ import {
   GatewayTimeoutException,
   Injectable,
 } from '@nestjs/common'
+import { metrics } from '@opentelemetry/api'
 import { AxiosError, isAxiosError } from 'axios'
 import csvParser from 'csv-parser'
 import JSZip from 'jszip'
@@ -56,6 +57,50 @@ const CDR_PARSE_BATCH_BYTES = 64 * 1024
 // degrades to extra rows, not to silently dropped replies.
 const PEERLY_CDR_OUTBOUND_DIRECTION = 'sent'
 
+type ReportType = 'cdr' | 'question_responses'
+type ReportPhase = 'stream_parse' | 'zip_decode' | 'csv_parse'
+
+type ReportMeasurement = {
+  capped?: true
+  phasesMs: Partial<Record<ReportPhase, number>>
+  complete?: {
+    bytes: number
+    rows: number
+    retainedRows?: number
+  }
+}
+
+const createReportMetrics = () => {
+  const meter = metrics.getMeter('gp-api')
+  return {
+    attempts: meter.createCounter('peerly.report.attempts', {
+      description: 'Peerly job results report reads by outcome',
+    }),
+    size: meter.createHistogram('peerly.report.body.size', {
+      description: 'Bytes counted against the cap for complete Peerly reports',
+      unit: 'By',
+      advice: {
+        explicitBucketBoundaries: [
+          1, 10, 32, 64, 90, 100, 200, 300, 400, 450, 500,
+        ].map((mib) => mib * 1024 * 1024),
+      },
+    }),
+    rows: meter.createHistogram('peerly.report.rows', {
+      description: 'Input and retained CSV row counts for complete reports',
+      advice: {
+        explicitBucketBoundaries: [0, 100, 1e3, 1e4, 1e5, 5e5, 1e6, 3e6, 1e7],
+      },
+    }),
+    duration: meter.createHistogram('peerly.report.phase.duration', {
+      description: 'Elapsed time by processing phase and report outcome',
+      unit: 'ms',
+      advice: {
+        explicitBucketBoundaries: [10, 50, 100, 250, 1e3, 5e3, 30e3, 60e3],
+      },
+    }),
+  }
+}
+
 const isTimeoutError = (error: Error): boolean =>
   isAxiosError(error) &&
   (error.code === AxiosError.ECONNABORTED ||
@@ -63,6 +108,8 @@ const isTimeoutError = (error: Error): boolean =>
 
 @Injectable()
 export class PeerlyJobResultsService extends PeerlyBaseConfig {
+  private reportMetrics?: ReturnType<typeof createReportMetrics>
+
   constructor(
     protected readonly logger: PinoLogger,
     private readonly peerlyHttpService: PeerlyHttpService,
@@ -80,13 +127,18 @@ export class PeerlyJobResultsService extends PeerlyBaseConfig {
     window: PeerlyReportDateWindow,
   ): Promise<PeerlyCdrCsvRow[]> {
     const context = 'CDR report'
-    const link = await this.fetchReportLink(
-      `/v2/p2p/${jobId}/cdrs`,
-      window,
-      context,
-    )
-    const body = await this.downloadStream(link, context)
-    return this.parseInboundCdrRows(body, context)
+    const measurement: ReportMeasurement = { phasesMs: {} }
+    try {
+      const link = await this.fetchReportLink(
+        `/v2/p2p/${jobId}/cdrs`,
+        window,
+        context,
+      )
+      const body = await this.downloadStream(link, context)
+      return await this.parseInboundCdrRows(body, context, measurement)
+    } finally {
+      this.recordReport('cdr', measurement)
+    }
   }
 
   async fetchQuestionResponseRows(
@@ -95,19 +147,59 @@ export class PeerlyJobResultsService extends PeerlyBaseConfig {
     request?: PeerlyReportRequestOptions,
   ): Promise<PeerlyQuestionResponsesCsvRow[]> {
     const context = 'question responses report'
-    const link = await this.fetchReportLink(
-      `/1to1/jobs/${jobId}/questionresponses`,
-      window,
-      context,
-      request,
-    )
-    const zipBuffer = await this.downloadBuffer(link, context)
-    const csv = await this.unzipSingleCsv(zipBuffer, context)
-    return this.parseRows(
-      await parseCsv(csv),
-      peerlyQuestionResponsesCsvRowSchema,
-      context,
-    )
+    const measurement: ReportMeasurement = { phasesMs: {} }
+    try {
+      const link = await this.fetchReportLink(
+        `/1to1/jobs/${jobId}/questionresponses`,
+        window,
+        context,
+        request,
+      )
+      const zipBuffer = await this.downloadBuffer(link, context, measurement)
+      const decodeStarted = performance.now()
+      let csv: string
+      try {
+        csv = await this.unzipSingleCsv(zipBuffer, context)
+      } finally {
+        measurement.phasesMs.zip_decode = performance.now() - decodeStarted
+      }
+      const parseStarted = performance.now()
+      try {
+        const rows = this.parseRows(
+          await parseCsv(csv),
+          peerlyQuestionResponsesCsvRowSchema,
+          context,
+        )
+        measurement.complete = { bytes: zipBuffer.length, rows: rows.length }
+        return rows
+      } finally {
+        measurement.phasesMs.csv_parse = performance.now() - parseStarted
+      }
+    } finally {
+      this.recordReport('question_responses', measurement)
+    }
+  }
+
+  private recordReport(report: ReportType, measurement: ReportMeasurement) {
+    const { capped, complete } = measurement
+    const outcome = complete ? 'complete' : capped ? 'capped' : 'failed'
+    try {
+      this.reportMetrics ??= createReportMetrics()
+      const { attempts, size, rows, duration } = this.reportMetrics
+      attempts.add(1, { report, outcome })
+      if (complete) {
+        size.record(complete.bytes, { report })
+        rows.record(complete.rows, { report, row_kind: 'input' })
+        if (complete.retainedRows !== undefined) {
+          rows.record(complete.retainedRows, { report, row_kind: 'retained' })
+        }
+      }
+      for (const [phase, durationMs] of Object.entries(measurement.phasesMs)) {
+        duration.record(durationMs, { report, outcome, phase })
+      }
+    } catch (err) {
+      this.logger.error({ err }, 'Failed to record Peerly report metrics')
+    }
   }
 
   private async fetchReportLink(
@@ -201,20 +293,23 @@ export class PeerlyJobResultsService extends PeerlyBaseConfig {
   private async parseInboundCdrRows(
     body: Readable,
     context: string,
+    measurement: ReportMeasurement,
   ): Promise<PeerlyCdrCsvRow[]> {
+    const started = performance.now()
     const inboundRows: PeerlyCdrCsvRow[] = []
     let rowCount = 0
+    let streamedBytes = 0
     // axios does not enforce maxContentLength on a stream response, so the
     // cap is counted here as bytes arrive.
     const batchInput = async function* (
       chunks: AsyncIterable<Buffer | string>,
     ) {
-      let streamedBytes = 0
       let remaining = CDR_PARSE_BATCH_BYTES
       for await (const chunk of chunks) {
         const bytes = typeof chunk === 'string' ? Buffer.from(chunk) : chunk
         streamedBytes += bytes.length
         if (streamedBytes > MAX_CDR_REPORT_BYTES) {
+          measurement.capped = true
           throw new BadGatewayException(
             `Peerly ${context} file exceeds ${MAX_CDR_REPORT_BYTES} bytes`,
           )
@@ -279,11 +374,22 @@ export class PeerlyJobResultsService extends PeerlyBaseConfig {
         `Failed to stream Peerly ${context} file`,
       )
       throw new BadGatewayException(`Failed to download Peerly ${context} file`)
+    } finally {
+      measurement.phasesMs.stream_parse = performance.now() - started
+    }
+    measurement.complete = {
+      bytes: streamedBytes,
+      rows: rowCount,
+      retainedRows: inboundRows.length,
     }
     return inboundRows
   }
 
-  private async downloadBuffer(link: string, context: string): Promise<Buffer> {
+  private async downloadBuffer(
+    link: string,
+    context: string,
+    measurement: ReportMeasurement,
+  ): Promise<Buffer> {
     try {
       const response = await lastValueFrom(
         this.httpService.get<ArrayBuffer>(link, {
@@ -295,6 +401,13 @@ export class PeerlyJobResultsService extends PeerlyBaseConfig {
       )
       return Buffer.from(response.data)
     } catch (error) {
+      if (
+        isAxiosError(error) &&
+        error.code === AxiosError.ERR_BAD_RESPONSE &&
+        error.message === `maxContentLength size of ${MAX_REPORT_SIZE} exceeded`
+      ) {
+        measurement.capped = true
+      }
       // Same signed-URL concern as downloadText: never log the link.
       this.logger.error(
         { message: error instanceof Error ? error.message : String(error) },
