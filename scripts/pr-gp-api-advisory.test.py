@@ -48,6 +48,9 @@ def archive(attempt, shard, scenario):
         replay[1].update(measurements=[], correctness='unknown', timeoutPhase='setup', probes=[])
     if scenario == 'mismatched-replay':
         replay[1]['metadata']['commitSha'] = 'd' * 40
+    if scenario == 'replay-flag':
+        replay[1]['measurements'][0].update(maxGapMs=353.7, elapsedMs=1131.5)
+        replay[1]['durationMs'] = 3527
     if scenario == 'malformed-probes':
         replay[1]['probes'] = [None]
         replay[2]['probes'] = [{'label': [], 'status': 'measured'}]
@@ -156,8 +159,13 @@ class AdvisoryTest(unittest.TestCase):
                  f'HEAD `{HEAD}`')
         self.assertIn(intro, output)
         self.assertIn(intro, body)
-        for text in ('400.0 ms', 'attempt 1, shard 2', 'attempts reviewed: 1, 2', HEAD, TESTED,
-                     'GET /v1/example/:id', 'syntheticSweep', '11.4 ms gap, 400.0 ms elapsed'):
+        for text in ('**Event-loop gap: 400.0 ms** — attempt 1, shard 2',
+                     '**Test:** `src/test/heartbeat.test.ts` · **Test ID:** `-123_1_2`',
+                     '**Gap began:** 20.0 ms after test timing started · **Measured test time:** 411.0 ms',
+                     '**Shard test step:** passed',
+                     '**Overlapped the gap:** HTTP routes: `GET /v1/example/:id` · jobs: `syntheticSweep`',
+                     'attempts reviewed: 1, 2', HEAD, TESTED,
+                     'longest event-loop gap: 11.4 ms · measured workload time: 400.0 ms'):
             self.assertIn(text, output)
             self.assertIn(text, body)
         self.assertNotIn('PRIVATE_', body + output)
@@ -186,6 +194,14 @@ class AdvisoryTest(unittest.TestCase):
             self.assertIn('correctness unknown', output)
             self.assertIn('timed out during setup', output)
 
+    def test_replay_flag_distinguishes_gap_workload_and_total_time(self):
+        self.advisory('replay-flag', 'publish')
+        outputs = [self.watch('replay-flag'), json.loads(self.comments.read_text())[0]['body']]
+        for output in outputs:
+            self.assertIn('**Event-loop gap: 353.7 ms** — attempt 1, Peerly loopback replay', output)
+            self.assertIn('**Measured workload time:** 1,131.5 ms · **Correctness:** passed', output)
+            self.assertIn('**Total replay time (including setup and teardown):** 3,527.0 ms', output)
+
     def test_intentional_skip_differs_from_failed_detection(self):
         self.advisory('missing', 'publish')
         self.advisory('skip', 'publish')
@@ -205,7 +221,7 @@ class AdvisoryTest(unittest.TestCase):
             self.assertIn('400.0 ms', output)
             self.assertIn('Peerly loopback: HTTP probe measurements unavailable.', output)
             self.assertIn('Peerly scheduled sweep: HTTP probe measurements unavailable.', output)
-            self.assertIn('statewide Civic read: 11.4 ms gap', output)
+            self.assertIn('**statewide Civic read:** longest event-loop gap: 11.4 ms', output)
 
     def test_stale_head_or_superseded_same_head_run_cannot_publish(self):
         self.advisory('missing', 'publish')

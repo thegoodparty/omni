@@ -46,7 +46,7 @@ def milliseconds(value):
 
 
 def format_ms(value):
-    return f'{value:.1f} ms' if milliseconds(value) else 'unmeasured'
+    return f'{value:,.1f} ms' if milliseconds(value) else 'unmeasured'
 
 
 def active_run_id(repo, snapshot):
@@ -149,11 +149,13 @@ def heartbeat(report, run_id, attempt, shard, notices, flags, tested_shas):
         task = sample['testId'] if safe_string(sample['testId'], TASK, 64) else 'unavailable'
         routes = [row['name'] for row in gap['routes'] if safe_string(row['name'], ROUTE)]
         jobs = [row['name'] for row in gap['jobs'] if safe_string(row['name'], JOB)]
-        flags.append((duration, f'{source}: `{file}` (test `{task}`), '
-                      f'{format_ms(sample["elapsedMs"])} elapsed, '
-                      f'gap at +{format_ms(gap["startMs"])}; shard test step {verdict}; '
-                      f'HTTP: `{", ".join(routes[:3]) or "none"}`; '
-                      f'jobs: `{", ".join(jobs[:3]) or "none"}`'))
+        flags.append((duration, f'{source}\n'
+                      f'  - **Test:** `{file}` · **Test ID:** `{task}`\n'
+                      f'  - **Gap began:** {format_ms(gap["startMs"])} after test timing started '
+                      f'· **Measured test time:** {format_ms(sample["elapsedMs"])} '
+                      f'· **Shard test step:** {verdict}\n'
+                      f'  - **Overlapped the gap:** HTTP routes: `{", ".join(routes[:3]) or "none"}` '
+                      f'· jobs: `{", ".join(jobs[:3]) or "none"}`'))
     if (report['measurementStatus'] != 'available' or not measured
             or report['summary']['measured'] != measured or report['summary']['flagged'] != count):
         notices.append(f'{source}: heartbeat measurements missing or incomplete.')
@@ -164,7 +166,8 @@ def heartbeat(report, run_id, attempt, shard, notices, flags, tested_shas):
 
 def replay(report, run_id, attempt, heartbeat_sha, notices, flags, results, tested_shas):
     for labels in REPLAYS:
-        prefix = f'attempt {attempt}, {" / ".join(labels)}'
+        name = ' / '.join(labels)
+        prefix = f'attempt {attempt}, {name}'
         cases = [case for case in report if case['labels'] == list(labels)]
         if len(cases) != 1:
             notices.append(f'{prefix}: expected exactly one replay report.')
@@ -184,21 +187,25 @@ def replay(report, run_id, attempt, heartbeat_sha, notices, flags, results, test
         verdict = correctness if correctness in ('passed', 'failed') else 'unknown'
         timeout = case['timeoutPhase']
         phase = timeout if timeout in ('setup', 'workload', 'teardown') else None
-        details = []
+        details = [f'- **Attempt {attempt} · {name}**']
         for row in case['measurements']:
             label, gap = row['label'], row['maxGapMs']
             if label not in labels or not milliseconds(gap) or label in measured:
                 notices.append(f'{prefix}: invalid or duplicate replay measurements.')
                 continue
             measured.add(label)
-            details.append(f'{label}: {format_ms(gap)} gap, {format_ms(row["elapsedMs"])} elapsed')
+            workload_time = format_ms(row['elapsedMs'])
+            details.append(f'  - **{label}:** longest event-loop gap: {format_ms(gap)} '
+                           f'· measured workload time: {workload_time}')
             if gap > THRESHOLD_MS:
-                flags.append((gap, f'attempt {attempt}, {label} replay, '
-                              f'{format_ms(row["elapsedMs"])} elapsed; correctness {verdict}'))
-        details.append(f'correctness {verdict}; {format_ms(case["durationMs"])} total')
+                flags.append((gap, f'attempt {attempt}, {label} replay\n'
+                              f'  - **Measured workload time:** {workload_time} '
+                              f'· **Correctness:** {verdict}'))
+        details.append(f'  - **Correctness:** {verdict} · **Total replay time (including setup and teardown):** '
+                       f'{format_ms(case["durationMs"])}')
         if phase:
-            details.append(f'timed out during {phase}')
-        results.append(f'attempt {attempt}: {"; ".join(details)}')
+            details.append(f'  - Timed out during {phase}.')
+        results.append('\n'.join(details))
         if absent := set(labels) - measured:
             notices.append(f'{prefix}: missing measurements for {", ".join(sorted(absent))}.')
         if verdict != 'passed':
@@ -319,20 +326,20 @@ def summarize(github, run):
         f'Tested commit(s): {", ".join(f"`{sha}`" for sha in sorted(tested_shas)) or "unavailable"}',
     ]
     if flags:
-        body.extend(['', *(
-            f'- **{format_ms(gap)}** — {detail}'
+        body.extend(['', '#### Flagged findings', '', *(
+            f'- **Event-loop gap: {format_ms(gap)}** — {detail}'
             for gap, detail in sorted(flags, reverse=True)[:MAX_DETAILS]
         )])
         if len(flags) > MAX_DETAILS:
             body.append('- More flagged samples are retained in the run artifacts.')
     if notices:
-        body.extend(['', *(f'- {notice}' for notice in notices[:MAX_DETAILS])])
+        body.extend(['', '#### Report and test issues', '', *(f'- {notice}' for notice in notices[:MAX_DETAILS])])
         if len(notices) > MAX_DETAILS:
             body.append('- See the run artifacts and jobs for additional details.')
     if replay_results:
-        body.extend(['', 'Focused replays (see run artifacts for CPU, GC, and HTTP probe timings):', '', *(
-            f'- {detail}' for detail in replay_results[:MAX_DETAILS]
-        )])
+        body.extend(['', '#### Focused replays', '',
+                     'See the run artifacts for CPU, GC, and HTTP probe timings.',
+                     '', *replay_results[:MAX_DETAILS]])
     if flags or notices:
         body.extend([
             '',
