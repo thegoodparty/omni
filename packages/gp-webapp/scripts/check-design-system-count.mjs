@@ -114,7 +114,9 @@ const BASELINES = {
   // -21: Home's task cards, the Campaign Plan empty states and two outreach
   // drawer cards use Card and EmptyState as they ship, and their quiet
   // buttons are Button medium on a phone too (learned.md rule 88).
-  restyledComponents: 277,
+  // -1: the chat input keeps the styleguide's text size, 16px on a phone,
+  // so iPhone stops zooming the page when it is focused.
+  restyledComponents: 276,
 }
 
 const PACKAGE_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
