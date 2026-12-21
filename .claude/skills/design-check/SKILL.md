@@ -25,7 +25,11 @@ Look for four things, and name each finding in plain words, not codes:
    color, type off the scale, a breakpoint other than `lg:`.
 2. **Restyled component:** a styleguide component's look changed from outside
    (`className`, a class constant, `style`). Outside layout is fine.
-3. **Hand-rolled UI** for a job `COMPONENTS.md` has a component for.
+3. **Hand-rolled UI** for a job `COMPONENTS.md` has a component for: a raw
+   element or a div doing a button, field label, card, badge, skeleton,
+   choice group or progress bar, or a hand-drawn message that a request or
+   action failed (`Alert`). An error about one field's value stays next to the
+   field, and a styleguide component used as it ships (a toast) is not this.
 4. **New component or variant** in the styleguide.
 
 Skip what Part 4 or the rulebook already settles. Keep only findings you are
