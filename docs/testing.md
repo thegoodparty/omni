@@ -123,22 +123,31 @@ case, not a production report size estimate.
 The separate **gp-api event-loop advisory** workflow runs from `main` and
 posts a single updateable PR comment for a flag or unavailable data. If it
 already posted a comment, it refreshes it on clean or intentionally skipped
-runs too. Check the HEAD on the comment; the watcher does not depend on it.
+runs too. A flagged comment leads with a possible stall in CI, the number of
+delays over 250 ms, and the longest delay. Each finding labels how long the
+gap lasted, where it began in the measured test, and what overlapped it. Focused
+replays distinguish measured workload time from total replay time, including
+setup and teardown. Check the HEAD on the comment; the watcher does not depend
+on it.
 The run link, tested commit (usually a synthetic merge), and attempt identify
 the evidence. A clean rerun does not clear a first-attempt flag. A missing
 report is unavailable evidence. None of these outcomes changes readiness or
 `Validate (gp-api)`.
 
-For a flag or missing report:
+For a flag or missing report, the agent driving the PR does this triage before
+its handoff. Unresolved findings remain advisory.
 
 1. Open the linked run's shard summary and retained artifacts. Record the raw
    gap and elapsed time, correctness, what is missing, and any timeout phase.
    If artifacts are unavailable, check the test, replay and upload steps.
-2. Re-run the specific test or focused replay at the tested commit and its
-   base, with the same fixture and runner conditions. Use the same-thread CPU
-   and GC measurements and the warmed loopback TTFB and RTT where applicable.
-   If isolation changes the result, compare the isolated case and normal shard
-   load. A route or job overlapping a gap does not establish cause.
+2. Compare the tested commit with its base. If the relevant app, tests,
+   dependencies, and runner configuration are identical, record that. A clean
+   base rerun alone cannot explain a gap from a different run. If relevant inputs
+   changed, rerun the specific test or focused replay at both commits with the
+   same fixture and runner conditions. Use same-thread CPU and GC, and warmed
+   loopback TTFB and RTT where applicable. If isolation changes the result,
+   compare the isolated case and normal shard load. A route or job overlapping
+   a gap does not establish cause.
 3. In the PR handoff, record **Found**, **Checked** and **Unresolved**, with the
    run link and any reproduction evidence. Fix a demonstrated PR regression
    through normal review. If a targeted comparison is inconclusive or cannot

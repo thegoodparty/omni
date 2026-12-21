@@ -46,7 +46,7 @@ def milliseconds(value):
 
 
 def format_ms(value):
-    return f'{value:.1f} ms' if milliseconds(value) else 'unmeasured'
+    return f'{value:,.1f} ms' if milliseconds(value) else 'unmeasured'
 
 
 def active_run_id(repo, snapshot):
@@ -149,11 +149,13 @@ def heartbeat(report, run_id, attempt, shard, notices, flags, tested_shas):
         task = sample['testId'] if safe_string(sample['testId'], TASK, 64) else 'unavailable'
         routes = [row['name'] for row in gap['routes'] if safe_string(row['name'], ROUTE)]
         jobs = [row['name'] for row in gap['jobs'] if safe_string(row['name'], JOB)]
-        flags.append((duration, f'{source}: `{file}` (test `{task}`), '
-                      f'{format_ms(sample["elapsedMs"])} elapsed, '
-                      f'gap at +{format_ms(gap["startMs"])}; shard test step {verdict}; '
-                      f'HTTP: `{", ".join(routes[:3]) or "none"}`; '
-                      f'jobs: `{", ".join(jobs[:3]) or "none"}`'))
+        flags.append((duration, f'{source}\n'
+                      f'  - **Test:** `{file}` · **Test ID:** `{task}`\n'
+                      f'  - **Gap began:** {format_ms(gap["startMs"])} after test timing started '
+                      f'· **Measured test time:** {format_ms(sample["elapsedMs"])} '
+                      f'· **Shard test step:** {verdict}\n'
+                      f'  - **Overlapped the gap:** HTTP routes: `{", ".join(routes[:3]) or "none"}` '
+                      f'· jobs: `{", ".join(jobs[:3]) or "none"}`'))
     if (report['measurementStatus'] != 'available' or not measured
             or report['summary']['measured'] != measured or report['summary']['flagged'] != count):
         notices.append(f'{source}: heartbeat measurements missing or incomplete.')
@@ -164,7 +166,8 @@ def heartbeat(report, run_id, attempt, shard, notices, flags, tested_shas):
 
 def replay(report, run_id, attempt, heartbeat_sha, notices, flags, results, tested_shas):
     for labels in REPLAYS:
-        prefix = f'attempt {attempt}, {" / ".join(labels)}'
+        name = ' / '.join(labels)
+        prefix = f'attempt {attempt}, {name}'
         cases = [case for case in report if case['labels'] == list(labels)]
         if len(cases) != 1:
             notices.append(f'{prefix}: expected exactly one replay report.')
@@ -184,21 +187,25 @@ def replay(report, run_id, attempt, heartbeat_sha, notices, flags, results, test
         verdict = correctness if correctness in ('passed', 'failed') else 'unknown'
         timeout = case['timeoutPhase']
         phase = timeout if timeout in ('setup', 'workload', 'teardown') else None
-        details = []
+        details = [f'- **Attempt {attempt} · {name}**']
         for row in case['measurements']:
             label, gap = row['label'], row['maxGapMs']
             if label not in labels or not milliseconds(gap) or label in measured:
                 notices.append(f'{prefix}: invalid or duplicate replay measurements.')
                 continue
             measured.add(label)
-            details.append(f'{label}: {format_ms(gap)} gap, {format_ms(row["elapsedMs"])} elapsed')
+            workload_time = format_ms(row['elapsedMs'])
+            details.append(f'  - **{label}:** longest event-loop gap: {format_ms(gap)} '
+                           f'· measured workload time: {workload_time}')
             if gap > THRESHOLD_MS:
-                flags.append((gap, f'attempt {attempt}, {label} replay, '
-                              f'{format_ms(row["elapsedMs"])} elapsed; correctness {verdict}'))
-        details.append(f'correctness {verdict}; {format_ms(case["durationMs"])} total')
+                flags.append((gap, f'attempt {attempt}, {label} replay\n'
+                              f'  - **Measured workload time:** {workload_time} '
+                              f'· **Correctness:** {verdict}'))
+        details.append(f'  - **Correctness:** {verdict} · **Total replay time (including setup and teardown):** '
+                       f'{format_ms(case["durationMs"])}')
         if phase:
-            details.append(f'timed out during {phase}')
-        results.append(f'attempt {attempt}: {"; ".join(details)}')
+            details.append(f'  - Timed out during {phase}.')
+        results.append('\n'.join(details))
         if absent := set(labels) - measured:
             notices.append(f'{prefix}: missing measurements for {", ".join(sorted(absent))}.')
         if verdict != 'passed':
@@ -285,47 +292,69 @@ def summarize(github, run):
                     notices.append(f'attempt {attempt}, shard 1: focused replay report unavailable.')
 
     if not expected and skipped and not notices:
-        body = (f'{MARKER}\n### gp-api event-loop advisory\n\n'
+        body = (f'{MARKER}\n### gp-api event-loop checks did not run\n\n'
+                f'gp-api tests were intentionally skipped.\n\n'
                 f'HEAD `{run["head_sha"]}` · [CI run](https://github.com/{github.repo}/actions/runs/{run_id}) '
-                f'· attempt {latest}: gp-api tests were intentionally skipped.')
+                f'· attempt {latest}')
         return 'not applicable', body
 
-    state = 'flagged' if flags else 'unavailable' if notices else 'clean'
-    status = f'{len(flags)} gap(s) over {THRESHOLD_MS} ms'
-    if notices:
-        status += '; measurements or run outcomes need review'
+    if flags:
+        state = 'flagged'
+        title = 'Possible gp-api event-loop stall in CI'
+        delay = 'delay' if len(flags) == 1 else 'delays'
+        longest = max(gap for gap, _ in flags)
+        summary = (f'CI measured {len(flags)} event-loop {delay} over {THRESHOLD_MS} ms, '
+                   f'reaching {format_ms(longest)}.')
+    elif notices:
+        state = 'unavailable'
+        title = 'gp-api event-loop results are incomplete'
+        summary = 'CI could not confirm a clean result. See the missing measurements or test results below.'
+    else:
+        state = 'clean'
+        title = 'No gp-api event-loop stalls flagged in CI'
+        summary = f'CI measured no event-loop delays over {THRESHOLD_MS} ms.'
     body = [
         MARKER,
-        '### gp-api event-loop advisory',
+        f'### {title}',
+        '',
+        f'**{summary}**',
+        '',
+    ]
+    if flags or notices:
+        action = ('Compare the tested commit with its base.' if flags else
+                  'Check the linked CI run for missing measurements or failed steps.')
+        body.extend([
+            f'**Before handing off this PR:** {action} '
+            'Record **Found**, **Checked**, and **Unresolved**. '
+            f'[Triage guide](https://github.com/{github.repo}/blob/main/docs/testing.md#triage-a-gp-api-advisory)',
+            '',
+        ])
+    body.extend([
+        'This advisory does not block merging.',
         '',
         f'HEAD `{run["head_sha"]}` · [CI run](https://github.com/{github.repo}/actions/runs/{run_id}) '
         f'· attempts reviewed: {", ".join(map(str, attempts))}',
         f'Tested commit(s): {", ".join(f"`{sha}`" for sha in sorted(tested_shas)) or "unavailable"}',
-        '',
-        f'**{state.capitalize()}: {status}.**',
-    ]
+    ])
     if flags:
-        body.extend(['', *(
-            f'- **{format_ms(gap)}** — {detail}'
+        body.extend(['', '#### Flagged findings', '', *(
+            f'- **Event-loop gap: {format_ms(gap)}** — {detail}'
             for gap, detail in sorted(flags, reverse=True)[:MAX_DETAILS]
         )])
         if len(flags) > MAX_DETAILS:
             body.append('- More flagged samples are retained in the run artifacts.')
     if notices:
-        body.extend(['', *(f'- {notice}' for notice in notices[:MAX_DETAILS])])
+        body.extend(['', '#### Report and test issues', '', *(f'- {notice}' for notice in notices[:MAX_DETAILS])])
         if len(notices) > MAX_DETAILS:
             body.append('- See the run artifacts and jobs for additional details.')
     if replay_results:
-        body.extend(['', 'Focused replays (see run artifacts for CPU, GC, and HTTP probe timings):', '', *(
-            f'- {detail}' for detail in replay_results[:MAX_DETAILS]
-        )])
+        body.extend(['', '#### Focused replays', '',
+                     'See the run artifacts for CPU, GC, and HTTP probe timings.',
+                     '', *replay_results[:MAX_DETAILS]])
     if flags or notices:
         body.extend([
             '',
-            'Overlap is context, not evidence of cause. Use the '
-            f'[triage guide](https://github.com/{github.repo}/blob/main/docs/testing.md#triage-a-gp-api-advisory) '
-            'to compare the affected test or replay with its tested base, then record what '
-            'you checked and what remains unresolved. A clean rerun does not erase an earlier flag.',
+            'Overlap is context, not evidence of cause. A clean rerun does not erase an earlier flag.',
         ])
     return state, '\n'.join(body)
 
