@@ -1,0 +1,26 @@
+{
+  "name": "@goodparty_org/bifrost",
+  "version": "0.0.0",
+  "private": true,
+  "description": "AI SDK model provider for GoodParty's Bifrost gateway, with rollover-aware retries.",
+  "license": "CC0-1.0",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "smoke": "tsx src/smoke.ts"
+  },
+  "dependencies": {
+    "@ai-sdk/openai-compatible": "^2.0.96",
+    "@ai-sdk/provider": "^3.0.19",
+    "ai": "^6.0.182"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.0",
+    "tsx": "^4.20.6",
+    "vitest": "^5.1.0"
+  }
+}
