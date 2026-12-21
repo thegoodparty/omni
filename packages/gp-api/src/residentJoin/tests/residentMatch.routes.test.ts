@@ -516,6 +516,37 @@ describe('POST /v1/resident-join/match', () => {
     expect(await residentPersonId()).toBeNull()
   })
 
+  // A first name one edit away is still offered when the phone agrees
+  // (`isWorthShowing` passes it through), so the typo clause is the only thing
+  // standing between a near-miss name and a permanent bind to the wrong voter.
+  it('refuses a confirm when the first name is only a typo match, however the phone reads', async () => {
+    const slug = await asResident()
+    await nameCaller('Jane', 'Doe')
+    await verifyPhone('+17185550190')
+    await writeAddress(slug)
+    mockCandidates([
+      phoneCandidate(PERSON_A, {
+        firstNameMatch: 'typo' as FirstNameMatch,
+      }),
+    ])
+    mockPeople([{ id: PERSON_A, firstName: 'John', lastName: 'Doe' }])
+
+    const offered = await match(slug)
+
+    expect(offered.data).toMatchObject({
+      outcome: 'needs_confirmation',
+      confirmable: false,
+    })
+
+    const res = await match(slug, { decision: 'confirm' })
+
+    expect(res.status).toBe(400)
+    expect(res.data.message).toBe(
+      'We can only confirm this match against the phone number you verified',
+    )
+    expect(await residentPersonId()).toBeNull()
+  })
+
   // A tie is not a match however the phone reads: binding the wrong half of a
   // Sr/Jr pair to a write-once `@unique` column locks the right one out.
   it('refuses a confirm on a tied candidate even when the phone agrees', async () => {
