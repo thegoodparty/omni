@@ -211,7 +211,14 @@ def replay(report, run_id, attempt, heartbeat_sha, notices, flags, results, test
             notices.append(f'{prefix}: replay interrupted.')
         if case['malformedProgressLines'] != 0:
             notices.append(f'{prefix}: replay progress incomplete.')
-        probed = {probe.get('label') for probe in case['probes'] if probe.get('status') == 'measured'}
+        probes = case.get('probes')
+        if not isinstance(probes, list) or any(
+            not isinstance(probe, dict) or probe.get('label') not in labels
+            or not isinstance(probe.get('status'), str) for probe in probes
+        ):
+            notices.append(f'{prefix}: HTTP probe measurements unavailable.')
+            continue
+        probed = {probe['label'] for probe in probes if probe['status'] == 'measured'}
         if absent := set(labels) - probed:
             notices.append(f'{prefix}: no overlapping HTTP probe for {", ".join(sorted(absent))}.')
 

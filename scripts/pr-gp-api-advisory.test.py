@@ -27,7 +27,8 @@ def check(run):
 
 
 def archive(attempt, shard, scenario):
-    gap = 400.0 if scenario == 'rerun' and attempt == 1 and shard == 2 else 11.4
+    flagged = scenario in ('rerun', 'malformed-probes') and attempt == 1 and shard == 2
+    gap = 400.0 if flagged else 11.4
     sample = dict(file='src/test/heartbeat.test.ts', testId='-123_1_2',
                   elapsedMs=411, title='PRIVATE_TEST_TITLE',
                   worstGap=dict(durationMs=gap, startMs=20, routes=[
@@ -47,6 +48,9 @@ def archive(attempt, shard, scenario):
         replay[1].update(measurements=[], correctness='unknown', timeoutPhase='setup', probes=[])
     if scenario == 'mismatched-replay':
         replay[1]['metadata']['commitSha'] = 'd' * 40
+    if scenario == 'malformed-probes':
+        replay[1]['probes'] = [None]
+        replay[2]['probes'] = [{'label': [], 'status': 'measured'}]
     with io.BytesIO() as data:
         with zipfile.ZipFile(data, 'w') as bundle:
             bundle.writestr('gp-api-route-heartbeat.json', json.dumps(heartbeat))
@@ -185,6 +189,15 @@ class AdvisoryTest(unittest.TestCase):
         output = self.watch('mismatched-replay')
         self.assertIn('Peerly loopback: replay identity does not match the run.', output)
         self.assertNotIn('d' * 40, output)
+
+    def test_malformed_probes_preserve_other_shard_flags(self):
+        self.advisory('malformed-probes', 'publish')
+        outputs = [self.watch('malformed-probes'), json.loads(self.comments.read_text())[0]['body']]
+        for output in outputs:
+            self.assertIn('400.0 ms', output)
+            self.assertIn('Peerly loopback: HTTP probe measurements unavailable.', output)
+            self.assertIn('Peerly scheduled sweep: HTTP probe measurements unavailable.', output)
+            self.assertIn('statewide Civic read: 11.4 ms gap', output)
 
     def test_stale_head_or_superseded_same_head_run_cannot_publish(self):
         self.advisory('missing', 'publish')
