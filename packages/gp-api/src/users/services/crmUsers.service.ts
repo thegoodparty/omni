@@ -133,7 +133,6 @@ export class CrmUsersService {
   }
 
   private async findCrmContactIdByEmail(email: string) {
-    this.logger.debug({ email }, 'Looking up contact by email:')
     try {
       const searchResultObj =
         await this.hubspot.client.crm.contacts.searchApi.doSearch({
@@ -150,35 +149,24 @@ export class CrmUsersService {
             },
           ],
         })
-      this.logger.debug(searchResultObj, 'Search result:')
       const { total, results } = searchResultObj
 
       const firstResult = results[0]
       if (!total || !firstResult) {
-        throw new Error(`No contacts found for email: ${email}`)
+        return undefined
       }
 
-      const {
-        properties: { email: crmContactEmail },
-      } = firstResult
-      if (crmContactEmail !== email) {
-        // A search-by-email hit whose primary email differs is the merge-
-        // survivor shape: the data team's contact merge folds the searched-
-        // for email in as a secondary email on a contact whose primary email
-        // is now something else. That is a success, not a mismatch — adopt
-        // the survivor rather than falling through to a create that would
-        // 409 against this same contact.
-        this.logger.debug(
-          { email, crmContactEmail, crmContactId: firstResult.id },
-          'CRM contact primary email differs from lookup email (merged contact) — adopting survivor',
-        )
-      }
-
+      // A search-by-email hit whose primary email differs is the merge-
+      // survivor shape: the data team's contact merge folds the searched-
+      // for email in as a secondary email on a contact whose primary email
+      // is now something else. That is a success, not a mismatch — adopt
+      // the survivor rather than falling through to a create that would
+      // 409 against this same contact.
       return firstResult.id
     } catch (e) {
-      this.logger.debug(
-        { e },
-        'could not find contact by email. user has never filled a form!',
+      this.logger.warn(
+        { err: e instanceof Error ? e.message : String(e) },
+        'HubSpot contact lookup failed',
       )
       return undefined
     }
