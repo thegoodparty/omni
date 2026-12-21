@@ -249,6 +249,71 @@ The distortion is not marginal. On `person_profile_completion_request_event_coun
 
 `threshold: 0` rules on a `failed` result are largely immune, since "is anything failing" survives inflation. Ratios, volume floors, and anything quoting an absolute count are not.
 
+## Baseline event-loop stalls per task
+
+Use the existing `nodejs_eventloop_delay_max_seconds` gauge in [Grafana Explore](https://goodparty.grafana.net/explore), datasource `grafanacloud-prom`. [`src/otel.ts`](../src/otel.ts) enables the Node runtime instrumentation in dev and prod and collects once a minute. The [runtime collector](https://github.com/open-telemetry/opentelemetry-js-contrib/blob/instrumentation-runtime-node-v0.31.0/packages/instrumentation-runtime-node/src/metrics/eventLoopDelayCollector.ts) uses Node's 10 ms event-loop timer, reports the maximum since its last reset, and resets only after collecting at least five timer observations. An idle loop still reads around 10 ms. Each task has its own `service_instance_id`. PR previews do not send telemetry to Grafana.
+
+**Maximum and coverage.** Start with a one-hour range and a **5m query step** for the first two expressions (matching the range selectors so every published sample can land in a bucket). Use `{{service_instance_id}}` in the legend, milliseconds for delay, and leave gaps visible. Replace `prod` with `dev` to look at dev separately. Read the maximum and its export coverage together:
+
+```promql
+1000 * max_over_time(nodejs_eventloop_delay_max_seconds{
+  service_name="gp-api", deployment_environment_name="prod", service_instance_id!=""
+}[5m])
+```
+
+```promql
+count_over_time(nodejs_eventloop_delay_max_seconds{
+  service_name="gp-api", deployment_environment_name="prod", service_instance_id!=""
+}[5m])
+```
+
+A steady task usually has five exported samples in a five-minute bucket. To see how many tasks have sent delay telemetry recently, evaluate this separately (1m step for a graph, instant for a current stat):
+
+```promql
+count(present_over_time(nodejs_eventloop_delay_max_seconds{
+  service_name="gp-api", deployment_environment_name="prod", service_instance_id!=""
+}[2m])) or vector(0)
+```
+
+The zero above means **zero reporting tasks**. This query lists tasks with recent OTLP resource telemetry but no recent delay point:
+
+```promql
+present_over_time(target_info{
+  service_name="gp-api", deployment_environment_name="prod", service_instance_id!=""
+}[2m])
+unless on (service_instance_id)
+present_over_time(nodejs_eventloop_delay_max_seconds{
+  service_name="gp-api", deployment_environment_name="prod", service_instance_id!=""
+}[2m])
+```
+
+Compare reporting tasks with ECS running tasks, rollout or replacement events, and ALB target health. `target_info` shares the OTLP pipeline and cannot account for a task that stops exporting entirely. Export counts are **not** counts of fresh Node timer observations: the SDK can carry forward the last gauge value after a collection with too few observations. A delay spike is reported when the task can run its timer and exporter again; a task killed before then may leave a gap and no spike. Sample timestamps are collection times, so look into the preceding export interval when correlating a spike. Existing health probes still cover reachability independently.
+
+**Correlate the same task and time range.** Use `nodejs_eventloop_utilization_ratio` for time the loop was active, `rate(process_cpu_time_seconds_total[5m])` summed by task for CPU cores used, and `increase(v8js_gc_duration_seconds_sum[5m])` summed by task for reported time in GC. Keep the same gp-api and environment filters. For workload volume, use the existing server spans; `target_info` maps their `instance` to the metric's `service_instance_id` and selects the environment:
+
+```promql
+sum by (service_instance_id) (
+  sum by (instance) (
+    rate(traces_spanmetrics_calls_total{
+      service="gp-api", span_kind="SPAN_KIND_SERVER", instance!=""
+    }[5m])
+  )
+  * on (instance) group_left (service_instance_id)
+    max by (instance, service_instance_id) (target_info{
+      service_name="gp-api", deployment_environment_name="prod",
+      service_instance_id!="", instance!=""
+    })
+)
+```
+
+For pg-boss work, replace `span_kind="SPAN_KIND_SERVER"` with `span_name=~"process .+", span_name!~".* __pgboss__.*"`, as in the [background jobs dashboard](https://goodparty.grafana.net/d/gp-api-prod-background-jobs/). These are span completion rates, not counts of work in flight. A task can stop completing spans during a stall and complete them on recovery. Use nearby route and job timing to identify candidates for investigation; a long request can be waiting asynchronously, and overlap alone does not identify what stalled the loop.
+
+**Initial read-only baseline, 2026-12-20 16:00 to 2026-12-21 16:00 UTC.** Production had 1,172 reporting task-buckets over 288 nonoverlapping five-minute windows; 1,153 buckets contained five exports. The per-task bucket maximum was 506 ms at p50, 1,588 ms at p95, and 4,857 ms at its highest. A 1s threshold would have marked 271 of those task-buckets (23%). Four tasks reported in the two-minute availability lookback at 285 of 288 evaluation points; eight reported at the other three. At the largest peak (window ending 00:25 UTC), all four tasks had five exports. The affected task's peak utilization was 90% versus 37–40% on peers, while its server-span completion rate was 7.3/s versus 9.6–9.7/s on peers. Both HTTP and pg-boss span joins returned all four task IDs at that point; the data do not attribute the stall to a specific workload. Dev also returned distinct per-task max series; this distribution is prod-only.
+
+A local check used the same runtime-instrumentation version (0.31.0) and metric SDK (2.12.0), Node 24.24.0 on macOS arm64, and manual collections about 600 ms apart with an in-memory exporter. In five paired trials the same 400 ms elapsed as a synchronous busy loop or an asynchronous timer: maxima were **400.3–408.9 ms** with the block, **11.1–12.5 ms** with the async wait, and **11.1–12.0 ms** in the recovery windows. The initial collection had no delay point; a collection 3 ms after the blocked window repeated its value at a new timestamp in all five trials, confirming why exported sample counts are only a coverage check.
+
+Keep the signal advisory. One day of exported maxima, with missing or recycled observations possible, does not establish which peaks are user-visible or how many unrecovered stalls are missed. Before adding a paging rule, baseline across normal and peak workload, deploys, and verified health/latency impact; check missing-data behavior and compare candidate thresholds and persistence against the existing probe signal.
+
 ## Query cost
 
 The general model -- what Loki bills, why a line filter does not make a query cheaper, and how to bound an ad-hoc query -- lives in `docs/observability.md`. Read it before writing any `type: 'log'` rule. What follows is only the part specific to **alert rules**, which spend that budget on a schedule rather than when a human types something.
