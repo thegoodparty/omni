@@ -3,7 +3,6 @@ import { defineExpectedResultEvalSuite } from '@goodparty_org/judge'
 import { expect } from 'vitest'
 import { z } from 'zod'
 import {
-  componentCatalogPath,
   designFindingKinds,
   designReviewer,
   designReviewInstructions,
@@ -23,6 +22,7 @@ const cases = z
       pr: z.number().int().positive(),
       head: sha,
       base: sha.optional(),
+      rulesSha: sha,
       verdict: z.enum(['would_block', 'would_allow', 'out_of_scope']),
       why: z.string().min(1),
       mustFind: z
@@ -80,18 +80,14 @@ export default defineExpectedResultEvalSuite<
   EvalOutput
 >('design_review', {
   run: async (input: EvalCase, { annotate }) => {
-    const { head } = input
+    const { head, rulesSha } = input
     const base = input.base ?? git(['rev-parse', `${head}^1`]).trim()
     const refs = { base, head }
-    const hasCatalog =
-      git(['ls-tree', base, '--', componentCatalogPath]).length > 0
     const rules = designReviewRules((path) =>
-      path === componentCatalogPath && !hasCatalog
-        ? ''
-        : git(['show', `${base}:${path}`]),
+      git(['show', `${rulesSha}:${path}`]),
     )
     const reviewDate = new Date(
-      git(['show', '-s', '--format=%cI', head]).trim(),
+      git(['show', '-s', '--format=%cI', rulesSha]).trim(),
     )
       .toISOString()
       .slice(0, 10)
@@ -143,7 +139,7 @@ export default defineExpectedResultEvalSuite<
     const metadata = {
       pr: input.pr,
       ...refs,
-      rulesSha: base,
+      rulesSha,
       reviewDate,
       reviewerSha: process.env.GITHUB_SHA,
       model: `bedrock/${modelId}`,
