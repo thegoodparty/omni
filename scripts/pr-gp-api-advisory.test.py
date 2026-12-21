@@ -150,6 +150,12 @@ class AdvisoryTest(unittest.TestCase):
         comments = json.loads(self.comments.read_text())
         self.assertEqual(len(comments), 1)
         body = comments[0]['body']
+        intro = ('### Possible gp-api event-loop stall in CI\n\n'
+                 '**CI measured 1 event-loop delay over 250 ms, reaching 400.0 ms.**\n\n'
+                 'This advisory does not block merging.\n\n'
+                 f'HEAD `{HEAD}`')
+        self.assertIn(intro, output)
+        self.assertIn(intro, body)
         for text in ('400.0 ms', 'attempt 1, shard 2', 'attempts reviewed: 1, 2', HEAD, TESTED,
                      'GET /v1/example/:id', 'syntheticSweep', '11.4 ms gap, 400.0 ms elapsed'):
             self.assertIn(text, output)
@@ -166,13 +172,15 @@ class AdvisoryTest(unittest.TestCase):
         self.advisory('clean', 'publish')
         comments = json.loads(self.comments.read_text())
         self.assertEqual(len(comments), 1)
-        self.assertIn('Clean: 0 gap(s)', comments[0]['body'])
+        self.assertIn('No gp-api event-loop stalls flagged in CI', comments[0]['body'])
+        self.assertIn('CI measured no event-loop delays over 250 ms.', comments[0]['body'])
         self.assertIn('advisory: clean', self.watch('clean'))
 
     def test_missing_artifact_and_setup_timeout_stay_advisory(self):
         self.advisory('missing', 'publish')
         outputs = [self.watch('missing'), json.loads(self.comments.read_text())[0]['body']]
         for output in outputs:
+            self.assertIn('gp-api event-loop results are incomplete', output)
             self.assertIn('shard 3: heartbeat report unavailable', output)
             self.assertIn('Peerly loopback: missing measurements', output)
             self.assertIn('correctness unknown', output)

@@ -285,24 +285,38 @@ def summarize(github, run):
                     notices.append(f'attempt {attempt}, shard 1: focused replay report unavailable.')
 
     if not expected and skipped and not notices:
-        body = (f'{MARKER}\n### gp-api event-loop advisory\n\n'
+        body = (f'{MARKER}\n### gp-api event-loop checks did not run\n\n'
+                f'gp-api tests were intentionally skipped.\n\n'
                 f'HEAD `{run["head_sha"]}` · [CI run](https://github.com/{github.repo}/actions/runs/{run_id}) '
-                f'· attempt {latest}: gp-api tests were intentionally skipped.')
+                f'· attempt {latest}')
         return 'not applicable', body
 
-    state = 'flagged' if flags else 'unavailable' if notices else 'clean'
-    status = f'{len(flags)} gap(s) over {THRESHOLD_MS} ms'
-    if notices:
-        status += '; measurements or run outcomes need review'
+    if flags:
+        state = 'flagged'
+        title = 'Possible gp-api event-loop stall in CI'
+        delay = 'delay' if len(flags) == 1 else 'delays'
+        longest = max(gap for gap, _ in flags)
+        summary = (f'CI measured {len(flags)} event-loop {delay} over {THRESHOLD_MS} ms, '
+                   f'reaching {format_ms(longest)}.')
+    elif notices:
+        state = 'unavailable'
+        title = 'gp-api event-loop results are incomplete'
+        summary = 'CI could not confirm a clean result. See the missing measurements or test results below.'
+    else:
+        state = 'clean'
+        title = 'No gp-api event-loop stalls flagged in CI'
+        summary = f'CI measured no event-loop delays over {THRESHOLD_MS} ms.'
     body = [
         MARKER,
-        '### gp-api event-loop advisory',
+        f'### {title}',
+        '',
+        f'**{summary}**',
+        '',
+        'This advisory does not block merging.',
         '',
         f'HEAD `{run["head_sha"]}` · [CI run](https://github.com/{github.repo}/actions/runs/{run_id}) '
         f'· attempts reviewed: {", ".join(map(str, attempts))}',
         f'Tested commit(s): {", ".join(f"`{sha}`" for sha in sorted(tested_shas)) or "unavailable"}',
-        '',
-        f'**{state.capitalize()}: {status}.**',
     ]
     if flags:
         body.extend(['', *(

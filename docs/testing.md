@@ -117,7 +117,9 @@ cap and row validation still apply.
 The separate **gp-api event-loop advisory** workflow runs from `main` and
 posts a single updateable PR comment for a flag or unavailable data. If it
 already posted a comment, it refreshes it on clean or intentionally skipped
-runs too. Check the HEAD on the comment; the watcher does not depend on it.
+runs too. A flagged comment leads with a possible stall in CI, the number of
+delays over 250 ms, and the longest delay. Check the HEAD on the comment; the
+watcher does not depend on it.
 The run link, tested commit (usually a synthetic merge), and attempt identify
 the evidence. A clean rerun does not clear a first-attempt flag. A missing
 report is unavailable evidence. None of these outcomes changes readiness or
