@@ -317,9 +317,7 @@ describe('NextTaskCard election result question', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'I won' }))
     expect(question.answerWon).toHaveBeenCalled()
-    await userEvent.click(
-      screen.getByRole('button', { name: "Results aren't final yet" }),
-    )
+    await userEvent.click(screen.getByRole('button', { name: 'No results' }))
     expect(question.snooze).toHaveBeenCalled()
   })
 

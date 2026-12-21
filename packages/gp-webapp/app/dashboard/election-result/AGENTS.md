@@ -37,8 +37,9 @@ ask while it holds; answering either saves `wonGeneral`, which closes both.
 - Home also leads its card deck with `campaign-manager/ElectionResultHomeCard.tsx`
   while the question is open, so it survives closing the chat: the question,
   "Your election was on {day}. Tell me how it went so I can help with what's
-  next." (`HOME_CARD_COPY`), and I won, I didn't win, Results aren't final
-  yet in place of the task buttons. On the next-task Home, `NextTaskCard`
+  next." (`HOME_CARD_COPY`), and I won, I didn't win, No results (the
+  same snooze, shortened so the two fit one row on a phone) in place of the
+  task buttons. On the next-task Home, `NextTaskCard`
   (`surface="manager"`) draws it in front of the tasks with the task layers
   behind and the `electionResult` headline, "You ran a great campaign"; the plan
   never shows it. The legacy Home puts it first in `CampaignManagerTasks`. It reads the chat

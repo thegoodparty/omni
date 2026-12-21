@@ -314,9 +314,7 @@ describe('the Home card asks while the question is open', () => {
 
   it('goes away for 3 days when results are not final', async () => {
     renderHome()
-    fireEvent.click(
-      await screen.findByRole('button', { name: "Results aren't final yet" }),
-    )
+    fireEvent.click(await screen.findByRole('button', { name: 'No results' }))
 
     await waitFor(() => expect(card()).toBeNull())
     expect(

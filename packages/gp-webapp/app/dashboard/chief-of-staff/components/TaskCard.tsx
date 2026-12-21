@@ -69,7 +69,7 @@ export default function TaskCard({
   return (
     <Card
       className={cn(
-        'gap-3 rounded-2xl border border-grayscale-300 p-4 shadow-sm transition-colors lg:p-6',
+        'gap-3 p-4 transition-colors lg:p-6',
         gradient && 'bg-gradient-to-b from-primary/5 to-card',
       )}
     >
@@ -129,34 +129,40 @@ export default function TaskCard({
             </Button>
           ))}
         {onComplete && (
-          <button
+          <Button
             type="button"
+            variant="ghostMuted"
+            size="small"
             onClick={onComplete}
             disabled={completeDisabled}
-            className="self-center text-sm font-medium text-muted-foreground underline-offset-4 hover:underline disabled:opacity-50"
+            className="self-center"
           >
             Mark done
-          </button>
+          </Button>
         )}
         {onSkip && (
-          <button
+          <Button
             type="button"
+            variant="ghostMuted"
+            size="small"
             onClick={onSkip}
             disabled={skipDisabled}
-            className="self-center text-sm font-medium text-muted-foreground underline-offset-4 hover:underline disabled:opacity-50"
+            className="self-center"
           >
             Skip
-          </button>
+          </Button>
         )}
         {onRestore && (
-          <button
+          <Button
             type="button"
+            variant="ghostMuted"
+            size="small"
             onClick={onRestore}
             disabled={restoreDisabled}
-            className="self-center text-sm font-medium text-muted-foreground underline-offset-4 hover:underline disabled:opacity-50"
+            className="self-center"
           >
             Bring it back
-          </button>
+          </Button>
         )}
       </div>
     </Card>

@@ -13,9 +13,9 @@ import { electionDateOf } from '../election-result/electionResultQuestion'
 import { useCampaignManagerChat } from './CampaignManagerChatProvider'
 import type { ElectionResultChat } from './useElectionResultChat'
 
-// Home's quiet buttons: they share one row on a phone, like the deck's.
-const QUIET_ON_PHONE =
-  'max-sm:flex-1 max-sm:h-8 max-sm:px-4 max-sm:py-2 max-sm:text-sm'
+// The two quiet buttons share the row under the primary on a phone, like the
+// Win next task card's (learned.md rule 88).
+const QUIET_ON_PHONE = 'max-sm:flex-1'
 
 // "Did you win?" as the first card in Home's deck, while the question is
 // open. Home is spared the election result page's redirect so the chat can
@@ -55,10 +55,7 @@ const QuestionCard = ({
 
   return (
     <Card
-      className={cn(
-        'relative min-h-20 gap-0 rounded-2xl border-components-input-border py-0',
-        className,
-      )}
+      className={cn('relative min-h-20 gap-0 py-0', className)}
       data-testid="election-result-home-card"
     >
       <div className="flex flex-col gap-1 px-6 py-5">
@@ -80,7 +77,7 @@ const QuestionCard = ({
           >
             {HOME_CARD_COPY.won}
           </Button>
-          <div className="flex items-center gap-2 max-sm:mt-2 sm:contents">
+          <div className="flex flex-wrap items-center gap-2 sm:contents">
             <Button
               type="button"
               variant="outline"
