@@ -734,8 +734,8 @@ export class PhoneBankingListService extends createPrismaBase(
 
     const { districtId, dataset } =
       await this.contacts.resolveEligibleDistrict(organization)
-    try {
-      const { people } = await this.voterQuery.findPeople(
+    const query = () =>
+      this.voterQuery.findPeople(
         ListPeopleDTO.create({
           districtId,
           filters: { id: { in: personIds } },
@@ -746,20 +746,25 @@ export class PhoneBankingListService extends createPrismaBase(
         }),
         dataset,
       )
-      return new Map(people.map((person) => [person.id, person]))
-    } catch (err) {
-      // A 504 from the 10-second inline wait is queue shedding, not a bad
-      // list. The frozen entries carry the dial number and each person's
-      // name, so render them with null live fields instead of failing the
-      // whole GET. A 502 (warehouse unreachable) and a 500 still fail.
-      if (isVoterQueryTimeout(err)) {
+
+    // A 504 from the 10-second inline wait is usually queue time, not a bad
+    // list: the read that timed out on 19 December 2026 loaded in 2.55s on
+    // retry. Retry once, then render the frozen entries (dial number and
+    // names) with null live fields rather than failing the whole GET. A 502
+    // (warehouse unreachable) and a 500 still fail.
+    for (let attempt = 1; ; attempt++) {
+      try {
+        const { people } = await query()
+        return new Map(people.map((person) => [person.id, person]))
+      } catch (err) {
+        if (!isVoterQueryTimeout(err)) throw err
+        if (attempt < 2) continue
         this.logger.warn(
           { personCount: personIds.length, districtId },
-          'Phone-banking live voter refresh timed out; serving frozen snapshot',
+          'Phone-banking live voter refresh timed out twice; serving frozen snapshot',
         )
         return new Map()
       }
-      throw err
     }
   }
 

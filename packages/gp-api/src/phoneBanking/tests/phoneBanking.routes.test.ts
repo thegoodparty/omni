@@ -85,6 +85,13 @@ const mockPeoplePage = (people: Person[]) =>
     .spyOn(service.app.get(VoterQueryService), 'findPeople')
     .mockResolvedValue({ pagination: PEOPLE_PAGINATION, people })
 
+const voterTimeout = () =>
+  new GatewayTimeoutException({
+    message:
+      'The voter query took too long to run. Narrow the audience and try again.',
+    errorCode: VOTER_QUERY_TIMEOUT_ERROR_CODE,
+  })
+
 describe('phone banking routes', () => {
   let orgSlug: string
   let campaign: Campaign
@@ -986,7 +993,41 @@ describe('phone banking routes', () => {
       })
     })
 
-    it('returns the frozen snapshot when the live voter refresh times out', async () => {
+    it('retries a timed-out live voter refresh once and serves live details', async () => {
+      const personId = randomUUID()
+      mockPeoplePage([
+        fakePerson({
+          id: personId,
+          firstName: 'Retry',
+          lastName: 'Row',
+          cellPhone: '3075559997',
+        }),
+      ])
+      const build = await service.client.post(
+        '/v1/phone-banking/lists',
+        buildBody(),
+        orgHeaders(),
+      )
+      const listId = build.data.id
+
+      const findPeople = vi.spyOn(
+        service.app.get(VoterQueryService),
+        'findPeople',
+      )
+      findPeople.mockClear()
+      findPeople.mockRejectedValueOnce(voterTimeout())
+
+      const res = await service.client.get(
+        `/v1/phone-banking/lists/${listId}`,
+        orgHeaders(),
+      )
+
+      expect(res.status).toBe(200)
+      expect(findPeople).toHaveBeenCalledTimes(2)
+      expect(res.data.entries[0]?.persons[0]?.cellPhone).toBe('3075559997')
+    })
+
+    it('returns the frozen snapshot when the live voter refresh times out twice', async () => {
       const personId = randomUUID()
       mockPeoplePage([
         fakePerson({
@@ -1003,16 +1044,9 @@ describe('phone banking routes', () => {
       )
       const listId = build.data.id
 
-      vi.spyOn(
-        service.app.get(VoterQueryService),
-        'findPeople',
-      ).mockRejectedValueOnce(
-        new GatewayTimeoutException({
-          message:
-            'The voter query took too long to run. Narrow the audience and try again.',
-          errorCode: VOTER_QUERY_TIMEOUT_ERROR_CODE,
-        }),
-      )
+      vi.spyOn(service.app.get(VoterQueryService), 'findPeople')
+        .mockRejectedValueOnce(voterTimeout())
+        .mockRejectedValueOnce(voterTimeout())
 
       const res = await service.client.get(
         `/v1/phone-banking/lists/${listId}`,
