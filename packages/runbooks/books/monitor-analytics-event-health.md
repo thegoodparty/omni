@@ -27,15 +27,16 @@ skill's "latest run" download may pick it up; that is fine.
 - **Auth**: Databricks OAuth via the SDK profile in `~/.databrickscfg` (`databricks auth login`).
   Set `DATABRICKS_HTTP_PATH` in `scripts/.env` and pick the profile with
   `DATABRICKS_CONFIG_PROFILE` if it is not the default. No PAT — the backfill shares this path.
-- **`GP_DATA_PLATFORM_READ_TOKEN`** (DATA-2421): a read-only Contents token on
-  `thegoodparty/gp-data-platform`, in 1Password under `Product-Analytics` / "GP Data
-  Platform Read Token". `sem_anchors.py` uses it to read that repo's `sem_*.yml` over the
+- **`GP_DATA_PLATFORM_READ_TOKEN`** (DATA-2421): any GitHub token that can read
+  `thegoodparty/gp-data-platform`. That repo is public, so the scheduled workflow passes
+  its own `github.token`, minted fresh each run, and no personal token. `sem_anchors.py` uses it to read that repo's `sem_*.yml` over the
   GitHub API — the semantic layer this monitor derives its OKR watch set from. Without
   it, every OKR dormancy check (the latch, the qualified legs, the registry
   alignment check) disables itself for the run, and the digest says so with a red "OKR
-  dormancy checks degraded" line rather than failing. A laptop run without the token
-  now reads the sem files through the reviewer's own `gh` auth first, so it degrades
-  only when that also has no access. `sem_anchors.py refresh-vendored` writes a committed
+  dormancy checks degraded" line. The monitor itself still finishes and posts, but the
+  workflow's gate step then fails the run, and the Slack failure notice names the cause.
+  A laptop run without the variable reads the sem files through the reviewer's own `gh`
+  auth, so it degrades only when that also has no access. `sem_anchors.py refresh-vendored` writes a committed
   copy to `instrumentation_data/sem/` on every Monday/Thursday run; the pre-merge
   **Analytics Intent** check reads only that copy, as it stands
   at the PR's merge base, never the network, so a PR check stays fast and a PR cannot edit
