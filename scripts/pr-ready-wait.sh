@@ -5,6 +5,7 @@ trap 'echo "PR watcher could not read GitHub state; see the error above." >&2; e
 usage='usage: scripts/pr-ready-wait.sh <pr> [--sha <full-sha>] [--trigger] [--timeout <minutes>]
 
 Watches CI, Delegate, and merge conflicts together for one Omni PR commit.
+Reports the gp-api event-loop advisory without changing the readiness result.
 
   --sha       require this HEAD instead of pinning the first HEAD seen
   --trigger   request Delegate on a new HEAD after a fix; omit on first push
@@ -174,6 +175,9 @@ while :; do
   if [ "$APPROVED" = 1 ] && [ "$MERGEABLE" = MERGEABLE ] && [ "$MERGE_STATE" = CLEAN ] \
     && jq -e 'any(.[]; .bucket == "pass") and all(.[]; .bucket == "pass" or .bucket == "skip")' <<<"$CHECKS" >/dev/null; then
     echo "#$PR is ready at $SHORT: Delegate approved, all checks green, and no merge conflicts. $URL"
+    if ! python3 "$(dirname "$0")/pr-gp-api-advisory.py" watch "$REPO" --head "$SHA" <<<"$SNAPSHOT"; then
+      echo 'gp-api event-loop advisory: unavailable; inspect CI artifacts.'
+    fi
     exit 0
   fi
 

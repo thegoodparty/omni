@@ -17,7 +17,8 @@ unless the user explicitly names this PR and asks you to merge it.
    the verification steps in each touched package's `AGENTS.md`, addressing
    npm workspaces by path (`npm run <script> -w packages/<dir>`). Run this
    pre-flight before opening, resuming, or pushing fixes. For changes to the
-   watcher itself, run `bash scripts/pr-ready-wait.test.sh`. If pre-flight
+   watcher or its advisory, run `bash scripts/pr-ready-wait.test.sh` and
+   `python3 scripts/pr-gp-api-advisory.test.py`. If pre-flight
    fails, show what failed and ask whether to fix it or proceed if unrelated.
 3. If `gh pr view --json number,url` shows an open PR, attach to it. Otherwise
    push and `gh pr create --base main`. Explain **why**, not what, in the body.
@@ -59,6 +60,18 @@ set or unknown mergeability is not success. The watch gives Delegate up to 20 mi
 | `6` | Triage the failing CI jobs using the printed links. |
 | `7` | Fetch `main` and resolve conflicts on the PR branch. Escalate if resolution requires choosing between competing behavior changes. Never push to `main`. |
 | `8` | Read the error. If a GitHub read failed transiently, resume on the same HEAD without re-requesting review. Otherwise report what the watcher could not verify. |
+
+## Handle the gp-api advisory
+
+The watcher reports the same-HEAD gp-api event-loop advisory directly from CI
+artifacts. Use this result even if the PR comment is absent or still shows an
+older HEAD. For a flag or unavailable report, read the linked run and make one
+targeted test or replay comparison against its tested base when feasible. See
+[Triage a gp-api advisory](../../../docs/testing.md#triage-a-gp-api-advisory).
+Report **Found**, **Checked**, and **Unresolved** in the PR handoff, with the run
+link. An overlap or clean rerun alone is inconclusive. Fix a demonstrated PR
+regression through normal review; advisory outcomes and unfinished
+investigations do not change readiness.
 
 ## Fix and repeat
 

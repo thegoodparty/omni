@@ -1,0 +1,58 @@
+name: gp-api event-loop advisory
+
+on:
+  workflow_run:
+    workflows: [gp-api]
+    types: [completed]
+
+permissions:
+  actions: read
+  contents: read
+  pull-requests: read
+
+jobs:
+  resolve:
+    if: github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      pr: ${{ steps.target.outputs.pr }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Resolve current PR
+        id: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          pr=$(python3 scripts/pr-gp-api-advisory.py resolve "$GITHUB_REPOSITORY" "$RUN_ID" --attempt "$ATTEMPT")
+          printf 'pr=%s\n' "$pr" >> "$GITHUB_OUTPUT"
+
+  publish:
+    if: needs.resolve.outputs.pr != ''
+    needs: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: write
+    concurrency:
+      group: gp-api-advisory-${{ needs.resolve.outputs.pr }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Upsert current advisory
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ needs.resolve.outputs.pr }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: python3 scripts/pr-gp-api-advisory.py publish "$GITHUB_REPOSITORY" "$RUN_ID" --attempt "$ATTEMPT" --pr "$PR"
