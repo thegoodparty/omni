@@ -1,3 +1,4 @@
+import { APICallError } from '@ai-sdk/provider'
 import { describe, expect, it } from 'vitest'
 import {
   createRetryingFetch,
@@ -108,7 +109,7 @@ describe('createRetryingFetch', () => {
     expect(calls).toEqual([0, 10_000])
   })
 
-  it('returns the last 503 when the deadline passes', async () => {
+  it('throws a non-retryable error when the deadline passes on a 503', async () => {
     const clock = clockAndSleep()
     let attempts = 0
     const retrying = createRetryingFetch({
@@ -121,13 +122,17 @@ describe('createRetryingFetch', () => {
       probe: async () => false,
       ...clock,
     })
-    const result = await retrying('https://gateway.test/v1/chat/completions')
-    expect(result.status).toBe(503)
+    const error = await retrying(
+      'https://gateway.test/v1/chat/completions',
+    ).catch((thrown: unknown) => thrown)
+    expect(APICallError.isInstance(error)).toBe(true)
+    expect(APICallError.isInstance(error) && error.isRetryable).toBe(false)
+    expect(APICallError.isInstance(error) && error.statusCode).toBe(503)
     expect(clock.now()).toBe(12_000)
     expect(attempts).toBe(1)
   })
 
-  it('retries an unreachable gateway and throws the last error on deadline', async () => {
+  it('retries an unreachable gateway and throws a non-retryable error on deadline', async () => {
     const clock = clockAndSleep()
     const error = new TypeError('fetch failed', {
       cause: Object.assign(new Error('connect ECONNREFUSED'), {
@@ -143,9 +148,14 @@ describe('createRetryingFetch', () => {
       probe: async () => false,
       ...clock,
     })
-    await expect(
-      retrying('https://gateway.test/v1/chat/completions'),
-    ).rejects.toBe(error)
+    const thrown = await retrying(
+      'https://gateway.test/v1/chat/completions',
+    ).catch((caught: unknown) => caught)
+    expect(APICallError.isInstance(thrown)).toBe(true)
+    expect(APICallError.isInstance(thrown) && thrown.isRetryable).toBe(false)
+    expect(APICallError.isInstance(thrown) && thrown.message).toMatch(
+      /ECONNREFUSED/,
+    )
   })
 
   it('never retries a refused key or an exhausted budget', async () => {

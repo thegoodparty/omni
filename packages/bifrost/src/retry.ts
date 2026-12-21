@@ -1,3 +1,5 @@
+import { APICallError } from '@ai-sdk/provider'
+
 export const DEFAULT_BIFROST_BASE_URL =
   'https://bifrost.workbench.goodparty.org/v1'
 
@@ -133,30 +135,62 @@ export const createRetryingFetch = (options: RetryingFetchOptions) => {
     }
   }
 
+  const urlOf = (input: Parameters<typeof fetch>[0]): string =>
+    typeof input === 'string'
+      ? input
+      : input instanceof URL
+        ? input.toString()
+        : input.url
+
+  // The AI SDK retries a retryable error itself, and a 503 or a network error
+  // is retryable to it, so handing either one back would start a whole new
+  // deadline per attempt. After ours expires the error has to be one the SDK
+  // will not retry. Any cause carrying a network code is re-marked retryable
+  // by the SDK, which is why the detail lives in the message and not in cause.
+  const exhausted = (
+    url: string,
+    init: RequestInit | undefined,
+    last: { response?: Response; error?: unknown },
+  ) => {
+    if (last.response !== undefined) {
+      return new APICallError({
+        message: `Bifrost answered ${last.response.status} for ${deadlineMs}ms`,
+        url,
+        requestBodyValues: init?.body,
+        statusCode: last.response.status,
+        isRetryable: false,
+      })
+    }
+    return new APICallError({
+      message: `Bifrost unreachable for ${deadlineMs}ms: ${describe(last.error)}`,
+      url,
+      requestBodyValues: init?.body,
+      isRetryable: false,
+    })
+  }
+
   const retryingFetch: typeof fetch = async (input, init) => {
     const signal = init?.signal
     const deadline = now() + deadlineMs
-    let lastResponse: Response | undefined
-    let lastError: unknown
+    const last: { response?: Response; error?: unknown } = {}
 
     for (;;) {
       try {
         const response = await inner(input, init)
         if (response.ok || !statusFailure(response.status)) return response
-        lastResponse = response
-        lastError = undefined
+        last.response = response
+        last.error = undefined
       } catch (error) {
         if (aborted(signal)) throw error
         if (!transportFailure(error)) throw error
-        lastResponse = undefined
-        lastError = error
+        last.response = undefined
+        last.error = error
       }
 
       const healthy = await waitForGateway(deadline, signal)
       if (aborted(signal)) throw signal?.reason ?? new Error('aborted')
       if (healthy) continue
-      if (lastResponse !== undefined) return lastResponse
-      throw lastError
+      throw exhausted(urlOf(input), init, last)
     }
   }
 

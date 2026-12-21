@@ -8,7 +8,9 @@ const DEFAULT_SMOKE_MODEL =
   'fireworks/accounts/fireworks/models/deepseek-v4p1-flash-1214-us'
 
 const main = async () => {
-  const model = process.env.BIFROST_SMOKE_MODEL ?? DEFAULT_SMOKE_MODEL
+  // The workflow sets BIFROST_SMOKE_MODEL from an input that is blank whenever
+  // nobody named a model, and a blank id would go to the gateway as the model.
+  const model = process.env.BIFROST_SMOKE_MODEL?.trim() || DEFAULT_SMOKE_MODEL
   const gateway = createBifrost()
   const startedAt = Date.now()
   const { text, usage } = await generateText({

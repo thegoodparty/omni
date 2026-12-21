@@ -99,6 +99,34 @@ describe('createBifrost', () => {
     expect(calls).toBe(2)
   })
 
+  it('makes one attempt past the deadline, because the SDK must not restart the wait', async () => {
+    let now = 0
+    let calls = 0
+    const gateway = createBifrost({
+      apiKey: 'vk_test',
+      deadlineMs: 12_000,
+      now: () => now,
+      sleep: async (ms) => {
+        now += ms
+      },
+      probe: async () => false,
+      fetch: async () => {
+        calls++
+        return new Response('', { status: 503 })
+      },
+    })
+    await expect(
+      generateText({
+        model: gateway.languageModel(
+          'fireworks/accounts/fireworks/models/deepseek-v4p1-flash-1214-us',
+        ),
+        prompt: 'say hi',
+      }),
+    ).rejects.toThrow(/Bifrost answered 503/)
+    expect(calls).toBe(1)
+    expect(now).toBe(12_000)
+  })
+
   it('fails at once on a 401 rather than waiting', async () => {
     let probes = 0
     const gateway = createBifrost({

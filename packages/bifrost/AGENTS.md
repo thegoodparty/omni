@@ -22,7 +22,10 @@ never published. The gateway itself and its virtual keys belong to
   route (probed every 5s, green exactly when inference works again) and retries
   until a deadline of 4 minutes. Anything else is thrown on its first attempt:
   `401`/`403` need a re-minted key, `402` is an exhausted budget, and `429` and
-  other `5xx` are the AI SDK's own retries' business, not a rollover.
+  other `5xx` are the AI SDK's own retries' business, not a rollover. When the
+  deadline passes the wrapper throws an `APICallError` with `isRetryable: false`,
+  because the SDK would otherwise retry a 503 or a network error and start a
+  fresh 4-minute wait per attempt.
 
 ## Using it
 
