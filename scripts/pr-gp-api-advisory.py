@@ -240,7 +240,10 @@ def summarize(github, run):
             notices.append(f'attempt {attempt}: job status unavailable.')
         shards = {job['name']: job for job in jobs}
         attempt_shards = [shards.get(f'Test (shard {shard})') for shard in SHARDS]
-        if attempt == 1 and all(job and job['conclusion'] == 'skipped' for job in attempt_shards):
+        # GitHub keeps the unevaluated name when the matrix is skipped entirely.
+        matrix_skipped = (shards.get('Test (shard ${{ matrix.shard }})', {}).get('conclusion') == 'skipped'
+                          or all(job and job['conclusion'] == 'skipped' for job in attempt_shards))
+        if attempt == 1 and matrix_skipped:
             skipped = (shards.get('Detect changes', {}).get('conclusion') == 'success'
                        and shards.get('Validate (gp-api)', {}).get('conclusion') == 'success')
             if skipped:
@@ -329,12 +332,14 @@ def main():
     parser.add_argument('--head')
     parser.add_argument('--attempt', type=int)
     args = parser.parse_args()
+    run_label = 'no gp-api validation run available'
     try:
         github = GitHub(args.repo)
         if args.mode == 'watch':
             args.run_id = active_run_id(github.repo, json.load(sys.stdin))
             if args.run_id is None:
                 raise Unavailable('no gp-api validation run in the readiness snapshot')
+            run_label = f'https://github.com/{github.repo}/actions/runs/{args.run_id}'
         run = github.run(args.run_id)
         if args.mode == 'resolve':
             if run['run_attempt'] != args.attempt or run['status'] != 'completed':
@@ -374,7 +379,6 @@ def main():
             github.api(f'issues/{args.pr}/comments', '-X', 'POST', '-f', f'body={body}')
     except (Unavailable, KeyError, ValueError, TypeError, RecursionError):
         if args.mode == 'watch':
-            run_label = f'run {args.run_id}' if args.run_id else 'no validation run found'
             print(f'gp-api event-loop advisory: unavailable ({run_label}); inspect CI artifacts.')
             return
         parser.exit(1, 'gp-api event-loop advisory publisher could not read or publish the result.\n')

@@ -82,11 +82,12 @@ def gh_fixture():
     elif key.endswith('/jobs'):
         attempt = int(key.split('/')[-2])
         shards = [2] if attempt == 2 else range(1, 5)
-        conclusion = 'skipped' if scenario == 'skip' else 'success'
         validate = 'failure' if scenario == 'failed-detection' else 'success'
-        payload = dict(jobs=[dict(name=f'Test (shard {shard})', conclusion=conclusion) for shard in shards]
-                       + [dict(name='Detect changes', conclusion=validate),
-                          dict(name='Validate (gp-api)', conclusion=validate)])
+        tests = ([dict(name='Test (shard ${{ matrix.shard }})', conclusion='skipped')]
+                 if scenario in ('skip', 'failed-detection') else
+                 [dict(name=f'Test (shard {shard})', conclusion='success') for shard in shards])
+        payload = dict(jobs=tests + [dict(name='Detect changes', conclusion=validate),
+                                    dict(name='Validate (gp-api)', conclusion=validate)])
     elif key == 'actions/runs/101/artifacts':
         indexes = [] if scenario in ('skip', 'failed-detection') else [11, 12, 13, 14]
         if scenario == 'missing':

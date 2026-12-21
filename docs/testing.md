@@ -99,8 +99,8 @@ Run `node packages/gp-api/scripts/event-loop-replay.mjs --controls` to compare
 Run `node packages/gp-api/scripts/event-loop-replay.mjs --pdf` to measure the
 public briefing PDF route with a 33-item synthetic agenda. It compares a
 warmed missing-row request with the first and repeat render and reports time
-spent on artifact preparation, layout and finalization. The fixture is a
-representative workload for diagnosis, not a maximum document size.
+spent on artifact preparation, layout and finalization. The fixture is
+provisional until typical and upper-end production documents are established.
 
 On macOS or Linux, run `node packages/gp-api/scripts/event-loop-replay.mjs`
 after setting up gp-api for tests. Add `--eager` to run the diagnostic with
