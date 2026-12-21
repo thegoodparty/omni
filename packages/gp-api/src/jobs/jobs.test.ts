@@ -153,6 +153,50 @@ describe('JobsService', () => {
     expect(await queuedUploadIds()).toEqual([uploadId])
   })
 
+  it('observes a worker until its handler settles after test release', async () => {
+    const firstStarted = Promise.withResolvers<void>()
+    const firstHandler = Promise.withResolvers<void>()
+    let invocations = 0
+    vi.spyOn(
+      service.app.get(ContactUploadProcessJobService),
+      'process',
+    ).mockImplementation(async () => {
+      if (++invocations === 1) {
+        firstStarted.resolve()
+        await firstHandler.promise
+      }
+    })
+    const endFirst = vi.fn()
+    const endSecond = vi.fn()
+    const start = vi
+      .fn()
+      .mockReturnValueOnce(endFirst)
+      .mockReturnValue(endSecond)
+    const task = await startTask()
+    task.observeRouteTestJobs(start)
+    try {
+      await task.send('contactUploadProcess', { uploadId: randomUUID() })
+      await firstStarted.promise
+      expect(start).toHaveBeenCalledExactlyOnceWith('contactUploadProcess')
+
+      task.releaseRunningForTest()
+      await task.send('contactUploadProcess', { uploadId: randomUUID() })
+      await waitFor(() => endSecond.mock.calls.length > 0)
+      expect(endFirst).not.toHaveBeenCalled()
+
+      firstHandler.resolve()
+      await waitFor(() => endFirst.mock.calls.length > 0)
+      expect(endFirst).toHaveBeenCalledTimes(1)
+      expect(start.mock.calls).toEqual([
+        ['contactUploadProcess'],
+        ['contactUploadProcess'],
+      ])
+    } finally {
+      firstHandler.resolve()
+      await task.onModuleDestroy()
+    }
+  })
+
   it('commits a job with the Prisma transaction it was sent in', async () => {
     const uploadId = randomUUID()
     await service.prisma.$transaction(async (tx) => {

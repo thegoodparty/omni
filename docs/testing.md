@@ -53,40 +53,84 @@ npx vitest run --testNamePattern "name"                 # by test name
 ### gp-api route-test heartbeat
 
 Every gp-api test shard measures the largest gap in a 10 ms heartbeat for
-tests using `useTestService()`. A flagged test appears in the shard summary
-alongside its longest overlap with an in-flight HTTP request and the matching
-route template. The event loop is shared: an overlapping request can be a
-victim of another request, a background job, or runner contention. A test
-that waits for jobs can also see a gap after all responses have finished.
+tests using `useTestService()`. The shard summary reports HTTP route templates
+and pg-boss job names that overlapped that exact gap. Overlap is context:
+the work may have caused the gap, waited on I/O, or been delayed by another
+task. HTTP timing starts at the application request hook, so it cannot see
+how long bytes waited before the hook ran. The final partial interval still
+counts when a test ends before the timer fires.
 
 The 250 ms budget is advisory. The instrumentation runs after the harness
 resets the database and requires no new run or opt-in by individual tests.
-It only measures code exercised by the tests; fixtures for bulk or data-heavy
-paths still need realistic size. A test that never returns may not emit a
-measurement; the focused replay below keeps its separate watchdog. Locally,
+Each shard retains a JSON artifact for 30 days with flagged and unflagged
+measurements and run metadata. The report identifies tests by source file and
+Vitest task ID; parameter values in runtime-generated titles are excluded.
+Missing measurements and a failed test step are distinct from a run with no
+flags. A test that never returns may not emit a measurement; the focused
+replay below keeps its separate watchdog. Locally,
 set `GP_API_ROUTE_HEARTBEAT_LOG` to a fresh absolute file path before running
 tests, then run
 `node packages/gp-api/scripts/report-route-test-heartbeat.mjs` with the same
-environment variable to summarize the results.
+environment variable to summarize the results. Set `GP_API_ROUTE_HEARTBEAT_REPORT`
+to an absolute path to retain the JSON report locally. Set
+`GP_API_ROUTE_HEARTBEAT_DIAGNOSTICS=1` for a targeted run to collect same-thread
+CPU time and GC overlap for the worst gap.
 
 ### gp-api event-loop replay
 
 Shard 1 of `gp-api` CI reports the longest gap in a 10 ms heartbeat during
-the existing statewide Civic Panel route tests and a 61 MB synthetic Peerly
-report delivered over loopback HTTP. The advisory step leaves the required
-status unchanged. It reports gaps over 250 ms separately from correctness
-failures and uses a 90-second external deadline per test invocation, so a
-stalled worker cannot hide a timeout by preventing its own timers from running.
+the statewide Civic Panel route tests, a 61 MB synthetic Peerly parser replay,
+and a real scheduled Peerly sweep with synthetic replies and opt-outs. Both
+Peerly fixtures receive the report over loopback HTTP. The advisory step leaves
+the required status unchanged. It reports gaps over 250 ms, workload duration,
+test correctness, missing measurements, and setup or workload timeouts
+separately. Each invocation has a 90-second external watchdog, so a stalled
+worker cannot prevent its own timeout from running.
+
+The focused replay also reports same-thread CPU time and GC during the
+workload. A separate process sends requests over a warmed loopback connection
+and measures time to first byte (including wait before the server's request
+hook) and to response completion. The report separates these from sender
+scheduling delay, skipped sends and timeouts. Keep the probe in focused runs;
+it adds traffic and is not a replacement for the heartbeat.
+
+Run `node packages/gp-api/scripts/event-loop-replay.mjs --controls` to compare
+400 ms of synchronous work with an asynchronous wait of the same duration.
+Run `node packages/gp-api/scripts/event-loop-replay.mjs --pdf` to measure the
+public briefing PDF route with a 33-item synthetic agenda. It compares a
+warmed missing-row request with the first and repeat render and reports time
+spent on artifact preparation, layout and finalization. The fixture is a
+representative workload for diagnosis, not a maximum document size.
 
 On macOS or Linux, run `node packages/gp-api/scripts/event-loop-replay.mjs`
 after setting up gp-api for tests. Add `--eager` to run the diagnostic with
 prebuffered Peerly chunks instead. Historical validation used Civic Panel at
-`4ad69bbaed` and Peerly before #2968 at `92faaf116a`. Keep the step advisory
-until the runner results show enough headroom under normal CI load.
+`4ad69bbaed` and Peerly before #2968 at `92faaf116a`.
 
 The Peerly CDR stream yields before parsing its next 64 KiB batch so even
 prebuffered outbound rows leave room for other tasks. The existing total-byte
 cap and row validation still apply.
+
+### Workload-sensitive routes and jobs
+
+Use the smallest realistic synthetic fixture that reliably reproduces the
+historical regression on PR runners. Exercise the actual route or job and the
+expensive phase (for example, stream the report rather than mocking parsed
+rows), and assert correctness at the caller's boundary. Record the fixture's
+workload size and delivery shape. When the largest workload we intend to
+support is too costly for PRs, exercise it separately in a controlled run.
+
+Keep the shared heartbeat advisory. Before considering an individual replay
+as a gate, collect at least two normal CI weeks and 50 eligible first attempts
+for that replay, with headroom below 250 ms, zero unexplained would-blocks,
+visible setup failures and missing data, and a positive control that still
+reproduces the regression. Use the raw gap for the flag; CPU, GC, and request
+latency can explain the result but do not remove a flag.
+
+To measure the shared heartbeat's CI cost, compare the same shard on the
+same runner and commit with and without the heartbeat. Start both arms from
+the same module and test-ordering caches and alternate which runs first
+across shards. Count the report and replay steps separately from test time.
 
 ## Agent evals
 

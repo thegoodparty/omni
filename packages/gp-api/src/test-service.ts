@@ -29,7 +29,8 @@ import { PositionsService } from './electionDb/positions/positions.service'
 import { District } from './elections/types/elections.types'
 import { JobsService } from './jobs/jobs.service'
 import type { ScheduleName } from './jobs/jobs.registry'
-import { startRouteTestHeartbeat } from './shared/test-utils/routeTestHeartbeat'
+import { EVENT_LOOP_REPLAY_PROBE_PATH } from './shared/test-utils/eventLoopReplay'
+import { createRouteTestHeartbeat } from './shared/test-utils/routeTestHeartbeat'
 
 export const TEST_CLERK_ID = 'user_test_123'
 
@@ -184,8 +185,10 @@ export const useTestService = ({
   let user: User
   let uniqueDbName: string
   let tables: string[] = []
-  let heartbeatLog = process.env.GP_API_ROUTE_HEARTBEAT_LOG
-  let routeHeartbeat: ReturnType<typeof startRouteTestHeartbeat> | undefined
+  const heartbeatLog = process.env.GP_API_ROUTE_HEARTBEAT_LOG
+  let routeHeartbeat = heartbeatLog
+    ? createRouteTestHeartbeat(heartbeatLog)
+    : undefined
 
   // When a hook exceeds its timeout vitest rejects the hook's promise but
   // cannot cancel the queries already in flight, so an abandoned reset runs to
@@ -307,17 +310,30 @@ export const useTestService = ({
       }),
     )
 
-    if (heartbeatLog) {
+    if (routeHeartbeat) {
+      if (jobs)
+        app.get(JobsService).observeRouteTestJobs(routeHeartbeat.startJob)
       app
         .getHttpAdapter()
         .getInstance()
         .addHook('onRequest', (req, reply, done) => {
           if (routeHeartbeat) {
-            const route = `${req.method} ${req.routeOptions.url ?? '<unmatched>'}`
+            const template = req.routeOptions.url
+            const route = template ? `${req.method} ${template}` : '<unmatched>'
             reply.raw.once('close', routeHeartbeat.startRequest(route))
           }
           done()
         })
+    }
+
+    if (
+      process.env.EVENT_LOOP_REPLAY_LOG &&
+      process.env.EVENT_LOOP_REPLAY_PROBE === '1'
+    ) {
+      app
+        .getHttpAdapter()
+        .getInstance()
+        .get(EVENT_LOOP_REPLAY_PROBE_PATH, () => 'ok')
     }
 
     // Start the application on a random available port
@@ -389,23 +405,21 @@ export const useTestService = ({
     pendingReset = reset.catch(() => undefined)
     user = await reset
 
-    if (!heartbeatLog) return
-    const heartbeat = startRouteTestHeartbeat(
-      heartbeatLog,
+    if (!routeHeartbeat) return
+    const finish = routeHeartbeat.startTest(
       relative(process.cwd(), task.file.filepath),
-      task.fullTestName ?? task.name,
+      task.id,
     )
-    routeHeartbeat = heartbeat
-    return () => {
-      routeHeartbeat = undefined
+    return async () => {
       try {
-        heartbeat.finish()
+        await finish()
       } catch (error) {
         console.warn(
           '[route-test heartbeat] Could not record measurement',
           error,
         )
-        heartbeatLog = undefined
+        routeHeartbeat = undefined
+        if (jobs) app.get(JobsService).observeRouteTestJobs()
       }
     }
   }, RESET_TIMEOUT_MS)

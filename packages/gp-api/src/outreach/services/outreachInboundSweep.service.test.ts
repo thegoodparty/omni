@@ -1,21 +1,37 @@
-import { BadGatewayException, GatewayTimeoutException } from '@nestjs/common'
+import { HttpService } from '@nestjs/axios'
+import {
+  BadGatewayException,
+  GatewayTimeoutException,
+  HttpStatus,
+} from '@nestjs/common'
+import { AxiosHeaders } from 'axios'
 import {
   addDays,
   addHours,
   addMilliseconds,
+  format,
   set,
   subDays,
   subHours,
   subSeconds,
 } from 'date-fns'
+import { Headers } from 'http-constants-ts'
 import { PinoLogger } from 'nestjs-pino'
+import { once } from 'node:events'
+import { createServer } from 'node:http'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ContactInteractionTextService } from '@/contactInteraction/services/contactInteractionText.service'
+import {
+  EVENT_LOOP_REPLAY_PROBE_PATH,
+  measureEventLoopReplay,
+} from '@/shared/test-utils/eventLoopReplay'
+import { csvEscape } from '@/shared/util/csv.util'
 import { useTestService } from '@/test-service'
 import {
   PeerlyCdrCsvRow,
   PeerlyQuestionResponsesCsvRow,
 } from '@/vendors/peerly/schemas/peerlyJobResultsReport.schema'
+import { PeerlyHttpService } from '@/vendors/peerly/services/peerlyHttp.service'
 import {
   PeerlyJobResultsService,
   PeerlyReportDateWindow,
@@ -23,9 +39,14 @@ import {
 } from '@/vendors/peerly/services/peerlyJobResults.service'
 import { PeerlyP2pJobService } from '@/vendors/peerly/services/peerlyP2pJob.service'
 import {
+  CDR_HEADERS,
+  csvOf,
+} from '@/vendors/peerly/services/peerlyReportCsv.fixture'
+import {
   Campaign,
   OutreachType,
   PollIndividualMessageSender,
+  Prisma,
 } from '../../generated/prisma'
 import {
   DELIVERY_STATS_INTERVAL_HOURS,
@@ -666,6 +687,154 @@ const findMessages = (outreachId: number) =>
   })
 
 describe('outreachInboundSweep — reply text', () => {
+  it.skipIf(!process.env.EVENT_LOOP_REPLAY_LOG)(
+    'replays a Peerly report through the scheduled sweep',
+    async () => {
+      const sentAt = subHours(new Date(), 2)
+      const repliedAt = set(addHours(sentAt, 1), { milliseconds: 0 })
+      const timestampFormat = 'yyyy-MM-dd HH:mm:ss'
+      const sentTimestamp = format(sentAt, timestampFormat)
+      const replyTimestamp = format(repliedAt, timestampFormat)
+      const recipients = Array.from({ length: 12_000 }, (_, index) => ({
+        personId: `recipient-${String(index).padStart(5, '0')}`,
+        phone: `+1555${2_000_000 + index}`,
+      }))
+      const replies = recipients
+        .filter((_, index) => index % 200 === 199)
+        .map(({ personId, phone }, index) => {
+          const isOptOut = index % 10 === 0
+          return {
+            personId,
+            phone,
+            content: isOptOut ? 'STOP' : 'Thanks, where can I learn more?',
+            isOptOut,
+          }
+        })
+      const repliesByPhone = new Map(
+        replies.map((reply) => [reply.phone, reply]),
+      )
+      const sentContent = csvEscape(
+        'Hi, I am running for local office and want to hear from you. ' +
+          'What would you change about our town? Reply STOP to opt out.',
+      )
+      const rows = recipients.flatMap(({ personId, phone }) => {
+        const sent = {
+          ...BASE_CDR_ROW,
+          Timestamp: sentTimestamp,
+          Direction: 'sent',
+          Conversation_id: personId,
+          From: OUR_DID,
+          To: phone.slice(1),
+          Content: sentContent,
+        }
+        const reply = repliesByPhone.get(phone)
+        return reply
+          ? [
+              sent,
+              {
+                ...replyRow(phone.slice(1), csvEscape(reply.content)),
+                Conversation_id: personId,
+                Timestamp: replyTimestamp,
+              },
+            ]
+          : [sent]
+      })
+      rows.push({
+        ...replyRow('15555550199', 'STOP'),
+        Timestamp: replyTimestamp,
+      })
+      const csv = Buffer.from(csvOf(CDR_HEADERS, rows))
+
+      const outreach = await createSweepableOutreach({ recipients })
+      await setOutreachDate(outreach.id, sentAt)
+      vi.mocked(
+        service.app.get(PeerlyJobResultsService).fetchInboundCdrRows,
+      ).mockRestore()
+
+      let reportsServed = 0
+      const server = createServer((_request, response) => {
+        reportsServed += 1
+        response.setHeader(Headers.CONTENT_LENGTH, csv.length)
+        response.end(csv)
+      })
+      await once(server.listen(0, '127.0.0.1'), 'listening')
+      const http = service.app.get(HttpService)
+      const get = http.get.bind(http)
+      const download = vi.spyOn(http, 'get')
+      // The report link still goes through the service's host validation.
+      const reportLink =
+        'https://storage.googleapis.com/cdr-reports-v2/replay.csv'
+      const peerlyGet = vi
+        .spyOn(service.app.get(PeerlyHttpService), 'get')
+        .mockResolvedValue({
+          data: { result: 'success', link: reportLink },
+          status: HttpStatus.OK,
+          statusText: '',
+          headers: {},
+          config: { headers: new AxiosHeaders() },
+        })
+      try {
+        const address = server.address()
+        if (!address || typeof address === 'string') {
+          throw new Error('Peerly replay server has no TCP port')
+        }
+        download.mockImplementation((url, config) => {
+          if (url !== reportLink) throw new Error('Unexpected report URL')
+          return get(`http://127.0.0.1:${address.port}/replay.csv`, {
+            ...config,
+            proxy: false,
+          })
+        })
+
+        const result = await measureEventLoopReplay(
+          'Peerly scheduled sweep',
+          () => service.jobs.runSchedule('outreachInboundSweep'),
+          new URL(
+            EVENT_LOOP_REPLAY_PROBE_PATH,
+            service.client.defaults.baseURL,
+          ),
+        )
+        expect(result).toEqual({ deadLetters: [] })
+      } finally {
+        download.mockRestore()
+        peerlyGet.mockRestore()
+        await new Promise<void>((resolve, reject) => {
+          server.close((error) => (error ? reject(error) : resolve()))
+          server.closeAllConnections()
+        })
+      }
+
+      expect(reportsServed).toBe(1)
+      const messages = await findMessages(outreach.id)
+      expect(messages).toMatchObject(
+        replies.map(({ personId, content, isOptOut }) => ({
+          personId,
+          content,
+          isOptOut,
+          sender: PollIndividualMessageSender.CONSTITUENT,
+          sentAt: repliedAt,
+        })),
+      )
+      const interactions = await service.prisma.contactInteractionText.findMany(
+        {
+          where: {
+            outreachId: outreach.id,
+            OR: [{ respondedAt: { not: null } }, { optedOutAt: { not: null } }],
+          },
+          select: { personId: true, respondedAt: true, optedOutAt: true },
+          orderBy: { personId: Prisma.SortOrder.asc },
+        },
+      )
+      expect(interactions).toEqual(
+        replies.map(({ personId, isOptOut }) => ({
+          personId,
+          respondedAt: repliedAt,
+          optedOutAt: isOptOut ? repliedAt : null,
+        })),
+      )
+    },
+  )
+
   it('stores each received reply once, however often the report is read', async () => {
     const outreach = await createSweepableOutreach()
     fetchInboundCdrRows.mockResolvedValue([

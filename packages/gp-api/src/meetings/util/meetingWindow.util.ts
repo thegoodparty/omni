@@ -2,7 +2,7 @@ import { addDays, isBefore, parseISO } from 'date-fns'
 import { formatInTimeZone, fromZonedTime } from 'date-fns-tz'
 import { DateFormats } from '@/shared/util/date.util'
 import { resolveSendWindowTimeZone } from '@/shared/util/sendWindowTimeZone.util'
-import { parseMeetingRecurrence } from './meetingRecurrence.util'
+import { meetingOccurrencesInWindow } from './meetingRecurrence.util'
 
 export type MeetingOnDay = {
   meetingDate: string
@@ -49,23 +49,22 @@ export const meetingStart = (meeting: MeetingOnDay, timezone: string): Date =>
  * The days a recurrence lands on from `fromDay` through `toDay`, all on the
  * meeting's own clock. rrule works in floating time (a wall clock it holds as
  * UTC), so the bounds are days, never instants: comparing its dates with a
- * real instant reads a 7 pm meeting as 7 pm UTC. Throws on a rule rrule
- * cannot parse.
+ * real instant reads a 7 pm meeting as 7 pm UTC. Throws on an unsupported rule
+ * or window.
  */
 export const recurrenceDays = (
   schedule: { rrule: string; time: string },
   fromDay: string,
   toDay: string,
 ): string[] =>
-  parseMeetingRecurrence(schedule, fromDay)
-    .between(
-      parseISO(`${fromDay}T00:00:00Z`),
-      parseISO(`${toDay}T23:59:59Z`),
-      true,
-    )
-    .map((occurrence) =>
-      formatInTimeZone(occurrence, 'UTC', DateFormats.isoDate),
-    )
+  meetingOccurrencesInWindow(
+    schedule,
+    fromDay,
+    parseISO(`${fromDay}T00:00:00Z`),
+    parseISO(`${toDay}T23:59:59Z`),
+  ).map((occurrence) =>
+    formatInTimeZone(occurrence, 'UTC', DateFormats.isoDate),
+  )
 
 /**
  * The upcoming meetings inside a window of `windowDays`: each has not started

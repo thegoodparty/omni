@@ -2,7 +2,10 @@ import { BadGatewayException, GatewayTimeoutException } from '@nestjs/common'
 import { Test, TestingModule } from '@nestjs/testing'
 import { HttpService } from '@nestjs/axios'
 import { AxiosError } from 'axios'
-import { measureEventLoopReplay } from '@/shared/test-utils/eventLoopReplay'
+import {
+  EVENT_LOOP_REPLAY_PROBE_PATH,
+  measureEventLoopReplay,
+} from '@/shared/test-utils/eventLoopReplay'
 import JSZip from 'jszip'
 import { PinoLogger } from 'nestjs-pino'
 import { once } from 'node:events'
@@ -16,45 +19,10 @@ import {
   PeerlyJobResultsService,
 } from './peerlyJobResults.service'
 import { PeerlyHttpService } from './peerlyHttp.service'
+import { CDR_HEADERS, csvOf } from './peerlyReportCsv.fixture'
 
 const JOB_ID = '9FFzaTFvt67QZpxzPp52'
 const WINDOW = { startDate: '2026-07-01', endDate: '2026-07-18' }
-
-const CDR_HEADERS = [
-  'Timestamp',
-  'Direction',
-  'Agent_id',
-  'Agent_name',
-  'Conversation_id',
-  'From',
-  'To',
-  'Content',
-  'Chunk',
-  'Result',
-  'Cost',
-  'Canvasser_rate',
-  'Unicode',
-  'MMS',
-  'Media Url',
-  'Extern_id',
-  'Sublist_id',
-  'Title',
-  'First_name',
-  'Mid_name',
-  'Last_name',
-  'Suffix',
-  'Address1',
-  'Address2',
-  'City',
-  'State',
-  'Zip',
-  'Email',
-  'Aux_data1',
-  'Aux_data2',
-  'Aux_data3',
-  'Aux_data4',
-  'Aux_data5',
-] as const
 
 const QR_HEADERS = [
   'date',
@@ -83,15 +51,6 @@ const QR_HEADERS = [
   'aux_data5',
   'optout',
 ] as const
-
-const csvOf = (
-  headers: readonly string[],
-  rows: Partial<Record<string, string>>[],
-): string =>
-  [
-    headers.join(','),
-    ...rows.map((row) => headers.map((header) => row[header] ?? '').join(',')),
-  ].join('\n')
 
 // Redacted phone shapes match the ENG-10727 dev capture: bare 11-digit.
 const cdrCsv = csvOf(CDR_HEADERS, [
@@ -209,34 +168,35 @@ describe('PeerlyJobResultsService', () => {
             yield csv.subarray(offset, offset + size)
           }
         }
-        const server = createServer((_request, response) => {
+        const server = createServer((request, response) => {
+          if (request.url === EVENT_LOOP_REPLAY_PROBE_PATH) {
+            response.end('ok')
+            return
+          }
           response.setHeader('Content-Length', csv.length)
           response.end(csv)
         })
         try {
-          if (delivery === 'loopback') {
-            await once(server.listen(0, '127.0.0.1'), 'listening')
+          await once(server.listen(0, '127.0.0.1'), 'listening')
+          const address = server.address()
+          if (!address || typeof address === 'string') {
+            throw new Error('Peerly replay server has no TCP port')
           }
+          const origin = `http://127.0.0.1:${address.port}`
           const rows = await measureEventLoopReplay(
             `Peerly ${delivery}`,
             async () => {
               if (delivery === 'eager')
                 return fetchRows(Readable.from(chunks()))
 
-              const address = server.address()
-              if (!address || typeof address === 'string') {
-                throw new Error('Peerly replay server has no TCP port')
-              }
               const response = await new Promise<IncomingMessage>(
                 (resolve, reject) => {
-                  get(
-                    { hostname: '127.0.0.1', port: address.port, agent: false },
-                    resolve,
-                  ).on('error', reject)
+                  get(origin, { agent: false }, resolve).on('error', reject)
                 },
               )
               return fetchRows(response)
             },
+            new URL(EVENT_LOOP_REPLAY_PROBE_PATH, origin),
           )
           expect(csv.length).toBeGreaterThan(60_900_000)
           expect(rows).toHaveLength(blocks)

@@ -1,5 +1,8 @@
 import { useTestService } from '@/test-service'
-import { measureEventLoopReplay } from '@/shared/test-utils/eventLoopReplay'
+import {
+  EVENT_LOOP_REPLAY_PROBE_PATH,
+  measureEventLoopReplay,
+} from '@/shared/test-utils/eventLoopReplay'
 import { HttpStatus } from '@nestjs/common'
 import {
   beforeEach,
@@ -1831,6 +1834,7 @@ describe('GET /v1/priorities/:id read for a statewide district', () => {
         await service.jobs.settle()
         return getReadStatus()
       },
+      new URL(EVENT_LOOP_REPLAY_PROBE_PATH, service.client.defaults.baseURL),
     )
     expect(performance.now() - started).toBeLessThan(5000)
 
@@ -1851,8 +1855,10 @@ describe('GET /v1/priorities/:id read for a statewide district', () => {
     await createCodedSend(48, 0)
 
     const started = performance.now()
-    const res = await measureEventLoopReplay('statewide Civic results', () =>
-      getResults(),
+    const res = await measureEventLoopReplay(
+      'statewide Civic results',
+      getResults,
+      new URL(EVENT_LOOP_REPLAY_PROBE_PATH, service.client.defaults.baseURL),
     )
     expect(res.status).toBe(HttpStatus.OK)
     expect(performance.now() - started).toBeLessThan(5000)
