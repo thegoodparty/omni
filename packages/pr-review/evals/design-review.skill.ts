@@ -41,7 +41,7 @@ ${designReviewRules()}`,
       prompt: JSON.stringify(
         files.map(({ path, patch }) => ({
           path,
-          patch: patch.replace(/^\+\[L\d+\] /gm, '+'),
+          patch: patch.replace(/^\+\[(?:L\d+|unchanged)\] /gm, '+'),
         })),
       ),
       output: Output.object({

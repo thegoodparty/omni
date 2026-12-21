@@ -2,14 +2,14 @@
 
 Once enabled for a PR, the advisory design review runs when the PR to `main` opens, reopens, receives a push, becomes ready for review, or is retargeted to `main`. That includes drafts and PRs with no webapp changes. The bot updates one PR comment with the reviewed commit and a link to the run. No verdict changes merge eligibility.
 
-| Verdict           | Meaning                                                                                                         |
-| ----------------- | --------------------------------------------------------------------------------------------------------------- |
-| **Would block**   | The review completed and found at least one new off-system change.                                              |
-| **Would allow**   | The review completed and found no new off-system changes.                                                       |
-| **Out of scope**  | No added lines in eligible files: production `gp-webapp` TSX and TypeScript hunks with styling class constants. |
-| **Not evaluated** | The review could not complete, or the PR came from a fork.                                                      |
+| Verdict           | Meaning                                                                                               |
+| ----------------- | ----------------------------------------------------------------------------------------------------- |
+| **Would block**   | The review completed and found at least one new off-system change.                                    |
+| **Would allow**   | The review completed and found no new off-system changes.                                             |
+| **Out of scope**  | No eligible new lines in production `gp-webapp` TSX or TypeScript hunks with styling class constants. |
+| **Not evaluated** | The review could not complete, or the PR came from a fork.                                            |
 
-The pilot looks for raw visual values, overrides to styleguide components, and hand-built replacements for available components. It uses the [component catalog](../packages/styleguide/COMPONENTS.md), [product rules](product-design.md), [design memory](design-memory/learned.md), [Tailwind tokens](../packages/styleguide/src/tailwind-theme.css), and [component decisions](product-design-gaps.md#part-4-components) from the trusted checkout. Tests, stories, CSS files, and changes inside styleguide, admin, and candidate sites are outside the pilot. The `.ts` filter looks for class identifiers and Tailwind utility patterns in changed hunks; the model decides whether that code is UI styling. Deletions in eligible files may be included as context so a move does not look like an addition.
+The pilot looks for raw visual values, overrides to styleguide components, and hand-built replacements for available components. It uses the [component catalog](../packages/styleguide/COMPONENTS.md), [product rules](product-design.md), [design memory](design-memory/learned.md), [Tailwind tokens](../packages/styleguide/src/tailwind-theme.css), and [component decisions](product-design-gaps.md#part-4-components) from the trusted checkout. Tests, stories, CSS files, and changes inside styleguide, admin, and candidate sites are outside the pilot. The `.ts` filter looks for class identifiers and Tailwind utility patterns in changed hunks; the model decides whether that code is UI styling.
 
 ## Try it before enabling reviews for everyone
 
@@ -23,7 +23,7 @@ Both rollout variables can stay unset when the workflow lands on `main`. With ne
 
 1. Reply on the PR with the reviewed SHA, the file and line, what the bot got wrong or missed, and the rule or exception that applies.
 2. A human must confirm the expected verdict and finding in that thread. A bot result or an unconfirmed reply does not become a case.
-3. Edit [the case list](../packages/pr-review/evals/design-review.cases.json) in GitHub. Add the PR number, exact `head`, the `mergeBase` from the run record as `base`, the expected `verdict`, and a `why` with a link to the human confirmation. Use `mustFind` entries like `["Component.tsx", "min-h-[200px]", "raw_value"]` and `mustIgnore` entries like `["Component.tsx", "PHONE_MAX_WIDTH"]`. Each code snippet should identify an added line and each path is a filename or path suffix. Omit `base` for a historical case replayed against the commit's first parent. Do not copy customer data, credentials, or any other private material into a case.
+3. Edit [the case list](../packages/pr-review/evals/design-review.cases.json) in GitHub. Add the PR number, exact `head`, the `mergeBase` from the run record as `base`, the expected `verdict`, and a `why` with a link to the human confirmation. Use `mustFind` entries like `["Component.tsx", "min-h-[200px]", "raw_value"]` and `mustIgnore` entries like `["Component.tsx", "PHONE_MAX_WIDTH"]`. A `mustFind` snippet must identify a citable added line; `mustIgnore` can also identify an addition marked as unchanged context. Each path is a filename or path suffix. Omit `base` for a historical case replayed against the commit's first parent. Do not copy customer data, credentials, or any other private material into a case.
 
 The initial cases come from [the design-check skill's human-labeled PRs](../.claude/skills/design-check/evals.md), scoped to gp-webapp. A replay checks the verdict and required and excluded findings against the current rules. It uses the same reviewer as CI and makes three attempts per case through [Judge](agent-evals.md#expected-result-suites).
 
@@ -47,7 +47,7 @@ Use Node from `.nvmrc` and a checkout with the fixture commits. A PR's head may 
 
 The linked Actions run keeps `review.json` as an artifact for 90 days. It contains the PR, base, head and merge-base SHAs, trusted reviewer/rules SHA, verdict, and findings, plus model, duration, and token usage when available. Canceled or superseded jobs may not produce a record. If an incomplete result contains verified findings, they remain in the artifact and the comment says **Not evaluated**.
 
-For `invalid_output`, look for `outputDiagnostics` in `review.json` or the replay's attempt logs. It records the model's completion reason when available and distinguishes a structured response failure from rejected findings. Each rejected finding contributes one reason: unknown finding kind, unknown added-line ID, or evidence missing from the cited line. These diagnostics contain no prompt, raw model response, or text from rejected findings.
+Look for `outputDiagnostics` in `review.json` or the replay's attempt logs for invalid output or a citation repair. It records the model's completion reason when available and distinguishes a structured response failure from rejected findings. Each rejected finding in the initial review contributes one reason: unknown finding kind, unknown added-line ID, or evidence missing from the cited line. When a repair is attempted, its outcome is recorded and available token usage includes both calls. These diagnostics contain no prompt, raw model response, or text from rejected findings.
 
 The full replay allows 30 minutes for evals and reserves time in the job to upload `design-review-eval.jsonl` after a failed assertion or an eval step timeout. The artifact is retained for 90 days. Each completed attempt records its fixture and reviewer SHAs, expected and actual verdicts, all verified findings, and any available diagnostics, duration, and token usage. Use the logs for assertion failures and check the artifact for extra findings that the fixtures did not grade.
 
@@ -63,4 +63,6 @@ Use the newest record per PR head when measuring the pilot. Count human-confirme
 
 [`packages/pr-review/src/runner.ts`](../packages/pr-review/src/runner.ts) owns bounded snapshot loading, structured AI SDK output, evidence validation and verdict records. A reviewer supplies its trusted rules, file filters, finding kinds, and verdict rule. Register a new reviewer in `src/cli.ts` and the workflow matrix. Keep privileged jobs pinned to the trusted base; PR commits are fetched as Git objects and never checked out or executed. The publisher checks the live PR head before writing and rejects runs older than the current comment.
 
-The runner labels added lines in the scoped diff before sending it to the model. The labels count toward the diff size limit. The model copies a label and quotes the source after it; the runner verifies the quote and resolves the label to a file path and line number from the pinned snapshot before writing a finding.
+The runner labels eligible added lines in the pinned, scoped diff with IDs. A contiguous replacement that differs only in leading indentation, or a uniquely matched block of deleted and added code, is marked `+[unchanged]` and kept as context. Ambiguous matches and copies without a corresponding deletion remain eligible. The labels count toward the diff size limit. The model copies an ID and quotes the source after it; the runner verifies the exact quote and resolves the ID to the pinned file and line before writing a finding.
+
+If a complete review has rejected citations and all findings use allowed kinds, the same model gets one repair call within the original two-minute inference budget. It can supply only the ID and quote for each rejected finding. All repaired citations must pass the original validation before the verdict is issued. A failed or incomplete repair leaves the result **Not evaluated** and keeps the originally verified findings in the artifact.

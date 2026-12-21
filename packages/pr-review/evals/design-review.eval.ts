@@ -59,11 +59,27 @@ export default defineExpectedResultEvalSuite<
       scopePatch,
     )
     const lines = [...addedLines.values()]
-    for (const [suffix, code] of [...input.mustFind, ...input.mustIgnore]) {
+    for (const [suffix, code] of input.mustFind) {
       expect(
         lines.some(
           ({ path, source }) =>
             path.endsWith(`/${suffix}`) && source.includes(code),
+        ),
+        `Fixture anchor missing: ${suffix}: ${code}`,
+      ).toBe(true)
+    }
+    for (const [suffix, code] of input.mustIgnore) {
+      expect(
+        files.some(
+          ({ path, patch }) =>
+            path.endsWith(`/${suffix}`) &&
+            patch
+              .split('\n')
+              .some(
+                (line) =>
+                  /^\+\[(?:L\d+|unchanged)\] /.test(line) &&
+                  line.slice(line.indexOf('] ') + 2).includes(code),
+              ),
         ),
         `Fixture anchor missing: ${suffix}: ${code}`,
       ).toBe(true)
