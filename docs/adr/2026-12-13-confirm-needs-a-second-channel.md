@@ -1,6 +1,6 @@
 ---
 title: A resident's confirm needs a second channel before it can bind a voter id
-status: active
+status: superseded
 decided_by: [agent]
 date: 2026-12-13
 code: ['#4514']
@@ -8,7 +8,7 @@ scope:
   - packages/gp-api/src/residentJoin/**
   - packages/gp-webapp/app/resident/setup/**
 supersedes: []
-superseded_by:
+superseded_by: 2026-12-18-resident-confirm-on-a-verified-phone.md
 ---
 
 # A resident's confirm needs a second channel before it can bind a voter id
