@@ -65,7 +65,14 @@ def test_main_writes_plain_and_qualified_rows(tmp_path):
         got = {r["event_type"]: r["n"] for r in csv.DictReader(fh)}
     assert got == {"Viewed": "9", "Viewed[path=/dashboard]": "4"}
     qualified = [s for s in seen if "leg_key" in s][0]
-    assert "'2026-01-01'" in qualified and "date_sub(current_date(), 63)" not in qualified
+    assert "'2025-12-29'" in qualified and "date_sub(current_date(), 63)" not in qualified
+
+
+def test_fixture_starts_on_the_monday_so_every_week_is_whole():
+    assert brf.FIRST_WEEK_START == date(2025, 12, 29)
+    seen = []
+    brf.build(lambda sql: (seen.append(sql), pd.DataFrame([]))[1])
+    assert seen and all("'2025-12-29'" in s for s in seen if aeh.STREAM_TABLE in s)
 
 
 def test_default_qualified_window_is_unchanged():
@@ -100,3 +107,11 @@ def test_fixture_steps_run_only_when_building_the_fixture():
     for name in ("Build replay fixture", "Upload replay fixture"):
         assert named[name]["if"] == "inputs.build_replay_fixture == true"
     assert named["Upload replay fixture"]["with"]["name"] == "replay-fixture"
+
+
+def test_fixture_runs_are_titled_and_ignored_by_the_heartbeat():
+    wf = yaml.safe_load(WORKFLOW.read_text())
+    assert "inputs.build_replay_fixture" in wf["run-name"]
+    assert "(replay fixture)" in wf["run-name"]
+    beat = (WORKFLOW.parent / "analytics-governance-heartbeat.yml").read_text()
+    assert "dry run|replay fixture" in beat

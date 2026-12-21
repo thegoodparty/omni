@@ -12,7 +12,7 @@ import csv
 import gzip
 import json
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +21,8 @@ import behavior_registry as br
 import sem_anchors
 
 WEEKLY_FROM = date(2026, 1, 1)
+# WEEKLY_FROM is a Thursday; bounding on its Monday keeps the oldest fixture week whole.
+FIRST_WEEK_START = WEEKLY_FROM - timedelta(days=WEEKLY_FROM.weekday())
 CATALOG_KEYS = (
     "event_type", "family", "is_win", "first_seen_date", "govern_description",
     "in_govern_taxonomy", "govern_product", "product_label_conflict",
@@ -80,7 +82,7 @@ def qualified_legs() -> list[sem_anchors.Leg]:
     return list(legs.values())
 
 
-def build(run_query: Callable[[str], Any], since: date = WEEKLY_FROM) -> tuple[list[dict], list[dict]]:
+def build(run_query: Callable[[str], Any], since: date = FIRST_WEEK_START) -> tuple[list[dict], list[dict]]:
     rows = aeh._records_from_df(run_query(build_fixture_sql(since)))
     qualified_sql = aeh.build_qualified_weekly_sql(qualified_legs(), since)
     if qualified_sql:

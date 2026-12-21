@@ -28,8 +28,13 @@ name: Analytics governance
 # dispatched it is watching the run. Use it to check a pipeline change end to end. It has to be dispatched against main,
 # because the Databricks federation policy below only trusts main. The run is
 # named "(dry run)" so the heartbeat does not count it as a real success.
+#
+# Replay fixture (DATA-2923): a dispatch with build_replay_fixture: true runs only
+# the fixture builder and uploads the replay-fixture artifact. It skips the health
+# run, Slack, judges, state PR and snapshots, and must also target main. The run is
+# named "(replay fixture)", and the heartbeat ignores it like a dry run.
 
-run-name: ${{ inputs.dry_run && 'Analytics governance (dry run)' || 'Analytics governance' }}
+run-name: ${{ inputs.build_replay_fixture && 'Analytics governance (replay fixture)' || inputs.dry_run && 'Analytics governance (dry run)' || 'Analytics governance' }}
 
 on:
   schedule:
