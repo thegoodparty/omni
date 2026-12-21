@@ -1,0 +1,106 @@
+"""Build the weekly-count fixture the volume-alarm replay reads (DATA-2923).
+
+Amplitude rows are readable only from CI, so the analytics-governance workflow runs this
+on a build_replay_fixture dispatch and uploads the folder as an artifact. Counts cover
+every event from WEEKLY_FROM, plus each qualified (path-sliced) leg under its leg key.
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import gzip
+import json
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from datetime import date, datetime
+from pathlib import Path
+from typing import Any
+
+import analytics_event_health as aeh
+import behavior_registry as br
+import sem_anchors
+
+WEEKLY_FROM = date(2026, 1, 1)
+CATALOG_KEYS = (
+    "event_type", "family", "is_win", "first_seen_date", "govern_description",
+    "in_govern_taxonomy", "govern_product", "product_label_conflict",
+)
+
+
+def build_fixture_sql(since: date) -> str:
+    return f"""
+select event_type,
+       date_trunc('week', cast(event_time as date)) as week_start,
+       count(*) as n
+from {aeh.STREAM_TABLE}
+where cast(event_time as date) >= date '{since.isoformat()}'
+  and event_type is not null
+group by event_type, date_trunc('week', cast(event_time as date))
+"""
+
+
+def _iso(value: Any) -> str:
+    day = aeh.to_date(value)
+    return day.isoformat() if day else ""
+
+
+def _json_value(value: Any) -> Any:
+    if isinstance(value, (date, datetime)):
+        return _iso(value)
+    if value is None or isinstance(value, (str, bool, int, float)):
+        return value
+    if hasattr(value, "item"):
+        return value.item()
+    return str(value)
+
+
+def write_fixture(rows: Iterable[Mapping], catalog: Sequence[Mapping], out_dir: Path) -> None:
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    ordered = sorted(
+        ((r["event_type"], _iso(r["week_start"]), int(r["n"])) for r in rows),
+        key=lambda r: (r[0], r[1]),
+    )
+    with gzip.open(out_dir / "weekly_counts.csv.gz", "wt", newline="") as fh:
+        writer = csv.writer(fh)
+        writer.writerow(["event_type", "week_start", "n"])
+        writer.writerows(ordered)
+    trimmed = [{k: _json_value(row.get(k)) for k in CATALOG_KEYS} for row in catalog]
+    (out_dir / "catalog.json").write_text(json.dumps(trimmed, indent=2) + "\n")
+
+
+def qualified_legs() -> list[sem_anchors.Leg]:
+    anchors, _ = sem_anchors.load_vendored_anchors()
+    legs = {leg.key: leg for metric in anchors.values() for leg in metric if leg.qualified}
+    for behavior in br.load_behaviors(aeh.WATCHLIST):
+        for surface in behavior.get("surfaces") or []:
+            if surface.get("instrumented_by") and surface.get("page_path"):
+                leg = sem_anchors.Leg(surface["instrumented_by"], surface["page_path"])
+                legs.setdefault(leg.key, leg)
+    return list(legs.values())
+
+
+def build(run_query: Callable[[str], Any], since: date = WEEKLY_FROM) -> tuple[list[dict], list[dict]]:
+    rows = aeh._records_from_df(run_query(build_fixture_sql(since)))
+    qualified_sql = aeh.build_qualified_weekly_sql(qualified_legs(), since)
+    if qualified_sql:
+        rows += aeh._records_from_df(run_query(qualified_sql))
+    return rows, aeh.fetch_catalog(run_query)
+
+
+def main(argv: Sequence[str] | None = None, run_query: Callable[[str], Any] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Build the volume replay fixture (DATA-2923).")
+    parser.add_argument("--out", type=Path, required=True)
+    args = parser.parse_args(argv)
+    if run_query is None:
+        import databricks_oauth as dbc
+
+        run_query = dbc.run_query
+    rows, catalog = build(run_query)
+    write_fixture(rows, catalog, args.out)
+    print(f"replay fixture: {len(rows)} weekly rows, {len(catalog)} catalog rows -> {args.out}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
