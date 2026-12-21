@@ -60,7 +60,7 @@ export const HOME_CARD_COPY = {
     `${electionDay ? `Your election was on ${electionDay}. ` : ''}Tell me how it went so I can help with what's next.`,
   won: ASK_COPY.won,
   lost: "I didn't win",
-  notFinal: ASK_COPY.notFinal,
+  notFinal: 'No results',
 }
 
 // The campaign manager asks the same question in its chat.
