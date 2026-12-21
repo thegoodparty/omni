@@ -263,7 +263,7 @@ traffic stay manageable; when a slot frees, dispatch the next ready ticket.
 **Unblock point — when a dependency counts as satisfied:**
 
 - **Merged** — always sufficient.
-- **Delegate-approved with auto-merge armed** (automated mode) or **handed to the
+- **Delegate-approved at the current HEAD** (automated mode) or **handed to the
   user to merge** (controlled mode) — sufficient to _start_ the dependent. Don't
   wait for E2E + the actual merge to begin implementing; that adds a ~45–60 min
   deploy wait per dependency edge. Base the dependent's worktree on the
@@ -354,16 +354,23 @@ For each ready ticket (skip any already in a closed/done status):
     until every dependency has actually merged and you've merged
     `origin/<integration-branch>` into the worktree — otherwise the PR's diff
     includes the dependency's commits and its base is wrong. Implementation may
-    run ahead of the merge gate; the PR may not. Then merge per the chosen mode:
-    - **Automated:** **enable GitHub auto-merge as a merge commit** so the PR
-      merges itself the moment both gates pass:
+    run ahead of the merge gate; the PR may not. Use the `ship-pr` watcher for
+    the current HEAD before arming auto-merge or handing the PR off. Include
+    its gp-api advisory result in the ticket's progress handoff: for flags or
+    unavailable data, link the run and record **Found**, **Checked**, and
+    **Unresolved**. Use normal review for a demonstrated PR regression; an
+    advisory or unfinished investigation does not hold up merge readiness.
+    Then merge per the chosen mode:
+    - **Automated:** Once the watcher reports ready, enable GitHub auto-merge
+      as a merge commit for that HEAD:
+
       ```bash
-      gh pr merge <pr-number> --auto --merge
+      gh pr merge <pr-number> --auto --merge --match-head-commit <full-sha>
       ```
+
       Never `--squash` and never a bare `--auto` (it can fall back to a
-      non-merge default). Confirm with
-      `gh pr view <pr-number> --json autoMergeRequest -q .autoMergeRequest.mergeMethod`
-      → `MERGE`.
+      non-merge default). Confirm it merged or that `autoMergeRequest.mergeMethod`
+      is `MERGE`.
     - **Controlled:** do **not** auto-merge. Once both gates are green, hand the PR
       to the user named by ticket ("<id> <name>: PR <link> is Approved + all
       required checks green and ready to merge") and wait for them to merge it
