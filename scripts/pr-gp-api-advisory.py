@@ -319,12 +319,23 @@ def summarize(github, run):
         '',
         f'**{summary}**',
         '',
+    ]
+    if flags or notices:
+        action = ('Compare the tested commit with its base.' if flags else
+                  'Check the linked CI run for missing measurements or failed steps.')
+        body.extend([
+            f'**Before handing off this PR:** {action} '
+            'Record **Found**, **Checked**, and **Unresolved**. '
+            f'[Triage guide](https://github.com/{github.repo}/blob/main/docs/testing.md#triage-a-gp-api-advisory)',
+            '',
+        ])
+    body.extend([
         'This advisory does not block merging.',
         '',
         f'HEAD `{run["head_sha"]}` · [CI run](https://github.com/{github.repo}/actions/runs/{run_id}) '
         f'· attempts reviewed: {", ".join(map(str, attempts))}',
         f'Tested commit(s): {", ".join(f"`{sha}`" for sha in sorted(tested_shas)) or "unavailable"}',
-    ]
+    ])
     if flags:
         body.extend(['', '#### Flagged findings', '', *(
             f'- **Event-loop gap: {format_ms(gap)}** — {detail}'
@@ -343,10 +354,7 @@ def summarize(github, run):
     if flags or notices:
         body.extend([
             '',
-            'Overlap is context, not evidence of cause. Use the '
-            f'[triage guide](https://github.com/{github.repo}/blob/main/docs/testing.md#triage-a-gp-api-advisory) '
-            'to compare the affected test or replay with its tested base, then record what '
-            'you checked and what remains unresolved. A clean rerun does not erase an earlier flag.',
+            'Overlap is context, not evidence of cause. A clean rerun does not erase an earlier flag.',
         ])
     return state, '\n'.join(body)
 

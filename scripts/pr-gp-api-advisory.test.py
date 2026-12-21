@@ -155,6 +155,9 @@ class AdvisoryTest(unittest.TestCase):
         body = comments[0]['body']
         intro = ('### Possible gp-api event-loop stall in CI\n\n'
                  '**CI measured 1 event-loop delay over 250 ms, reaching 400.0 ms.**\n\n'
+                 '**Before handing off this PR:** Compare the tested commit with its base. '
+                 'Record **Found**, **Checked**, and **Unresolved**. '
+                 f'[Triage guide](https://github.com/{REPO}/blob/main/docs/testing.md#triage-a-gp-api-advisory)\n\n'
                  'This advisory does not block merging.\n\n'
                  f'HEAD `{HEAD}`')
         self.assertIn(intro, output)
@@ -182,6 +185,7 @@ class AdvisoryTest(unittest.TestCase):
         self.assertEqual(len(comments), 1)
         self.assertIn('No gp-api event-loop stalls flagged in CI', comments[0]['body'])
         self.assertIn('CI measured no event-loop delays over 250 ms.', comments[0]['body'])
+        self.assertNotIn('Before handing off this PR', comments[0]['body'])
         self.assertIn('advisory: clean', self.watch('clean'))
 
     def test_missing_artifact_and_setup_timeout_stay_advisory(self):
@@ -189,6 +193,7 @@ class AdvisoryTest(unittest.TestCase):
         outputs = [self.watch('missing'), json.loads(self.comments.read_text())[0]['body']]
         for output in outputs:
             self.assertIn('gp-api event-loop results are incomplete', output)
+            self.assertIn('Check the linked CI run for missing measurements or failed steps.', output)
             self.assertIn('shard 3: heartbeat report unavailable', output)
             self.assertIn('Peerly loopback: missing measurements', output)
             self.assertIn('correctness unknown', output)
