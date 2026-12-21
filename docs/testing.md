@@ -83,7 +83,7 @@ the statewide Civic Panel route tests, a 61 MB synthetic Peerly parser replay,
 and a real scheduled Peerly sweep with synthetic replies and opt-outs. Both
 Peerly fixtures receive the report over loopback HTTP. The advisory step leaves
 the required status unchanged. It reports gaps over 250 ms, workload duration,
-test correctness, missing measurements, and setup or workload timeouts
+test correctness, missing measurements, and setup, workload, or teardown timeouts
 separately. Each invocation has a 90-second external watchdog, so a stalled
 worker cannot prevent its own timeout from running.
 

@@ -34,8 +34,8 @@ export const measureEventLoopReplay = async <T>(
   label: string,
   workload: () => Promise<T>,
   probeTarget?: URL,
-  logPath = process.env.EVENT_LOOP_REPLAY_LOG,
 ): Promise<T> => {
+  const logPath = process.env.EVENT_LOOP_REPLAY_LOG
   if (!logPath) return workload()
 
   if (probeTarget && process.env.EVENT_LOOP_REPLAY_PROBE === '1') {

@@ -317,57 +317,10 @@ jobs:
       - name: Pin patches/ mtime for the vitest module cache
         run: touch -c -t 200001010000 patches
 
-      # Give both arms the same transforms and test ordering. The alternating
-      # order reduces bias from warming Postgres and the runner.
-      - name: Snapshot the test caches (informational)
-        id: snapshot-test-cache
-        if: github.event.pull_request.number == 4662
-        continue-on-error: true
-        run: |
-          mkdir -p "$WORKSPACE/.vitest-fs-module-cache" "$WORKSPACE/node_modules/.vite/vitest"
-          mkdir "$RUNNER_TEMP/event-loop-comparison-cache"
-          cp -a "$WORKSPACE/.vitest-fs-module-cache" "$WORKSPACE/node_modules/.vite/vitest" "$RUNNER_TEMP/event-loop-comparison-cache/"
-
-      - name: Compare uninstrumented test time (first)
-        if: steps.snapshot-test-cache.outcome == 'success' && (matrix.shard == 2 || matrix.shard == 4)
-        continue-on-error: true
-        timeout-minutes: 10
-        env:
-          EVENT_LOOP_REPLAY_PDF_LOG: ${{ runner.temp }}/gp-api-pdf-off.jsonl
-        run: npm run test -w ${{ env.WORKSPACE }} -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
-
-      - name: Restore the comparison cache (before test)
-        if: steps.snapshot-test-cache.outcome == 'success' && (matrix.shard == 2 || matrix.shard == 4)
-        continue-on-error: true
-        run: |
-          mv "$WORKSPACE/.vitest-fs-module-cache" "$RUNNER_TEMP/event-loop-first-arm-cache"
-          mv "$WORKSPACE/node_modules/.vite/vitest" "$RUNNER_TEMP/event-loop-first-arm-results"
-          mv "$RUNNER_TEMP/event-loop-comparison-cache/.vitest-fs-module-cache" "$WORKSPACE/"
-          mv "$RUNNER_TEMP/event-loop-comparison-cache/vitest" "$WORKSPACE/node_modules/.vite/"
-
       - name: Test
         id: test
         env:
           GP_API_ROUTE_HEARTBEAT_LOG: ${{ runner.temp }}/gp-api-route-heartbeat.jsonl
-          EVENT_LOOP_REPLAY_PDF_LOG: ${{ github.event.pull_request.number == 4662 && format('{0}/gp-api-pdf-shard.jsonl', runner.temp) || '' }}
-        run: npm run test -w ${{ env.WORKSPACE }} -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
-
-      - name: Restore the comparison cache (after test)
-        id: restore-comparison-cache
-        if: ${{ !cancelled() && steps.snapshot-test-cache.outcome == 'success' && (matrix.shard == 1 || matrix.shard == 3) && (steps.test.outcome == 'success' || steps.test.outcome == 'failure') }}
-        continue-on-error: true
-        run: |
-          mv "$WORKSPACE/.vitest-fs-module-cache" "$RUNNER_TEMP/event-loop-first-arm-cache"
-          mv "$WORKSPACE/node_modules/.vite/vitest" "$RUNNER_TEMP/event-loop-first-arm-results"
-          mv "$RUNNER_TEMP/event-loop-comparison-cache/.vitest-fs-module-cache" "$WORKSPACE/"
-          mv "$RUNNER_TEMP/event-loop-comparison-cache/vitest" "$WORKSPACE/node_modules/.vite/"
-
-      - name: Compare uninstrumented test time (second)
-        if: ${{ !cancelled() && steps.restore-comparison-cache.outcome == 'success' }}
-        continue-on-error: true
-        timeout-minutes: 10
-        env:
-          EVENT_LOOP_REPLAY_PDF_LOG: ${{ runner.temp }}/gp-api-pdf-off.jsonl
         run: npm run test -w ${{ env.WORKSPACE }} -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
 
       - name: Report route-test heartbeat (informational)
@@ -388,50 +341,6 @@ jobs:
           EVENT_LOOP_REPLAY_REPORT: ${{ runner.temp }}/gp-api-event-loop-replay.json
         run: node packages/gp-api/scripts/event-loop-replay.mjs
 
-      - name: Compare briefing PDF on one worker (informational)
-        id: pdf-one-worker
-        if: ${{ !cancelled() && github.event.pull_request.number == 4662 && (steps.test.outcome == 'success' || steps.test.outcome == 'failure') }}
-        continue-on-error: true
-        timeout-minutes: 3
-        env:
-          GP_API_ROUTE_HEARTBEAT_LOG: ${{ runner.temp }}/gp-api-pdf-one-worker-heartbeat.jsonl
-          EVENT_LOOP_REPLAY_LOG: ${{ runner.temp }}/gp-api-pdf-one-worker.jsonl
-        run: |
-          if [[ -s "$RUNNER_TEMP/gp-api-pdf-shard.jsonl" || -s "$RUNNER_TEMP/gp-api-pdf-off.jsonl" ]]; then
-            echo 'selected=true' >> "$GITHUB_OUTPUT"
-            npm run test -w "$WORKSPACE" -- src/meetings/controllers/briefingsPdf.controller.test.ts --maxWorkers=1
-          fi
-
-      - name: Report briefing PDF on one worker (informational)
-        if: ${{ !cancelled() && steps.pdf-one-worker.outputs.selected == 'true' }}
-        continue-on-error: true
-        env:
-          GP_API_ROUTE_HEARTBEAT_LOG: ${{ runner.temp }}/gp-api-pdf-one-worker-heartbeat.jsonl
-          GP_API_ROUTE_HEARTBEAT_REPORT: ${{ runner.temp }}/gp-api-pdf-one-worker.json
-          GP_API_ROUTE_HEARTBEAT_TEST_OUTCOME: ${{ steps.pdf-one-worker.outcome }}
-        run: node packages/gp-api/scripts/report-route-test-heartbeat.mjs
-
-      - name: Summarize the briefing PDF comparison (informational)
-        if: ${{ !cancelled() && steps.pdf-one-worker.outputs.selected == 'true' }}
-        continue-on-error: true
-        run: |
-          for mode in off shard one-worker; do
-            path="$RUNNER_TEMP/gp-api-pdf-$mode.jsonl"
-            echo "### Briefing PDF comparison: $mode"
-            if [[ ! -s "$path" ]]; then
-              echo "No phase measurements recorded."
-              continue
-            fi
-            jq -c 'select(.label == "briefing PDF missing" or .label == "briefing PDF first render" or .label == "briefing PDF repeat render")
-              | if .stage == "pdf-phases" then
-                  {label, status, responseBytes, phases: [.phases[] | {name, elapsedMs: (.finishedAtMs - .startedAtMs), threadCpuMs}]}
-                elif .stage == "measured" then
-                  {label, elapsedMs, maxGapMs, threadCpuUserMs, threadCpuSystemMs}
-                elif .stage == "gc" then
-                  {label, gcCount, gcMs, maxGcMs}
-                else empty end' "$path"
-          done | tee -a "$GITHUB_STEP_SUMMARY"
-
       - name: Retain event-loop measurements (informational)
         if: ${{ !cancelled() && (steps.test.outcome == 'success' || steps.test.outcome == 'failure') }}
         continue-on-error: true
@@ -441,7 +350,6 @@ jobs:
           path: |
             ${{ runner.temp }}/gp-api-route-heartbeat.json
             ${{ runner.temp }}/gp-api-event-loop-replay.json
-            ${{ runner.temp }}/gp-api-pdf-one-worker.json
           retention-days: 30
 
       # Every main push saves, so the newest entry tracks main's source and a

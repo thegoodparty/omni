@@ -108,8 +108,7 @@ const replayPdfRequest = async (label: string, id: string) => {
     return { response, bytes }
   }
 
-  const logPath =
-    process.env.EVENT_LOOP_REPLAY_LOG || process.env.EVENT_LOOP_REPLAY_PDF_LOG
+  const logPath = process.env.EVENT_LOOP_REPLAY_LOG
   if (!logPath) return download()
 
   const phases: {
@@ -173,7 +172,6 @@ const replayPdfRequest = async (label: string, id: string) => {
       label,
       () => download(markPhase),
       new URL(EVENT_LOOP_REPLAY_PROBE_PATH, url),
-      logPath,
     )
     appendFileSync(
       logPath,

@@ -57,7 +57,9 @@ Projection allows 65,536 units across all included and excluded rules: one per
 period and scanned day, with extra charges for position filters, time candidates
 and timezone conversions. It still counts matches before the window toward
 `COUNT`, but only converts to the target timezone when the match could reach
-the window. A search that exceeds its budget yields no projected dates rather
+the window. The supported lookback depends on the rule's work: for example, a
+monthly rule with `BYSETPOS` and a 1907 start can exhaust the budget projecting
+into 2027. A search that exceeds its budget yields no projected dates rather
 than a partial calendar. Neither check rewrites a stored artifact.
 
 ## End-to-end flow
