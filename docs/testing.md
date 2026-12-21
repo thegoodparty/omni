@@ -111,6 +111,12 @@ The Peerly CDR stream yields before parsing its next 64 KiB batch so even
 prebuffered outbound rows leave room for other tasks. The existing total-byte
 cap and row validation still apply.
 
+For a focused local CDR diagnostic, set `EVENT_LOOP_REPLAY_PEERLY_NEAR_CAP=1`
+and `EVENT_LOOP_REPLAY_LOG` to a fresh absolute path, then run
+`peerlyJobResults.service.test.ts` filtered to `replays a 450 MiB Peerly report`.
+This uses the same synthetic rows at 90% of the streaming cap. It is a stress
+case, not a production report size estimate.
+
 ### Workload-sensitive routes and jobs
 
 Use the smallest realistic synthetic fixture that reliably reproduces the
