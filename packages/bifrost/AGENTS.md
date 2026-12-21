@@ -18,9 +18,12 @@ never published. The gateway itself and its virtual keys belong to
 - **Downtime the gateway actually has.** Bifrost OSS is a single node, and a
   deploy replaces its task behind the load balancer, which answers `503` for
   about three minutes. `createRetryingFetch` wraps the provider's own fetch: a
-  `503`, or a connection-level failure, waits on the gateway's open `/health`
-  route (probed every 5s, green exactly when inference works again) and retries
-  until a deadline of 4 minutes. Anything else is thrown on its first attempt:
+  `503`, or a connection-level failure, is a rollover only while the gateway's
+  open `/health` route is red. It then waits on that probe (every 5s, green
+  exactly when inference works again) and retries up to a deadline of 4 minutes.
+  A `503` from a gateway whose `/health` is already green is an upstream
+  provider failing, so it goes back to the SDK's own bounded backoff instead of
+  being replayed. Anything else is thrown on its first attempt:
   `401`/`403` need a re-minted key, `402` is an exhausted budget, and `429` and
   other `5xx` are the AI SDK's own retries' business, not a rollover. When the
   deadline passes the wrapper throws an `APICallError` with `isRetryable: false`,

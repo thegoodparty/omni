@@ -176,6 +176,24 @@ describe('createRetryingFetch', () => {
     }
   })
 
+  it('hands a 503 from a healthy gateway back to the caller rather than replaying', async () => {
+    const clock = clockAndSleep()
+    let calls = 0
+    const retrying = createRetryingFetch({
+      baseURL: 'https://gateway.test/v1',
+      fetch: async () => {
+        calls++
+        return response(503)
+      },
+      probe: async () => true,
+      ...clock,
+    })
+    const result = await retrying('https://gateway.test/v1/chat/completions')
+    expect(result.status).toBe(503)
+    expect(calls).toBe(1)
+    expect(clock.now()).toBe(0)
+  })
+
   it('stops waiting when the caller aborts', async () => {
     const controller = new AbortController()
     const retrying = createRetryingFetch({

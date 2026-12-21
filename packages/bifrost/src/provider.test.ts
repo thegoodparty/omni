@@ -99,6 +99,31 @@ describe('createBifrost', () => {
     expect(calls).toBe(2)
   })
 
+  it('leaves a 503 from a healthy gateway to the SDK bounded backoff', async () => {
+    let calls = 0
+    const gateway = createBifrost({
+      apiKey: 'vk_test',
+      probe: async () => true,
+      fetch: async () => {
+        calls++
+        return jsonResponse(
+          503,
+          JSON.stringify({ error: { message: 'provider unavailable' } }),
+        )
+      },
+    })
+    await expect(
+      generateText({
+        model: gateway.languageModel(
+          'fireworks/accounts/fireworks/models/deepseek-v4p1-flash-1214-us',
+        ),
+        prompt: 'say hi',
+        maxRetries: 0,
+      }),
+    ).rejects.toThrow(/provider unavailable/)
+    expect(calls).toBe(1)
+  })
+
   it('makes one attempt past the deadline, because the SDK must not restart the wait', async () => {
     let now = 0
     let calls = 0

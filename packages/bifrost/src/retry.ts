@@ -119,8 +119,18 @@ export const createRetryingFetch = (options: RetryingFetchOptions) => {
     options.probe ??
     (() => probeGatewayHealth({ baseURL: options.baseURL, fetchFn: inner }))
 
-  // Sleeps first, then probes: a gateway that answers 503 while /health is
-  // green would otherwise spin with no gap between attempts.
+  // One probe, with a throw treated as a red gateway: a probe that cannot answer
+  // is evidence of nothing, and the wait below is where waiting belongs.
+  const healthyNow = async (): Promise<boolean> => {
+    try {
+      return await probe()
+    } catch {
+      return false
+    }
+  }
+
+  // Sleeps first, then probes: a gateway that answers 503 while /health is red
+  // is mid-rollover, and the probe goes green only once the new task serves.
   const waitForGateway = async (
     deadline: number,
     signal?: AbortSignal | null,
@@ -187,10 +197,18 @@ export const createRetryingFetch = (options: RetryingFetchOptions) => {
         last.error = error
       }
 
-      const healthy = await waitForGateway(deadline, signal)
-      if (aborted(signal)) throw signal?.reason ?? new Error('aborted')
-      if (healthy) continue
-      throw exhausted(urlOf(input), init, last)
+      // A 503 or a connection failure is a rollover only while /health is red.
+      // A healthy gateway answering 503 is an upstream provider failing, which
+      // resending the request would not fix, so it goes back to the SDK's own
+      // bounded backoff rather than replaying for four minutes.
+      if (!(await healthyNow())) {
+        const healthy = await waitForGateway(deadline, signal)
+        if (aborted(signal)) throw signal?.reason ?? new Error('aborted')
+        if (healthy) continue
+        throw exhausted(urlOf(input), init, last)
+      }
+      if (last.response !== undefined) return last.response
+      throw last.error
     }
   }
 
