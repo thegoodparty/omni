@@ -3,6 +3,19 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Theme } from '@radix-ui/themes'
 import { SignInLinkButton } from './SignInLinkButton'
+import { PERMISSIONS } from '@/lib/permissions'
+
+// --- Clerk mock ---
+const mockHas = vi.fn()
+const mockUseAuth = vi.fn()
+
+vi.mock('@clerk/nextjs', () => ({
+  useAuth: () => mockUseAuth(),
+  ClerkLoading: ({ children }: { children: React.ReactNode }) => (
+    <>{children}</>
+  ),
+  ClerkLoaded: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+}))
 
 // --- Toast mock ---
 const mockShowToast = vi.fn()
@@ -54,6 +67,32 @@ describe('SignInLinkButton', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockWriteText.mockResolvedValue(undefined)
+    mockHas.mockReturnValue(true)
+    mockUseAuth.mockReturnValue({
+      isSignedIn: true,
+      orgId: 'org_123',
+      has: mockHas,
+    })
+  })
+
+  describe('permission gating', () => {
+    it('requires the IMPERSONATE_USERS permission', () => {
+      renderButton()
+
+      expect(mockHas).toHaveBeenCalledWith({
+        permission: PERMISSIONS.IMPERSONATE_USERS,
+      })
+    })
+
+    it('renders nothing without the permission', () => {
+      mockHas.mockReturnValue(false)
+
+      renderButton()
+
+      expect(
+        screen.queryByRole('button', { name: /sign-in link/i })
+      ).not.toBeInTheDocument()
+    })
   })
 
   describe('default state', () => {
