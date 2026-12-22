@@ -109,7 +109,7 @@
     "jszip": "^3.10.1",
     "libphonenumber-js": "^1.10.14",
     "lucide-react": "^0.542.0",
-    "maplibre-gl": "^4.7.1",
+    "maplibre-gl": "^6.23.1",
     "marked": "^14.1.2",
     "match-sorter": "^6.3.1",
     "matter-js": "0.20.0",
