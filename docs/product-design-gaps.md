@@ -3135,14 +3135,14 @@ next free C-ID and status `proposed`.
 
 ### C-49 Button inline size
 
-- **Solves:** link buttons sized with `className="h-auto px-1"` (Undo, the
-  Review summary's value links, Change).
+- **Solves:** link buttons sized with `className="h-auto px-1"` (the Review
+  summary's value links, Change).
 - **Job:** `Button` `size="inline"`: small text, no fixed height and a 4px
   inset, so a link at the end of a row ends on the same edge as a plain
   value beside it.
 - **Replaces today:** `className="h-auto px-1"` in
   `dashboard/outreach/v2/email/EmailReviewStep.tsx` (the original layouts'
-  Change link); the letter's Review and editor use it first.
+  Change link); the letter's Review uses it first.
 - **Exists in DS?** Added with the letter editor, for the team to confirm.
 - **Priority:** medium · **Status:** shipped in #4194, approved by Eugene 2026-12-03 · ClickUp: —
 - **Owner:** design
