@@ -119,6 +119,7 @@ jobs:
           AWS_SESSION_TOKEN: ${{ steps.bedrock.outputs.aws-session-token }}
           PR_REVIEW_MODEL: ${{ inputs.suite == 'formats' && 'us.anthropic.claude-opus-5-5' || vars.DESIGN_REVIEW_MODEL }}
           DESIGN_REVIEW_EVAL_FORMAT: ${{ matrix.output_format }}
+          DESIGN_REVIEW_EVAL_CITATIONS: ${{ inputs.suite == 'formats' && 'source' || 'quoted' }}
         run: |
           unset ACTIONS_ID_TOKEN_REQUEST_TOKEN ACTIONS_ID_TOKEN_REQUEST_URL
           if [[ "$REVIEW_MANUAL" == 'false' ]]; then

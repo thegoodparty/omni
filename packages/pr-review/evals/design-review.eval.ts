@@ -45,6 +45,8 @@ const cases = z
 const preflight = process.env.DESIGN_REVIEW_PREFLIGHT === '1'
 const outputFormat =
   process.env.DESIGN_REVIEW_EVAL_FORMAT === 'prompted' ? 'prompted' : 'native'
+const citationMode =
+  process.env.DESIGN_REVIEW_EVAL_CITATIONS === 'source' ? 'source' : 'quoted'
 const nativeModel = preflight ? undefined : reviewModel()
 const model =
   nativeModel && outputFormat === 'prompted'
@@ -146,6 +148,7 @@ export default defineExpectedResultEvalSuite<
       { ...designReviewer, instructions: () => instructions },
       refs,
       model,
+      citationMode,
     )
     const metadata = {
       pr: input.pr,
@@ -156,6 +159,7 @@ export default defineExpectedResultEvalSuite<
       model: `bedrock/${modelId}`,
       effort: model.providerOptions.bedrock.effort,
       outputFormat,
+      citationMode,
       expectedVerdict: input.verdict,
     }
     const sourceAt = (path: string, line: number) =>
