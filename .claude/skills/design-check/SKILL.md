@@ -30,12 +30,28 @@ Look for five things, and name each finding in plain words, not codes:
    with `asChild` for an outside page), field (a raw `<input>`, file inputs
    too), field label, card, badge, skeleton, choice group or progress bar, or
    a hand-drawn message that a request or action failed (`Alert`). An error about one field's value stays next to the
-   field, and a styleguide component used as it ships (a toast) is not this.
+   field. A failure shown in a toast is a rule break (5), not this.
 4. **New component or variant** in the styleguide.
-5. **Rule break:** a job a `learned.md` rule or a Part 4 entry settles, done
-   another way: a different size or variant than the one named for that job
-   (an info or help trigger beside text is `IconButton size="xSmall"`), or a
-   piece the rule requires left out (a tooltip on an icon-only button).
+5. **Rule break:** a job a `learned.md` rule, a Part 4 entry or
+   `docs/product-design.md` settles, done another way: a different size or
+   variant than the one named for that job (an info or help trigger beside
+   text is `IconButton size="xSmall"`), or a piece the rule requires left out
+   (a tooltip on an icon-only button). That includes the states a user sees,
+   when the diff shows them plainly:
+   - a failed request or action shown in a toast (`errorSnackbar`) instead of
+     an `Alert` (§5: a toast is only for low-stakes confirmations);
+   - a failure `Alert` with no Try again in `AlertAction`, unless the button
+     that failed stays beside it to press again (§6);
+   - a button that calls the server with no `loading`, or greyed out while a
+     save runs with no `loading` (§5).
+   - a drawer with its close hidden (`hideClose`), so only a drag handle says
+     how to leave (§12).
+
+   Not these: a tool greyed out while it or another is busy (AI writing,
+   dictation stopping), copy, and how a flow is built.
+
+`coverage.md` lists each section of `docs/product-design.md` and whether this
+check covers it. A rule this check skips goes there with the reason.
 
 Skip what Part 4 or the rulebook already settles, including the inside of a
 component Part 4 approves (its own file is how it ships). Keep only findings
@@ -47,7 +63,13 @@ you are sure of: a false alarm costs as much as a miss.
   it. Say if it looks different.
 - **New**, only when nothing fits and §7's bar is met (two places or flows).
 - **Inherited:** if it copies a sibling screen, name it and offer keep (stays
-  consistent) or fix (the two will differ).
+  consistent) or fix (the two will differ). Flag only what the change adds or
+  copies, never the rest of a file it touches. Inherited means copied from
+  code that was there before the change, in another screen or beside it.
+
+The change follows the system when nothing new is left. An inherited finding
+is still shown, with the screen it copies, but does not change that verdict;
+it goes on the list of debt for a later refactor.
 
 Say when a fix reaches more than the change (shared code, Win and Serve).
 
