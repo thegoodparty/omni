@@ -182,11 +182,11 @@ const ReviewStep = ({
       {payFailed ? (
         <PurchaseError />
       ) : sessionError ? (
-        <Card className="items-start gap-3 border-destructive p-4">
-          <p className="text-sm text-foreground">
+        <Alert variant="destructive">
+          <AlertDescription>
             {SERVE_GATHER_COPY.review.prepareFailed}
-          </p>
-        </Card>
+          </AlertDescription>
+        </Alert>
       ) : !checkoutSession ? (
         <div className="flex justify-center py-6">
           <Spinner />

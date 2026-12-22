@@ -362,6 +362,12 @@ Rule 86 came from the hydrate-to-load-details naming review on 2026-12-14.
     11px; both are off the scale on purpose. The open input draws no focus
     ring of its own (no `seamlessFieldHost`): a designer's call, the turning
     ring is the input's look. Decided by Eugene 2026-12-18. (earned)
+90. An icon in a `Button` goes in its `icon` prop, with `iconPosition="right"`
+    when it follows the label (an external link's arrow), never as a child
+    sized and spaced by `className` (`ml-2 size-4`): the button sets its size
+    and gap. A quiet action that leaves for another page, like Manage payment
+    methods, is `ghostPrimary size="small"` with that icon, not an underlined
+    link (rule 76). Decided by Eugene 2026-12-21. (earned)
 
 ---
 

@@ -116,7 +116,9 @@ const BASELINES = {
   // buttons are Button medium on a phone too (learned.md rule 88).
   // -1: the chat input keeps the styleguide's text size, 16px on a phone,
   // so iPhone stops zooming the page when it is focused.
-  restyledComponents: 276,
+  // -7: a failed payment or request in the robocall, SMS and Serve poll
+  // checkouts is Alert variant="destructive", not a red-bordered Card.
+  restyledComponents: 269,
 }
 
 const PACKAGE_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')

@@ -5,6 +5,7 @@ import { getImageAspectWarning } from '@goodparty_org/contracts'
 import { formatInTimeZone } from 'date-fns-tz'
 import {
   Alert,
+  AlertAction,
   AlertDescription,
   AlertTitle,
   Button,
@@ -366,29 +367,32 @@ export const SmsReviewStep = ({
   }, [footerMode, footerAction, isRedeeming, paySubmitting, onFooterCtaChange])
 
   const payBlock = readOnlySummary ? null : buildFailed ? (
-    <Card className="items-start gap-3 border-destructive p-4">
-      <p className="text-sm text-foreground">
+    <Alert variant="destructive">
+      <AlertDescription>
         We couldn&apos;t prepare this audience. Try again.
-      </p>
-      <Button
-        type="button"
-        variant="outline"
-        onClick={onRetryBuild}
-        disabled={retryingBuild}
-        loading={retryingBuild}
-      >
-        Try again
-      </Button>
-    </Card>
+      </AlertDescription>
+      <AlertAction>
+        <Button
+          type="button"
+          variant="alertOutline"
+          size="small"
+          onClick={onRetryBuild}
+          disabled={retryingBuild}
+          loading={retryingBuild}
+        >
+          Try again
+        </Button>
+      </AlertAction>
+    </Alert>
   ) : prepareError ? (
-    <Card className="items-start gap-3 border-destructive p-4">
-      <p className="text-sm text-foreground">
-        We couldn&apos;t set up your purchase. Go back a step and try again.
-      </p>
-      {prepareErrorMessage && (
-        <p className="text-sm text-muted-foreground">{prepareErrorMessage}</p>
-      )}
-    </Card>
+    <Alert variant="destructive">
+      <AlertDescription>
+        <p>
+          We couldn&apos;t set up your purchase. Go back a step and try again.
+        </p>
+        {prepareErrorMessage && <p>{prepareErrorMessage}</p>}
+      </AlertDescription>
+    </Alert>
   ) : preparing ||
     !outreachId ||
     // The paid card and its "$X due today" note render only once the
