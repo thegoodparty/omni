@@ -20,7 +20,7 @@ generated data; the locations file lists them under "Visual pass".
 
 ## The big picture
 
-Most entries below are symptoms of six causes. Fixing a cause closes many
+Most entries below are symptoms of five causes. Fixing a cause closes many
 entries at once; fixing entries one by one without the cause brings them
 back.
 
@@ -42,8 +42,6 @@ back.
    the old layer once nothing uses it.
 5. **No shared helpers for data.** Dates and money are formatted locally
    (G-24, G-25). Cure: one helper each.
-6. **Agreed rules aren't enforced.** About 80 buttons still break an agreed
-   §4 rule (G-05). Cure: deterministic checks and a UX review (Part 5).
 
 **Where to start, by user impact:**
 
@@ -166,8 +164,8 @@ noted, its ticket TBD.
   a story is one tap with no undo.
 - **G-45** Confirm dialogs: five builds, including the shared
   `ConfirmDeleteDialog` agents reuse.
-- **G-05** Disabled buttons with no reason: in every channel flow, the
-  contacts wizard, onboarding and Pro upgrade.
+- **G-05** Buttons greyed out with no reason while they wait for data, a
+  webhook or a prerequisite.
 - **G-06** Form errors in a toast: registration and Pro upgrade saves fade
   away.
 - **G-56** Status shown in red: in-progress polls and proposed ordinances
@@ -519,23 +517,20 @@ record.
 
 ## 4. Asking for input
 
-### G-05 Buttons disabled for missing input, with no reason
+### G-05 Buttons greyed out for a prerequisite or while loading, with no reason
 
-- **Rule:** §4 "Don't disable the submit button to signal missing input"
-- **What the user sees:** a grey button and no idea what's missing.
-- **Where:** about 80 dashboard buttons are disabled for missing input or a
-  prerequisite rather than loading. Examples:
-  - `dashboard/polls/create/CreatePoll.tsx` (Next until a date, Next until an
-    audience)
-  - `dashboard/website/domain/components/DomainSearch.tsx` (Checkout)
-  - `dashboard/components/campaignManager/RecordVoterContactsModal.tsx` (Save)
-  - `dashboard/contacts/crm/CrmContactsPage.tsx` ("Create new list")
-  - `dashboard/shared/agent-chat/cards/OutreachProposalCard.tsx` (CTA while
-    data loads)
-- **Also (audit 2026-11-12):** `dashboard/outreach/v2/sms/SmsFlow.tsx:2008`, `dashboard/contacts/crm/wizard/CreateListWizard.tsx:783`, `dashboard/website/editor/components/WebsiteEditorPageStepper.tsx:55`, `onboarding/components/OnboardingFlow.tsx:1521`, `dashboard/briefings/components/notes-intake/AddNotesDialog.tsx:452`, and 42 more, see `product-design-gaps-locations.md`.
-- **Seen on screen (visual pass 2026-11-12):** the first step of Create new list and import contacts (Win, desktop and mobile); Pro upgrade filing status (Win, desktop and mobile); Questions (Win, desktop and mobile); Add a priority, New ordinance and create poll (Serve, desktop and mobile); Sign up and New ordinance (Win and Serve, desktop and mobile).
-- **Proposal:** keep the button active and show what's missing on press;
-  disable only during submit, with a loading state.
+- **Rule:** §5 (a button that waits shows `loading`) and §6 (say what's
+  needed to go on)
+- **What the user sees:** a grey button and no idea what it's waiting for.
+- **Where:**
+  - `dashboard/shared/agent-chat/cards/OutreachProposalCard.tsx` (the CTA
+    while its data loads)
+  - `dashboard/pro-upgrade/components/SuccessStep.tsx` (the primary while a
+    webhook lands)
+  - `dashboard/priorities/components/AddPriorityForm.tsx` (Add a priority
+    while the form is open)
+- **Proposal:** `loading` while it waits; for a prerequisite, say what's
+  needed with the action that gets it (C-03).
 - **Status:** open · ClickUp: —
 
 ### G-06 Form errors shown in a toast

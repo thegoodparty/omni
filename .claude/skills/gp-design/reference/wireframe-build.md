@@ -213,7 +213,7 @@ days` matches `` `Show in ${n} days` ``); a number is sample data. The lint
    footer is `flex-row-reverse` with the main action first in the DOM, so Back
    shows on the left. Secondary text the source ships (a muted caption, a price line) is earned by
    that `data-source`. When the sibling you copy breaks a rulebook rule (a
-   disabled button for missing input), or the audit
+   failure shown in a toast), or the audit
    (`docs/product-design-gaps.md`) lists a problem on a screen you copy, this
    is the one rule for where it goes:
    - In a new or changed screen, follow the rule, not the sibling
