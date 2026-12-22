@@ -885,8 +885,8 @@ export const EmailLetterWriteStep = ({
               {undoTo && (
                 <Button
                   type="button"
-                  size="inline"
-                  variant="link"
+                  size="small"
+                  variant="ghostPrimary"
                   onMouseDown={(ev) => ev.preventDefault()}
                   onClick={() => {
                     onChange(undoTo)

@@ -70,11 +70,11 @@ interface ButtonProps
  * Name the action with a verb plus object, never "Submit" or "OK". Pass
  * `loading` while the action runs instead of disabling it. Don't disable submit
  * to signal missing input; show the field errors when pressed. For a quiet
- * action in the primary or destructive color (Regenerate, Remove), use
+ * action in the primary or destructive color (Regenerate, Undo, Remove), use
  * `ghostPrimary` or `ghostDestructive`, never `ghost` or `link` with a color
  * className. For a quiet tool beside the content, in muted text (Add photo,
  * Improve with AI), use `ghostMuted`. For a `link` that sits in a line of text
- * or ends a summary row (Undo, a review value that opens its step), use size
+ * or ends a summary row (a review value that opens its step), use size
  * `inline`: small text with only a 4px inset, so it lines up with plain text.
  *
  * @summary Use for any action with a text label, like saving or sending. For an
