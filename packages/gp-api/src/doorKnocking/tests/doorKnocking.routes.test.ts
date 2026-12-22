@@ -1,6 +1,12 @@
 import { subDays } from 'date-fns'
 import { Readable } from 'node:stream'
 import {
+  BadGatewayException,
+  GatewayTimeoutException,
+  HttpStatus,
+  InternalServerErrorException,
+} from '@nestjs/common'
+import {
   beforeAll,
   beforeEach,
   describe,
@@ -23,6 +29,7 @@ import {
   parsePriorityStatus,
 } from '@goodparty_org/contracts'
 import { useTestService } from '@/test-service'
+import { VOTER_QUERY_TIMEOUT_ERROR_CODE } from '@/shared/constants/voterData.consts'
 import { ContactInteractionTextService } from '@/contactInteraction/services/contactInteractionText.service'
 import { ContactsMadeResolutionService } from '@/contactInteraction/services/contactsMadeResolution.service'
 import { DoorKnockingPeopleApiService } from '../services/doorKnockingPeopleApi.service'
@@ -3212,6 +3219,13 @@ describe('door-knocking routes', () => {
       ],
     }
 
+    const voterTimeout = () =>
+      new GatewayTimeoutException({
+        message:
+          'The voter query took too long to run. Narrow the audience and try again.',
+        errorCode: VOTER_QUERY_TIMEOUT_ERROR_CODE,
+      })
+
     const knockAndServe = async (body: Record<string, unknown> = {}) => {
       stubVendors({ residents: liveResidents })
       const created = await postTurf({ name: 'Elm St turf', ...body })
@@ -3258,6 +3272,121 @@ describe('door-knocking routes', () => {
       })
       expect(dedupedAddress?.otherResidents).toEqual([{ name: 'Teo Vega' }])
     })
+
+    it('retries a timed-out live residents read once and serves live details', async () => {
+      const turf = await createTurf()
+      const residents = vi.spyOn(
+        service.app.get(DoorKnockingPeopleApiService),
+        'residents',
+      )
+      residents.mockReset()
+      residents
+        .mockRejectedValueOnce(voterTimeout())
+        .mockResolvedValueOnce(liveResidents as never)
+
+      const res = await service.client.get(
+        `/v1/door-knocking/turfs/${turf.id}/route`,
+        { ...orgHeaders(), validateStatus: () => true },
+      )
+
+      expect(res.status).toBe(HttpStatus.OK)
+      expect(residents).toHaveBeenCalledTimes(2)
+      const target = res.data.stops
+        .flatMap((stop: { addresses: Array<{ targets: unknown[] }> }) =>
+          stop.addresses.flatMap((address) => address.targets),
+        )
+        .find((t: { personId: string }) => t.personId === PERSON_1)
+      expect(target).toMatchObject({
+        personId: PERSON_1,
+        name: 'Liv Current',
+        age: 51,
+        cellPhone: '(615) 555-0142',
+        mayHaveMoved: false,
+      })
+    })
+
+    it('serves the frozen route with a warning when the residents read times out twice', async () => {
+      const turf = await createTurf()
+      const residents = vi.spyOn(
+        service.app.get(DoorKnockingPeopleApiService),
+        'residents',
+      )
+      residents.mockReset()
+      residents
+        .mockRejectedValueOnce(voterTimeout())
+        .mockRejectedValueOnce(voterTimeout())
+      const { logger } = service.app.get(DoorKnockingServeService)
+      const warn = vi.spyOn(logger, 'warn')
+
+      const res = await service.client.get(
+        `/v1/door-knocking/turfs/${turf.id}/route`,
+        { ...orgHeaders(), validateStatus: () => true },
+      )
+
+      expect(res.status).toBe(HttpStatus.OK)
+      expect(residents).toHaveBeenCalledTimes(2)
+      expect(res.data.route.stopCount).toBe(3)
+      expect(warn).toHaveBeenCalledWith(
+        { turfId: turf.id, districtId: DISTRICT_ID },
+        'Door-knocking live voter refresh timed out twice; serving ' +
+          'frozen route',
+      )
+      const dedupedAddress = res.data.stops
+        .flatMap(
+          (stop: { addresses: Array<Record<string, unknown>> }) =>
+            stop.addresses,
+        )
+        .find(
+          (address: Record<string, unknown>) =>
+            address.addressKey === PIPED_KEY,
+        )
+      const frozenTarget = (
+        dedupedAddress?.targets as Array<Record<string, unknown>>
+      ).find((target) => target.personId === PERSON_1)
+      expect(frozenTarget).toMatchObject({
+        personId: PERSON_1,
+        name: 'Voter Number1',
+        age: null,
+        politicalParty: null,
+        cellPhone: null,
+        landline: null,
+        mayHaveMoved: null,
+        registeredVoter: null,
+        turnoutLikelihood: null,
+        ethnicityGroup: null,
+      })
+      expect(dedupedAddress?.otherResidents).toEqual([])
+    })
+
+    it.each([
+      {
+        status: HttpStatus.INTERNAL_SERVER_ERROR,
+        error: new InternalServerErrorException('boom'),
+      },
+      {
+        status: HttpStatus.BAD_GATEWAY,
+        error: new BadGatewayException('warehouse unreachable'),
+      },
+    ])(
+      'still fails with $status when the residents read fails',
+      async ({ status, error }) => {
+        const turf = await createTurf()
+        const residents = vi.spyOn(
+          service.app.get(DoorKnockingPeopleApiService),
+          'residents',
+        )
+        residents.mockReset()
+        residents.mockRejectedValueOnce(error)
+
+        const res = await service.client.get(
+          `/v1/door-knocking/turfs/${turf.id}/route`,
+          { ...orgHeaders(), validateStatus: () => true },
+        )
+
+        expect(res.status).toBe(status)
+        expect(residents).toHaveBeenCalledTimes(1)
+      },
+    )
 
     // The reported bug, at the boundary the walk-list PDF reads. Every printed
     // surface renders the address off this payload field, so a direction lost
