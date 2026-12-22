@@ -953,8 +953,43 @@ describe('a single error pages', () => {
 
   it('fires on one error on every rule', () => {
     for (const alert of ALERTS) {
+      if (alert.slug === 'route-errors-server-errors') continue
       expect(alert.threshold, alert.slug).toBe(0)
     }
+  })
+})
+
+// ENG-11608. A voter read costs a Databricks statement, and the warehouse stops
+// when idle, so a minority of reads are cut by the 10s inline wait while it
+// restarts and the next retry clears. In the 14 days to 2026-12-22 prod logged
+// 75 `databricks voter query exceeded its ceiling` lines, 63 of them as a 5xx
+// on a route these rules count, and the busiest single minute on the
+// server-errors controllers held one — a fan-out from one page load, not a
+// fault. The floor stops a lone one paging, and it sits on the server-errors
+// rule only because a count on the wide rule would hide the lone 502s every
+// other controller relies on.
+describe('a single voter timeout does not page', () => {
+  it('puts the floor on the server-errors rule only', () => {
+    const serverErrors = alertFor('route-errors-server-errors')
+    const wide = alertFor('route-errors')
+
+    expect(serverErrors.threshold).toBe(1)
+    expect(wide.threshold).toBe(0)
+  })
+
+  // The number is the ceiling of the measured volume in the window the rule
+  // judges, not a guess: the busiest single minute across the server-errors
+  // controllers held one qualifying 5xx, so a count of two is the first one
+  // that cannot be a single cold start.
+  it('fires only above one qualifying 5xx in the minute', () => {
+    expect(alertFor('route-errors-server-errors').threshold).toBe(1)
+  })
+
+  it('says in the message that one error does not page', () => {
+    expect(alertFor('route-errors-server-errors').message).toContain(
+      'does not page',
+    )
+    expect(alertFor('route-errors').message).not.toContain('does not page')
   })
 })
 
