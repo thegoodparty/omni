@@ -22,6 +22,12 @@ are named "Analytics governance (dry run)", and the heartbeat ignores them, so o
 mask a missed scheduled run. The artifact is a real report on live data, so the triage
 skill's "latest run" download may pick it up; that is fine.
 
+**Replay fixture**: to rebuild the weekly counts the volume-alarm replay reads (DATA-2923),
+dispatch the workflow against `main` with `build_replay_fixture: true`. It runs only the
+fixture builder and uploads the `replay-fixture` artifact, so nothing is posted or
+committed. Such runs are named "Analytics governance (replay fixture)", and the heartbeat
+ignores them like dry runs.
+
 ## Prerequisites
 
 - **Auth**: Databricks OAuth via the SDK profile in `~/.databrickscfg` (`databricks auth login`).

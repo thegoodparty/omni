@@ -82,9 +82,10 @@ jobs:
           fi
 
           # A dry run (DATA-2715) writes no state, so it must not reset the clock: a
-          # dry run on Tuesday would otherwise hide a missed Thursday for days.
+          # dry run on Tuesday would otherwise hide a missed Thursday for days. A replay
+          # fixture run (DATA-2923) runs no monitor at all, so it is excluded the same way.
           last=$(gh api "repos/$repo/actions/workflows/$WORKFLOW_FILE/runs?status=success&per_page=100" \
-            --jq '[.workflow_runs[] | select(.display_title | test("\\(dry run\\)") | not)][0].updated_at // empty')
+            --jq '[.workflow_runs[] | select(.display_title | test("\\((dry run|replay fixture)\\)") | not)][0].updated_at // empty')
           if [ -z "$last" ]; then
             echo "No successful run yet — switch is not armed (expected while secrets are being provisioned)."
             exit 0

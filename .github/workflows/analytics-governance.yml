@@ -28,8 +28,13 @@ name: Analytics governance
 # dispatched it is watching the run. Use it to check a pipeline change end to end. It has to be dispatched against main,
 # because the Databricks federation policy below only trusts main. The run is
 # named "(dry run)" so the heartbeat does not count it as a real success.
+#
+# Replay fixture (DATA-2923): a dispatch with build_replay_fixture: true runs only
+# the fixture builder and uploads the replay-fixture artifact. It skips the health
+# run, Slack, judges, state PR and snapshots, and must also target main. The run is
+# named "(replay fixture)", and the heartbeat ignores it like a dry run.
 
-run-name: ${{ inputs.dry_run && 'Analytics governance (dry run)' || 'Analytics governance' }}
+run-name: ${{ inputs.build_replay_fixture && 'Analytics governance (replay fixture)' || inputs.dry_run && 'Analytics governance (dry run)' || 'Analytics governance' }}
 
 on:
   schedule:
@@ -43,6 +48,10 @@ on:
         default: false
       dry_run:
         description: 'Dry run: skip the Slack digest and the state PR'
+        type: boolean
+        default: false
+      build_replay_fixture:
+        description: 'Only build the volume replay fixture (DATA-2923) and upload it as an artifact; skips every other step'
         type: boolean
         default: false
 
@@ -118,6 +127,22 @@ jobs:
         working-directory: packages/runbooks/scripts/python
         run: uv sync --frozen
 
+      # DATA-2923. Weekly Amplitude counts can only be read from CI, so the replay
+      # fixture is built here. Every step below this one is skipped on this path.
+      - name: Build replay fixture
+        if: inputs.build_replay_fixture == true
+        working-directory: packages/runbooks/scripts/python
+        run: uv run build_replay_fixture.py --out "$RUNNER_TEMP/replay"
+
+      - name: Upload replay fixture
+        if: inputs.build_replay_fixture == true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: replay-fixture
+          path: ${{ runner.temp }}/replay
+          if-no-files-found: error
+          retention-days: 14
+
       # The pre-merge guard (DATA-2432) reads only this committed copy of the OKR
       # definitions, so it never needs the network. The commit step below already adds
       # instrumentation_data/, which carries the refreshed copy into the state PR.
@@ -125,6 +150,7 @@ jobs:
       # fails the run on it: this refresh is the only way a metric change in
       # gp-data-platform reaches Analytics Approval.
       - name: Refresh vendored OKR definitions
+        if: inputs.build_replay_fixture != true
         id: refresh_okr
         working-directory: packages/runbooks/scripts/python
         continue-on-error: true
@@ -144,7 +170,9 @@ jobs:
           fi
 
       - name: Provenance walk (weekly)
-        if: github.event.schedule == '0 11 * * 1' || (github.event_name == 'workflow_dispatch' && inputs.walk)
+        if: >-
+          inputs.build_replay_fixture != true
+          && (github.event.schedule == '0 11 * * 1' || (github.event_name == 'workflow_dispatch' && inputs.walk))
         working-directory: packages/runbooks/scripts/python
         run: uv run amplitude_event_provenance_backfill.py walk
 
@@ -152,6 +180,7 @@ jobs:
       # file exists in time to be folded into the health digest post below. Also emits
       # the Slack run-data file consumed by the health step (--gap-slack).
       - name: Instrumentation gap sweep (recommendations)
+        if: inputs.build_replay_fixture != true
         working-directory: packages/runbooks/scripts/python
         continue-on-error: true
         env:
@@ -166,6 +195,7 @@ jobs:
             --slack-out "$RUNNER_TEMP/gap_slack.json"
 
       - name: Health monitor + Slack digest
+        if: inputs.build_replay_fixture != true
         working-directory: packages/runbooks/scripts/python
         env:
           # Digest triage judgment (DATA-2174), same repo secret as the gap sweep step
@@ -193,6 +223,7 @@ jobs:
       # committed beside the state it is derived from. A scheduled republish turns the
       # committed file into the live page (DATA-2506).
       - name: Event explorer snapshot
+        if: inputs.build_replay_fixture != true
         id: explorer_snapshot
         working-directory: packages/runbooks/scripts/python
         # Non-fatal, like the gap sweep above and for the same reason: this step runs
@@ -226,7 +257,7 @@ jobs:
       # keeps last run's state rather than throwing away the rest of the run.
       - name: Surface drift detector
         id: surface_drift
-        if: steps.explorer_snapshot.outcome == 'success'
+        if: steps.explorer_snapshot.outcome == 'success' && inputs.build_replay_fixture != true
         working-directory: packages/runbooks/scripts/python
         continue-on-error: true
         run: |
@@ -247,7 +278,7 @@ jobs:
         id: console_snapshot
         # It lifts the area rollup and cards from the explorer snapshot, so a failed
         # explorer step would leave it joining this run onto last run's file.
-        if: steps.explorer_snapshot.outcome == 'success'
+        if: steps.explorer_snapshot.outcome == 'success' && inputs.build_replay_fixture != true
         working-directory: packages/runbooks/scripts/python
         # Non-fatal for the same reason as the explorer snapshot above.
         continue-on-error: true
@@ -263,7 +294,7 @@ jobs:
           fi
 
       - name: Commit state and keep the auto-merge PR fresh
-        if: env.DRY_RUN != 'true'
+        if: env.DRY_RUN != 'true' && inputs.build_replay_fixture != true
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
@@ -301,7 +332,7 @@ jobs:
           gh pr merge "$branch" --auto --squash
 
       - name: Upload run report
-        if: always()
+        if: always() && inputs.build_replay_fixture != true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: analytics-event-health-report
@@ -314,6 +345,7 @@ jobs:
       # report upload so the rest of the state still lands, and before the Slack notice
       # so failure() carries the cause there.
       - name: Fail on a degraded semantic-layer read
+        if: inputs.build_replay_fixture != true
         id: sem_gate
         working-directory: packages/runbooks/scripts/python
         env:
@@ -342,7 +374,8 @@ jobs:
         # them and the header's promise that failures reach Slack would quietly stop
         # holding for those four steps.
         if: >-
-          (failure() || steps.explorer_snapshot.outcome == 'failure'
+          inputs.build_replay_fixture != true
+          && (failure() || steps.explorer_snapshot.outcome == 'failure'
             || steps.console_snapshot.outcome == 'failure'
             || steps.refresh_okr.outcome == 'failure'
             || steps.surface_drift.outcome == 'failure')

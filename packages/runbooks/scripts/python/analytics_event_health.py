@@ -163,7 +163,7 @@ def _leg_predicate(leg: Any) -> str:
     return "(" + " and ".join(parts) + ")"
 
 
-def build_qualified_weekly_sql(legs: Sequence[Any]) -> str:
+def build_qualified_weekly_sql(legs: Sequence[Any], since: date | None = None) -> str:
     """Weekly counts for qualified legs, or "" when there are none.
 
     Replaces the path-only query. A separate query from WEEKLY_SQL because a qualified
@@ -180,6 +180,7 @@ def build_qualified_weekly_sql(legs: Sequence[Any]) -> str:
     qualified = [leg for leg in legs if leg.qualified]
     if not qualified:
         return ""
+    window = f"date '{since.isoformat()}'" if since else "date_sub(current_date(), 63)"
     predicates = [_leg_predicate(leg) for leg in qualified]
     branches = "\n              ".join(
         f"when {predicate} then {_sql_quote(leg.key)}"
@@ -193,7 +194,7 @@ from (
          end as leg_key,
          date_trunc('week', cast(event_time as date)) as week_start
   from {STREAM_TABLE}
-  where cast(event_time as date) >= date_sub(current_date(), 63)
+  where cast(event_time as date) >= {window}
     and ({" or ".join(predicates)})
 )
 where leg_key is not null
