@@ -241,14 +241,14 @@ describe('UserPageHeader', () => {
       ).not.toBeInTheDocument()
     })
 
-    it('hides SignInLinkButton when user lacks IMPERSONATE_USERS permission', () => {
+    it('still shows SignInLinkButton when ImpersonateButton is hidden', () => {
       mockHas.mockReturnValue(false)
 
       renderWithUser(mockUser)
 
       expect(
-        screen.queryByRole('button', { name: /sign-in link/i })
-      ).not.toBeInTheDocument()
+        screen.getByRole('button', { name: /sign-in link/i })
+      ).toBeInTheDocument()
       expect(
         screen.queryByRole('button', { name: /impersonate/i })
       ).not.toBeInTheDocument()
