@@ -15,7 +15,14 @@ import {
   type RobocallAuthorizeResponse,
   type RobocallDraftCreateResponse,
 } from '@goodparty_org/contracts'
-import { Button, Card } from '@styleguide'
+import {
+  Alert,
+  AlertAction,
+  AlertDescription,
+  AlertTitle,
+  Button,
+  Card,
+} from '@styleguide'
 import {
   CheckCircleIcon,
   ExternalLinkIcon,
@@ -39,9 +46,13 @@ import { timeZoneShortLabel } from './scheduleTimeZone'
 // card without leaving the pay step — the retry-after-decline path and the card
 // form both link to it.
 const ManagePaymentMethodsButton = () => (
-  <PaymentPortalButton variant="link" size="small">
+  <PaymentPortalButton
+    variant="ghostPrimary"
+    size="small"
+    icon={<ExternalLinkIcon aria-hidden />}
+    iconPosition="right"
+  >
     Manage payment methods
-    <ExternalLinkIcon className="ml-2 size-4" />
   </PaymentPortalButton>
 )
 
@@ -481,28 +492,35 @@ export const RobocallPayStep = ({
   const body = () => {
     if (!hasDetails) {
       return (
-        <Card className="border-destructive p-4">
-          <p className="text-sm text-foreground">
+        <Alert variant="destructive">
+          <AlertDescription>
             Some details are missing. Go back and finish each step, then return
             to payment.
-          </p>
-        </Card>
+          </AlertDescription>
+        </Alert>
       )
     }
 
     if (createDraftMutation.isError) {
       return (
-        <Card className="items-start gap-3 border-destructive p-4">
-          <p role="alert" className="text-sm text-foreground">
+        <Alert variant="destructive">
+          <AlertDescription>
             {messageForStatus(
               statusOf(createDraftMutation.error),
               "We couldn't set up your payment just now. Try again.",
             )}
-          </p>
-          <Button type="button" size="small" onClick={() => createDraft()}>
-            Try again
-          </Button>
-        </Card>
+          </AlertDescription>
+          <AlertAction>
+            <Button
+              type="button"
+              variant="alertOutline"
+              size="small"
+              onClick={() => createDraft()}
+            >
+              Try again
+            </Button>
+          </AlertAction>
+        </Alert>
       )
     }
 
@@ -514,35 +532,45 @@ export const RobocallPayStep = ({
 
     if (outcome?.status === 'hold_failed') {
       return (
-        <Card className="items-start gap-3 border-destructive p-4">
-          <div className="space-y-1">
-            <p className="text-sm font-medium text-foreground">
-              Your card was declined
-            </p>
-            <p className="text-sm text-muted-foreground">
+        <div className="flex flex-col items-start gap-2">
+          <Alert variant="destructive">
+            <AlertTitle>Your card was declined</AlertTitle>
+            <AlertDescription>
               Try a different card to authorize this send.
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-3">
-            <Button type="button" size="small" onClick={tryAnotherCard}>
-              Try another card
-            </Button>
-            <ManagePaymentMethodsButton />
-          </div>
-        </Card>
+            </AlertDescription>
+            <AlertAction>
+              <Button
+                type="button"
+                variant="alertOutline"
+                size="small"
+                onClick={tryAnotherCard}
+              >
+                Try another card
+              </Button>
+            </AlertAction>
+          </Alert>
+          <ManagePaymentMethodsButton />
+        </div>
       )
     }
 
     if (!draft?.coversTotal && cardIntentMutation.isError && !clientSecret) {
       return (
-        <Card className="items-start gap-3 border-destructive p-4">
-          <p role="alert" className="text-sm text-foreground">
+        <Alert variant="destructive">
+          <AlertDescription>
             We couldn&apos;t start a secure payment. Try again.
-          </p>
-          <Button type="button" size="small" onClick={tryAnotherCard}>
-            Try again
-          </Button>
-        </Card>
+          </AlertDescription>
+          <AlertAction>
+            <Button
+              type="button"
+              variant="alertOutline"
+              size="small"
+              onClick={tryAnotherCard}
+            >
+              Try again
+            </Button>
+          </AlertAction>
+        </Alert>
       )
     }
 
