@@ -115,3 +115,83 @@ def test_fixture_runs_are_titled_and_ignored_by_the_heartbeat():
     assert "(replay fixture)" in wf["run-name"]
     beat = (WORKFLOW.parent / "analytics-governance-heartbeat.yml").read_text()
     assert "dry run|replay fixture" in beat
+
+
+def _git(repo, *args, date_iso=None):
+    import os
+    import subprocess
+    env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
+           "GIT_COMMITTER_EMAIL": "t@t"}
+    if date_iso:
+        env["GIT_AUTHOR_DATE"] = env["GIT_COMMITTER_DATE"] = date_iso
+    subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, env=env)
+
+
+def _sem(*legs):
+    body = "".join(f"        - {{event: {e}, path: {p}}}\n" for e, p in legs)
+    return f"metrics:\n  - name: m\n    config:\n      meta:\n        anchored_on:\n{body}"
+
+
+def _history_repo(tmp_path):
+    repo = tmp_path / "repo"
+    (repo / "sem").mkdir(parents=True)
+    _git(repo, "init", "-b", "main")
+    (repo / "watch.yaml").write_text("behaviors: []\n")
+    (repo / "sem" / "a.yml").write_text(_sem(("Old Event", "/old")))
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "one", date_iso="2026-03-01T12:00:00")
+    (repo / "sem" / "a.yml").write_text(_sem(("New Event", "/new")))
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "two", date_iso="2026-06-01T12:00:00")
+    return repo
+
+
+def test_history_legs_are_the_union_of_every_commit_since_the_start(tmp_path):
+    repo = _history_repo(tmp_path)
+    legs = brf.history_legs(repo, date(2026, 1, 1), ref="main", sem_paths=["sem/a.yml"],
+                            watchlist_path="watch.yaml")
+    assert {leg.key for leg in legs} == {"Old Event[path=/old]", "New Event[path=/new]"}
+
+
+def test_history_legs_include_the_leg_in_effect_at_the_start(tmp_path):
+    repo = _history_repo(tmp_path)
+    legs = brf.history_legs(repo, date(2026, 4, 1), ref="main", sem_paths=["sem/a.yml"],
+                            watchlist_path="watch.yaml")
+    assert {leg.key for leg in legs} == {"Old Event[path=/old]", "New Event[path=/new]"}
+
+
+def test_history_legs_refuse_a_shallow_clone(tmp_path):
+    import subprocess
+    import pytest
+    repo = _history_repo(tmp_path)
+    clone = tmp_path / "shallow"
+    subprocess.run(["git", "clone", "--depth", "1", f"file://{repo}", str(clone)], check=True,
+                   capture_output=True)
+    with pytest.raises(RuntimeError, match="shallow"):
+        brf.history_legs(clone, date(2026, 1, 1), ref="origin/main", sem_paths=["sem/a.yml"],
+                         watchlist_path="watch.yaml")
+
+
+def test_build_queries_every_historical_leg(tmp_path, monkeypatch):
+    import sem_anchors as sa
+    monkeypatch.setattr(brf, "history_legs", lambda *a, **k: [sa.Leg("Gone", "/gone")])
+    seen = []
+    brf.build(lambda sql: (seen.append(sql), pd.DataFrame([]))[1])
+    assert any("Gone" in s for s in seen)
+
+
+def test_the_fixture_job_checks_out_full_history():
+    steps = _steps()
+    checkout = next(s for s in steps if s["name"] == "Checkout main (full history)")
+    assert checkout["with"]["fetch-depth"] == 0
+
+
+def test_history_legs_find_the_dropped_call_sheet_leg_from_a_subdirectory():
+    import pytest
+    import subprocess
+    root = Path(__file__).resolve().parents[4]
+    if subprocess.run(["git", "-C", str(root), "rev-parse", "--is-shallow-repository"],
+                      capture_output=True, text=True).stdout.strip() != "false":
+        pytest.skip("needs full history")
+    keys = {leg.key for leg in brf.history_legs(Path(__file__).resolve().parent)}
+    assert "Outreach - Phone Banking Call Sheet Downloaded[excluding product=serve]" in keys
