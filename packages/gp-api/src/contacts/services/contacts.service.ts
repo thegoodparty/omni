@@ -1121,7 +1121,6 @@ export class ContactsService {
   async resolveSavedFilterForQuery(
     organization: Organization,
     filter: ContactsFilterResolutionInput,
-    excludePersonIds?: Set<string>,
   ): Promise<{
     filters: FilterObject
     empty: boolean
@@ -1134,15 +1133,11 @@ export class ContactsService {
     )
     const { idResolution, contactsMadeIdOverrides } =
       await this.resolveIdFilterWithContactsMade(organization, filter)
-    const effectiveResolution = this.excludePersonIdsFromResolution(
-      idResolution,
-      excludePersonIds,
-    )
-    if (effectiveResolution.kind === 'empty') {
+    if (idResolution.kind === 'empty') {
       return { filters: baseFilters, empty: true, idOverrides }
     }
     return {
-      filters: this.mergeIdFilter(baseFilters, effectiveResolution),
+      filters: this.mergeIdFilter(baseFilters, idResolution),
       empty: false,
       idOverrides,
       contactsMadeIdOverrides,
@@ -2234,8 +2229,13 @@ export class ContactsService {
       ),
     ])
     const excluded = [...new Set([...doNotKnockIds, ...notAVoterIds])]
-    const excludePersonIds =
-      excluded.length > PACK_EXCLUDED_PEOPLE_MAX ? undefined : new Set(excluded)
+    // Once per statement, not once per list: the scope predicate is shared by
+    // every COUNT_IF in the batch, and repeating up to 100k ids 25 times would
+    // cross the warehouse statement-size limit for the largest orgs.
+    const sharedFilters =
+      excluded.length > 0 && excluded.length <= PACK_EXCLUDED_PEOPLE_MAX
+        ? { id: { notIn: excluded } }
+        : {}
 
     const toCount: {
       index: number
@@ -2252,7 +2252,6 @@ export class ContactsService {
         const resolved = await this.resolveSavedFilterForQuery(
           organization,
           filter,
-          excludePersonIds,
         )
         if (resolved.empty) return 'empty' as const
         return {
@@ -2287,25 +2286,35 @@ export class ContactsService {
       for (let i = 0; i < toCount.length; i += MAX_FILTER_SET_COUNTS) {
         batches.push(toCount.slice(i, i + MAX_FILTER_SET_COUNTS))
       }
-      await this.withOrgDistrictResolution(
-        organization,
-        async ({ districtId, dataset }) => {
-          for (const batch of batches) {
-            const batchCounts =
-              await this.voterQueryService.getFilterSetHouseholdCounts(
-                FilterSetCountsDTO.create({
-                  districtId,
-                  filters: {},
-                  sets: batch.map(({ set }) => set),
-                }),
-                dataset,
-              )
-            batch.forEach(({ index }, j) => {
-              counts[index] = batchCounts[j] ?? null
-            })
-          }
-        },
-      )
+      try {
+        await this.withOrgDistrictResolution(
+          organization,
+          async ({ districtId, dataset }) => {
+            for (const batch of batches) {
+              const batchCounts =
+                await this.voterQueryService.getFilterSetHouseholdCounts(
+                  FilterSetCountsDTO.create({
+                    districtId,
+                    filters: sharedFilters,
+                    sets: batch.map(({ set }) => set),
+                  }),
+                  dataset,
+                )
+              batch.forEach(({ index }, j) => {
+                counts[index] = batchCounts[j] ?? null
+              })
+            }
+          },
+        )
+      } catch (err) {
+        // Counts are an enrichment on a list read the picker still needs when
+        // the warehouse is down or a batch is refused; return the rows with
+        // null counts instead of losing every saved list.
+        this.logger.warn(
+          { organizationSlug: organization.slug, err },
+          'door-knocking saved-list counts unavailable',
+        )
+      }
     }
     return filters.map((filter, index) => ({
       ...filter,

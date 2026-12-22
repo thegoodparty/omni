@@ -382,6 +382,10 @@ export interface CreateListSurfaceProps {
 // Stable identity, so the page's effect does not refire every render.
 const NO_PRECINCTS: string[] = []
 
+// Dragging a vertex rewrites the polygon on every frame; wait for the gesture
+// to settle before asking people-db for that draft's exact preview.
+const SERVER_PREVIEW_DEBOUNCE_MS = 350
+
 const closedPolygon = (ring: PolygonRing) => {
   const closed =
     ring[0]?.[0] !== ring[ring.length - 1]?.[0] ||
@@ -574,6 +578,16 @@ export default function CreateListSurface({
     () => turfDrafts.filter(isDrawnTurf),
     [turfDrafts],
   )
+  // Debounced so a vertex drag (which rewrites the polygon every frame) asks
+  // the server once when it settles, not once per intermediate shape.
+  const [previewDrafts, setPreviewDrafts] = useState(drawnDrafts)
+  useEffect(() => {
+    const timer = setTimeout(
+      () => setPreviewDrafts(drawnDrafts),
+      SERVER_PREVIEW_DEBOUNCE_MS,
+    )
+    return () => clearTimeout(timer)
+  }, [drawnDrafts])
   const listNeedsServerPreview = Boolean(
     selectedList &&
     (selectedList.sampleSize != null ||
@@ -590,7 +604,7 @@ export default function CreateListSurface({
   const draftPreviewQueries = useQueries({
     queries:
       listNeedsServerPreview && step === 'draw'
-        ? drawnDrafts.map((draft) =>
+        ? previewDrafts.map((draft) =>
             addressPreviewQueryOptions(
               closedPolygon(draft.polygon),
               previewFilters,
@@ -602,9 +616,14 @@ export default function CreateListSurface({
   const serverDraftStats = new Map<string, PolygonStats>()
   if (listNeedsServerPreview) {
     draftPreviewQueries.forEach((query, index) => {
-      const draft = drawnDrafts[index]
-      if (!draft || !query.data) return
-      serverDraftStats.set(draft.clientId, {
+      const previewed = previewDrafts[index]
+      if (!previewed || !query.data) return
+      const current = drawnDrafts.find(
+        (draft) => draft.clientId === previewed.clientId,
+      )
+      // The preview describes the settled shape, not a drag in progress.
+      if (!current || current.polygon !== previewed.polygon) return
+      serverDraftStats.set(previewed.clientId, {
         stops: query.data.stops,
         people: query.data.people,
         households: query.data.doors,
@@ -627,6 +646,7 @@ export default function CreateListSurface({
     onServerPreviewChange,
     listNeedsServerPreview,
     draftPreviewQueries,
+    previewDrafts,
     drawnDrafts,
     serverDraftStats,
   ])

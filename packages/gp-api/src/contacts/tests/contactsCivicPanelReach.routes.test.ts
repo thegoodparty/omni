@@ -13,6 +13,7 @@ import {
   CivicPanelStatus,
   ContactStatusField,
   ContactStatusSource,
+  DoNotKnockStatus,
 } from '@/generated/prisma'
 import { ContactStatusService } from '@/contactInteraction/services/contactStatus.service'
 import { ActivityConditionResolutionService } from '@/contactInteraction/services/activityConditionResolution.service'
@@ -178,6 +179,57 @@ describe('GET /v1/voters/voter-file/filters with door-knocking counts', () => {
       res.data.find((row) => row.id === list.id)?.doorKnockingHouseholds,
     ).toBe(7)
     expect(JSON.stringify(counts.mock.calls[0]?.[0]?.sets)).toContain(supporter)
+  })
+
+  it('applies suppression once in the shared scan, not once per list', async () => {
+    const slug = await seedOrg()
+    const excluded = randomUUID()
+    await service.app.get(ContactStatusService).changeStatus({
+      organizationSlug: slug,
+      personId: excluded,
+      field: ContactStatusField.do_not_knock,
+      toValue: DoNotKnockStatus.active,
+      source: ContactStatusSource.manual,
+      actorUserId: null,
+      fallbackFromValue: DoNotKnockStatus.cleared,
+    })
+    await service.prisma.voterFileFilter.createMany({
+      data: [
+        { organizationSlug: slug, name: 'A list', hasLandline: true },
+        { organizationSlug: slug, name: 'B list', hasCellPhone: true },
+      ],
+    })
+    const counts = vi
+      .spyOn(service.app.get(VoterQueryService), 'getFilterSetHouseholdCounts')
+      .mockResolvedValue([4, 2])
+    onTestFinished(() => counts.mockRestore())
+
+    const res = await getFilters(slug, true)
+
+    expect(res.status).toBe(HttpStatus.OK)
+    const dto = counts.mock.calls[0]?.[0]
+    expect(JSON.stringify(dto?.filters)).toContain(excluded)
+    for (const set of dto?.sets ?? []) {
+      expect(JSON.stringify(set.filters)).not.toContain(excluded)
+    }
+  })
+
+  it('keeps the rows with a null count when the warehouse count fails', async () => {
+    const slug = await seedOrg()
+    const list = await service.prisma.voterFileFilter.create({
+      data: { organizationSlug: slug, name: 'Plain list', hasLandline: true },
+    })
+    const counts = vi
+      .spyOn(service.app.get(VoterQueryService), 'getFilterSetHouseholdCounts')
+      .mockRejectedValue(new Error('warehouse unavailable'))
+    onTestFinished(() => counts.mockRestore())
+
+    const res = await getFilters(slug, true)
+
+    expect(res.status).toBe(HttpStatus.OK)
+    expect(
+      res.data.find((row) => row.id === list.id)?.doorKnockingHouseholds,
+    ).toBeNull()
   })
 
   it('does not read the warehouse when the request does not ask for counts', async () => {

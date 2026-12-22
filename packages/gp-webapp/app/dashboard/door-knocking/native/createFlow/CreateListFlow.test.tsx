@@ -1139,6 +1139,22 @@ describe('CreateListFlow', () => {
     expect(audiencePicker()).toHaveTextContent('12,000 doors')
   })
 
+  it('shows an error and stops loading when a picked list has no count', async () => {
+    await renderAtWho({
+      savedLists: [
+        { id: 4, name: 'Uncounted list', households: null, filters: {} },
+      ],
+    })
+    await pickList(/Uncounted list/)
+
+    const button = screen.getByRole('button', { name: 'Continue' })
+    expect(button).toBeDisabled()
+    expect(button).toHaveAttribute('data-loading', 'false')
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'We couldn’t get this list’s size. Pick another list or try again.',
+    )
+  })
+
   it('refuses to continue from an audience holding nobody', async () => {
     await renderAtWho({ districtHouseholds: 0 })
 

@@ -446,6 +446,9 @@ const STAGE_META: Record<
 
 // A civic panel invite arrives with its points written, so the step asks for
 // a review rather than a draft.
+const LIST_COUNT_ERROR_MESSAGE =
+  'We couldn’t get this list’s size. Pick another list or try again.'
+
 const CIVIC_PANEL_POINTS_META = {
   title: 'Do these talking points sound right?',
   caption:
@@ -1959,10 +1962,14 @@ export default function CreateListFlow({
   const audienceHouseholds = pickedList
     ? pickedList.households
     : districtHouseholds
+  // The list's count arrives in the same response as the row, so a null is a
+  // finished failure rather than a pending answer.
   const audienceHouseholdsPending = pickedList
-    ? pickedList.households === null
+    ? false
     : districtHouseholdsPending
-  const audienceHouseholdsFailed = pickedList ? false : districtHouseholdsFailed
+  const audienceHouseholdsFailed = pickedList
+    ? pickedList.households === null
+    : districtHouseholdsFailed
   const audienceDistrictUnavailable = pickedList ? false : districtUnavailable
   const stageMeta =
     civicPanelInvite && stage === 'points'
@@ -2352,7 +2359,9 @@ export default function CreateListFlow({
                 Continue with the reason hidden behind it. */}
               {audienceHouseholdsFailed && (
                 <p role="alert" className="text-sm text-destructive">
-                  {packErrorMessage(serveMode)}
+                  {pickedList?.households === null
+                    ? LIST_COUNT_ERROR_MESSAGE
+                    : packErrorMessage(serveMode)}
                 </p>
               )}
               {/* And the case that is neither: no request was made, so there is
