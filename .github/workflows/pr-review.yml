@@ -10,7 +10,7 @@ on:
         description: Historical design review cases to replay
         type: choice
         default: smoke
-        options: [smoke, full, comparison, dispositions]
+        options: [smoke, full, comparison, dispositions, formats]
 
 permissions: {}
 
@@ -24,15 +24,15 @@ jobs:
           (github.event.action != 'edited' || github.event.changes.base.ref.from != '')
         )
       )
-    name: ${{ matrix.reviewer }} (advisory)
+    name: ${{ matrix.reviewer }} (advisory)${{ inputs.suite == 'formats' && format(' - {0} JSON', matrix.output_format) || '' }}
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ (inputs.suite == 'full' || inputs.suite == 'comparison' || inputs.suite == 'dispositions') && 40 || 10 }}
+    timeout-minutes: ${{ (inputs.suite == 'full' || inputs.suite == 'comparison' || inputs.suite == 'dispositions' || inputs.suite == 'formats') && 40 || 10 }}
     # PR-triggered runs need the main-only environment to match the role's OIDC trust.
     environment:
       name: production
       deployment: false
     concurrency:
-      group: pr-review-${{ github.event.pull_request.number || 'manual' }}-${{ matrix.reviewer }}
+      group: pr-review-${{ github.event.pull_request.number || 'manual' }}-${{ matrix.reviewer }}${{ inputs.suite == 'formats' && format('-{0}', matrix.output_format) || '' }}
       cancel-in-progress: false
     permissions:
       contents: read
@@ -40,8 +40,10 @@ jobs:
       pull-requests: write
     strategy:
       fail-fast: false
+      max-parallel: ${{ inputs.suite == 'formats' && 1 || 2 }}
       matrix:
         reviewer: [design-system-review]
+        output_format: ${{ fromJSON(inputs.suite == 'formats' && '["native", "prompted"]' || '["native"]') }}
     env:
       REVIEWER: ${{ matrix.reviewer }}
       REVIEW_PR: ${{ github.event.pull_request.number }}
@@ -82,7 +84,7 @@ jobs:
           aws-region: us-west-2
           allowed-account-ids: '333022194791'
           role-session-name: design-review-${{ github.run_id }}-${{ github.run_attempt }}
-          role-duration-seconds: ${{ (inputs.suite == 'full' || inputs.suite == 'comparison' || inputs.suite == 'dispositions') && 2100 || 900 }}
+          role-duration-seconds: ${{ (inputs.suite == 'full' || inputs.suite == 'comparison' || inputs.suite == 'dispositions' || inputs.suite == 'formats') && 2100 || 900 }}
           output-credentials: true
           output-env-credentials: false
           inline-session-policy: >-
@@ -108,14 +110,15 @@ jobs:
             }
       - name: Review the PR snapshot or replay historical cases
         # Leave time for setup and the JSONL upload after longer replays.
-        timeout-minutes: ${{ (inputs.suite == 'full' || inputs.suite == 'comparison' || inputs.suite == 'dispositions') && 30 || 10 }}
+        timeout-minutes: ${{ (inputs.suite == 'full' || inputs.suite == 'comparison' || inputs.suite == 'dispositions' || inputs.suite == 'formats') && 30 || 10 }}
         env:
           REVIEW_SUITE: ${{ inputs.suite }}
           REVIEW_BEDROCK_ENABLED: ${{ steps.bedrock.outcome == 'success' }}
           AWS_ACCESS_KEY_ID: ${{ steps.bedrock.outputs.aws-access-key-id }}
           AWS_SECRET_ACCESS_KEY: ${{ steps.bedrock.outputs.aws-secret-access-key }}
           AWS_SESSION_TOKEN: ${{ steps.bedrock.outputs.aws-session-token }}
-          PR_REVIEW_MODEL: ${{ vars.DESIGN_REVIEW_MODEL }}
+          PR_REVIEW_MODEL: ${{ inputs.suite == 'formats' && 'us.anthropic.claude-opus-5-5' || vars.DESIGN_REVIEW_MODEL }}
+          DESIGN_REVIEW_EVAL_FORMAT: ${{ matrix.output_format }}
         run: |
           unset ACTIONS_ID_TOKEN_REQUEST_TOKEN ACTIONS_ID_TOKEN_REQUEST_URL
           if [[ "$REVIEW_MANUAL" == 'false' ]]; then
@@ -125,10 +128,10 @@ jobs:
             echo '::error::Could not start the Bedrock session for the eval replay.'
             exit 1
           fi
-          if [[ "$REVIEW_SUITE" == 'full' || "$REVIEW_SUITE" == 'comparison' || "$REVIEW_SUITE" == 'dispositions' ]]; then
+          if [[ "$REVIEW_SUITE" != 'smoke' ]]; then
             export DESIGN_REVIEW_EVAL_REPORT="$RUNNER_TEMP/design-review-eval.jsonl"
           fi
-          if [[ "$REVIEW_SUITE" == 'full' ]]; then
+          if [[ "$REVIEW_SUITE" == 'full' || "$REVIEW_SUITE" == 'formats' ]]; then
             exec npm run eval -w packages/pr-review -- --reporter=verbose
           fi
           if [[ "$REVIEW_SUITE" == 'comparison' ]]; then
@@ -142,11 +145,11 @@ jobs:
           fi
           npm run eval -w packages/pr-review -- --reporter=verbose -t ' (4040|4088|4167)-'
       - name: Save detailed replay records
-        if: ${{ always() && env.REVIEW_MANUAL == 'true' && (inputs.suite == 'full' || inputs.suite == 'comparison' || inputs.suite == 'dispositions') }}
+        if: ${{ always() && env.REVIEW_MANUAL == 'true' && (inputs.suite == 'full' || inputs.suite == 'comparison' || inputs.suite == 'dispositions' || inputs.suite == 'formats') }}
         timeout-minutes: 2
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: design-review-eval-${{ github.run_attempt }}
+          name: design-review-eval-${{ github.run_attempt }}${{ inputs.suite == 'formats' && format('-{0}', matrix.output_format) || '' }}
           path: ${{ runner.temp }}/design-review-eval.jsonl
           retention-days: 90
       - name: Record setup or execution failures

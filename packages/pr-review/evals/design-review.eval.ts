@@ -13,6 +13,7 @@ import { runReview, type Finding, type ReviewResult } from '../src/runner'
 import { git, snapshot } from '../src/snapshot'
 import fixtures from './design-review.cases.json'
 import { runDispositionReplays } from './design-review.dispositions'
+import { withPromptedJson } from './design-review.format'
 import { runSkillReview, skillRef } from './design-review.skill'
 
 const sha = z.string().regex(/^[a-f0-9]{40}$/)
@@ -42,7 +43,13 @@ const cases = z
   .parse(fixtures)
 
 const preflight = process.env.DESIGN_REVIEW_PREFLIGHT === '1'
-const model = preflight ? undefined : reviewModel()
+const outputFormat =
+  process.env.DESIGN_REVIEW_EVAL_FORMAT === 'prompted' ? 'prompted' : 'native'
+const nativeModel = preflight ? undefined : reviewModel()
+const model =
+  nativeModel && outputFormat === 'prompted'
+    ? withPromptedJson(nativeModel)
+    : nativeModel
 const reportPath = process.env.DESIGN_REVIEW_EVAL_REPORT
 const comparison = process.env.DESIGN_REVIEW_EVAL_COMPARISON === '1'
 const dispositions = process.env.DESIGN_REVIEW_EVAL_DISPOSITIONS === '1'
@@ -72,6 +79,10 @@ const grade = (input: EvalCase, { verdict, findings }: EvalOutput) => {
     verdictMatch,
     missing,
     unexpected,
+    wrongKind: missing.filter(([file, code]) => matches(file, code)),
+    excerptsMatchingSource: findings.filter(
+      ({ source, evidence }) => evidence && source.includes(evidence),
+    ).length,
   }
 }
 
@@ -143,6 +154,8 @@ export default defineExpectedResultEvalSuite<
       reviewDate,
       reviewerSha: process.env.GITHUB_SHA,
       model: `bedrock/${modelId}`,
+      effort: model.providerOptions.bedrock.effort,
+      outputFormat,
       expectedVerdict: input.verdict,
     }
     const sourceAt = (path: string, line: number) =>
@@ -161,7 +174,7 @@ export default defineExpectedResultEvalSuite<
       const record = {
         ...metadata,
         ...((comparison || dispositions) && { variant: 'ci' }),
-        ...(dispositions && { grade: grade(input, withSource(result)) }),
+        grade: grade(input, withSource(result)),
         ...result,
       }
       appendFileSync(reportPath, `${JSON.stringify(record)}\n`)
