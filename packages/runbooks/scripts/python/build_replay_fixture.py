@@ -2,8 +2,9 @@
 
 Amplitude rows are readable only from CI, so the analytics-governance workflow runs this
 on a build_replay_fixture dispatch and uploads the folder as an artifact. Counts cover
-every event from WEEKLY_FROM, plus each qualified (path-sliced) leg under its leg key. The leg set is every leg declared
-at any commit on main since WEEKLY_FROM, so it needs full git history.
+every event from WEEKLY_FROM, plus each qualified (path-sliced) leg under its leg key. The
+leg set is every leg declared at any commit on main since WEEKLY_FROM, so it needs full git
+history.
 """
 
 from __future__ import annotations
