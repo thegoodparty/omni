@@ -28,7 +28,7 @@ conflict.
 
 ## Outreach (Win and Serve)
 
-50 findings.
+49 findings.
 
 | Location                                                                             | Type           | Pattern        | Rule                       | What                                                                                                                                        | Fix                                                                                                    | Severity | Gap   |
 | ------------------------------------------------------------------------------------ | -------------- | -------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | -------- | ----- |
@@ -187,7 +187,7 @@ conflict.
 
 ## Polls
 
-47 findings.
+46 findings.
 
 | Location                                                                             | Type           | Pattern        | Rule                          | What                                                                                       | Fix                                                 | Severity | Gap  |
 | ------------------------------------------------------------------------------------ | -------------- | -------------- | ----------------------------- | ------------------------------------------------------------------------------------------ | --------------------------------------------------- | -------- | ---- |
@@ -295,7 +295,7 @@ conflict.
 
 ## Account, team, Pro and billing
 
-51 findings.
+50 findings.
 
 | Location                                                                                                          | Type           | Pattern        | Rule                                 | What                                                                                          | Fix                                                                 | Severity | Gap   |
 | ----------------------------------------------------------------------------------------------------------------- | -------------- | -------------- | ------------------------------------ | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- | -------- | ----- |
@@ -308,7 +308,7 @@ conflict.
 | `dashboard/profile/texting-compliance/shared/TextingComplianceHeader.tsx:15` (+6)                                 | inconsistency  | flow-chrome    | §7, §10                              | The legacy compliance flow builds its own header and footer.                                  | FullScreenStepChrome with StepFooter.                               | high     | G-14  |
 | `dashboard/profile/texting-compliance-agentic/components/ProUpgrade3Compliance.tsx:75` (+2)                       | rule-violation | error-state    | §6                                   | A failed status query falls through to "Set up texting compliance".                           | `Alert` with Try again; `Skeleton`.                                 | high     | G-22  |
 | `dashboard/team/components/TeamPage.tsx:282` (+1)                                                                 | rule-violation | table          | §10                                  | An 8-column table with no mobile layout.                                                      | Cards under 1024px; C-06.                                           | high     | G-26  |
-| `dashboard/pro-upgrade/components/FilingStatusStep.tsx:123` (+2)                                                  | handmade       | form-field     | §4, §7                               | Options are raw aria-pressed buttons; Continue disabled.                                      | `RadioCardItem`; active Continue.                                   | high     | G-33  |
+| `dashboard/pro-upgrade/components/FilingStatusStep.tsx:123` (+2)                                                  | handmade       | form-field     | §7                                   | Options are raw aria-pressed buttons.                                                         | `RadioCardItem`.                                                    | high     | G-33  |
 | `dashboard/team/components/TeamPage.tsx:279` (+1)                                                                 | rule-violation | error-state    | §6, §12                              | Red text "Try refreshing the page".                                                           | `Alert` with Try again.                                             | high     | G-36  |
 | `dashboard/team/components/TeamPage.tsx:381` (+2)                                                                 | rule-violation | confirm-dialog | §5                                   | Remove from team and revoke invite run instantly.                                             | AlertDialog naming the person.                                      | high     | G-41  |
 | `dashboard/pro-upgrade/components/ValuePropStep.tsx:148` (+1)                                                     | rule-violation | copy           | learned #10, #29, #32                | "76% of candidates who use Pro win" and "$300 of value" with no citation.                     | Cite it or say what they get.                                       | high     | G-54  |
@@ -329,7 +329,7 @@ conflict.
 | `dashboard/profile/texting-compliance/enter-pin/components/EnterPin.tsx:80` (+2)                                  | rule-violation | loading        | §6                                   | Plain "Loading…" text.                                                                        | `Spinner` or `Skeleton`.                                            | medium   | G-22  |
 | `dashboard/team/components/TeamPage.tsx:407` (+1)                                                                 | handmade       | empty-state    | §6 empty                             | Hand-built muted empty lines, one a dead end.                                                 | `EmptyState`.                                                       | medium   | G-23  |
 | `dashboard/pro-upgrade/components/ProUpgradeEntry.tsx:186`                                                        | rule-violation | error-state    | §6, §12                              | "Something went wrong" with a legacy H2.                                                      | `Alert` with Try again.                                             | medium   | G-36  |
-| `dashboard/profile/texting-compliance/register/components/TextingComplianceRegistrationForm.tsx:803` (+4)         | rule-violation | form-field     | §4, product-copy                     | Title case labels with asterisks, an em dash, disabled Continue.                              | Sentence case, "(optional)", active button.                         | medium   | G-37  |
+| `dashboard/profile/texting-compliance/register/components/TextingComplianceRegistrationForm.tsx:803` (+4)         | rule-violation | form-field     | §4, product-copy                     | Title case labels with asterisks, an em dash.                                                 | Sentence case, "(optional)".                                        | medium   | G-37  |
 | `dashboard/pro-upgrade/components/PaymentStep.tsx:42` (+7)                                                        | handmade       | card           | §8, §9                               | Summary, receipt and lists are div panels with base-\* tokens and 13/15px text.               | Card with Separator; 14px.                                          | medium   | G-40  |
 | `dashboard/profile/components/NotificationSection.tsx:211` (+1)                                                   | rule-violation | confirm-dialog | §5 undo over are-you-sure            | A reversible Switch asks "Are you sure".                                                      | Apply right away.                                                   | medium   | G-41  |
 | `dashboard/purchase/complete/page.tsx:62` (+4)                                                                    | handmade       | success-view   | §2, §6, §11                          | Text glyphs as icons, "Payment Successful!", only "Return to Dashboard"; a 3-second redirect. | Success view with receipt and one next action.                      | medium   | G-51  |
@@ -352,7 +352,7 @@ conflict.
 
 ## Onboarding, sign-up and public pages
 
-45 findings.
+44 findings.
 
 | Location                                                                     | Type           | Pattern       | Rule                      | What                                                                             | Fix                                              | Severity | Gap   |
 | ---------------------------------------------------------------------------- | -------------- | ------------- | ------------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------ | -------- | ----- |
@@ -412,7 +412,7 @@ conflict.
 | `dashboard/shared/agent-chat/cards/cardShell.tsx:8` (+2)               | rule-violation | error-state    | §6, product-copy    | "Could not load this. Refresh to try again." with no action.                                       | Alert naming the thing with Try again.                     | high     | G-36             |
 | `dashboard/shared/ConfirmDeleteDialog.tsx:80` (+3)                     | restyled       | confirm-dialog | §13, §5, §6         | The shared delete confirm paints red by className, hand-spins and defaults to "Delete".            | `variant="destructive"`, `loading`, required confirmLabel. | high     | G-45             |
 | `shared/utils/AlertDialog.tsx:37` (+3)                                 | inconsistency  | confirm-dialog | §5, §3, §8          | A legacy confirm with a 30px black title and "Proceed", still in 5 files.                          | Retire it.                                                 | high     | G-45             |
-| `dashboard/shared/ElectedOfficeTermDatesModal.tsx:121` (+4)            | rule-violation | form-field     | §4, §5, §6          | Save disabled until valid, "Saving…", failure in a toast.                                          | Active Save, loading, inline Alert.                        | high     | G-73             |
+| `dashboard/shared/ElectedOfficeTermDatesModal.tsx:121` (+4)            | rule-violation | form-field     | §5, §6              | "Saving…" instead of a loading state, failure in a toast.                                          | Loading, inline Alert.                                     | high     | G-73             |
 | `dashboard/shared/DashboardLayout.tsx:192`                             | hardcode       | color          | §9                  | The page canvas is a hex value.                                                                    | C-21 canvas token.                                         | medium   | C-21 fixed #4088 |
 | `dashboard/components/AlertBanner.tsx:9` (+3)                          | rule-violation | color          | §9                  | A warning becomes a red button; built on StyledAlert.                                              | Alert variants; C-23.                                      | medium   | C-23             |
 | `dashboard/shared/ListCard.tsx:71` (+4)                                | inconsistency  | card           | §9, C-25            | Selected drawn three ways in shared cards.                                                         | One selected state.                                        | medium   | C-25             |
@@ -519,7 +519,7 @@ that span Win and Serve sit in the Serve table.
 
 ### Win
 
-97 findings.
+96 findings.
 
 | Screen                                                                                                  | Viewport | Type        | Rule                                                                                                                                             | What                                                                                                                                                                                                                                                                                                                                                                             | Fix                                                                                                                                                                                                                                 | Severity | Gap   | File                                                                                                 |
 | ------------------------------------------------------------------------------------------------------- | -------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | ----- | ---------------------------------------------------------------------------------------------------- |
@@ -738,46 +738,46 @@ By zone and severity.
 
 | Zone                  | High   | Medium  | Low    | Total   |
 | --------------------- | ------ | ------- | ------ | ------- |
-| outreach              | 6      | 30      | 14     | 50      |
+| outreach              | 5      | 30      | 14     | 49      |
 | contacts-doorknocking | 10     | 22      | 14     | 46      |
 | ai-home               | 13     | 23      | 7      | 43      |
-| polls                 | 11     | 26      | 10     | 47      |
+| polls                 | 11     | 25      | 10     | 46      |
 | campaign              | 10     | 31      | 8      | 49      |
-| account-billing       | 15     | 24      | 12     | 51      |
-| onboarding-auth       | 6      | 30      | 9      | 45      |
+| account-billing       | 15     | 23      | 12     | 50      |
+| onboarding-auth       | 6      | 29      | 9      | 44      |
 | shared                | 6      | 23      | 13     | 42      |
 | references            | 10     | 24      | 9      | 43      |
-| **All**               | **87** | **233** | **96** | **416** |
+| **All**               | **86** | **230** | **96** | **412** |
 
 By zone and type.
 
 | Zone                  | Rule violation | Handmade | Restyled | Hardcode | Inconsistency | Improvement |
 | --------------------- | -------------- | -------- | -------- | -------- | ------------- | ----------- |
-| outreach              | 22             | 11       | 6        | 3        | 8             | 0           |
+| outreach              | 21             | 11       | 6        | 3        | 8             | 0           |
 | contacts-doorknocking | 18             | 11       | 7        | 3        | 6             | 1           |
 | ai-home               | 18             | 10       | 4        | 5        | 6             | 0           |
-| polls                 | 23             | 12       | 4        | 2        | 4             | 2           |
+| polls                 | 22             | 12       | 4        | 2        | 4             | 2           |
 | campaign              | 15             | 17       | 4        | 6        | 6             | 1           |
-| account-billing       | 30             | 10       | 3        | 2        | 5             | 1           |
-| onboarding-auth       | 20             | 9        | 4        | 4        | 7             | 1           |
+| account-billing       | 29             | 10       | 3        | 2        | 5             | 1           |
+| onboarding-auth       | 19             | 9        | 4        | 4        | 7             | 1           |
 | shared                | 16             | 11       | 5        | 4        | 5             | 1           |
 | references            | 19             | 13       | 5        | 3        | 3             | 0           |
-| **All**               | **181**        | **104**  | **42**   | **32**   | **50**        | **7**       |
+| **All**               | **177**        | **104**  | **42**   | **32**   | **50**        | **7**       |
 
 Visual pass, by product and severity.
 
 | Product    | High   | Medium  | Low    | Total   |
 | ---------- | ------ | ------- | ------ | ------- |
-| Win        | 12     | 51      | 34     | 97      |
+| Win        | 12     | 50      | 34     | 96      |
 | Serve      | 8      | 54      | 33     | 95      |
 | Signed out | 0      | 3       | 0      | 3       |
-| **All**    | **20** | **108** | **67** | **195** |
+| **All**    | **20** | **107** | **67** | **194** |
 
 Visual pass, by product and type.
 
 | Product    | Color  | Component | Consistency | Copy   | Improvement | Layout | Mobile | State  | Type   |
 | ---------- | ------ | --------- | ----------- | ------ | ----------- | ------ | ------ | ------ | ------ |
-| Win        | 6      | 13        | 9           | 25     | 2           | 12     | 9      | 9      | 12     |
+| Win        | 6      | 13        | 9           | 25     | 2           | 12     | 9      | 8      | 12     |
 | Serve      | 10     | 8         | 15          | 18     | 3           | 12     | 12     | 8      | 9      |
 | Signed out | 0      | 0         | 1           | 2      | 0           | 0      | 0      | 0      | 0      |
-| **All**    | **16** | **21**    | **25**      | **45** | **5**       | **24** | **21** | **17** | **21** |
+| **All**    | **16** | **21**    | **25**      | **45** | **5**       | **24** | **21** | **16** | **21** |

@@ -68,8 +68,7 @@ interface ButtonProps
 
 /**
  * Name the action with a verb plus object, never "Submit" or "OK". Pass
- * `loading` while the action runs instead of disabling it. Don't disable submit
- * to signal missing input; show the field errors when pressed. For a quiet
+ * `loading` while the action runs instead of disabling it. For a quiet
  * action in the primary or destructive color (Regenerate, Undo, Remove), use
  * `ghostPrimary` or `ghostDestructive`, never `ghost` or `link` with a color
  * className. For a quiet tool beside the content, in muted text (Add photo,

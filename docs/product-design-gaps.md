@@ -20,7 +20,7 @@ generated data; the locations file lists them under "Visual pass".
 
 ## The big picture
 
-Most entries below are symptoms of six causes. Fixing a cause closes many
+Most entries below are symptoms of five causes. Fixing a cause closes many
 entries at once; fixing entries one by one without the cause brings them
 back.
 
