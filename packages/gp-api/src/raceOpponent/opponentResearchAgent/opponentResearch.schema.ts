@@ -95,14 +95,16 @@ const OpponentFindingSchema = z.strictObject({
     ),
 })
 
-export const OpponentResearchOutputSchema = z.strictObject({
-  generated_at: z.iso
-    .datetime({ offset: true })
-    .optional()
-    .overwrite((timestamp) => timestamp ?? formatISO(new Date())),
-  residency_data: z.literal('unavailable'),
-  findings: z.array(OpponentFindingSchema),
-})
+export const OpponentResearchOutputSchema = z
+  .strictObject({
+    generated_at: z.iso.datetime({ offset: true }).optional(),
+    residency_data: z.literal('unavailable'),
+    findings: z.array(OpponentFindingSchema),
+  })
+  .overwrite((output) => ({
+    ...output,
+    generated_at: output.generated_at ?? formatISO(new Date()),
+  }))
 export type OpponentResearchOutput = z.infer<
   typeof OpponentResearchOutputSchema
 >

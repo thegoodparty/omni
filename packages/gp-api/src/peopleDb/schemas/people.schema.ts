@@ -8,7 +8,7 @@ import {
 import { createZodDto } from 'nestjs-zod'
 import { z } from 'zod'
 
-import { filtersSchema } from './filters.schema'
+import { filtersSchema, optionalFiltersSchema } from './filters.schema'
 import { AFFINITY_COLUMNS } from '../affinityColumns.const'
 import { EXCLUDABLE_VOTER_COLUMNS } from '../voter.select'
 
@@ -206,7 +206,7 @@ export const samplePeopleSchema = withDistrictInput({
   excludeIds: z.array(z.guid()).optional(),
   // A sample drawn within an audience rather than the whole district: the
   // same scope a count or a list of these filters reads.
-  filters: filtersSchema.optional(),
+  filters: optionalFiltersSchema,
   idOverrides: IdOverridesSchema.optional(),
   contactsMadeIdOverrides: IdOverridesSchema.optional(),
   search: z.string().optional(),
