@@ -32,7 +32,7 @@ Rules 67 to 73 came from the texting opt-out list design on 2026-12-10
 (16 corrections, 7 kept); the same review widened rule 64.
 Rule 78 came from the priority results "Who answered" redesign on
 2026-12-16 (8 corrections, 7 kept); the same review widened rule 63.
-Rule 86 came from the hydrate-to-load-details naming review on 2026-12-14.
+Rule 91 came from the hydrate-to-load-details naming review on 2026-12-14.
 
 ---
 
@@ -127,7 +127,9 @@ Rule 86 came from the hydrate-to-load-details naming review on 2026-12-14.
 13. Anything generated gets a correction affordance: thumbs up and down plus an
     open text field. (seeded)
 14. Output that someone would take into a meeting must be printable. (seeded)
-19. No overlines. See `product-design.md` §8. (earned)
+19. No overlines. See `product-design.md` §8. The small label over a card
+    title (Free offer, Recommended) stays as it is for now. Decided by Eugene
+    2026-12-22. (earned)
 20. Card and section titles are never larger than the page title. Place, not
     size, sets the section apart: the page title is in the title bar, the
     section in the content. A question on a form page is a label, not a
@@ -163,7 +165,7 @@ Rule 86 came from the hydrate-to-load-details naming review on 2026-12-14.
 
 ## Naming
 
-86. An internal step that reads a record's full details is "loading details":
+91. An internal step that reads a record's full details is "loading details":
     `loadDetails`/`fetchDetails` in code, "load details" in prose. Never
     "hydrate", which in a React app already means the browser taking over the
     server-rendered markup. (earned)
@@ -367,7 +369,9 @@ Rule 86 came from the hydrate-to-load-details naming review on 2026-12-14.
     sized and spaced by `className` (`ml-2 size-4`): the button sets its size
     and gap. A quiet action that leaves for another page, like Manage payment
     methods, is `ghostPrimary size="small"` with that icon, not an underlined
-    link (rule 76). Decided by Eugene 2026-12-21. (earned)
+    link (rule 76). A `Button asChild` renders only its child, so there the
+    icon goes inside the child, still with no size or spacing classes.
+    Decided by Eugene 2026-12-21. (earned)
 
 ---
 

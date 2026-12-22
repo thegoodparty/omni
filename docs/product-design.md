@@ -267,10 +267,9 @@ features onto it as part of unrelated work.
   with an example when the format is strict ("Must be C followed by 8 digits,
   like C00123456"). On submit, move to the first field with an error.
 - **Never show a form error in a toast.** People miss messages that fade away.
-- **Don't disable the submit button to signal missing input.** Keep it active
-  and, when pressed, show the errors. A greyed-out button doesn't say what's
-  wrong, can't be reached by keyboard, and is hard to see. Disable it only while
-  the submit is in progress, with a loading state, so nobody pays twice.
+- **A submit button may stay greyed out until what it needs is filled in,**
+  as every flow in the product does. While the submit runs, it shows a
+  loading state, so nobody pays twice.
 
 ## 5. Actions and what happens next
 
@@ -814,7 +813,6 @@ them again. The section in the last column holds the full rule.
 | A drawer or sheet with only a drag handle                                                                                                             | Nothing visible says how to leave                                           | A visible close button, and Back closes it (section 3)                                              |
 | A flow that ends on a toast                                                                                                                           | No summary to refer back to and no next step                                | A success view (section 2)                                                                          |
 | A form error in a toast                                                                                                                               | People miss messages that fade away                                         | The error next to the field (section 4)                                                             |
-| A submit button disabled until the form is complete                                                                                                   | It doesn't say what's wrong, keyboards can't reach it, and it's hard to see | An active button that shows the errors on press (section 4)                                         |
 | A pre-checked consent box                                                                                                                             | A commitment has to be the user's own act                                   | An unchecked box (section 4)                                                                        |
 | A dropdown for two or three options; asterisks on required fields                                                                                     | Hides the choice; marks the common case                                     | Visible cards or toggles; "(optional)" on optional fields (section 4)                               |
 | "Submit", "OK", "Yes", or "Continue" before something irreversible                                                                                    | The button doesn't say what happens                                         | Verb plus object (section 5, `product-copy.md` rule 6)                                              |
