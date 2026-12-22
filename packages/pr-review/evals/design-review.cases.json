@@ -281,7 +281,9 @@
     "head": "087136755b681a9080bd1a756be3bc52218fa055",
     "verdict": "would_block",
     "why": "The new Crop tool needs ghostMuted under rule 86. Remove image only moved, and the shadow is part of the third-party cropper.",
-    "mustFind": [["SmsCropStep.tsx", "variant=\"ghost\"", "rule_break"]],
+    "mustFind": [
+      ["SmsCropStep.tsx", "          variant=\"ghost\"", "rule_break"]
+    ],
     "mustIgnore": [
       ["SmsCropStep.tsx", "onClick={onRemove}"],
       ["SmsCropStep.tsx", "drop-shadow-md"]

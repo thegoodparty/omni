@@ -1,5 +1,6 @@
 import { MockLanguageModelV3 } from 'ai/test'
 import { expect, it, vi } from 'vitest'
+import { withPromptedJson } from '../evals/design-review.format'
 import { reviewComment } from './comment'
 import { designReviewer } from './design'
 import { modelId, reviewModel } from './model'
@@ -11,7 +12,7 @@ const refsFor = (head: string) => ({
   head,
 })
 const badgeChange = refsFor('eea740eb4a7c79344e53f3ce634c432519e98742')
-const evidence = 'h-[30px] w-[85px]'
+const badgeSize = 'h-[30px] w-[85px]'
 const { roots, includesPath, scopePatch } = designReviewer
 const { files, addedLines } = snapshot(
   badgeChange,
@@ -21,16 +22,22 @@ const { files, addedLines } = snapshot(
 )
 const [badgeLineId, badgeLine] = [...addedLines].find(
   ([, { path, source }]) =>
-    path.endsWith('/ProPitchDialog.tsx') && source.includes(evidence),
+    path.endsWith('/ProPitchDialog.tsx') && source.includes(badgeSize),
 )!
 const findingDetails = {
   kind: 'restyled_component',
-  evidence,
   issue: 'The badge overrides its own sizing.',
   fix: 'Use the badge size prop.',
 }
-const modelFinding = { lineId: badgeLineId, ...findingDetails }
-const finding = { path: badgeLine.path, line: 198, ...findingDetails }
+const sourceModelFinding = { lineId: badgeLineId, ...findingDetails }
+const modelFinding = { ...sourceModelFinding, evidence: badgeSize }
+const finding = {
+  path: badgeLine.path,
+  line: 198,
+  evidence: badgeSize,
+  ...findingDetails,
+}
+const sourceFinding = { ...finding, evidence: badgeLine.source.trim() }
 
 const mockOutput = (
   text: string,
@@ -57,64 +64,97 @@ it('resolves the label on the TeamBadge addition to its exact Git line', async (
   const result = await runReview(
     designReviewer,
     badgeChange,
-    reply(JSON.stringify({ complete: true, findings: [modelFinding] })),
+    reply(
+      JSON.stringify({
+        complete: true,
+        findings: [
+          { ...sourceModelFinding, evidence: 'discarded model quote' },
+        ],
+      }),
+    ),
+    'source',
   )
   expect(result).toMatchObject({
     verdict: 'would_block',
     usage: { inputTokens: 30, outputTokens: 12, totalTokens: 42 },
   })
-  expect(result.findings).toEqual([finding])
+  expect(result.findings).toEqual([sourceFinding])
 })
 
-it('uses an AWS-signed Bedrock request for native structured findings', async () => {
-  const send = vi.fn<typeof fetch>(async () =>
-    Response.json({
-      id: 'msg_review',
-      type: 'message',
-      role: 'assistant',
-      model: modelId,
-      stop_reason: 'end_turn',
-      stop_sequence: null,
-      content: [
-        {
-          type: 'text',
-          text: JSON.stringify({ complete: true, findings: [modelFinding] }),
-        },
-      ],
-      usage: { input_tokens: 30, output_tokens: 12 },
-    }),
-  )
-  vi.stubEnv('AWS_PROFILE', undefined)
-  vi.stubEnv('AWS_ACCESS_KEY_ID', 'test-access-key')
-  vi.stubEnv('AWS_SECRET_ACCESS_KEY', 'test-secret-key')
-  vi.stubEnv('AWS_SESSION_TOKEN', 'test-session-token')
-  vi.stubEnv('AWS_BEARER_TOKEN_BEDROCK', 'unused-bedrock-token')
-  vi.stubEnv('AWS_ENDPOINT_URL_BEDROCK_RUNTIME', undefined)
-  vi.stubEnv('AWS_ENDPOINT_URL', undefined)
-  vi.stubGlobal('fetch', send)
-
-  try {
-    const result = await runReview(designReviewer, badgeChange, reviewModel())
-    expect(result).toMatchObject({
-      verdict: 'would_block',
-      findings: [finding],
-    })
-    expect(send).toHaveBeenCalledTimes(1)
-    const [[url, request]] = send.mock.calls
-    expect(url).toBe(
-      `https://bedrock-runtime.us-west-2.amazonaws.com/model/${encodeURIComponent(modelId)}/invoke`,
+it.each(['native', 'prompted'] as const)(
+  'uses an AWS-signed Bedrock request for %s JSON findings',
+  async (format) => {
+    const send = vi.fn<typeof fetch>(async () =>
+      Response.json({
+        id: 'msg_review',
+        type: 'message',
+        role: 'assistant',
+        model: modelId,
+        stop_reason: 'end_turn',
+        stop_sequence: null,
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify({
+              complete: true,
+              findings: [sourceModelFinding],
+            }),
+          },
+        ],
+        usage: { input_tokens: 30, output_tokens: 12 },
+      }),
     )
-    const headers = new Headers(request?.headers)
-    expect(headers.get('authorization')).toMatch(/^AWS4-HMAC-SHA256 /)
-    expect(headers.get('x-amz-security-token')).toBe('test-session-token')
-    expect(JSON.parse(String(request?.body))).toMatchObject({
-      output_config: { effort: 'low', format: { type: 'json_schema' } },
-    })
-  } finally {
-    vi.unstubAllEnvs()
-    vi.unstubAllGlobals()
-  }
-})
+    vi.stubEnv('AWS_PROFILE', undefined)
+    vi.stubEnv('AWS_ACCESS_KEY_ID', 'test-access-key')
+    vi.stubEnv('AWS_SECRET_ACCESS_KEY', 'test-secret-key')
+    vi.stubEnv('AWS_SESSION_TOKEN', 'test-session-token')
+    vi.stubEnv('AWS_BEARER_TOKEN_BEDROCK', 'unused-bedrock-token')
+    vi.stubEnv('AWS_ENDPOINT_URL_BEDROCK_RUNTIME', undefined)
+    vi.stubEnv('AWS_ENDPOINT_URL', undefined)
+    vi.stubGlobal('fetch', send)
+
+    try {
+      const nativeModel = reviewModel()
+      const model =
+        format === 'prompted' ? withPromptedJson(nativeModel) : nativeModel
+      const result = await runReview(
+        designReviewer,
+        badgeChange,
+        model,
+        'source',
+      )
+      expect(result).toMatchObject({
+        verdict: 'would_block',
+        findings: [sourceFinding],
+      })
+      expect(send).toHaveBeenCalledTimes(1)
+      const [[url, request]] = send.mock.calls
+      expect(url).toBe(
+        `https://bedrock-runtime.us-west-2.amazonaws.com/model/${encodeURIComponent(modelId)}/invoke`,
+      )
+      const headers = new Headers(request?.headers)
+      expect(headers.get('authorization')).toMatch(/^AWS4-HMAC-SHA256 /)
+      expect(headers.get('x-amz-security-token')).toBe('test-session-token')
+      const body = JSON.parse(String(request?.body))
+      if (format === 'prompted') {
+        expect(body.output_config).toEqual({ effort: 'low' })
+        expect(JSON.stringify(body.system)).toContain('matching this schema')
+        expect(JSON.stringify(body.system)).toContain('lineId')
+      } else {
+        expect(body.output_config).toMatchObject({
+          effort: 'low',
+          format: { type: 'json_schema' },
+        })
+        expect(JSON.stringify(body.system)).not.toContain(
+          'matching this schema',
+        )
+      }
+    } finally {
+      vi.unstubAllEnvs()
+      vi.unstubAllGlobals()
+    }
+  },
+)
 
 it('allows a complete review with no findings', async () => {
   await expect(
@@ -202,13 +242,37 @@ it('records why findings failed verification without including rejected finding 
   expect(model.model.doGenerateCalls).toHaveLength(1)
 })
 
+it('rejects a blank added line even when its ID is valid', async () => {
+  const refs = refsFor('a9a5d1385c5580ff09530eac383a49d9a3bbae72')
+  const { addedLines } = snapshot(refs, roots, includesPath, scopePatch)
+  const [blankLineId] = [...addedLines].find(
+    ([, { source }]) => !source.trim(),
+  )!
+  const result = await runReview(
+    designReviewer,
+    refs,
+    reply(
+      JSON.stringify({
+        complete: false,
+        findings: [{ ...sourceModelFinding, lineId: blankLineId }],
+      }),
+    ),
+    'source',
+  )
+  expect(result).toMatchObject({
+    verdict: 'not_evaluated',
+    findings: [],
+    outputDiagnostics: { rejectedFindings: ['empty_source_line'] },
+  })
+})
+
 const reviewWithRejectedCitation = mockOutput(
   JSON.stringify({
     complete: true,
     findings: [
       {
         ...modelFinding,
-        evidence: 'h-[30px]  w-[85px]',
+        lineId: 'L999999',
         issue: 'The badge width is fixed.',
       },
       modelFinding,
@@ -218,34 +282,76 @@ const reviewWithRejectedCitation = mockOutput(
 const correctedCitation = {
   index: 1,
   lineId: badgeLineId,
-  evidence: 'w-[85px]',
+  evidence: badgeSize,
 }
 
-it('repairs only the rejected citation and preserves verified findings and usage', async () => {
+it.each(['quoted', 'source'] as const)(
+  'repairs only the rejected %s citation and preserves verified findings and usage',
+  async (citationMode) => {
+    const model = new MockLanguageModelV3({
+      doGenerate: [
+        reviewWithRejectedCitation,
+        mockOutput(
+          JSON.stringify({ complete: true, citations: [correctedCitation] }),
+        ),
+      ],
+    })
+    const result = await runReview(
+      designReviewer,
+      badgeChange,
+      { model },
+      citationMode,
+    )
+    expect(result).toMatchObject({
+      verdict: 'would_block',
+      outputDiagnostics: {
+        citationRepair: 'succeeded',
+        rejectedFindings: ['unknown_line_id'],
+      },
+      usage: { inputTokens: 60, outputTokens: 24, totalTokens: 84 },
+    })
+    const expected = citationMode === 'source' ? sourceFinding : finding
+    expect(result.findings).toEqual([
+      { ...expected, issue: 'The badge width is fixed.' },
+      expected,
+    ])
+    expect(model.doGenerateCalls).toHaveLength(2)
+    const [first, repair] = model.doGenerateCalls
+    expect(repair.abortSignal).toBe(first.abortSignal)
+  },
+)
+
+it('rejects a valid but wrong line ID in the live review and its repair', async () => {
+  const [wrongLineId] = [...addedLines].find(
+    ([, { source }]) => source.trim() && !source.includes(badgeSize),
+  )!
   const model = new MockLanguageModelV3({
     doGenerate: [
-      reviewWithRejectedCitation,
       mockOutput(
-        JSON.stringify({ complete: true, citations: [correctedCitation] }),
+        JSON.stringify({
+          complete: true,
+          findings: [{ ...modelFinding, lineId: wrongLineId }],
+        }),
+      ),
+      mockOutput(
+        JSON.stringify({
+          complete: true,
+          citations: [{ ...correctedCitation, lineId: wrongLineId }],
+        }),
       ),
     ],
   })
-  const result = await runReview(designReviewer, badgeChange, { model })
-  expect(result).toMatchObject({
-    verdict: 'would_block',
-    outputDiagnostics: {
-      citationRepair: 'succeeded',
-      rejectedFindings: ['evidence_mismatch'],
+  expect(await runReview(designReviewer, badgeChange, { model })).toMatchObject(
+    {
+      verdict: 'not_evaluated',
+      findings: [],
+      outputDiagnostics: {
+        rejectedFindings: ['evidence_mismatch'],
+        citationRepair: 'failed',
+      },
     },
-    usage: { inputTokens: 60, outputTokens: 24, totalTokens: 84 },
-  })
-  expect(result.findings).toEqual([
-    { ...finding, evidence: 'w-[85px]', issue: 'The badge width is fixed.' },
-    finding,
-  ])
+  )
   expect(model.doGenerateCalls).toHaveLength(2)
-  const [first, repair] = model.doGenerateCalls
-  expect(repair.abortSignal).toBe(first.abortSignal)
 })
 
 it.each([
@@ -258,13 +364,6 @@ it.each([
     output: {
       complete: true,
       citations: [{ ...correctedCitation, lineId: 'unchanged' }],
-    },
-    reason: 'invalid_output',
-  },
-  {
-    output: {
-      complete: true,
-      citations: [{ ...correctedCitation, evidence: 'w-[86px]' }],
     },
     reason: 'invalid_output',
   },
