@@ -65,6 +65,8 @@ This app uses [Clerk](https://clerk.com/) for authentication with **Organization
 | `manage_settings` | ✓     |       |           |
 | `manage_invites`  | ✓     |       |           |
 
+The members actions (`src/app/dashboard/members/actions.ts`) also check the caller's `orgRole`: invited or assigned roles must be one of `ROLES`, and only an `org:admin` may grant admin, change or remove an admin, or change their own role, whatever roles `manage_invites` is given in Clerk.
+
 #### gp-api authentication
 
 The server calls gp-api with the deployment's Vercel OIDC token as the Bearer token. Deployments get it from Vercel on every request. Locally, link the folder to the `gp-admin-web` Vercel project and pull its Development environment:
