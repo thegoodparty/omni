@@ -137,7 +137,7 @@ describe('createSignInLink', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
-    mockHas.mockReturnValue(true)
+    mockHas.mockReturnValue(false)
     mockAuth.mockReturnValue(makeAuthResult())
     mockCurrentUser.mockResolvedValue({
       primaryEmailAddress: { emailAddress: 'admin@goodparty.org' },
@@ -166,22 +166,9 @@ describe('createSignInLink', () => {
       )
     })
 
-    it('rejects a caller without the impersonate permission before reaching gp-api', async () => {
-      mockHas.mockReturnValue(false)
-
-      await expect(createSignInLink(1)).rejects.toThrow(
-        'Missing impersonate permission'
-      )
-      expect(mockCreateSignInLink).not.toHaveBeenCalled()
-    })
-
-    it('checks the IMPERSONATE_USERS permission and reaches gp-api when granted', async () => {
+    it('mints a link without any permission check', async () => {
       await expect(createSignInLink(1)).resolves.toEqual(link)
-
-      expect(mockHas).toHaveBeenCalledWith({
-        permission: PERMISSIONS.IMPERSONATE_USERS,
-      })
-      expect(mockCreateSignInLink).toHaveBeenCalledTimes(1)
+      expect(mockHas).not.toHaveBeenCalled()
     })
   })
 

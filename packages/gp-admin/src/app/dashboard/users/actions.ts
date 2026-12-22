@@ -130,14 +130,13 @@ export const createImpersonationToken = async (targetUserId: number) => {
 
 // No getWebappUrl here: gp-api builds the absolute URL from its own APP_ROOT,
 // which is already the right host for the environment the org points at.
+// Intentionally not gated on IMPERSONATE_USERS: sign-in links are open to any
+// signed-in staff member in the org.
 export const createSignInLink = async (targetUserId: number) => {
-  const { orgId, has } = await auth()
+  const { orgId } = await auth()
   const user = await currentUser()
 
   if (!user || !orgId) throw new Error('Not authenticated')
-  if (!has({ permission: PERMISSIONS.IMPERSONATE_USERS })) {
-    throw new Error('Missing impersonate permission')
-  }
 
   // The only record of who minted a transferable credential: gp-api logs a
   // null actor on the M2M path unless this is passed.

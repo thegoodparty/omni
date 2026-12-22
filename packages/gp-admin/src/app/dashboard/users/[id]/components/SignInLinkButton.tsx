@@ -10,8 +10,6 @@ import {
   TextField,
 } from '@radix-ui/themes'
 import { HiClipboardCopy, HiExclamation, HiLink } from 'react-icons/hi'
-import { ProtectedContent } from '@/components/ProtectedContent'
-import { PERMISSIONS } from '@/lib/permissions'
 import { useToast } from '@/components/Toast'
 import { createSignInLink } from '../../actions'
 
@@ -88,10 +86,7 @@ export function SignInLinkButton({ userId }: SignInLinkButtonProps) {
   }
 
   return (
-    <ProtectedContent
-      requiredPermission={PERMISSIONS.IMPERSONATE_USERS}
-      hideWhenUnauthorized
-    >
+    <>
       <Button variant="outline" onClick={handleCreate} disabled={loading}>
         <HiLink className="w-4 h-4" />
         {loading ? 'Creating link...' : 'Sign-in link'}
@@ -146,6 +141,6 @@ export function SignInLinkButton({ userId }: SignInLinkButtonProps) {
           </Flex>
         </Dialog.Content>
       </Dialog.Root>
-    </ProtectedContent>
+    </>
   )
 }
