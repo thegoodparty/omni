@@ -1,8 +1,24 @@
 import Link from 'next/link'
-import { Table, Text } from '@radix-ui/themes'
-import { ProBadge } from '@/shared/components/ProBadge'
+import { Badge, Flex, Table, Text } from '@radix-ui/themes'
+import { USER_PLAN, type UserPlan } from '@goodparty_org/contracts'
 import { formatPhone } from '@/lib/utils/phone'
-import { User } from '../types'
+import { PLAN_LABELS, USER_TYPE_LABELS, User } from '../types'
+
+const PLAN_COLORS: Record<
+  Exclude<UserPlan, typeof USER_PLAN.NOT_PRO>,
+  'teal' | 'purple' | 'amber'
+> = {
+  [USER_PLAN.NEW_PRO]: 'teal',
+  [USER_PLAN.TEAM]: 'purple',
+  [USER_PLAN.LEGACY_PRO]: 'amber',
+}
+
+function PlanCell({ plan }: { plan: UserPlan }) {
+  if (plan === USER_PLAN.NOT_PRO) {
+    return <Text color="gray">{PLAN_LABELS[plan]}</Text>
+  }
+  return <Badge color={PLAN_COLORS[plan]}>{PLAN_LABELS[plan]}</Badge>
+}
 
 interface UserListProps {
   users: User[]
@@ -25,7 +41,8 @@ export function UserList({ users }: UserListProps) {
           <Table.ColumnHeaderCell>Name</Table.ColumnHeaderCell>
           <Table.ColumnHeaderCell>Email</Table.ColumnHeaderCell>
           <Table.ColumnHeaderCell>Phone</Table.ColumnHeaderCell>
-          <Table.ColumnHeaderCell>Pro</Table.ColumnHeaderCell>
+          <Table.ColumnHeaderCell>Plan</Table.ColumnHeaderCell>
+          <Table.ColumnHeaderCell>User type</Table.ColumnHeaderCell>
         </Table.Row>
       </Table.Header>
       <Table.Body>
@@ -42,7 +59,18 @@ export function UserList({ users }: UserListProps) {
             </Table.Cell>
             <Table.Cell>{user.email}</Table.Cell>
             <Table.Cell>{formatPhone(user.phone)}</Table.Cell>
-            <Table.Cell>{user.isPro && <ProBadge />}</Table.Cell>
+            <Table.Cell>
+              <PlanCell plan={user.plan} />
+            </Table.Cell>
+            <Table.Cell>
+              <Flex gap="1" wrap="wrap">
+                {user.userTypes.map((type) => (
+                  <Badge key={type} color="gray" variant="soft">
+                    {USER_TYPE_LABELS[type]}
+                  </Badge>
+                ))}
+              </Flex>
+            </Table.Cell>
           </Table.Row>
         ))}
       </Table.Body>

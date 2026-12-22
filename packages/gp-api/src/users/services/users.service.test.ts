@@ -15,6 +15,7 @@ import { UserAvatarService } from './userAvatar.service'
 import { StripeService } from '@/vendors/stripe/services/stripe.service'
 import { S3Service } from '@/vendors/aws/services/s3.service'
 import { subDays, subHours } from 'date-fns'
+import type { Prisma } from '@/generated/prisma'
 
 const service = useTestService()
 
@@ -349,6 +350,241 @@ describe('UsersService', () => {
       expect(ids.sort((a, b) => a - b)).toEqual(
         [proUserId, nonProUserId, noCampaignUserId].sort((a, b) => a - b),
       )
+    })
+  })
+
+  describe('listUsers plan and user type', () => {
+    const DAY_MS = 24 * 60 * 60 * 1000
+    const isoDay = (offsetDays: number) =>
+      new Date(Date.now() + offsetDays * DAY_MS).toISOString().slice(0, 10)
+    const future = isoDay(60)
+    const past = isoDay(-60)
+
+    let marker: string
+    const ids: Record<string, number> = {}
+
+    const seedUser = async (key: string) => {
+      const user = await service.prisma.user.create({
+        data: {
+          clerkId: `user_${randomUUID()}`,
+          email: `${key}-${marker}@test.goodparty.org`,
+          firstName: key,
+          lastName: 'Segment',
+        },
+      })
+      ids[key] = user.id
+      return user.id
+    }
+
+    const seedOrg = async (ownerId: number) => {
+      const slug = `org-${randomUUID()}`
+      await service.prisma.organization.create({ data: { slug, ownerId } })
+      return slug
+    }
+
+    const seedCampaign = async (
+      userId: number,
+      data: Partial<Prisma.CampaignUncheckedCreateInput> = {},
+      purchase?: 'paid' | 'refunded',
+    ) => {
+      const campaign = await service.prisma.campaign.create({
+        data: {
+          slug: `camp-${randomUUID()}`,
+          organizationSlug: await seedOrg(userId),
+          userId,
+          ...data,
+        },
+      })
+      if (purchase) {
+        await service.prisma.campaignPlanPurchase.create({
+          data: {
+            campaignId: campaign.id,
+            buyerUserId: userId,
+            kind: 'plan',
+            plan: data.plan === 'team' ? 'team' : 'pro',
+            amountCents: 10_000,
+            stripeCheckoutSessionId: `cs_${randomUUID()}`,
+            status: purchase,
+          },
+        })
+      }
+    }
+
+    const seedOffice = async (
+      userId: number,
+      data: Partial<Prisma.ElectedOfficeUncheckedCreateInput>,
+    ) => {
+      await service.prisma.electedOffice.create({
+        data: { organizationSlug: await seedOrg(userId), userId, ...data },
+      })
+    }
+
+    const listIds = async (
+      filters: Partial<Parameters<typeof usersService.listUsers>[0]>,
+    ) => {
+      const { data } = await usersService.listUsers({
+        email: marker,
+        limit: 100,
+        ...filters,
+      })
+      return data.map((u) => u.id).sort((a, b) => a - b)
+    }
+
+    const idOf = (key: string): number => {
+      const id = ids[key]
+      if (id === undefined) throw new Error(`No seeded user '${key}'`)
+      return id
+    }
+
+    const expected = (...keys: string[]) => keys.map(idOf).sort((a, b) => a - b)
+
+    beforeEach(async () => {
+      marker = `seg-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`
+
+      // Team outranks the user's other New Pro campaign.
+      const team = await seedUser('team')
+      await seedCampaign(
+        team,
+        { isPro: true, plan: 'team', planPricingModel: 'one_time' },
+        'paid',
+      )
+      await seedCampaign(
+        team,
+        { isPro: true, plan: 'pro', planPricingModel: 'one_time' },
+        'paid',
+      )
+
+      const newPro = await seedUser('newPro')
+      await seedCampaign(
+        newPro,
+        {
+          isPro: true,
+          plan: 'pro',
+          planPricingModel: 'one_time',
+          details: { electionDate: future },
+        },
+        'paid',
+      )
+
+      const subscriber = await seedUser('subscriber')
+      await seedCampaign(subscriber, {
+        isPro: true,
+        plan: 'pro',
+        planPricingModel: 'subscription',
+        details: { electionDate: past },
+      })
+
+      // Staff comp: the plan columns are set but nothing was bought.
+      const comp = await seedUser('comp')
+      await seedCampaign(comp, {
+        isPro: true,
+        plan: 'pro',
+        planPricingModel: 'one_time',
+      })
+
+      // Old-style Pro with the plan columns never stamped.
+      const unstamped = await seedUser('unstamped')
+      await seedCampaign(unstamped, { isPro: true })
+
+      // A plan that has ended is not Pro, whatever isPro says.
+      const ended = await seedUser('ended')
+      await seedCampaign(
+        ended,
+        {
+          isPro: true,
+          plan: 'pro',
+          planPricingModel: 'one_time',
+          planEndedAt: new Date(),
+        },
+        'paid',
+      )
+
+      // Running for the next term while in office.
+      const runningOfficial = await seedUser('runningOfficial')
+      await seedCampaign(runningOfficial, {
+        details: { electionDate: future },
+      })
+      await seedOffice(runningOfficial, {
+        termEndDate: new Date(`${future}T00:00:00Z`),
+        winSource: 'staff',
+      })
+
+      const formerOfficial = await seedUser('formerOfficial')
+      await seedOffice(formerOfficial, {
+        termEndDate: new Date(`${past}T00:00:00Z`),
+      })
+
+      // Unknown statuses fall in no user type.
+      const unknown = await seedUser('unknown')
+      await seedCampaign(unknown, { details: { electionDate: '' } })
+      await seedCampaign(unknown, { details: {} })
+      await seedOffice(unknown, {
+        termEndDate: new Date(`${future}T00:00:00Z`),
+        winSource: 'pending',
+      })
+      await seedOffice(unknown, { termEndDate: null })
+
+      await seedUser('noCampaign')
+    })
+
+    it.each([
+      ['team', ['team']],
+      ['new_pro', ['newPro']],
+      ['legacy_pro', ['subscriber', 'comp', 'unstamped']],
+      ['all_pro', ['team', 'newPro', 'subscriber', 'comp', 'unstamped']],
+      [
+        'not_pro',
+        ['ended', 'runningOfficial', 'formerOfficial', 'unknown', 'noCampaign'],
+      ],
+    ] as const)('proStatus=%s returns %j', async (proStatus, keys) => {
+      expect(await listIds({ proStatus })).toEqual(expected(...keys))
+    })
+
+    it.each([
+      ['active_candidate', ['newPro', 'runningOfficial']],
+      ['inactive_candidate', ['subscriber']],
+      ['active_eo', ['runningOfficial']],
+      ['former_eo', ['formerOfficial']],
+    ] as const)('userType=%s returns %j', async (userType, keys) => {
+      expect(await listIds({ userType })).toEqual(expected(...keys))
+    })
+
+    it('combines proStatus and userType', async () => {
+      expect(
+        await listIds({ proStatus: 'new_pro', userType: 'active_candidate' }),
+      ).toEqual(expected('newPro'))
+      expect(
+        await listIds({ proStatus: 'team', userType: 'active_candidate' }),
+      ).toEqual([])
+    })
+
+    it('labels each row with the same plan and user types the filters use', async () => {
+      const { data } = await usersService.listUsers({
+        email: marker,
+        limit: 100,
+      })
+      const byId = new Map(data.map((u) => [u.id, u]))
+      const row = (key: string) => byId.get(idOf(key))
+
+      expect(row('team')).toMatchObject({ plan: 'team', userTypes: [] })
+      expect(row('newPro')).toMatchObject({
+        plan: 'new_pro',
+        userTypes: ['active_candidate'],
+      })
+      expect(row('subscriber')).toMatchObject({
+        plan: 'legacy_pro',
+        userTypes: ['inactive_candidate'],
+      })
+      expect(row('comp')?.plan).toBe('legacy_pro')
+      expect(row('ended')?.plan).toBe('not_pro')
+      expect(row('runningOfficial')).toMatchObject({
+        plan: 'not_pro',
+        userTypes: ['active_candidate', 'active_eo'],
+      })
+      expect(row('formerOfficial')?.userTypes).toEqual(['former_eo'])
+      expect(row('unknown')?.userTypes).toEqual([])
+      expect(row('noCampaign')).not.toHaveProperty('campaigns')
+      expect(row('noCampaign')).not.toHaveProperty('electedOffices')
     })
   })
 
