@@ -25,7 +25,9 @@ skill's "latest run" download may pick it up; that is fine.
 **Replay fixture**: to rebuild the weekly counts the volume-alarm replay reads (DATA-2923),
 dispatch the workflow against `main` with `build_replay_fixture: true`. It runs only the
 fixture builder and uploads the `replay-fixture` artifact, so nothing is posted or
-committed. Such runs are named "Analytics governance (replay fixture)", and the heartbeat
+committed. Besides every event's weekly counts it fetches each qualified leg declared at any
+commit on `main` since 2026-01-01 (read from git history, so it needs the full checkout and
+fails on a shallow clone), not only today's legs. Such runs are named "Analytics governance (replay fixture)", and the heartbeat
 ignores them like dry runs.
 
 ## Prerequisites
