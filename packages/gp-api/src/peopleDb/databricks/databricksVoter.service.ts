@@ -41,6 +41,7 @@ import {
   buildListDetailAggregatesSql,
   buildCountSql,
   buildFilterSetCountsSql,
+  buildFilterSetHouseholdCountsSql,
   buildOverlapCountSql,
   buildPrecinctsSql,
   buildPrecinctLandlinesSql,
@@ -397,6 +398,22 @@ export class DatabricksVoterService {
     const district = await this.resolveDistrict(dto.districtId, dataset)
     const { rows } = await this.run(
       buildFilterSetCountsSql({
+        district,
+        filters: dto.filters,
+        sets: dto.sets,
+      }),
+    )
+    const [row] = rows
+    return dto.sets.map((_, i) => Number(row?.[i] ?? 0))
+  }
+
+  async getFilterSetHouseholdCounts(
+    dto: FilterSetCountsDTO,
+    dataset: PeopleDataset,
+  ): Promise<number[]> {
+    const district = await this.resolveDistrict(dto.districtId, dataset)
+    const { rows } = await this.run(
+      buildFilterSetHouseholdCountsSql({
         district,
         filters: dto.filters,
         sets: dto.sets,

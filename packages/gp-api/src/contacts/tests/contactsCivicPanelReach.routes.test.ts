@@ -15,6 +15,7 @@ import {
   ContactStatusSource,
 } from '@/generated/prisma'
 import { ContactStatusService } from '@/contactInteraction/services/contactStatus.service'
+import { ActivityConditionResolutionService } from '@/contactInteraction/services/activityConditionResolution.service'
 import { FeaturesService } from '@/features/services/features.service'
 import { VoterQueryService } from '@/peopleDb/services/voterQuery.service'
 import type { PeopleDataset } from '@/peopleDb/services/peopleDataset.service'
@@ -72,6 +73,130 @@ const post = (slug: string, body: CreateCivicPanelReachListInput) =>
       validateStatus: () => true,
     },
   )
+
+describe('GET /v1/voters/voter-file/filters with door-knocking counts', () => {
+  const getFilters = (slug: string, includeDoorKnockingCounts: boolean) =>
+    service.client.get<
+      Array<{
+        id: number
+        name: string | null
+        doorKnockingHouseholds?: number | null
+      }>
+    >('/v1/voters/voter-file/filters', {
+      params: { includeDoorKnockingCounts },
+      headers: { 'X-Organization-Slug': slug },
+    })
+
+  it('resolves each saved list server-side, counting a sampled list as its draw and an empty sample as zero', async () => {
+    const slug = await seedOrg()
+    const normal = await service.prisma.voterFileFilter.create({
+      data: {
+        organizationSlug: slug,
+        name: 'A normal list',
+        hasLandline: true,
+      },
+    })
+    const drawn = [randomUUID(), randomUUID(), randomUUID()]
+    const sampled = await service.prisma.voterFileFilter.create({
+      data: {
+        organizationSlug: slug,
+        name: 'B sampled reach list',
+        sampleSize: 3,
+        sampledAt: new Date(),
+      },
+    })
+    await service.prisma.voterFileFilterSampleMember.createMany({
+      data: drawn.map((personId) => ({
+        voterFileFilterId: sampled.id,
+        personId,
+      })),
+    })
+    const emptySample = await service.prisma.voterFileFilter.create({
+      data: {
+        organizationSlug: slug,
+        name: 'C empty sample',
+        sampleSize: 2,
+        sampledAt: new Date(),
+      },
+    })
+    const counts = vi
+      .spyOn(service.app.get(VoterQueryService), 'getFilterSetHouseholdCounts')
+      .mockResolvedValue([5, 3])
+    onTestFinished(() => counts.mockRestore())
+
+    const res = await getFilters(slug, true)
+
+    expect(res.status).toBe(HttpStatus.OK)
+    const byId = new Map(res.data.map((row) => [row.id, row]))
+    expect(byId.get(normal.id)?.doorKnockingHouseholds).toBe(5)
+    expect(byId.get(sampled.id)?.doorKnockingHouseholds).toBe(3)
+    expect(byId.get(emptySample.id)?.doorKnockingHouseholds).toBe(0)
+
+    // The empty sample short-circuits to zero before the warehouse read; the
+    // two live lists reach it in one batch, and the sampled set carries the
+    // frozen draw's person ids.
+    expect(counts).toHaveBeenCalledTimes(1)
+    const sets = counts.mock.calls[0]?.[0]?.sets ?? []
+    expect(sets).toHaveLength(2)
+    const sampledSet = sets.find((set) =>
+      drawn.every((personId) => JSON.stringify(set.filters).includes(personId)),
+    )
+    expect(sampledSet).toBeDefined()
+  })
+
+  it('carries an unshadeable clause into the count instead of counting the whole district', async () => {
+    const slug = await seedOrg()
+    const supporter = randomUUID()
+    const list = await service.prisma.voterFileFilter.create({
+      data: {
+        organizationSlug: slug,
+        name: 'Supporters',
+        supportStatus: ['supporter'],
+      },
+    })
+    const resolution = vi
+      .spyOn(
+        service.app.get(ActivityConditionResolutionService),
+        'resolveIdFilter',
+      )
+      .mockResolvedValue({
+        kind: 'filter',
+        idFilter: { in: [supporter] },
+      })
+    const counts = vi
+      .spyOn(service.app.get(VoterQueryService), 'getFilterSetHouseholdCounts')
+      .mockResolvedValue([7])
+    onTestFinished(() => {
+      resolution.mockRestore()
+      counts.mockRestore()
+    })
+
+    const res = await getFilters(slug, true)
+
+    expect(res.status).toBe(HttpStatus.OK)
+    expect(
+      res.data.find((row) => row.id === list.id)?.doorKnockingHouseholds,
+    ).toBe(7)
+    expect(JSON.stringify(counts.mock.calls[0]?.[0]?.sets)).toContain(supporter)
+  })
+
+  it('does not read the warehouse when the request does not ask for counts', async () => {
+    const slug = await seedOrg()
+    await service.prisma.voterFileFilter.create({
+      data: { organizationSlug: slug, name: 'Plain list', hasLandline: true },
+    })
+    const counts = vi.spyOn(
+      service.app.get(VoterQueryService),
+      'getFilterSetHouseholdCounts',
+    )
+    onTestFinished(() => counts.mockRestore())
+
+    const res = await getFilters(slug, false)
+
+    expect(res.status).toBe(HttpStatus.OK)
+    expect(counts).not.toHaveBeenCalled()
+  })
+})
 
 describe('POST /v1/contacts/civic-panel/reach-lists', () => {
   it('saves a door list of the tract, leaving out members and who left', async () => {

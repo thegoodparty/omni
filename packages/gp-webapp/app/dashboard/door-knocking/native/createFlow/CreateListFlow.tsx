@@ -1950,7 +1950,20 @@ export default function CreateListFlow({
   // Joining a campaign never shows the flow's sheet, see above.
   if (joining) return null
 
-  const pickedListName = savedLists.find(({ id }) => id === savedListId)?.name
+  const pickedList = savedLists.find(({ id }) => id === savedListId)
+  const pickedListName = pickedList?.name
+  // A picked list's size is gp-api's resolved count, not the pack's filter
+  // re-derivation — for a frozen sample or an unshadeable clause the pack's
+  // number is the whole district. With no list picked the hand-cut draft
+  // keeps reading the pack's district count as before.
+  const audienceHouseholds = pickedList
+    ? pickedList.households
+    : districtHouseholds
+  const audienceHouseholdsPending = pickedList
+    ? pickedList.households === null
+    : districtHouseholdsPending
+  const audienceHouseholdsFailed = pickedList ? false : districtHouseholdsFailed
+  const audienceDistrictUnavailable = pickedList ? false : districtUnavailable
   const stageMeta =
     civicPanelInvite && stage === 'points'
       ? CIVIC_PANEL_POINTS_META
@@ -2061,23 +2074,23 @@ export default function CreateListFlow({
                     // suppress the count for their own reasons above.
                     label:
                       !hasPickedAudience ||
-                      districtHouseholdsPending ||
-                      districtHouseholdsFailed ||
-                      districtUnavailable
+                      audienceHouseholdsPending ||
+                      audienceHouseholdsFailed ||
+                      audienceDistrictUnavailable
                         ? 'Continue'
-                        : `Continue (${districtHouseholds.toLocaleString()})`,
+                        : `Continue (${(audienceHouseholds ?? 0).toLocaleString()})`,
                     disabled:
                       !hasPickedAudience ||
-                      districtHouseholdsPending ||
-                      districtHouseholdsFailed ||
-                      districtUnavailable ||
-                      districtHouseholds === 0 ||
+                      audienceHouseholdsPending ||
+                      audienceHouseholdsFailed ||
+                      audienceDistrictUnavailable ||
+                      audienceHouseholds === 0 ||
                       // The only one of these the pack cannot see. Every other
                       // term above is about whether a count ARRIVED; this is a
                       // count that arrived, looked healthy, and was about a
                       // different question than the one the create will ask.
                       audienceEmpty,
-                    loading: districtHouseholdsPending,
+                    loading: audienceHouseholdsPending,
                     // Always the talking-points step. Building a new list is a
                     // way of choosing the audience, not a way of finishing early
                     // — there is no door knocking without a boundary and a
@@ -2337,7 +2350,7 @@ export default function CreateListFlow({
               {/* Failure is different: `retry: 0` means a failed pack is
                 final, so without this the step is a permanently disabled
                 Continue with the reason hidden behind it. */}
-              {districtHouseholdsFailed && (
+              {audienceHouseholdsFailed && (
                 <p role="alert" className="text-sm text-destructive">
                   {packErrorMessage(serveMode)}
                 </p>
@@ -2346,7 +2359,7 @@ export default function CreateListFlow({
                 nothing to wait for and nothing a refresh would fix. Left to
                 the two above it, this step was a disabled Continue under a
                 promise of a download that was never going to arrive. */}
-              {districtUnavailable && (
+              {audienceDistrictUnavailable && (
                 <p role="alert" className="text-sm text-muted-foreground">
                   {districtUnavailableMessage(serveMode)}
                 </p>

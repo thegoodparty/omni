@@ -671,7 +671,7 @@ describe('CreateListFlow — recommended lists', () => {
     const card = await screen.findByTestId('recommended-list-card')
     fireEvent.click(card)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Continue (1,500)' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Continue (4,200)' }))
     rerender(
       <CreateListFlow {...baseProps} savedLists={savedLists} step="name" />,
     )
