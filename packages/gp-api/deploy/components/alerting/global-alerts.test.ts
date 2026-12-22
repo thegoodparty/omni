@@ -11,6 +11,7 @@ import {
   SHED_KEEP_FIRING_FOR,
   SHED_PERSISTS_FOR,
   SHED_REFUSAL_FLOOR,
+  voterReadFanoutAlert,
 } from './route-alerts'
 
 // Mirrors grafana.ts's `alert.timeRangeSeconds ?? 600` — the window the
@@ -355,6 +356,7 @@ const rereadFactor = (alert: Alert | RecordingRule) =>
 const scheduledLokiReads = (): (Alert | RecordingRule)[] => [
   ...GLOBAL_ALERTS.filter((alert) => alert.type === 'log'),
   ...routeErrorAlerts().filter((alert) => alert.type === 'log'),
+  voterReadFanoutAlert(),
   ...routeShedAlerts().filter((alert) => alert.type === 'log'),
   ...RECORDING_RULES,
 ]
@@ -530,6 +532,7 @@ describe('evaluation intervals', () => {
     const held = [
       ...GLOBAL_ALERTS,
       ...routeErrorAlerts(),
+      voterReadFanoutAlert(),
       ...routeShedAlerts(),
     ].filter(
       (alert) => alert.type === 'log' && alert.keepFiringFor !== undefined,
@@ -571,7 +574,7 @@ describe('evaluation intervals', () => {
   })
 
   it('keeps every route alert on a Loki stream selector', () => {
-    for (const alert of routeErrorAlerts()) {
+    for (const alert of [...routeErrorAlerts(), voterReadFanoutAlert()]) {
       expect(alert.type, alert.slug).toBe('log')
       expect(alert.expr, alert.slug).toContain('service_name="gp-api"')
     }
@@ -583,6 +586,7 @@ describe('evaluation intervals', () => {
     const tooFast = [
       ...GLOBAL_ALERTS,
       ...routeErrorAlerts(),
+      voterReadFanoutAlert(),
       ...routeShedAlerts(),
     ]
       .filter(

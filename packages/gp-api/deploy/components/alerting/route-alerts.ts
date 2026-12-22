@@ -105,36 +105,19 @@ const NO_STATUS_MIN_MS = 30_000
 const NO_STATUS_PROSE = '30 seconds'
 const noStatusFilter = `response_statusCode = "" and responseTimeMs > ${NO_STATUS_MIN_MS}`
 
-// ENG-11608. A route rule fires on ONE error inside its minute window, which is
-// the right shape for a fault: a handler bug or an upstream failure is one
-// event that should page on the first occurrence. A voter read is a Databricks
-// statement instead, and the warehouse stops when idle, so a minority of reads
-// are cut by the 10s inline wait while it restarts and the next retry clears.
-// In the 14 days to 2026-12-22 prod logged 75 `databricks voter query exceeded
-// its ceiling` lines, and 63 of them finished as a 5xx on a route these rules
-// count: `POST /v1/door-knocking/turfs` 17, `GET /v1/contacts/list-detail` 9,
-// `POST /v1/contacts/overlap-count` 4, `GET /v1/campaigns/mine/recommended-
-// lists` 35, and a handful of one-offs. The busiest single minute across them
-// held 17, and that minute was one page load of door knocking losing every
-// variant at once — not seventeen separate faults.
-//
-// A page load can spend a minute's worth of these by itself, so "one error
-// pages" is the wrong rule on these routes: a count above one in the same
-// minute is what separates a cold warehouse answering a fan-out from a route
-// that is actually broken, and the status is all the counted line carries.
-//
-// SCOPED TO THE SERVER-ERRORS RULE, and this is the part to read before moving
-// it. The wide rule (`route-errors`) counts 4xx across a hundred routes, and a
-// count above one there would hide the lone 502 from a vendor that every other
-// controller relies on. `route-errors-server-errors` reaches only
-// `SERVER_ERRORS_ONLY` controllers, where a 5xx is a fault by definition, so
-// that is where the floor sits. `recommended-lists` is not one of those, so
-// its 35 lines arrive on the wide rule and this change does not silence them —
-// the wide-rule half needs its own change and its own decision. What it does
-// silence is the door-knocking and contacts lines that land here.
-const VOTER_READ_FLAKINESS_FLOOR = 1
-const VOTER_READ_FLAKINESS_PROSE =
-  'A single 5xx in the window is treated as a cold-start timeout and does not page; more than one does.'
+// ENG-11608. A cold Databricks warehouse cuts a voter read at the 10s inline
+// wait, and one page load fans out into several reads at once: 9 in the busiest
+// measured minute on `POST /v1/door-knocking/turfs`, 4 on
+// `POST /v1/contacts/overlap-count`. So a lone error on those two routes is the
+// cold warehouse, not a broken route, and they get a threshold of one in their
+// own rule. Every other route keeps its single-error page: alerts.ts promises a
+// lone Peerly 502, a lone contacts 502/500 and a lone null-status kill still
+// page.
+export const VOTER_READ_FANOUT_ENDPOINTS: readonly string[] = [
+  'POST /v1/door-knocking/turfs',
+  'POST /v1/contacts/overlap-count',
+]
+const VOTER_READ_FANOUT_FLOOR = 1
 
 // Parenthesized rather than left to operator precedence: `A and B or C` is one
 // misread away from `A and (B or C)`, which would count every 401.
@@ -352,7 +335,9 @@ export const routeAlertGroups = (): RouteAlertGroup[] => {
     if (CONTROLLERS_WITHOUT_ROUTE_ALERTS.includes(controller)) continue
 
     const routes = ROUTE_MAP[controller].filter(
-      ({ endpoint }) => !ROUTES_WITHOUT_ROUTE_ALERTS.includes(endpoint),
+      ({ endpoint }) =>
+        !ROUTES_WITHOUT_ROUTE_ALERTS.includes(endpoint) &&
+        !VOTER_READ_FANOUT_ENDPOINTS.includes(endpoint),
     )
     if (routes.length === 0) continue
 
@@ -561,11 +546,9 @@ export const routeErrorAlerts = (): Alert[] =>
         routeEndpointPattern(group.endpoints),
         window.range,
       ),
-      // The floor sits on the server-errors rule, whose controllers are the
-      // ones that cost a Databricks statement; the wide rule keeps the
-      // single-error page because a floor there would hide the lone 502s and
-      // 500s every other controller relies on.
-      threshold: group.serverErrorsOnly ? VOTER_READ_FLAKINESS_FLOOR : 0,
+      // Every route rule pages on one error. The voter-read fan-out rule below
+      // is the one exception.
+      threshold: 0,
       // Zero, and MORE load-bearing on the minute window than it was on the
       // ten. `for` is counted in whole evaluations, so a `for` of '1m' means
       // "breach on two consecutive evaluations" — which on the minute rules is
@@ -590,7 +573,6 @@ export const routeErrorAlerts = (): Alert[] =>
           group.serverErrorsOnly
             ? `\`{{ $labels.request_endpoint }}\` returned server errors, or no status at all, ${windowProse} (status ≥ 500 or null). 4xx responses are deliberately excluded on this route's controller — see SERVER_ERRORS_ONLY in alerts.ts.${group.serverErrorsOnly && VOTER_QUERY_TIMEOUTS_NOT_PAGED.length > 0 ? ' A 504 on the contacts routes is also excluded: it is a voter query that outran its ceiling and told the user to narrow the audience (VOTER_QUERY_TIMEOUTS_NOT_PAGED in alerts.ts).' : ''}`
             : `\`{{ $labels.request_endpoint }}\` returned unexpected error responses, or no status at all, ${windowProse} (status ≥ 400 excluding ${EXCLUDED_STATUS_PROSE}, or null).`,
-          ...(group.serverErrorsOnly ? [VOTER_READ_FLAKINESS_PROSE] : []),
           `The rule reads ${window.offsetProse} behind real time so that log lines reaching Loki a few seconds late are still counted, which means this page arrives up to ${window.offsetProse} later than the error would otherwise allow.`,
           `<${errorLinesLink}|Open this route's error lines> to read the exception each failing request logged (type, message, stack trace) before deciding what to fix. *View in Grafana* shows only the count that fired.`,
           `A **null** status means gp-api never wrote one: the request was killed in flight, usually by the gateway’s ~120s idle timeout. Only those running longer than ${NO_STATUS_PROSE} are counted — a shorter one is the caller hanging up, which is not a fault and is far more common. Check \`responseTimeMs\` on those lines; a cluster at ~120,000ms is the timeout, not the handler.`,
@@ -598,6 +580,40 @@ export const routeErrorAlerts = (): Alert[] =>
       ),
     } satisfies Alert
   })
+
+// ENG-11608. These endpoints need their own rule because Grafana applies a
+// threshold to a whole rule, and this one must reach these two routes only.
+// The window and status filter match the route rules, so the series is the same.
+export const voterReadFanoutAlert = (): Alert => {
+  const window = MINUTE_WINDOW
+  const windowProse = `in the ${window.prose} ending ${window.offsetProse} before this check`
+
+  return {
+    slug: 'voter-read-fanout',
+    name: 'Route errors detected (voter read fan-out)',
+    type: 'log' as const,
+    expr: routeErrorExpr(
+      serverErrorFilter,
+      routeEndpointPattern(VOTER_READ_FANOUT_ENDPOINTS),
+      window.range,
+    ),
+    // Two in the same minute page; one does not, because one page load fans out
+    // into several reads and a lone one is the cold warehouse.
+    threshold: VOTER_READ_FANOUT_FLOOR,
+    for: '0m',
+    summaryDetail: `{{ if $labels.request_endpoint }}\`{{ $labels.request_endpoint }}\`{{ else }}${NO_ROUTE_SUMMARY}{{ end }}`,
+    timeRangeSeconds: window.seconds,
+    timeRangeOffsetSeconds: window.offsetSeconds,
+    evaluationIntervalSeconds: window.seconds,
+    message: whenRouteIsNamed(
+      [
+        `\`{{ $labels.request_endpoint }}\` returned server errors, or no status at all, ${windowProse} (status ≥ 500 or null). This route is here rather than in the main route rule because one page load fans out into several voter reads at once: a single error is treated as a cold-start timeout and does not page, two or more do.`,
+        `The rule reads ${window.offsetProse} behind real time so that log lines reaching Loki a few seconds late are still counted, which means this page arrives up to ${window.offsetProse} later than the error would otherwise allow.`,
+        `<${errorLinesLink}|Open this route's error lines> to read the exception each failing request logged (type, message, stack trace) before deciding what to fix. *View in Grafana* shows only the count that fired.`,
+      ].join('\n\n'),
+    ),
+  } satisfies Alert
+}
 
 // THE OTHER HALF OF ENG-11848: THE CAP IS WATCHED FOR A REFUSAL THAT NEVER
 // STOPS, NOT FOR A BIG WAVE.

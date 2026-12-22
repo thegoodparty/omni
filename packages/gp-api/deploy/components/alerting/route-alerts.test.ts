@@ -18,6 +18,8 @@ import {
   routeAlertGroups,
   routeEndpointPattern,
   routeErrorAlerts,
+  VOTER_READ_FANOUT_ENDPOINTS,
+  voterReadFanoutAlert,
 } from './route-alerts'
 
 const GROUPS = routeAlertGroups()
@@ -712,7 +714,11 @@ describe('which statuses count as an error', () => {
   // still a fault, and 500, 502 and a null status still page everywhere.
   it('drops 504 only on the routes in VOTER_QUERY_TIMEOUTS_NOT_PAGED', () => {
     const { expr } = alertFor('route-errors-server-errors')
-    const contacts = ROUTE_MAP.contacts.map(({ endpoint }) => endpoint)
+    // The voter-read fan-out endpoints are in their own rule (ENG-11608), so
+    // they are not in the pattern this test builds from the contacts list.
+    const contacts = ROUTE_MAP.contacts
+      .map(({ endpoint }) => endpoint)
+      .filter((endpoint) => !VOTER_READ_FANOUT_ENDPOINTS.includes(endpoint))
     expect(contacts.length).toBeGreaterThan(0)
 
     expect(expr).toContain(
@@ -953,43 +959,45 @@ describe('a single error pages', () => {
 
   it('fires on one error on every rule', () => {
     for (const alert of ALERTS) {
-      if (alert.slug === 'route-errors-server-errors') continue
       expect(alert.threshold, alert.slug).toBe(0)
     }
   })
 })
 
-// ENG-11608. A voter read costs a Databricks statement, and the warehouse stops
-// when idle, so a minority of reads are cut by the 10s inline wait while it
-// restarts and the next retry clears. In the 14 days to 2026-12-22 prod logged
-// 75 `databricks voter query exceeded its ceiling` lines, 63 of them as a 5xx
-// on a route these rules count, and the busiest single minute on the
-// server-errors controllers held one — a fan-out from one page load, not a
-// fault. The floor stops a lone one paging, and it sits on the server-errors
-// rule only because a count on the wide rule would hide the lone 502s every
-// other controller relies on.
-describe('a single voter timeout does not page', () => {
-  it('puts the floor on the server-errors rule only', () => {
-    const serverErrors = alertFor('route-errors-server-errors')
-    const wide = alertFor('route-errors')
+// ENG-11608. A cold warehouse cuts a voter read, and one page load fans out
+// into several reads at once, so a lone timeout on those routes is the
+// warehouse rather than a broken route. Those two endpoints get a floor of one
+// in their own rule; every other route keeps its single-error page, because
+// alerts.ts promises a lone Peerly 502, a lone contacts 502/500 and a lone
+// null-status kill still page.
+describe('a single voter-read fan-out timeout does not page', () => {
+  it('gives the fan-out endpoints their own rule with a floor of one', () => {
+    const fanout = voterReadFanoutAlert()
+    const pattern = new RegExp(endpointPattern(fanout.expr))
 
-    expect(serverErrors.threshold).toBe(1)
-    expect(wide.threshold).toBe(0)
+    expect(fanout.threshold).toBe(1)
+    for (const endpoint of VOTER_READ_FANOUT_ENDPOINTS) {
+      expect(pattern.test(endpoint), endpoint).toBe(true)
+    }
   })
 
-  // The number is the ceiling of the measured volume in the window the rule
-  // judges, not a guess: the busiest single minute across the server-errors
-  // controllers held one qualifying 5xx, so a count of two is the first one
-  // that cannot be a single cold start.
-  it('fires only above one qualifying 5xx in the minute', () => {
-    expect(alertFor('route-errors-server-errors').threshold).toBe(1)
+  it('keeps the fan-out endpoints out of the main route rules', () => {
+    for (const alert of ALERTS) {
+      const pattern = new RegExp(endpointPattern(alert.expr))
+      for (const endpoint of VOTER_READ_FANOUT_ENDPOINTS) {
+        expect(pattern.test(endpoint), `${alert.slug}: ${endpoint}`).toBe(false)
+      }
+    }
+  })
+
+  it('leaves every other route paging on one error', () => {
+    for (const alert of ALERTS) {
+      expect(alert.threshold, alert.slug).toBe(0)
+    }
   })
 
   it('says in the message that one error does not page', () => {
-    expect(alertFor('route-errors-server-errors').message).toContain(
-      'does not page',
-    )
-    expect(alertFor('route-errors').message).not.toContain('does not page')
+    expect(voterReadFanoutAlert().message).toContain('does not page')
   })
 })
 
