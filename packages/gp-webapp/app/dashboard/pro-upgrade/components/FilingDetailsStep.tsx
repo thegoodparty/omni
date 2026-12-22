@@ -3,6 +3,9 @@
 import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Button } from '@styleguide'
+import { ExternalLinkIcon } from '@styleguide/components/ui/icons'
+import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
+import { getMarketingUrl } from 'helpers/linkhelper'
 import {
   TCR_COMPLIANCE_QUERY_KEY,
   getTcrCompliance,
@@ -80,19 +83,39 @@ const FilingDetailsStep = (): React.JSX.Element => {
   }
 
   return (
-    <ElectionFilingForm
-      variant="verification"
-      title={FILING_DETAILS_TITLE}
-      caption={FILING_DETAILS_CAPTION}
-      contactTitle={FILING_CONTACT_TITLE}
-      contactCaption={FILING_CONTACT_CAPTION}
-      onBack={goToPreviousStep}
-      onSubmitted={goToNextStep}
-      // The submit still files the record; payment is what sets the rest in
-      // motion, so the step reads like any other wizard step.
-      submitLabel="Continue"
-      persistDraft
-    />
+    <>
+      <ElectionFilingForm
+        variant="verification"
+        title={FILING_DETAILS_TITLE}
+        caption={FILING_DETAILS_CAPTION}
+        contactTitle={FILING_CONTACT_TITLE}
+        contactCaption={FILING_CONTACT_CAPTION}
+        onBack={goToPreviousStep}
+        onSubmitted={goToNextStep}
+        // The submit still files the record; payment is what sets the rest in
+        // motion, so the step reads like any other wizard step.
+        submitLabel="Continue"
+        persistDraft
+      />
+      <p className="mt-6 text-sm text-base-muted-foreground">
+        Have questions?{' '}
+        <Button asChild variant="link" size="inline">
+          <a
+            href={getMarketingUrl('/get-a-demo')}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={() =>
+              trackEvent(EVENTS.ProUpgrade.Compliance.ExpertContactOpened, {
+                surface: 'filing-details',
+              })
+            }
+          >
+            Talk to our team
+            <ExternalLinkIcon aria-hidden />
+          </a>
+        </Button>
+      </p>
+    </>
   )
 }
 
