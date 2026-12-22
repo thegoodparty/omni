@@ -1,6 +1,11 @@
+import { randomUUID } from 'node:crypto'
 import { appendFileSync } from 'node:fs'
-import { defineExpectedResultEvalSuite } from '@goodparty_org/judge'
-import { expect } from 'vitest'
+import {
+  defineExpectedResultEvalSuite,
+  type ExpectedResultCheckContext,
+  type ExpectedResultRunContext,
+} from '@goodparty_org/judge'
+import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import {
   designFindingKinds,
@@ -9,10 +14,19 @@ import {
   designReviewRules,
 } from '../src/design'
 import { modelId, reviewModel } from '../src/model'
-import { runReview, type Finding, type ReviewResult } from '../src/runner'
+import {
+  reviewLimits,
+  runReview,
+  runSnapshotReview,
+  type Finding,
+  type ReviewDraft,
+  type ReviewResult,
+} from '../src/runner'
 import { git, snapshot } from '../src/snapshot'
 import fixtures from './design-review.cases.json'
+import { discoveryBatches, runDiscoveryReplay } from './design-review.discovery'
 import { runDispositionReplays } from './design-review.dispositions'
+import { evidencePackets, runEvidenceReplays } from './design-review.evidence'
 import { withPromptedJson } from './design-review.format'
 import { runSkillReview, skillRef } from './design-review.skill'
 
@@ -43,23 +57,39 @@ const cases = z
   .parse(fixtures)
 
 const preflight = process.env.DESIGN_REVIEW_PREFLIGHT === '1'
+const focus = process.env.DESIGN_REVIEW_EVAL_FOCUS
+if (focus && focus !== 'evidence' && focus !== 'discovery')
+  throw new Error(`Unknown focused design replay: ${focus}`)
 const outputFormat =
-  process.env.DESIGN_REVIEW_EVAL_FORMAT === 'prompted' ? 'prompted' : 'native'
+  !focus && process.env.DESIGN_REVIEW_EVAL_FORMAT === 'prompted'
+    ? 'prompted'
+    : 'native'
 const citationMode =
-  process.env.DESIGN_REVIEW_EVAL_CITATIONS === 'source' ? 'source' : 'quoted'
+  !focus && process.env.DESIGN_REVIEW_EVAL_CITATIONS === 'source'
+    ? 'source'
+    : 'quoted'
 const nativeModel = preflight ? undefined : reviewModel()
 const model =
   nativeModel && outputFormat === 'prompted'
     ? withPromptedJson(nativeModel)
     : nativeModel
 const reportPath = process.env.DESIGN_REVIEW_EVAL_REPORT
-const comparison = process.env.DESIGN_REVIEW_EVAL_COMPARISON === '1'
-const dispositions = process.env.DESIGN_REVIEW_EVAL_DISPOSITIONS === '1'
+const comparison = !focus && process.env.DESIGN_REVIEW_EVAL_COMPARISON === '1'
+const dispositions =
+  !focus && process.env.DESIGN_REVIEW_EVAL_DISPOSITIONS === '1'
+const focusCases = {
+  evidence: [3478, 4119, 4154],
+  discovery: [4194],
+}
 
 type EvalCase = (typeof cases)[number]
 type EvalOutput = Pick<ReviewResult, 'verdict'> & {
   findings: (Finding & { source: string })[]
 }
+type EvidenceOutput = {
+  evidence: { variant: string; status: string; reason?: string }[]
+}
+type RunOutput = EvalOutput | EvidenceOutput | { preflight: true }
 
 const grade = (input: EvalCase, { verdict, findings }: EvalOutput) => {
   const matches = (file: string, code: string, kind?: Finding['kind']) =>
@@ -88,11 +118,12 @@ const grade = (input: EvalCase, { verdict, findings }: EvalOutput) => {
   }
 }
 
-export default defineExpectedResultEvalSuite<
-  (typeof cases)[number],
-  EvalOutput
->('design_review', {
-  run: async (input: EvalCase, { annotate }) => {
+const suite = {
+  run: async (
+    input: EvalCase,
+    { annotate }: ExpectedResultRunContext,
+    trial?: number,
+  ): Promise<RunOutput> => {
     const { head, rulesSha } = input
     const base = input.base ?? git(['rev-parse', `${head}^1`]).trim()
     const refs = { base, head }
@@ -105,12 +136,8 @@ export default defineExpectedResultEvalSuite<
       .toISOString()
       .slice(0, 10)
     const { roots, includesPath, scopePatch } = designReviewer
-    const { addedLines, files } = snapshot(
-      refs,
-      roots,
-      includesPath,
-      scopePatch,
-    )
+    const reviewSnapshot = snapshot(refs, roots, includesPath, scopePatch)
+    const { addedLines, files } = reviewSnapshot
     const lines = [...addedLines.values()]
     for (const [suffix, code] of input.mustFind) {
       expect(
@@ -138,30 +165,81 @@ export default defineExpectedResultEvalSuite<
       ).toBe(true)
     }
 
+    const packets =
+      focus === 'evidence'
+        ? evidencePackets(input.pr, refs, reviewSnapshot)
+        : undefined
+    if (focus === 'evidence' && !packets)
+      throw new Error(`Missing evidence packets: #${input.pr}`)
+    const batches =
+      focus === 'discovery' ? discoveryBatches(reviewSnapshot) : undefined
+    if (batches) {
+      const batchedIds = batches.flatMap(({ snapshot }) => [
+        ...snapshot.addedLines.keys(),
+      ])
+      expect(batches.length).toBeGreaterThan(1)
+      expect(batchedIds.sort()).toEqual([...addedLines.keys()].sort())
+    }
+
     if (!model) {
       expect(addedLines.size > 0).toBe(input.verdict !== 'out_of_scope')
-      return { verdict: input.verdict, findings: [] }
+      return { preflight: true }
     }
 
     const instructions = designReviewInstructions(rules, reviewDate)
-    const result = await runReview(
-      { ...designReviewer, instructions: () => instructions },
-      refs,
-      model,
-      citationMode,
-    )
+    const reviewer = { ...designReviewer, instructions: () => instructions }
     const metadata = {
       pr: input.pr,
       ...refs,
       rulesSha,
       reviewDate,
-      reviewerSha: process.env.GITHUB_SHA,
+      reviewerSha:
+        process.env.GITHUB_SHA ??
+        (focus ? git(['rev-parse', 'HEAD']).trim() : undefined),
       model: `bedrock/${modelId}`,
       effort: model.providerOptions.bedrock.effort,
       outputFormat,
       citationMode,
       expectedVerdict: input.verdict,
+      ...(focus && { replayId: randomUUID(), trial, limits: reviewLimits }),
     }
+    if (packets) {
+      const orderedPackets =
+        trial === 2 ? ([packets[1], packets[0]] as const) : packets
+      const reviews = await runEvidenceReplays(
+        orderedPackets,
+        model,
+        instructions,
+      )
+      for (const [index, review] of reviews.entries()) {
+        if (reportPath) {
+          appendFileSync(
+            reportPath,
+            `${JSON.stringify({ ...metadata, armOrder: index + 1, ...review })}\n`,
+          )
+        }
+        await annotate(
+          `${review.reason ?? review.status} · ${review.candidates.length} leads · ${review.provenance.sourceLines} lines of evidence · ${review.durationMs}ms`,
+          review.variant,
+        )
+      }
+      return {
+        evidence: reviews.map(({ variant, status, reason }) => ({
+          variant,
+          status,
+          reason,
+        })),
+      }
+    }
+
+    let draft: ReviewDraft | undefined
+    const result = batches
+      ? await runSnapshotReview(reviewer, () => reviewSnapshot, model, {
+          onDraft: (response) => {
+            draft = response
+          },
+        })
+      : await runReview(reviewer, refs, model, citationMode)
     const sourceAt = (path: string, line: number) =>
       lines.find((anchor) => anchor.path === path && anchor.line === line)
         ?.source ?? ''
@@ -177,7 +255,8 @@ export default defineExpectedResultEvalSuite<
     if (reportPath) {
       const record = {
         ...metadata,
-        ...((comparison || dispositions) && { variant: 'ci' }),
+        ...((comparison || dispositions || focus) && { variant: 'ci' }),
+        ...(batches && { armOrder: 1, draft }),
         grade: grade(input, withSource(result)),
         ...result,
       }
@@ -190,6 +269,29 @@ export default defineExpectedResultEvalSuite<
       `bedrock/${modelId} · ${head} · ${result.reason ?? result.verdict}${diagnostics} · ${result.durationMs}ms · ${JSON.stringify(result.usage ?? {})}`,
       'review-run',
     )
+    if (batches) {
+      const order = trial === 2 ? [true, false] : [false, true]
+      for (const [index, seeded] of order.entries()) {
+        const variant = seeded ? 'seeded-batches' : 'batches'
+        const review = await runDiscoveryReplay(
+          batches,
+          reviewer,
+          model,
+          seeded,
+        )
+        const scored = grade(input, withSource(review))
+        if (reportPath) {
+          appendFileSync(
+            reportPath,
+            `${JSON.stringify({ ...metadata, variant, armOrder: index + 2, ...review, grade: scored })}\n`,
+          )
+        }
+        await annotate(
+          `${review.reason ?? review.verdict} · ${scored.pass ? 'match' : 'mismatch'} · ${review.batches.filter(({ verdict }) => verdict !== 'not_evaluated').length}/${review.batches.length} batches completed · ${review.durationMs}ms`,
+          variant,
+        )
+      }
+    }
     if (comparison) {
       const skill = await runSkillReview(refs, files, model, {
         rules,
@@ -237,20 +339,54 @@ export default defineExpectedResultEvalSuite<
     }
     return withSource(result)
   },
-  cases: cases.map((input) => ({
-    id: `${input.pr}-${input.head.slice(0, 12)}`,
-    input,
-    check: ({ output }) => {
-      expect(output.verdict, input.why).toBe(input.verdict)
-      if (!model) return
-      const { missing, unexpected } = grade(input, output)
-      const [file, code, kind] = missing[0] ?? []
-      expect(missing, `Missing ${kind}: ${file}: ${code}`).toHaveLength(0)
-      const [ignoredFile, ignoredCode] = unexpected[0] ?? []
-      expect(
-        unexpected,
-        `Unexpected finding: ${ignoredFile}: ${ignoredCode}`,
-      ).toHaveLength(0)
-    },
-  })),
-})
+  cases: cases
+    .filter(({ pr }) => !focus || focusCases[focus].includes(pr))
+    .map((input) => ({
+      id: `${input.pr}-${input.head.slice(0, 12)}`,
+      input,
+      check: ({
+        output,
+      }: Pick<ExpectedResultCheckContext<RunOutput>, 'output'>) => {
+        if ('preflight' in output) return
+        if ('evidence' in output) {
+          for (const { variant, status, reason } of output.evidence)
+            expect(status, `${variant}: ${reason ?? status}`).toBe('complete')
+          return
+        }
+        expect(output.verdict, input.why).toBe(input.verdict)
+        const { missing, unexpected } = grade(input, output)
+        const [file, code, kind] = missing[0] ?? []
+        expect(missing, `Missing ${kind}: ${file}: ${code}`).toHaveLength(0)
+        const [ignoredFile, ignoredCode] = unexpected[0] ?? []
+        expect(
+          unexpected,
+          `Unexpected finding: ${ignoredFile}: ${ignoredCode}`,
+        ).toHaveLength(0)
+      },
+    })),
+}
+
+if (focus) {
+  describe('design_review', () => {
+    for (const { id, input, check } of suite.cases) {
+      for (let trial = 1; trial <= (preflight ? 1 : 3); trial++) {
+        it(`${id} trial ${trial}`, async (context) => {
+          const output = await suite.run(
+            input,
+            {
+              annotate: async (message, type) => {
+                await context.annotate(message, type)
+              },
+            },
+            trial,
+          )
+          check({ output })
+        })
+      }
+    }
+  })
+}
+
+export default focus
+  ? undefined
+  : defineExpectedResultEvalSuite('design_review', suite)

@@ -10,7 +10,8 @@ on:
         description: Historical design review cases to replay
         type: choice
         default: smoke
-        options: [smoke, full, comparison, dispositions, formats]
+        options:
+          [smoke, full, comparison, dispositions, formats, evidence, discovery]
 
 permissions: {}
 
@@ -26,7 +27,7 @@ jobs:
       )
     name: ${{ matrix.reviewer }} (advisory)${{ inputs.suite == 'formats' && format(' - {0} JSON', matrix.output_format) || '' }}
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ (inputs.suite == 'full' || inputs.suite == 'comparison' || inputs.suite == 'dispositions' || inputs.suite == 'formats') && 40 || 10 }}
+    timeout-minutes: ${{ inputs.suite != '' && inputs.suite != 'smoke' && 40 || 10 }}
     # PR-triggered runs need the main-only environment to match the role's OIDC trust.
     environment:
       name: production
@@ -84,7 +85,7 @@ jobs:
           aws-region: us-west-2
           allowed-account-ids: '333022194791'
           role-session-name: design-review-${{ github.run_id }}-${{ github.run_attempt }}
-          role-duration-seconds: ${{ (inputs.suite == 'full' || inputs.suite == 'comparison' || inputs.suite == 'dispositions' || inputs.suite == 'formats') && 2100 || 900 }}
+          role-duration-seconds: ${{ inputs.suite != '' && inputs.suite != 'smoke' && 2100 || 900 }}
           output-credentials: true
           output-env-credentials: false
           inline-session-policy: >-
@@ -110,14 +111,14 @@ jobs:
             }
       - name: Review the PR snapshot or replay historical cases
         # Leave time for setup and the JSONL upload after longer replays.
-        timeout-minutes: ${{ (inputs.suite == 'full' || inputs.suite == 'comparison' || inputs.suite == 'dispositions' || inputs.suite == 'formats') && 30 || 10 }}
+        timeout-minutes: ${{ inputs.suite != '' && inputs.suite != 'smoke' && 30 || 10 }}
         env:
           REVIEW_SUITE: ${{ inputs.suite }}
           REVIEW_BEDROCK_ENABLED: ${{ steps.bedrock.outcome == 'success' }}
           AWS_ACCESS_KEY_ID: ${{ steps.bedrock.outputs.aws-access-key-id }}
           AWS_SECRET_ACCESS_KEY: ${{ steps.bedrock.outputs.aws-secret-access-key }}
           AWS_SESSION_TOKEN: ${{ steps.bedrock.outputs.aws-session-token }}
-          PR_REVIEW_MODEL: ${{ inputs.suite == 'formats' && 'us.anthropic.claude-opus-5-5' || vars.DESIGN_REVIEW_MODEL }}
+          PR_REVIEW_MODEL: ${{ (inputs.suite == 'formats' || inputs.suite == 'evidence' || inputs.suite == 'discovery') && 'us.anthropic.claude-opus-5-5' || vars.DESIGN_REVIEW_MODEL }}
           DESIGN_REVIEW_EVAL_FORMAT: ${{ matrix.output_format }}
           DESIGN_REVIEW_EVAL_CITATIONS: ${{ inputs.suite == 'formats' && 'source' || 'quoted' }}
         run: |
@@ -135,6 +136,10 @@ jobs:
           if [[ "$REVIEW_SUITE" == 'full' || "$REVIEW_SUITE" == 'formats' ]]; then
             exec npm run eval -w packages/pr-review -- --reporter=verbose
           fi
+          if [[ "$REVIEW_SUITE" == 'evidence' || "$REVIEW_SUITE" == 'discovery' ]]; then
+            export DESIGN_REVIEW_EVAL_FOCUS="$REVIEW_SUITE"
+            exec npm run eval -w packages/pr-review -- --reporter=verbose
+          fi
           if [[ "$REVIEW_SUITE" == 'comparison' ]]; then
             export DESIGN_REVIEW_EVAL_COMPARISON=1
           fi
@@ -146,7 +151,7 @@ jobs:
           fi
           npm run eval -w packages/pr-review -- --reporter=verbose -t ' (4040|4088|4167)-'
       - name: Save detailed replay records
-        if: ${{ always() && env.REVIEW_MANUAL == 'true' && (inputs.suite == 'full' || inputs.suite == 'comparison' || inputs.suite == 'dispositions' || inputs.suite == 'formats') }}
+        if: ${{ always() && env.REVIEW_MANUAL == 'true' && inputs.suite != 'smoke' }}
         timeout-minutes: 2
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
