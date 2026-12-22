@@ -12,6 +12,18 @@ type ActionResultWithData<T> =
   | { success: true; data: T }
   | { success: false; error: string; data: T }
 
+const isKnownRole = (role: string) =>
+  (Object.values(ROLES) as string[]).includes(role)
+
+const getMemberRole = async (orgId: string, userId: string) => {
+  const client = await clerkClient()
+  const memberships = await client.organizations.getOrganizationMembershipList({
+    organizationId: orgId,
+    userId: [userId],
+  })
+  return memberships.data[0]?.role
+}
+
 /**
  * Invite a new member to the current organization
  */
@@ -19,7 +31,7 @@ export async function inviteMember(
   emailAddress: string,
   role: string = ROLES.READ_ONLY
 ): Promise<ActionResult<{ invitationId: string }>> {
-  const { orgId, userId, has } = await auth()
+  const { orgId, userId, orgRole, has } = await auth()
 
   if (!has?.({ permission: PERMISSIONS.MANAGE_INVITES })) {
     return {
@@ -34,6 +46,14 @@ export async function inviteMember(
 
   if (!userId) {
     return { success: false, error: 'Not authenticated' }
+  }
+
+  if (!isKnownRole(role)) {
+    return { success: false, error: 'Invalid role' }
+  }
+
+  if (role === ROLES.ADMIN && orgRole !== ROLES.ADMIN) {
+    return { success: false, error: 'Only admins can invite admins' }
   }
 
   try {
@@ -201,7 +221,7 @@ export async function updateMemberRole(
   membershipId: string,
   newRole: string
 ): Promise<ActionResult> {
-  const { orgId, has } = await auth()
+  const { orgId, userId, orgRole, has } = await auth()
 
   if (!has?.({ permission: PERMISSIONS.MANAGE_INVITES })) {
     return {
@@ -214,7 +234,24 @@ export async function updateMemberRole(
     return { success: false, error: 'No active organization' }
   }
 
+  if (!isKnownRole(newRole)) {
+    return { success: false, error: 'Invalid role' }
+  }
+
+  const isAdmin = orgRole === ROLES.ADMIN
+
+  if (!isAdmin && (newRole === ROLES.ADMIN || membershipId === userId)) {
+    return { success: false, error: 'Only admins can change this role' }
+  }
+
   try {
+    if (
+      !isAdmin &&
+      (await getMemberRole(orgId, membershipId)) === ROLES.ADMIN
+    ) {
+      return { success: false, error: 'Only admins can change an admin' }
+    }
+
     const client = await clerkClient()
 
     await client.organizations.updateOrganizationMembership({
@@ -238,7 +275,7 @@ export async function updateMemberRole(
  * Remove a member from the organization
  */
 export async function removeMember(userId: string): Promise<ActionResult> {
-  const { orgId, has } = await auth()
+  const { orgId, orgRole, has } = await auth()
 
   if (!has?.({ permission: PERMISSIONS.MANAGE_INVITES })) {
     return {
@@ -252,6 +289,13 @@ export async function removeMember(userId: string): Promise<ActionResult> {
   }
 
   try {
+    if (
+      orgRole !== ROLES.ADMIN &&
+      (await getMemberRole(orgId, userId)) === ROLES.ADMIN
+    ) {
+      return { success: false, error: 'Only admins can remove an admin' }
+    }
+
     const client = await clerkClient()
 
     await client.organizations.deleteOrganizationMembership({
