@@ -23,6 +23,13 @@ export const filtersSchema = PeopleFiltersSchema.optional()
     transformFilters<AllowedFilter>(filters, PeopleFiltersSchema.shape),
   )
 
+// Unlike `filtersSchema.optional()`, an omitted key stays undefined: zod 4.6
+// applies the default inside `.optional()`, which would turn "no audience"
+// into an empty audience.
+export const optionalFiltersSchema = PeopleFiltersSchema.transform((filters) =>
+  transformFilters<AllowedFilter>(filters, PeopleFiltersSchema.shape),
+).optional()
+
 export type { FilterOperator } from './filters.schema.utils'
 
 export type FilterData = TransformFiltersResult<AllowedFilter>
