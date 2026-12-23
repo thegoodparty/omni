@@ -372,6 +372,15 @@ Rule 91 came from the hydrate-to-load-details naming review on 2026-12-14.
     link (rule 76). A `Button asChild` renders only its child, so there the
     icon goes inside the child, still with no size or spacing classes.
     Decided by Eugene 2026-12-21. (earned)
+92. In a `Table`, a secondary column (a date, an email, a file, a count) is
+    `TableCell tone="muted"` at the table's 14px, and the row's name stays
+    plain 400, never `font-medium`. A table of records that wants 44px rows
+    and muted headers is `Table density="compact"`, never those classes copied
+    onto the table. A long value in a narrow column gets a max width and an
+    ellipsis, so the name keeps its width. On a phone, the cards that replace
+    a table keep their 12px muted line, as the styleguide's cards do, and the
+    name is 400 there too.
+    Decided by Eugene 2026-12-22. (earned)
 
 ---
 

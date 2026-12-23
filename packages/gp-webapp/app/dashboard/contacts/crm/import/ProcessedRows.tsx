@@ -172,7 +172,7 @@ export const ProcessedRows = ({
 
       {/* Desktop table; a phone gets the phone banking list's rows below. */}
       <Card className="hidden overflow-hidden p-0 lg:block">
-        <Table className="w-full [&_th]:text-muted-foreground [&_td]:h-11 [&_th:first-child]:!pl-4 [&_td:first-child]:!pl-4 [&_th:last-child]:!pr-4 [&_td:last-child]:!pr-4">
+        <Table density="compact">
           <TableHeader>
             <TableRow>
               <TableHead>{COPY.processed.nameColumn}</TableHead>
@@ -219,13 +219,9 @@ export const ProcessedRows = ({
                         : undefined
                     }
                   >
-                    <TableCell className="font-medium">
-                      {rowName(row)}
-                    </TableCell>
-                    <TableCell className="text-muted-foreground">
-                      {row.email ?? ''}
-                    </TableCell>
-                    <TableCell className="whitespace-normal text-muted-foreground">
+                    <TableCell>{rowName(row)}</TableCell>
+                    <TableCell tone="muted">{row.email ?? ''}</TableCell>
+                    <TableCell tone="muted" className="whitespace-normal">
                       {whatWeDid(row)}
                     </TableCell>
                     <TableCell className="w-0">
@@ -280,7 +276,7 @@ export const ProcessedRows = ({
                     )}
                   >
                     <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                      <span className="truncate text-base font-medium text-foreground">
+                      <span className="truncate text-base text-foreground">
                         {rowName(row)}
                       </span>
                       <span className="truncate text-xs text-muted-foreground">

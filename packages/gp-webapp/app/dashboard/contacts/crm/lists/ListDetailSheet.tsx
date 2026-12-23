@@ -528,17 +528,17 @@ export default function ListDetailSheet({
                       const entryDate = entry.date ?? entry.createdAt
                       return (
                         <TableRow key={entry.id}>
-                          <TableCell className="text-muted-foreground">
+                          <TableCell tone="muted">
                             {dateUsHelper(entryDate)}
                           </TableCell>
-                          <TableCell className="font-medium">
+                          <TableCell>
                             {/* Robocall/phone-banking campaigns are created
                               with name null — fall back to a channel + date
                               label, never the activity-feed verb ("Called"). */}
                             {entry.name ||
                               `${OUTREACH_CHANNEL_NOUNS[entry.outreachType] ?? entry.outreachType} — ${dateUsHelper(entryDate)}`}
                           </TableCell>
-                          <TableCell className="text-muted-foreground">
+                          <TableCell tone="muted">
                             <Badge variant="soft" shape="pill">
                               {/* ?? guards the deploy-skew window where the API
                                 serves a channel newer than this bundle's

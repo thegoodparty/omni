@@ -2,6 +2,16 @@ import * as React from 'react'
 
 import { cn } from '@styleguide/lib/utils'
 
+const TABLE_DENSITY = {
+  default: '',
+  compact:
+    '[&_th]:text-muted-foreground [&_td]:h-11 [&_th:first-child]:!pl-4 [&_td:first-child]:!pl-4 [&_th:last-child]:!pr-4 [&_td:last-child]:!pr-4',
+} as const
+
+type TableProps = React.ComponentProps<'table'> & {
+  density?: keyof typeof TABLE_DENSITY
+}
+
 /**
  * Pair it with Pagination when the server returns one page at a time.
  * OutreachHistoryTable does this.
@@ -12,10 +22,15 @@ import { cn } from '@styleguide/lib/utils'
  * the end. On the mobile card list the same button sits beside the status.
  * The Team page and the outreach history are the reference.
  *
+ * `density="compact"` gives 44px rows, muted header labels and 16px edges, as
+ * the outreach history, upload history and import tables use. A secondary
+ * column (a date, a file, a count) is `TableCell tone="muted"`; the row's name
+ * stays plain. Don't restyle cells or the table through `className`.
+ *
  * @summary Use for a table where you control the rows, sorting and paging, such
  * as server-paged data. For built-in sort, filter and paging, use DataTable.
  */
-function Table({ className, ...props }: React.ComponentProps<'table'>) {
+function Table({ className, density = 'default', ...props }: TableProps) {
   return (
     <div
       data-slot="table-container"
@@ -23,7 +38,12 @@ function Table({ className, ...props }: React.ComponentProps<'table'>) {
     >
       <table
         data-slot="table"
-        className={cn('w-full caption-bottom text-sm', className)}
+        data-density={density}
+        className={cn(
+          'w-full caption-bottom text-sm',
+          TABLE_DENSITY[density],
+          className,
+        )}
         {...props}
       />
     </div>
@@ -89,12 +109,17 @@ function TableHead({ className, ...props }: React.ComponentProps<'th'>) {
   )
 }
 
-function TableCell({ className, ...props }: React.ComponentProps<'td'>) {
+type TableCellProps = React.ComponentProps<'td'> & {
+  tone?: 'default' | 'muted'
+}
+
+function TableCell({ className, tone = 'default', ...props }: TableCellProps) {
   return (
     <td
       data-slot="table-cell"
       className={cn(
         'h-14 p-2 first:!pl-3 last:!pr-3 align-middle whitespace-nowrap font-normal text-sm [&:has([role=checkbox])]:pr-0 [&>[role=checkbox]]:translate-y-[2px]',
+        tone === 'muted' && 'text-muted-foreground',
         className,
       )}
       {...props}

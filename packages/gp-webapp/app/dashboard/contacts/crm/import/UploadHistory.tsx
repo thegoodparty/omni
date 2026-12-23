@@ -100,7 +100,7 @@ export const UploadHistory = ({ isWin }: { isWin: boolean }) => {
             <Card className="hidden overflow-hidden p-0 lg:block">
               {/* The outreach history's table metrics: muted header labels,
                   44px one-line rows, 16px first/last padding. */}
-              <Table className="w-full [&_th]:text-muted-foreground [&_td]:h-11 [&_th:first-child]:!pl-4 [&_td:first-child]:!pl-4 [&_th:last-child]:!pr-4 [&_td:last-child]:!pr-4">
+              <Table density="compact">
                 <TableHeader>
                   <TableRow>
                     <TableHead className="whitespace-nowrap">
@@ -137,19 +137,21 @@ export const UploadHistory = ({ isWin }: { isWin: boolean }) => {
                           }
                         }}
                       >
-                        <TableCell className="whitespace-nowrap text-muted-foreground">
+                        <TableCell tone="muted" className="whitespace-nowrap">
                           {capitalize(formatUploadDate(upload.createdAt))}
                         </TableCell>
-                        <TableCell className="max-w-0 font-medium">
+                        <TableCell className="max-w-0">
                           <span className="block truncate">{upload.name}</span>
                         </TableCell>
-                        <TableCell className="max-w-48 text-xs text-muted-foreground">
+                        <TableCell tone="muted" className="max-w-48">
                           <span className="block truncate">
                             {upload.fileName}
                           </span>
                         </TableCell>
-                        <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
-                          {upload.uploadedBy?.name ?? ''}
+                        <TableCell tone="muted" className="max-w-40">
+                          <span className="block truncate">
+                            {upload.uploadedBy?.name ?? ''}
+                          </span>
                         </TableCell>
                         <TableCell className="text-right">
                           <UploadStatusText
@@ -186,7 +188,7 @@ export const UploadHistory = ({ isWin }: { isWin: boolean }) => {
                       </span>
                       <UploadStatusText status={upload.status} isWin={isWin} />
                     </div>
-                    <span className="truncate text-base font-medium text-foreground">
+                    <span className="truncate text-base text-foreground">
                       {upload.name}
                     </span>
                     <span className="truncate text-xs text-muted-foreground">
