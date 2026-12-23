@@ -4,7 +4,7 @@ import { to as copyTo } from 'pg-copy-streams'
 import { buffer as streamToBuffer } from 'node:stream/consumers'
 import { stripLeadingNewlines } from '../utils/polls.utils'
 import { PinoLogger } from 'nestjs-pino'
-import { requireEnv } from 'src/shared/util/env.util'
+import { databaseConnectionOptions } from '@/prisma/util/databaseCredentials.util'
 
 const UTF8_BOM = '\uFEFF'
 
@@ -19,7 +19,7 @@ export class PollResponsesDownloadService implements OnModuleDestroy {
     // — e.g. `useTestService()` pointing at a testcontainers Postgres — see
     // the correct value.
     this.pool = new Pool({
-      connectionString: requireEnv('DATABASE_URL'),
+      ...databaseConnectionOptions(),
       // Preview shares one 0.5-ACU Aurora instance across every PR stack; cap
       // the pool so 25+ previews don't exhaust it (pg defaults to max 10).
       max: process.env.IS_PREVIEW === 'true' ? 5 : undefined,

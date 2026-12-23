@@ -1,16 +1,34 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Prisma } from '@/generated/election-prisma'
 import { ElectionDbService } from './electionDb.service'
+import { resetDatabaseCredentialStateForTest } from '@/prisma/util/databaseCredentials.util'
 import { retryReadOnLockConflict } from './shared/util/retryOnLockConflict.util'
 
 // vi.hoisted, not a plain const: vi.mock is lifted above the imports, so a
 // factory closing over a normally-declared binding would read it before
 // initialization.
-const { connect, disconnect, clientOptions, extend } = vi.hoisted(() => ({
-  extend: vi.fn(),
-  connect: vi.fn(),
-  disconnect: vi.fn(),
-  clientOptions: vi.fn(),
+const { connect, disconnect, clientOptions, extend, secretSend } = vi.hoisted(
+  () => ({
+    extend: vi.fn(),
+    connect: vi.fn(),
+    disconnect: vi.fn(),
+    clientOptions: vi.fn(),
+    secretSend: vi.fn(),
+  }),
+)
+
+vi.mock('@aws-sdk/client-secrets-manager', () => ({
+  SecretsManagerClient: class {
+    send(command: { input: { SecretId: string } }) {
+      return secretSend(command.input)
+    }
+  },
+  GetSecretValueCommand: class {
+    input: { SecretId: string }
+    constructor(input: { SecretId: string }) {
+      this.input = input
+    }
+  },
 }))
 
 // Only PrismaClient is replaced; the real `Prisma` namespace is kept so the
@@ -39,6 +57,11 @@ const DB_URL = 'postgresql://u:p@localhost:5432/election'
 
 describe('ElectionDbService', () => {
   let service: ElectionDbService
+
+  afterEach(() => {
+    resetDatabaseCredentialStateForTest()
+    vi.unstubAllEnvs()
+  })
 
   beforeEach(() => {
     connect.mockReset()
@@ -82,7 +105,8 @@ describe('ElectionDbService', () => {
   it('serves reads through the lock-conflict retry extension', async () => {
     await service.onModuleInit()
     expect(extend).toHaveBeenCalledWith(retryReadOnLockConflict)
-    expect(service.instance).toBe(extend.mock.results[0]?.value)
+    await service.instance.$disconnect()
+    expect(disconnect).toHaveBeenCalled()
   })
 
   it('throws rather than handing back an uninitialized client', () => {
@@ -128,6 +152,35 @@ describe('ElectionDbService', () => {
     )
     await service.onModuleInit()
     expect(() => service.instance).toThrow(/not initialized/)
+  })
+
+  it('refreshes the credential and retries a read after P1000', async () => {
+    vi.stubEnv('DATABASE_SECRET_ARN', 'arn:aws:secretsmanager:election')
+    vi.stubEnv('DATABASE_URL', 'postgresql://gpuser:oldpass@db:5432/gpdb')
+    const authError = new Prisma.PrismaClientKnownRequestError(
+      'Authentication failed against database server',
+      { code: 'P1000', clientVersion: '6.19.3' },
+    )
+    const firstRace = { findMany: vi.fn().mockRejectedValue(authError) }
+    const secondRace = { findMany: vi.fn().mockResolvedValue([{ id: 'r1' }]) }
+    extend
+      .mockReturnValueOnce({ race: firstRace, $disconnect: disconnect })
+      .mockReturnValueOnce({ race: secondRace, $disconnect: disconnect })
+    secretSend.mockResolvedValue({
+      SecretString: JSON.stringify({
+        DB_PASSWORD: 'newpass',
+        ELECTION_DATABASE_URL: 'postgresql://u:newpass@election/db',
+      }),
+    })
+    await service.onModuleInit()
+
+    const rows = await service.instance.race.findMany({})
+    expect(rows).toEqual([{ id: 'r1' }])
+    expect(extend).toHaveBeenCalledTimes(2)
+    expect(secondRace.findMany).toHaveBeenCalledWith({})
+    expect(clientOptions.mock.calls[1]?.[0]).toMatchObject({
+      datasources: { db: { url: expect.stringContaining('u:newpass@') } },
+    })
   })
 
   it('does not let a failed initialization take down boot', async () => {
