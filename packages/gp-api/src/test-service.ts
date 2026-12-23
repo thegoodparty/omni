@@ -255,7 +255,7 @@ export const useTestService = ({
     const authProvider = app.get<AuthProvider>(AUTH_PROVIDER_TOKEN)
     vi.spyOn(authProvider, 'verifySessionToken').mockImplementation(
       async (token: string) => {
-        const decoded = jwt.verify(token, process.env.AUTH_SECRET!)
+        const decoded = jwt.verify(token, process.env.TRANSCRIPTION_SECRET!)
         const sub = typeof decoded === 'object' ? decoded.sub : undefined
         if (!sub) {
           throw new UnauthorizedException('Invalid test token')
@@ -368,7 +368,7 @@ export const useTestService = ({
       if (!config.headers.Authorization) {
         const authToken = jwt.sign(
           { sub: TEST_CLERK_ID, email: user.email },
-          process.env.AUTH_SECRET!,
+          process.env.TRANSCRIPTION_SECRET!,
           { expiresIn: '1h' },
         )
         config.headers.Authorization = `Bearer ${authToken}`

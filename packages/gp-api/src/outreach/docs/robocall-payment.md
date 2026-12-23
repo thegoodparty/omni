@@ -716,21 +716,17 @@ remembered on the `hold_failed` row for the retry.
 
 **Free election-eve robocall offer (codes bound to a campaign).** The Nov 2026
 precinct experiment (`src/robocallFreeOffer/`) reuses the promo path above with
-one more rule: its codes only pay for the campaign's own offer run.
-`RobocallFreeOfferService.codeForDraft` mints a per-campaign code (`GPOFFER-` +
-8, `max_redemptions 1`, metadata `{ experiment, campaignId }`, coupon
-`ROBOCALL_FREE_OFFER_COUPON_ID`; empty hides the offer) or reuses one still
-active from an earlier offer draft, and `POST /outreach/robocall`
-auto-applies it when the draft's list is the offer list (best-effort; the pay
-step retries). For any code whose metadata names the experiment, `apply` and
-`resolveForAuthorize` also call `assertOfferBinding`: the code's campaign, the
-offer list exactly (saved from the offer card, unmodified, the campaign's
-treatment precincts; locked on save because robocall re-resolves the list at
-authorize and staging), and the campaign still eligible (enrolled, before
-Election Day, no other robocall booked, or for a goodparty.org owner no other
-offer run, with the draft being paid for left out of that count).
-Redemption, the unique index and `restore` are unchanged. Eligibility,
-enrollment and precinct assignment are in
+one more rule: its codes only pay for the campaign's own offer run. The offer
+ended with the Nov 3 general, so no new `GPOFFER-` codes are minted; a code
+already in a candidate's hands still goes through this path. For any code whose
+metadata names the experiment, `apply` and `resolveForAuthorize` call
+`assertOfferBinding`: the code's campaign, the offer list exactly (saved from
+the offer card, unmodified, the campaign's treatment precincts; locked on save
+because robocall re-resolves the list at authorize and staging), and the
+campaign still eligible (enrolled, before Election Day, no other robocall
+booked, or for a goodparty.org owner no other offer run, with the draft being
+paid for left out of that count). Redemption, the unique index and `restore`
+are unchanged. Eligibility, enrollment and precinct assignment are in
 `robocallFreeOffer.service.ts`.
 
 ## Schedules

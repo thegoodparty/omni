@@ -48,14 +48,6 @@ export const ROBOCALL_FREE_OFFER_COVERED_CALLS = Math.floor(
 
 export const ROBOCALL_FREE_OFFER_CODE_PREFIX = 'GPOFFER-'
 
-// Every minted code dies at the end of Election Day, so a code that leaks out
-// of the pay step is worthless once the offer is over. Stripe refuses a
-// promotion code that outlives its coupon, and the offer's coupon stops
-// redeeming at 2026-11-04T00:01:00Z, so this must stay at or before that.
-export const ROBOCALL_FREE_OFFER_CODE_EXPIRES_AT = new Date(
-  '2026-11-04T00:00:00Z',
-)
-
 // The plan task gp-api adds once a campaign has the offer. Tracker rows carry no catalog id, so
 // the title is how the task is found again to complete it. Same words as the
 // webapp's FREE_OFFER_TITLE.

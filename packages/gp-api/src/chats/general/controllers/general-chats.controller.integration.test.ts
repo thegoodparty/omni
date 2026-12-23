@@ -273,7 +273,7 @@ describe('GeneralChatsController (integration)', () => {
         'X-Organization-Slug': fixtures.slug,
         Authorization: `Bearer ${jwt.sign(
           { sub: clerkId },
-          process.env.AUTH_SECRET!,
+          process.env.TRANSCRIPTION_SECRET!,
           { expiresIn: '1h' },
         )}`,
       },

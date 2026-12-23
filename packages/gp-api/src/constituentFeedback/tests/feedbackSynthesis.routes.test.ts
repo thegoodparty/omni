@@ -1522,7 +1522,7 @@ describe('feedback synthesis routes', () => {
       })
       const token = jwt.sign(
         { sub: `user_${label}` },
-        process.env.AUTH_SECRET!,
+        process.env.TRANSCRIPTION_SECRET!,
         { expiresIn: '1h' },
       )
       const config = {

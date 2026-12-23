@@ -4,7 +4,7 @@ import {
   Inject,
   Injectable,
 } from '@nestjs/common'
-import { createHmac, randomInt } from 'node:crypto'
+import { randomInt } from 'node:crypto'
 import { differenceInCalendarWeeks } from 'date-fns'
 import { toZonedTime } from 'date-fns-tz'
 import type { ClerkClient } from '@clerk/backend'
@@ -17,7 +17,7 @@ import {
 import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
 import { TRACKER_STATIC_TASKS_ADVISORY_LOCK_KEY } from '@/campaigns/campaigns.consts'
 import { CENTRAL_TIMEZONE } from 'src/shared/util/date.util'
-import { getEnv, requireEnv } from 'src/shared/util/env.util'
+import { getEnv } from 'src/shared/util/env.util'
 import { ContactsService } from '@/contacts/services/contacts.service'
 import { ElectionsService } from '@/elections/services/elections.service'
 import { CampaignExperimentAssignmentService } from '@/features/services/campaignExperimentAssignment.service'
@@ -28,7 +28,6 @@ import { VoterRecommendedListsService } from '@/peopleDb/services/voterRecommend
 import { findEquivalentFilter } from '@/recommendedLists/recommendedListsDedupe.util'
 import { CLERK_CLIENT_PROVIDER_TOKEN } from '@/vendors/clerk/providers/clerk-client.provider'
 import { clerkCall } from '@/vendors/clerk/util/clerkCall.util'
-import { StripeService } from '@/vendors/stripe/services/stripe.service'
 import {
   Campaign,
   CampaignTaskType,
@@ -42,7 +41,6 @@ import {
   ROBOCALL_FREE_OFFER_ADVISORY_LOCK_KEY,
   ROBOCALL_FREE_OFFER_ARMS,
   ROBOCALL_FREE_OFFER_CAP_CENTS,
-  ROBOCALL_FREE_OFFER_CODE_EXPIRES_AT,
   ROBOCALL_FREE_OFFER_CODE_PREFIX,
   ROBOCALL_FREE_OFFER_ELECTION_DATE,
   ROBOCALL_FREE_OFFER_EXPERIMENT_KEY,
@@ -65,10 +63,6 @@ const SMS_OUTREACH_TYPES = [OutreachType.text, OutreachType.p2p]
 
 const INTERNAL_EMAIL_DOMAIN = '@goodparty.org'
 
-// Uppercase letters and digits without the ones that read alike (0/O, 1/I).
-const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
-const CODE_LENGTH = 8
-
 type DistrictPrecincts = {
   district: DbxDistrict
   known: PrecinctLandlines[]
@@ -87,14 +81,12 @@ export class RobocallFreeOfferService extends createPrismaBase(
   MODELS.RobocallExperimentPrecinct,
 ) {
   private readonly couponId = getEnv('ROBOCALL_FREE_OFFER_COUPON_ID') || null
-  private readonly codeSecret = requireEnv('AUTH_SECRET')
 
   constructor(
     private readonly experimentAssignments: CampaignExperimentAssignmentService,
     private readonly contacts: ContactsService,
     private readonly reads: VoterRecommendedListsService,
     private readonly elections: ElectionsService,
-    private readonly stripe: StripeService,
     @Inject(CLERK_CLIENT_PROVIDER_TOKEN)
     private readonly clerk: ClerkClient,
   ) {
@@ -301,51 +293,6 @@ export class RobocallFreeOfferService extends createPrismaBase(
     if (!precincts) throw refuse()
     if (!(await this.isOfferList(organization, voterFileFilterId, precincts))) {
       throw refuse()
-    }
-  }
-
-  // The code to apply to a fresh robocall draft, or null when the draft is
-  // not the campaign's offer run. A campaign has exactly one code, derived
-  // from its id, so two drafts opened at once share it and the redeemed-code
-  // unique index lets only one of them spend it.
-  async codeForDraft(params: {
-    organization: Organization
-    campaign: Campaign
-    outreachId: number
-    voterFileFilterId: number
-  }): Promise<string | null> {
-    const { organization, campaign, outreachId, voterFileFilterId } = params
-    if (!this.couponId) return null
-    const precincts = await this.enrolledTreatmentPrecincts(
-      organization,
-      campaign,
-      outreachId,
-    )
-    if (!precincts) return null
-    if (!(await this.isOfferList(organization, voterFileFilterId, precincts))) {
-      return null
-    }
-
-    const code = this.campaignCode(campaign)
-    const live = await this.stripe.findActivePromotionCode(code)
-    if (live) return live.code
-    try {
-      const created = await this.stripe.createPromotionCode({
-        couponId: this.couponId,
-        code,
-        metadata: {
-          experiment: ROBOCALL_FREE_OFFER_EXPERIMENT_KEY,
-          campaignId: String(campaign.id),
-        },
-        expiresAt: ROBOCALL_FREE_OFFER_CODE_EXPIRES_AT,
-      })
-      return created.code
-    } catch (err) {
-      // A concurrent draft created the same code first; Stripe refuses the
-      // duplicate, so read the one it kept.
-      const raced = await this.stripe.findActivePromotionCode(code)
-      if (raced) return raced.code
-      throw err
     }
   }
 
@@ -648,19 +595,6 @@ export class RobocallFreeOfferService extends createPrismaBase(
       organization.positionId,
     )
     return position?.isWinIcp === true
-  }
-
-  // Keyed with a server secret so a code cannot be worked out from a
-  // campaign id. 256 is a multiple of the alphabet's 32, so every letter is
-  // equally likely.
-  private campaignCode(campaign: Campaign): string {
-    const digest = createHmac('sha256', this.codeSecret)
-      .update(`${ROBOCALL_FREE_OFFER_EXPERIMENT_KEY}:${campaign.id}`)
-      .digest()
-    const suffix = [...digest.subarray(0, CODE_LENGTH)]
-      .map((byte) => CODE_ALPHABET[byte % CODE_ALPHABET.length])
-      .join('')
-    return `${ROBOCALL_FREE_OFFER_CODE_PREFIX}${suffix}`
   }
 }
 

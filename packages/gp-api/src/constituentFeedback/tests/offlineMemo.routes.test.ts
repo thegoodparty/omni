@@ -55,9 +55,13 @@ const createVolunteer = async (slug: string) => {
       role: OrganizationRole.volunteer,
     },
   })
-  const token = jwt.sign({ sub: `user_${label}` }, process.env.AUTH_SECRET!, {
-    expiresIn: '1h',
-  })
+  const token = jwt.sign(
+    { sub: `user_${label}` },
+    process.env.TRANSCRIPTION_SECRET!,
+    {
+      expiresIn: '1h',
+    },
+  )
   return {
     user,
     config: {

@@ -8,7 +8,7 @@ Auth state is enforced globally via global guards registered in order. Most rout
 
 | Path                                     | Purpose                                                                                           |
 | ---------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `authentication.module.ts`               | Registers global guards as `APP_GUARD`, requires `AUTH_SECRET` at boot                            |
+| `authentication.module.ts`               | Registers global guards as `APP_GUARD`, requires `TRANSCRIPTION_SECRET` at boot                  |
 | `authentication.consts.ts`               | `M2M_TOKEN_PREFIX = 'mt_'`                                                                        |
 | `decorators/PublicAccess.decorator.ts`   | Skip auth on a controller or route                                                                |
 | `decorators/ReqUser.decorator.ts`        | Inject the authed `User`                                                                          |
@@ -19,7 +19,6 @@ Auth state is enforced globally via global guards registered in order. Most rout
 | `githubOidc.service.ts`                  | Verifies a GitHub Actions workflow's OIDC token against the workflow allowlist                    |
 | `guards/ServiceReadOrOwner.guard.ts`     | `ServiceReadGuard` plus the user whose `personId` matches the `personId` query param              |
 | `interceptors/AdminAudit.interceptor.ts` | Logs admin actions for the audit trail                                                            |
-| `util/setTokenCookie.util.ts`            | Cookie writer used after login/refresh                                                            |
 | `util/effectiveUser.util.ts`             | Resolves the acting human (the admin, when impersonating)                                          |
 
 ## Patterns
@@ -116,7 +115,7 @@ Auth state is enforced globally via global guards registered in order. Most rout
 
 ## Gotchas
 
-- `AUTH_SECRET` must be set at boot — module throws otherwise. No fallback path.
+- `TRANSCRIPTION_SECRET` must be set at boot — module throws otherwise. No fallback path. It signs the one-use speech-to-text dictation tickets (`TranscriptionTicketService`); it is the only live user of the JwtModule secret.
 - **`SessionGuard` never verifies the `Authorization` header under
   `/v1/vendor-mocks/`.** Those routes receive a real vendor client's own
   credential (CallHub sends `Token <key>`), and `verifySessionToken` throws

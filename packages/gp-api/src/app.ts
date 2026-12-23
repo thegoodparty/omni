@@ -13,7 +13,6 @@ import { Logger as NestLogger } from '@nestjs/common'
 import { Logger, PinoLogger } from 'nestjs-pino'
 import fastifyStatic from '@fastify/static'
 import { join } from 'path'
-import cookie from '@fastify/cookie'
 import { HttpExceptionFilter } from './exceptions/http-exception.filter'
 import { PrismaExceptionFilter } from './exceptions/prisma-exception.filter'
 import { randomUUID } from 'crypto'
@@ -111,8 +110,8 @@ export const bootstrap = async (
 
   // Fail closed on CORS: `credentials: true` combined with a wildcard origin
   // is a fail-open combination, so we require an explicit CORS_ORIGIN allow
-  // list at boot rather than defaulting to '*'. Mirrors the AUTH_SECRET boot
-  // check in authentication.module.ts.
+  // list at boot rather than defaulting to '*'. Mirrors the
+  // TRANSCRIPTION_SECRET boot check in authentication.module.ts.
   if (!process.env.CORS_ORIGIN) {
     const msg =
       'CORS_ORIGIN is required for application startup (wildcard origin ' +
@@ -132,10 +131,6 @@ export const bootstrap = async (
   await app.register(fastifyStatic, {
     root: join(__dirname, '..', 'public'),
     prefix: '/public/',
-  })
-
-  await app.register(cookie, {
-    secret: process.env.AUTH_SECRET,
   })
 
   await app.register(multipart, {
