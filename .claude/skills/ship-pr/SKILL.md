@@ -51,7 +51,7 @@ set or unknown mergeability is not success. The watch gives Delegate up to 20 mi
 
 | Exit | What to do |
 | --- | --- |
-| `0` | Report the PR ready and link it. |
+| `0` | Read the full watcher output and [handle the gp-api advisory](#handle-the-gp-api-advisory) before reporting the PR ready. Link the PR. |
 | `1` | Triage Delegate findings using the printed review body and inline comments. |
 | `2` | Stop and report the failed Delegate review with its link. Do not re-request on this commit. |
 | `3` | Stop and report which gates did not resolve within the deadline. |
@@ -63,15 +63,32 @@ set or unknown mergeability is not success. The watch gives Delegate up to 20 mi
 
 ## Handle the gp-api advisory
 
-The watcher reports the same-HEAD gp-api event-loop advisory directly from CI
-artifacts. Use this result even if the PR comment is absent or still shows an
-older HEAD. For a flag or unavailable report, read the linked run and make one
-targeted test or replay comparison against its tested base when feasible. See
-[Triage a gp-api advisory](../../../docs/testing.md#triage-a-gp-api-advisory).
-Report **Found**, **Checked**, and **Unresolved** in the PR handoff, with the run
-link. An overlap or clean rerun alone is inconclusive. Fix a demonstrated PR
-regression through normal review; advisory outcomes and unfinished
-investigations do not change readiness.
+The watcher prints the advisory **after** the readiness line. Use the CI
+artifacts for the same HEAD even if the PR comment is absent or stale. If the
+watcher omitted the advisory or its run link, check once before handoff for the
+same-HEAD `Validate (gp-api)` run. If that run is pending, say so and hand off
+without waiting. If you can't verify the result, treat it as unavailable. Use the
+[triage guide](../../../docs/testing.md#triage-a-gp-api-advisory) for the artifact
+lookup and comparison.
+
+- **Flagged:** Open the linked run's shard summary and artifacts. Compare the
+  tested commit with the run's base for changes that could explain the gap.
+  If relevant inputs changed, run the specific test or focused replay at both
+  commits under matching conditions when feasible. Overlap alone does not
+  establish cause, and a clean rerun does not clear the original flag.
+- **Unavailable:** Check the same-HEAD run's test, replay, and artifact-upload
+  steps for missing evidence. If the run or reports can't be retrieved, record
+  what you checked and what is missing.
+- **Clean or not applicable:** Include the result in the handoff; no further
+  investigation is needed.
+
+For a flag or unavailable result, include **Found** (what CI measured and any
+missing evidence), **Checked** (what you inspected or compared and the result),
+and **Unresolved** (what still needs checking and why) in the handoff. Link the
+CI run if available. A flag or unfinished investigation does not change readiness.
+If the evidence demonstrates a regression caused by the PR, follow
+[Fix and repeat](#fix-and-repeat) and watch the fix's new HEAD. If the fix needs
+escalation, report the confirmed regression and why you stopped.
 
 ## Fix and repeat
 
