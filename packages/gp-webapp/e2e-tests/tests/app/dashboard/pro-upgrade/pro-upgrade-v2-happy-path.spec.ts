@@ -84,7 +84,7 @@ const verifyProCheckout = async (page: Page, inbound: boolean) => {
     page.getByText('What are your campaign filing details?'),
   ).toBeVisible()
 
-  const bioEditor = page.locator('.ql-editor').first()
+  const bioEditor = page.getByRole('textbox', { name: 'Your why', exact: true })
   await expect(bioEditor).toBeVisible({ timeout: 15_000 })
   await bioEditor.click()
   await bioEditor.fill(
@@ -100,7 +100,10 @@ const verifyProCheckout = async (page: Page, inbound: boolean) => {
   )
   await page.getByRole('button', { name: 'Add a policy priority' }).click()
   await page.getByLabel('Policy title').fill('Safe and affordable housing')
-  const policyFocus = page.locator('.ql-editor').last()
+  const policyFocus = page.getByRole('textbox', {
+    name: 'Policy focus',
+    exact: true,
+  })
   await expect(policyFocus).toBeVisible({ timeout: 10_000 })
   await policyFocus.click()
   await policyFocus.fill(

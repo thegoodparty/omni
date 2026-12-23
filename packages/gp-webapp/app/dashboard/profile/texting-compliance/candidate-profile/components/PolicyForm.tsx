@@ -11,7 +11,7 @@ import {
   XMarkIcon,
 } from '@styleguide'
 import dynamic from 'next/dynamic'
-import { useRef, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import { FetchError } from 'ofetch'
 import { clientRequest } from 'gpApi/typed-request'
 import { reportClientError } from '@shared/observability/reportClientError'
@@ -49,6 +49,7 @@ export default function PolicyForm({
   onDelete,
   hideToolbar,
 }: PolicyFormProps): React.JSX.Element {
+  const focusLabelId = useId()
   const [title, setTitle] = useState(initial?.title ?? '')
   const [description, setDescription] = useState(initial?.description ?? '')
   // Seed the length from the existing description so Save isn't falsely
@@ -57,9 +58,7 @@ export default function PolicyForm({
   const [descriptionPlainLength, setDescriptionPlainLength] = useState(() =>
     getBioPlainLength(initial?.description),
   )
-  // The editor seed + a remount key: accepting a rewrite replaces the editor
-  // content by remounting it with the suggestion as the new initial text
-  // (RichEditor only pastes initialText on mount).
+  // Remount even when the suggestion equals the seed but not the live draft.
   const [editorSeed, setEditorSeed] = useState(initial?.description ?? '')
   const [editorKey, setEditorKey] = useState(0)
   // The Save button is always enabled so the user can attempt to save and get
@@ -101,7 +100,7 @@ export default function PolicyForm({
   }
 
   const requestRewrite = async (): Promise<void> => {
-    // The endpoint rewrites plain text; the editor stores Quill HTML.
+    // The endpoint rewrites plain text; the editor stores HTML.
     const text = issueDescriptionText(description).trim()
     if (!text || rewritingRef.current || limitReached) return
     rewritingRef.current = true
@@ -131,11 +130,8 @@ export default function PolicyForm({
     }
   }
 
-  // Replace the editor content with the suggestion by remounting it. The
-  // rewrite is raw Gemini text, so escape HTML entities before wrapping it in
-  // <p>: otherwise dangerouslyPasteHTML drops a literal '<' and the interim
-  // `description` (which Save, always enabled, could persist before the
-  // remounted editor emits its real innerHTML) would be malformed HTML.
+  // The rewrite is plain text. Escape it before wrapping it in HTML so a
+  // literal '<' survives both editor parsing and an immediate Save.
   const acceptRewrite = (text: string): void => {
     const escaped = text
       .replace(/&/g, '&amp;')
@@ -173,8 +169,11 @@ export default function PolicyForm({
       </div>
 
       <div className="flex flex-col gap-1.5">
-        <div className="text-sm font-medium">Policy focus</div>
+        <div id={focusLabelId} className="text-sm font-medium">
+          Policy focus
+        </div>
         <RichEditor
+          ariaLabelledBy={focusLabelId}
           key={editorKey}
           initialText={editorSeed}
           onChangeCallback={setDescription}

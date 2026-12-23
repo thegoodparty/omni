@@ -16,8 +16,8 @@ import {
   BatchLogRecordProcessor,
   LoggerProvider,
   type LogRecordProcessor,
+  type SdkLogRecord,
 } from '@opentelemetry/sdk-logs'
-import type { SdkLogRecord } from '@opentelemetry/sdk-logs/build/src/export/SdkLogRecord'
 import type { Attributes, Context } from '@opentelemetry/api'
 import { PrismaInstrumentation } from '@prisma/instrumentation'
 import { PinoInstrumentation } from '@opentelemetry/instrumentation-pino'
@@ -235,12 +235,12 @@ if (!headers) {
     resource: logResource,
     processors: [
       new JsonBodyLogRecordProcessor(
-        new BatchLogRecordProcessor(
-          new OTLPLogExporter({
+        new BatchLogRecordProcessor({
+          exporter: new OTLPLogExporter({
             url: `${endpoint}/v1/logs`,
             headers: parsedHeaders,
           }),
-        ),
+        }),
         resourceAttributes[ATTR_SERVICE_INSTANCE_ID],
       ),
     ],

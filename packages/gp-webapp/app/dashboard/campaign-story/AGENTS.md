@@ -26,7 +26,7 @@ stump speech, and voter messaging.
 **Only `background` is part of the story record.** The "why" and issues are
 **website** fields shared with the Pro-upgrade flow:
 
-- `why` → `Website.content.about.bio` (Quill HTML) — the same field the
+- `why` → `Website.content.about.bio` (rich-text HTML) — the same field the
   Pro-upgrade candidate profile and campaign-details `WhyRunningSection` edit.
 - issues → `Website.content.about.issues` (`{ title, description }[]`).
 - `background` → the `campaign_story` table (the only column written here;
@@ -70,11 +70,11 @@ already round-trips through `Website.content.about`.
 
 ## Key files
 
-| File | Role |
-|------|------|
+| File                               | Role                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `components/CampaignStoryPage.tsx` | The "Your Story" dashboard page — renders the onboarding `StoryIntakeCard` (why/background) + `StoryIssuesCard` (policies); one Save commits all dirty fields, a bottom Start over clears them. Its title comes from `DashboardLayout`'s shared `navHeader` (icon + tab name from `shared/navLabels.ts`), and `StoryEditorForm`'s Save portals into that bar via `DashboardNavHeaderAction` — the feature-local `StoryHeaderBar` band (gray `bg-base-muted`, `text-xl`, sticky) is gone |
-| `components/useStoryRewrite.ts` | Shared "Improve with AI" logic (request, apply-in-place, undo, the 403 limit, analytics) — used by the onboarding cards (`StoryFieldBar`) |
-| `sections.ts` | Owns the `CampaignStorySection` type + `CAMPAIGN_STORY_SECTIONS` (the `background` prompt), read by the plan-tab `CampaignPlanGenerateGate` |
+| `components/useStoryRewrite.ts`    | Shared "Improve with AI" logic (request, apply-in-place, undo, the 403 limit, analytics) — used by the onboarding cards (`StoryFieldBar`)                                                                                                                                                                                                                                                                                                                                               |
+| `sections.ts`                      | Owns the `CampaignStorySection` type + `CAMPAIGN_STORY_SECTIONS` (the `background` prompt), read by the plan-tab `CampaignPlanGenerateGate`                                                                                                                                                                                                                                                                                                                                             |
 
 ## Patterns
 
@@ -96,7 +96,7 @@ already round-trips through `Website.content.about`.
   `saveAboutFields({ bio })` / `saveAboutFields({ issues })`
   (`dashboard/website/util/website.util.ts`), which creates the `Website` row on
   first write (no Pro gate). The why card and the issues editor (the Pro-upgrade
-  `PolicyPriorities`) are both passed `hideToolbar` so the Quill fields read as
+  `PolicyPriorities`) are both passed `hideToolbar` so the fields read as
   plain text while emitting the same HTML the Pro-upgrade editor reads. Initial
   bio + issues are fetched client-side (`getUserWebsite`) by whichever consumer
   mounts the cards (onboarding, the plan-tab gate).
@@ -155,7 +155,7 @@ already round-trips through `Website.content.about`.
   confirm modal before generating.
   Whether a plan already exists (including one the **campaign manager chat**
   kicked off) is decided by `campaign-plan/page.tsx` (`GET
-  /v1/campaignStrategy/mine/exists`) and threaded through
+/v1/campaignStrategy/mine/exists`) and threaded through
   `CampaignPlanRouter.tsx`, not by anything in this directory.
 - **Completeness check.** `isCampaignStoryComplete(story, hasWhy, hasIssues)`
   (`useCampaignStory.ts`) requires `hasWhy` + non-empty `background` + `hasIssues`.

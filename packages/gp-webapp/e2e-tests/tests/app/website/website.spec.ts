@@ -76,9 +76,8 @@ test.describe('Website Management', () => {
       page.getByRole('heading', { name: 'What is your campaign about?' }),
     ).toBeVisible()
 
-    await page.locator('.ql-editor').click()
     await page
-      .locator('.ql-editor')
+      .getByRole('textbox', { name: 'Your Bio' })
       .fill(
         'As a lifelong resident of our community, I am committed to sustainable growth, public safety, and creating opportunities for all residents in our district.',
       )
