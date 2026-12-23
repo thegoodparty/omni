@@ -1,11 +1,11 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { Stepper } from '@styleguide'
 import type { ResidentProfile } from '@goodparty_org/contracts'
 import ResidentAddressForm from './ResidentAddressForm'
 import ResidentMatchStep from './ResidentMatchStep'
 import ResidentPhoneForm from './ResidentPhoneForm'
+import ResidentFrame, { type ResidentFrameOffice } from 'app/join/ResidentFrame'
 
 // The resident's onboarding for one office, as one page with a step model
 // behind it rather than a route per step.
@@ -17,9 +17,11 @@ import ResidentPhoneForm from './ResidentPhoneForm'
 // which is the same answer — may we write to you there), then "Is this you?",
 // whose match runs against the address just saved and the phone just verified.
 //
-// The stepper draws only when there is more than one step (design rule 38: a
+// The step bar draws only when there is more than one step (design rule 38: a
 // one-step flow has no stepper). It is shown from the first step because the
 // resident can see how much is left, which is what a three-step flow is for.
+// It has no overline: the official's frame already names whose updates these
+// are.
 export const SETUP_STEPS = [
   'Where can we reach you?',
   'Where you live',
@@ -29,11 +31,13 @@ export const SETUP_STEPS = [
 export default function ResidentSetup({
   officeSlug,
   officeName,
+  office,
   initialAddress,
   initialStep,
 }: {
   officeSlug: string
   officeName: string
+  office: ResidentFrameOffice
   initialAddress: ResidentProfile | null
   // Which step this office still owes. Consent for THIS office gates the
   // address, and a verified phone gates the address: a resident who agreed to
@@ -54,35 +58,28 @@ export default function ResidentSetup({
   }, [currentStep])
 
   return (
-    <div className="flex min-h-[calc(100vh-64px)] flex-col bg-white px-6 py-12">
-      <div className="mx-auto flex w-full max-w-[480px] flex-1 flex-col justify-center gap-6">
-        <Stepper
-          currentStep={currentStep}
-          totalSteps={SETUP_STEPS.length}
-          overline={officeName}
-        />
-        <div ref={stepRef}>
-          {currentStep === 1 ? (
-            <ResidentPhoneForm
-              officeSlug={officeSlug}
-              officeName={officeName}
-              onVerified={() => setCurrentStep(2)}
-            />
-          ) : currentStep === 2 ? (
-            <ResidentAddressForm
-              officeSlug={officeSlug}
-              officeName={officeName}
-              initialAddress={initialAddress}
-              onSaved={() => setCurrentStep(3)}
-            />
-          ) : (
-            <ResidentMatchStep
-              officeSlug={officeSlug}
-              officeName={officeName}
-            />
-          )}
-        </div>
+    <ResidentFrame
+      office={office}
+      step={{ current: currentStep, total: SETUP_STEPS.length }}
+    >
+      <div ref={stepRef}>
+        {currentStep === 1 ? (
+          <ResidentPhoneForm
+            officeSlug={officeSlug}
+            officeName={officeName}
+            onVerified={() => setCurrentStep(2)}
+          />
+        ) : currentStep === 2 ? (
+          <ResidentAddressForm
+            officeSlug={officeSlug}
+            officeName={officeName}
+            initialAddress={initialAddress}
+            onSaved={() => setCurrentStep(3)}
+          />
+        ) : (
+          <ResidentMatchStep officeSlug={officeSlug} officeName={officeName} />
+        )}
       </div>
-    </div>
+    </ResidentFrame>
   )
 }

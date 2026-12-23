@@ -10,6 +10,7 @@ import { CampaignStatusProvider } from '@shared/user/CampaignStatusProvider'
 import { CampaignProvider } from '@shared/hooks/CampaignProvider'
 
 import { getReqPathname } from '@shared/utils/getReqPathname'
+import { isResidentPath } from '@shared/utils/isResidentPath'
 import { fetchUserCampaign } from 'app/onboarding/shared/getCampaign'
 import SegmentIdentify from './navigation/SegmentIdentify'
 import { ObservabilityIdentifier } from '@shared/observability/ObservabilityIdentifier'
@@ -45,34 +46,42 @@ const PageWrapper = async ({
       cookies(),
     ])
   const initialOrgSlug = cookieStore.get(ORG_SLUG_COOKIE)?.value ?? null
+  // Resident pages draw the official's own frame (app/join/ResidentFrame),
+  // with no site navigation, footer, cookie banner, session replay (ours or
+  // Faro's) or GTM click tracking.
+  const resident = isResidentPath(pathname)
 
   return (
     <ClerkProvider>
       <ReactQueryProvider>
         <UserProvider>
           <FeatureFlagsProvider initialVariants={flagVariants}>
-            <AmplitudeInit />
+            {!resident && <AmplitudeInit />}
             <ImpersonatingTracker />
-            <GtmButtonClickTracker />
+            {!resident && <GtmButtonClickTracker />}
             <OrganizationProvider
               initialOrganizations={organizations}
               initialSlug={initialOrgSlug}
             >
               <CampaignProvider campaign={campaign}>
-                <ObservabilityIdentifier />
+                {!resident && <ObservabilityIdentifier />}
                 <CampaignStatusProvider>
                   <NavigationProvider>
                     <SnackbarProvider>
                       <div className="overflow-x-clip">
                         <JsonLdSchema />
-                        <Nav />
+                        {!resident && <Nav />}
                         {children}
-                        <Suspense>
-                          <Footer initPathname={pathname || ''} />
-                        </Suspense>
-                        <Suspense>
-                          <CookiesSnackbar />
-                        </Suspense>
+                        {!resident && (
+                          <Suspense>
+                            <Footer initPathname={pathname || ''} />
+                          </Suspense>
+                        )}
+                        {!resident && (
+                          <Suspense>
+                            <CookiesSnackbar />
+                          </Suspense>
+                        )}
                         <Suspense>
                           <SegmentIdentify />
                         </Suspense>

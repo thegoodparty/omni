@@ -63,6 +63,9 @@ export default async function ResidentPage({
     <ResidentShell
       officeName={lookup?.office?.officeName ?? panel.officeName}
       officialName={lookup?.office?.officialName ?? panel.officialName}
+      officialAvatarUrl={
+        lookup?.office?.officialAvatarUrl ?? panel.officialAvatarUrl
+      }
       organizations={organizations}
     />
   )

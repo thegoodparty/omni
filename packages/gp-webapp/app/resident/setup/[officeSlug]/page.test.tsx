@@ -67,6 +67,7 @@ const office = {
   officeSlug: SLUG,
   officeName: 'City Council',
   officialName: 'Dana Okafor',
+  officialAvatarUrl: null,
 }
 
 const ANSWERS = {

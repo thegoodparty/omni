@@ -388,10 +388,12 @@ test('a resident signs up through the office’s link, and the office holds thei
       { timeout: 120_000 },
     )
     await expect(residentPage.getByRole('heading', { level: 1 })).toContainText(
-      official.officialName,
+      `signed up with ${official.officialName}`,
       { timeout: 30_000 },
     )
-    await expect(residentPage.getByRole('link', { name: 'Done' })).toBeVisible()
+    await expect(residentPage.getByTestId('resident-official')).toHaveText(
+      official.officialName,
+    )
 
     // 3. The answers the resident left behind, read back as the resident.
     const profileResponse = await residentApi.get(

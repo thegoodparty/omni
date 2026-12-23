@@ -1,7 +1,6 @@
 import { notFound, redirect } from 'next/navigation'
 import { auth } from '@clerk/nextjs/server'
 import type { ResidentJoinLookupResponse } from '@goodparty_org/contracts'
-import { GoodPartyOrgLogo } from '@styleguide'
 import { unAuthFetch } from 'gpApi/unAuthFetch'
 import { getCurrentUserOrganizations } from 'helpers/getCurrentUserOrganizations'
 import { getCurrentUserResidentPanels } from 'helpers/getCurrentUserResidentPanels'
@@ -69,26 +68,16 @@ export default async function JoinLandingPage({
   }
 
   const officeLabel = office.officeName ?? 'your elected official'
-  const officialLabel = office.officialName ?? 'Your elected official'
-  const description = `${officialLabel} represents ${officeLabel} and wants to hear from the whole district, not just the loudest voices. Join and they'll be in touch about once a month.`
 
   return (
-    <div className="flex min-h-[calc(100vh-64px)] items-center justify-center bg-white px-6 py-12">
-      <div className="flex w-full max-w-[416px] flex-col gap-6">
-        <div className="flex flex-col items-center gap-6">
-          <GoodPartyOrgLogo className="h-9 w-12" />
-          <div className="flex w-full flex-col gap-3">
-            <h1 className="text-center text-[32px] leading-[44px] font-bold text-base-foreground font-outfit">
-              Share what matters to you
-            </h1>
-            <p className="text-center text-sm leading-5 text-muted-foreground">
-              {description}
-            </p>
-          </div>
-        </div>
-
-        <JoinPanel officeSlug={officeSlug} officeName={officeLabel} />
-      </div>
-    </div>
+    <JoinPanel
+      officeSlug={officeSlug}
+      officeName={officeLabel}
+      office={{
+        officialName: office.officialName,
+        officeName: office.officeName,
+        officialAvatarUrl: office.officialAvatarUrl,
+      }}
+    />
   )
 }

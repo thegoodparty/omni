@@ -33,6 +33,11 @@ vi.mock('./JoinForm', () => ({
 }))
 
 const OFFICE = 'eo-city-council'
+const FRAME = {
+  officialName: 'Dana Okafor',
+  officeName: 'City Council',
+  officialAvatarUrl: null,
+}
 
 const joinResponse = (role: ResidentJoinResponse['role']) => ({
   status: 200 as const,
@@ -41,6 +46,7 @@ const joinResponse = (role: ResidentJoinResponse['role']) => ({
       officeSlug: OFFICE,
       officeName: 'City Council',
       officialName: 'Dana Okafor',
+      officialAvatarUrl: null,
     },
     role,
     alreadyMember: false,
@@ -55,7 +61,9 @@ beforeEach(() => {
 })
 
 const renderPanel = () =>
-  render(<JoinPanel officeSlug={OFFICE} officeName="City Council" />)
+  render(
+    <JoinPanel officeSlug={OFFICE} officeName="City Council" office={FRAME} />,
+  )
 
 describe('JoinPanel', () => {
   // Opening the page joins nobody: the POST is not made until Join is pressed
@@ -127,7 +135,13 @@ describe('JoinPanel', () => {
   // return that wrote it would land on an idle page.
   it('leaves the marker alone until there is a session', async () => {
     consumePendingJoin.mockReturnValue(true)
-    render(<JoinPanel officeSlug={OFFICE} officeName="City Council" />)
+    render(
+      <JoinPanel
+        officeSlug={OFFICE}
+        officeName="City Council"
+        office={FRAME}
+      />,
+    )
 
     expect(consumePendingJoin).not.toHaveBeenCalled()
     expect(replace).not.toHaveBeenCalled()

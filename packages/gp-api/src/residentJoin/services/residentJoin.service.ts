@@ -99,6 +99,7 @@ export class ResidentJoinService extends createPrismaBase(
         officeSlug: organization.slug,
         officeName: await this.resolveOfficeName(organization),
         officialName: getUserFullName(organization.owner) || null,
+        officialAvatarUrl: organization.owner.avatar ?? null,
       })),
     )
     return { panels }
@@ -542,6 +543,7 @@ export class ResidentJoinService extends createPrismaBase(
         officeSlug: organization.slug,
         officeName,
         officialName: getUserFullName(organization.owner) || null,
+        officialAvatarUrl: organization.owner.avatar ?? null,
       },
     }
   }

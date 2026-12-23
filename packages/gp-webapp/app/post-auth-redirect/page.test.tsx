@@ -81,6 +81,7 @@ const residentPanelFixture = (officeSlug = 'eo-resident-panel') => ({
   officeSlug,
   officeName: 'City Council',
   officialName: 'Dana Okafor',
+  officialAvatarUrl: null,
 })
 
 // A resident holds a civic panel seat and no org membership, so a

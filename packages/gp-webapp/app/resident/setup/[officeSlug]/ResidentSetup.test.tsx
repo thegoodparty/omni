@@ -81,11 +81,18 @@ const fillAddress = async (user: ReturnType<typeof userEvent.setup>) => {
   await user.click(screen.getByRole('option', { name: 'NC' }))
 }
 
+const FRAME = {
+  officialName: 'Dana Okafor',
+  officeName: 'City Council',
+  officialAvatarUrl: null,
+}
+
 const renderSetup = (initialStep: 1 | 2 | 3 = 1) =>
   render(
     <ResidentSetup
       officeSlug="eo-city-council"
       officeName="City Council"
+      office={FRAME}
       initialAddress={null}
       initialStep={initialStep}
     />,
@@ -158,6 +165,7 @@ describe('ResidentSetup', () => {
       <ResidentSetup
         officeSlug="eo-city-council"
         officeName="City Council"
+        office={FRAME}
         initialAddress={{
           addressLine1: '12 Elm St',
           addressLine2: null,

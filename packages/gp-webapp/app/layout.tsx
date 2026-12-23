@@ -16,6 +16,8 @@ import { openSans, outfit } from './fonts'
 import { getReqPathname } from '@shared/utils/getReqPathname'
 import { ReactQueryProvider } from '@shared/query-client'
 import { isEmailPublicPath } from '@shared/utils/isEmailPublicPath'
+import { isResidentPath } from '@shared/utils/isResidentPath'
+import ResidentBoundaryReload from '@shared/layouts/ResidentBoundaryReload'
 
 // Production only (plus the env-var opt-in). The hs-scripts loader is also
 // HubSpot's tracking code, whose collected-forms feature scrapes any
@@ -77,15 +79,25 @@ const RootLayout = async ({
   // The signed token in /email/... URLs holds the recipient's address and works
   // as a credential, so these pages render without any third-party script,
   // analytics or session replay.
-  if (isEmailPublicPath(await getReqPathname())) {
+  const pathname = await getReqPathname()
+  if (isEmailPublicPath(pathname)) {
     return <EmailPublicRootLayout>{children}</EmailPublicRootLayout>
   }
-  return <AppRootLayout>{children}</AppRootLayout>
+  return (
+    <AppRootLayout resident={isResidentPath(pathname)}>
+      {children}
+    </AppRootLayout>
+  )
 }
 
-const AppRootLayout: React.FC<{ children: React.ReactNode }> = ({
-  children,
-}) => (
+// A resident page keeps the app's providers (sign-in, data, flags) and the
+// first-party product events, and drops VWO, GTM/GA4, HubSpot and session
+// replay: a resident's first contact with their official must not feed our
+// marketing tools.
+const AppRootLayout: React.FC<{
+  children: React.ReactNode
+  resident: boolean
+}> = ({ children, resident }) => (
   <html lang="en" className={`${openSans.variable} ${outfit.variable}`}>
     <head>
       <meta charSet="utf-8" />
@@ -111,7 +123,7 @@ const AppRootLayout: React.FC<{ children: React.ReactNode }> = ({
 
       <link rel="manifest" href="/manifest.json" />
 
-      <VwoScript />
+      {!resident && <VwoScript />}
 
       {/* GTM owns the GA4 tags (helpers/gtmDataLayer.ts). Gated on the served
           hostname rather than IS_PROD because main deploys to
@@ -120,8 +132,9 @@ const AppRootLayout: React.FC<{ children: React.ReactNode }> = ({
           property as real traffic (in Sep-Oct 2026 dev logged more dashboard
           views than production). Only the request host tells the truth about
           which deployment is being served. */}
-      <Script strategy="afterInteractive" id="gtm">
-        {`
+      {!resident && (
+        <Script strategy="afterInteractive" id="gtm">
+          {`
         if (window.location.hostname === 'app.goodparty.org') {
         (function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
 new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
@@ -130,9 +143,10 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 })(window,document,'script','dataLayer','GTM-M53W2ZV');
         }
       `}
-      </Script>
+        </Script>
+      )}
 
-      {supportChatEnabled && (
+      {supportChatEnabled && !resident && (
         <>
           {/* The support chat is opened from "Get help" in the dashboard nav,
               not from a launcher hovering over every page. This suppresses the
@@ -155,9 +169,10 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
       <Suspense>
         <RouteTracker />
       </Suspense>
-      <AnalyticsSessionReplayMiddleware />
+      {!resident && <AnalyticsSessionReplayMiddleware />}
+      <ResidentBoundaryReload resident={resident} />
       <PageWrapper>{children}</PageWrapper>
-      {IS_PROD && (
+      {IS_PROD && !resident && (
         <noscript>
           <iframe
             src="https://www.googletagmanager.com/ns.html?id=GTM-M53W2ZV"
