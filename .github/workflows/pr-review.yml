@@ -11,7 +11,17 @@ on:
         type: choice
         default: smoke
         options:
-          [smoke, full, comparison, dispositions, formats, evidence, discovery]
+          [
+            smoke,
+            full,
+            comparison,
+            dispositions,
+            formats,
+            evidence,
+            discovery,
+            source,
+            policy,
+          ]
 
 permissions: {}
 
@@ -20,14 +30,15 @@ jobs:
     if: >-
       github.ref == 'refs/heads/main' && (
         github.event_name == 'workflow_dispatch' || (
-          (vars.DESIGN_REVIEW_INFERENCE_ENABLED == 'true' ||
+          (github.event.pull_request.head.repo.full_name == github.repository ||
+            vars.DESIGN_REVIEW_INFERENCE_ENABLED == 'true' ||
             vars.DESIGN_REVIEW_PILOT_PR == format('{0}', github.event.pull_request.number)) &&
           (github.event.action != 'edited' || github.event.changes.base.ref.from != '')
         )
       )
     name: ${{ matrix.reviewer }} (advisory)${{ inputs.suite == 'formats' && format(' - {0} JSON', matrix.output_format) || '' }}
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ inputs.suite != '' && inputs.suite != 'smoke' && 40 || 10 }}
+    timeout-minutes: ${{ (github.event_name != 'workflow_dispatch' || inputs.suite == 'policy') && 55 || inputs.suite != 'smoke' && 40 || 10 }}
     # PR-triggered runs need the main-only environment to match the role's OIDC trust.
     environment:
       name: production
@@ -52,9 +63,10 @@ jobs:
       REVIEW_HEAD: ${{ github.event.pull_request.head.sha }}
       REVIEW_SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
       REVIEW_MANUAL: ${{ github.event_name == 'workflow_dispatch' }}
+      REVIEW_AUTO: ${{ github.event_name == 'pull_request_target' && (vars.DESIGN_REVIEW_INFERENCE_ENABLED == 'true' || vars.DESIGN_REVIEW_PILOT_PR == format('{0}', github.event.pull_request.number)) }}
     steps:
       - name: Set up the record directory
-        if: ${{ env.REVIEW_MANUAL == 'false' }}
+        if: ${{ env.REVIEW_AUTO == 'true' }}
         run: echo "REVIEW_DIR=$RUNNER_TEMP/pr-review" >> "$GITHUB_ENV"
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -62,11 +74,25 @@ jobs:
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
+      - name: Select changed design policy or expectations
+        if: ${{ env.REVIEW_SAME_REPO == 'true' && env.REVIEW_MANUAL == 'false' }}
+        id: policy
+        run: |
+          unset ACTIONS_ID_TOKEN_REQUEST_TOKEN ACTIONS_ID_TOKEN_REQUEST_URL
+          [[ "$REVIEW_PR" =~ ^[1-9][0-9]*$ && "$REVIEW_BASE" =~ ^[a-f0-9]{40}$ && "$REVIEW_HEAD" =~ ^[a-f0-9]{40}$ ]]
+          git fetch --no-tags origin "refs/pull/$REVIEW_PR/head"
+          [[ $(git rev-parse FETCH_HEAD) == "$REVIEW_HEAD" ]]
+          files=$(git diff --name-only --no-renames "$REVIEW_BASE...$REVIEW_HEAD" -- docs/product-design.md docs/product-design-gaps.md docs/design-memory/learned.md docs/design-review-policy.md packages/pr-review/evals/design-review.cases.json)
+          if [[ -n "$files" ]]; then
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        if: ${{ env.REVIEW_MANUAL == 'true' || env.REVIEW_AUTO == 'true' || steps.policy.outputs.changed == 'true' }}
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
       - name: Install trusted dependencies
+        if: ${{ env.REVIEW_MANUAL == 'true' || env.REVIEW_AUTO == 'true' || steps.policy.outputs.changed == 'true' }}
         run: |
           unset ACTIONS_ID_TOKEN_REQUEST_TOKEN ACTIONS_ID_TOKEN_REQUEST_URL
           if [[ "$REVIEW_MANUAL" == 'true' ]]; then
@@ -76,7 +102,7 @@ jobs:
             npm ci -w packages/pr-review --omit=dev --ignore-scripts --no-audit --no-fund
           fi
       - name: Get a Bedrock-only AWS session
-        if: ${{ env.REVIEW_SAME_REPO == 'true' || env.REVIEW_MANUAL == 'true' }}
+        if: ${{ env.REVIEW_MANUAL == 'true' || steps.policy.outputs.changed == 'true' || (env.REVIEW_AUTO == 'true' && env.REVIEW_SAME_REPO == 'true') }}
         id: bedrock
         continue-on-error: true
         uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5
@@ -85,7 +111,7 @@ jobs:
           aws-region: us-west-2
           allowed-account-ids: '333022194791'
           role-session-name: design-review-${{ github.run_id }}-${{ github.run_attempt }}
-          role-duration-seconds: ${{ inputs.suite != '' && inputs.suite != 'smoke' && 2100 || 900 }}
+          role-duration-seconds: ${{ (steps.policy.outputs.changed == 'true' || inputs.suite == 'policy') && 3300 || inputs.suite != '' && inputs.suite != 'smoke' && 2100 || 900 }}
           output-credentials: true
           output-env-credentials: false
           inline-session-policy: >-
@@ -110,6 +136,7 @@ jobs:
               ]
             }
       - name: Review the PR snapshot or replay historical cases
+        if: ${{ (env.REVIEW_MANUAL == 'true' && inputs.suite != 'policy') || env.REVIEW_AUTO == 'true' }}
         # Leave time for setup and the JSONL upload after longer replays.
         timeout-minutes: ${{ inputs.suite != '' && inputs.suite != 'smoke' && 30 || 10 }}
         env:
@@ -118,9 +145,10 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ steps.bedrock.outputs.aws-access-key-id }}
           AWS_SECRET_ACCESS_KEY: ${{ steps.bedrock.outputs.aws-secret-access-key }}
           AWS_SESSION_TOKEN: ${{ steps.bedrock.outputs.aws-session-token }}
-          PR_REVIEW_MODEL: ${{ (inputs.suite == 'formats' || inputs.suite == 'evidence' || inputs.suite == 'discovery') && 'us.anthropic.claude-opus-5-5' || vars.DESIGN_REVIEW_MODEL }}
+          PR_REVIEW_MODEL: ${{ (inputs.suite == 'formats' || inputs.suite == 'evidence' || inputs.suite == 'discovery' || inputs.suite == 'source') && 'us.anthropic.claude-opus-5-5' || vars.DESIGN_REVIEW_MODEL }}
           DESIGN_REVIEW_EVAL_FORMAT: ${{ matrix.output_format }}
           DESIGN_REVIEW_EVAL_CITATIONS: ${{ inputs.suite == 'formats' && 'source' || 'quoted' }}
+          DESIGN_REVIEW_EVAL_HISTORICAL: ${{ inputs.suite == 'formats' && '1' || '' }}
         run: |
           unset ACTIONS_ID_TOKEN_REQUEST_TOKEN ACTIONS_ID_TOKEN_REQUEST_URL
           if [[ "$REVIEW_MANUAL" == 'false' ]]; then
@@ -136,7 +164,7 @@ jobs:
           if [[ "$REVIEW_SUITE" == 'full' || "$REVIEW_SUITE" == 'formats' ]]; then
             exec npm run eval -w packages/pr-review -- --reporter=verbose
           fi
-          if [[ "$REVIEW_SUITE" == 'evidence' || "$REVIEW_SUITE" == 'discovery' ]]; then
+          if [[ "$REVIEW_SUITE" == 'evidence' || "$REVIEW_SUITE" == 'discovery' || "$REVIEW_SUITE" == 'source' ]]; then
             export DESIGN_REVIEW_EVAL_FOCUS="$REVIEW_SUITE"
             exec npm run eval -w packages/pr-review -- --reporter=verbose
           fi
@@ -151,7 +179,7 @@ jobs:
           fi
           npm run eval -w packages/pr-review -- --reporter=verbose -t ' (4040|4088|4167)-'
       - name: Save detailed replay records
-        if: ${{ always() && env.REVIEW_MANUAL == 'true' && inputs.suite != 'smoke' }}
+        if: ${{ always() && env.REVIEW_MANUAL == 'true' && inputs.suite != 'smoke' && inputs.suite != 'policy' }}
         timeout-minutes: 2
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -159,7 +187,7 @@ jobs:
           path: ${{ runner.temp }}/design-review-eval.jsonl
           retention-days: 90
       - name: Record setup or execution failures
-        if: ${{ env.REVIEW_MANUAL == 'false' && !cancelled() && failure() }}
+        if: ${{ env.REVIEW_AUTO == 'true' && !cancelled() && failure() }}
         env:
           PR_REVIEW_MODEL: ${{ vars.DESIGN_REVIEW_MODEL }}
           REVIEWER_SHA: ${{ github.sha }}
@@ -181,7 +209,7 @@ jobs:
           If this keeps happening, reply here with the reviewed SHA.
           EOF
       - name: Save the per-run record
-        if: ${{ env.REVIEW_MANUAL == 'false' && !cancelled() }}
+        if: ${{ env.REVIEW_AUTO == 'true' && !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ${{ matrix.reviewer }}-${{ env.REVIEW_HEAD }}-${{ github.run_attempt }}
@@ -189,7 +217,32 @@ jobs:
           retention-days: 90
           if-no-files-found: error
       - name: Show the advisory result on the current PR
-        if: ${{ env.REVIEW_MANUAL == 'false' && !cancelled() }}
+        if: ${{ env.REVIEW_AUTO == 'true' && !cancelled() }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: node packages/pr-review/src/publish.mjs
+      - name: Compare proposed design policy with main
+        if: ${{ !cancelled() && (steps.policy.outputs.changed == 'true' || inputs.suite == 'policy') }}
+        timeout-minutes: 45
+        env:
+          REVIEW_BEDROCK_ENABLED: ${{ steps.bedrock.outcome == 'success' }}
+          AWS_ACCESS_KEY_ID: ${{ steps.bedrock.outputs.aws-access-key-id }}
+          AWS_SECRET_ACCESS_KEY: ${{ steps.bedrock.outputs.aws-secret-access-key }}
+          AWS_SESSION_TOKEN: ${{ steps.bedrock.outputs.aws-session-token }}
+          PR_REVIEW_MODEL: ${{ vars.DESIGN_REVIEW_MODEL }}
+          DESIGN_REVIEW_EVAL_REPORT: ${{ runner.temp }}/design-policy-eval.jsonl
+          DESIGN_REVIEW_POLICY_AUDIT: ${{ inputs.suite == 'policy' && '1' || '' }}
+        run: |
+          unset ACTIONS_ID_TOKEN_REQUEST_TOKEN ACTIONS_ID_TOKEN_REQUEST_URL
+          if [[ "$REVIEW_BEDROCK_ENABLED" != 'true' ]]; then
+            echo '::error::Could not start the Bedrock session for the policy replay.'
+            exit 1
+          fi
+          npm exec -w packages/pr-review -- tsx evals/design-review.policy.ts
+      - name: Save the policy comparison
+        if: ${{ always() && (steps.policy.outputs.changed == 'true' || inputs.suite == 'policy') }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: design-policy-eval-${{ env.REVIEW_HEAD || github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/design-policy-eval.jsonl
+          retention-days: 90

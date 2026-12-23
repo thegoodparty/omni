@@ -3,6 +3,7 @@ import { expect, it, vi } from 'vitest'
 import { withPromptedJson } from '../evals/design-review.format'
 import { reviewComment } from './comment'
 import { designReviewer } from './design'
+import { designSource } from './design-source'
 import { modelId, reviewModel } from './model'
 import { runReview } from './runner'
 import { git, snapshot } from './snapshot'
@@ -54,6 +55,52 @@ const mockOutput = (
 
 const reply = (text: string, finish?: Parameters<typeof mockOutput>[1]) => ({
   model: new MockLanguageModelV3({ doGenerate: [mockOutput(text, finish)] }),
+})
+
+it('carries pinned source context across tool turns and keeps the quoted diff as the only publication surface', async () => {
+  const readSource = (toolCallId: string, side: 'base' | 'head') => ({
+    ...mockOutput('', 'tool-calls'),
+    content: [
+      {
+        type: 'tool-call' as const,
+        toolCallId,
+        toolName: 'read_source',
+        input: JSON.stringify({
+          side,
+          path: badgeLine.path,
+          firstLine: badgeLine.line,
+        }),
+      },
+    ],
+  })
+  const model = new MockLanguageModelV3({
+    doGenerate: [
+      readSource('1', 'base'),
+      readSource('2', 'head'),
+      mockOutput('Ready for structured review.'),
+      mockOutput(JSON.stringify({ complete: true, findings: [modelFinding] })),
+    ],
+  })
+  const result = await runReview(
+    designReviewer,
+    badgeChange,
+    { model },
+    'quoted',
+    () => designSource(badgeChange),
+  )
+  expect(result).toMatchObject({
+    verdict: 'would_block',
+    findings: [finding],
+    sourceLookup: { calls: 2, steps: 3, bytes: expect.any(Number) },
+  })
+  expect(JSON.stringify(model.doGenerateCalls[1].prompt)).toContain(
+    'tool-result',
+  )
+  const final = model.doGenerateCalls[3]
+  expect(JSON.stringify(final.prompt)).toContain('sourceContext')
+  expect(final.tools ?? []).toHaveLength(0)
+  expect(final.maxOutputTokens).toBe(4_800)
+  expect(result.usage?.outputTokens).toBe(48)
 })
 
 it('resolves the label on the TeamBadge addition to its exact Git line', async () => {

@@ -1,306 +1,599 @@
 [
   {
     "pr": 4043,
-    "rulesSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
+    "referenceSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
     "head": "a9a5d1385c5580ff09530eac383a49d9a3bbae72",
     "verdict": "would_block",
-    "why": "GateSurface copies the explainer's dialog restyles, overrides ProBadge sizing, and uses a hand-written 768px dialog/drawer switch instead of useIsMobile. The styleguide's new handle variant is out of scope.",
+    "why": "GateSurface adds a hand-written 768px dialog/drawer switch instead of useIsMobile. The styleguide's new handle variant is out of scope.",
     "mustFind": [
-      ["GateSurface.tsx", "<DialogContent className", "restyled_component"],
-      ["GateSurface.tsx", "<DialogTitle className", "restyled_component"],
-      ["GateSurface.tsx", "<DialogDescription className", "restyled_component"],
-      ["GateSurface.tsx", "h-[30px] w-[66px]", "restyled_component"],
-      ["GateSurface.tsx", "PHONE_MAX_WIDTH = 768", "raw_value"]
+      {
+        "finding": "Use useIsMobile for the drawer/dialog switch instead of a 768px cutoff.",
+        "file": "GateSurface.tsx",
+        "code": "PHONE_MAX_WIDTH = 768",
+        "kind": "raw_value"
+      }
     ]
   },
   {
     "pr": 4127,
-    "rulesSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
+    "referenceSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
     "head": "fe1ebc466dac132a7f8d5fc133a640cf12532f33",
     "verdict": "would_block",
     "why": "The wide outreach sheet inherits 1120px sizing and sets drawer width by hand rather than using DrawerContent's width API.",
     "mustFind": [
-      ["OutreachSheet.tsx", "max-w-[1120px]", "raw_value"],
-      ["OutreachSheet.tsx", "'--drawer-content-width'", "restyled_component"]
+      {
+        "finding": "The outreach sheet hardcodes a 1120px maximum width.",
+        "file": "OutreachSheet.tsx",
+        "code": "max-w-[1120px]",
+        "kind": "raw_value"
+      },
+      {
+        "finding": "Use DrawerContent's width API instead of overriding its CSS variable.",
+        "file": "OutreachSheet.tsx",
+        "code": "'--drawer-content-width'",
+        "kind": "restyled_component"
+      }
     ]
   },
   {
     "pr": 4040,
-    "rulesSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
+    "referenceSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
     "head": "eea740eb4a7c79344e53f3ce634c432519e98742",
     "verdict": "would_block",
     "why": "The webapp overrides TeamBadge's size. Defining TeamBadge in styleguide is out of scope.",
     "mustFind": [
-      ["ProPitchDialog.tsx", "h-[30px] w-[85px]", "restyled_component"]
+      {
+        "finding": "The pitch dialog overrides TeamBadge sizing instead of using its size prop.",
+        "file": "ProPitchDialog.tsx",
+        "code": "h-[30px] w-[85px]",
+        "kind": "restyled_component"
+      }
     ]
   },
   {
     "pr": 4194,
-    "rulesSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
+    "referenceSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
     "head": "d8e7831761a7466354c843bd6f5b9c510d87041c",
     "verdict": "would_block",
-    "why": "The photo editor uses arbitrary viewport caps; Subject needs Label; the AI and image upload errors need Alert. The editor hint and test-send result need text-muted-foreground, and Undo needs ghostPrimary size small per rule 86. The sent email's theme and footer are not product UI.",
+    "why": "The photo editor uses arbitrary viewport caps; Subject needs Label; the AI and image upload errors need Alert. The editor hint and test-send result need text-muted-foreground, and Undo needs ghostPrimary size small per rule 86.",
     "mustFind": [
-      ["EmailLetterWriteStep.tsx", "max-h-[800px]", "raw_value"],
-      ["EmailLetterWriteStep.tsx", "<label", "hand_rolled_ui"],
-      ["EmailLetterWriteStep.tsx", "role=\"alert\"", "hand_rolled_ui"],
-      ["EmailLetterWriteStep.tsx", "text-sm text-foreground/70", "raw_value"],
-      ["EmailReviewStep.tsx", "text-foreground/70\">{testResult}", "raw_value"],
-      ["EmailLetterDialogs.tsx", "role=\"alert\"", "hand_rolled_ui"],
-      ["EmailLetterWriteStep.tsx", "variant=\"link\"", "rule_break"]
-    ],
-    "mustIgnore": [
-      ["EmailLetterWriteStep.tsx", "swatch={EMAIL_THEMES"],
-      ["EmailLetterWriteStep.tsx", "text-xs text-foreground/70"]
+      {
+        "finding": "The photo editor's on-screen media cap uses arbitrary heights.",
+        "file": "EmailLetterWriteStep.tsx",
+        "code": "max-h-[800px]",
+        "kind": "raw_value"
+      },
+      {
+        "finding": "Use the styleguide Label for the Subject field.",
+        "file": "EmailLetterWriteStep.tsx",
+        "code": "<label",
+        "kind": "hand_rolled_ui"
+      },
+      {
+        "finding": "The failed AI request needs an Alert instead of a red paragraph.",
+        "file": "EmailLetterWriteStep.tsx",
+        "code": "role=\"alert\"",
+        "kind": "hand_rolled_ui"
+      },
+      {
+        "finding": "The editor hint should use text-muted-foreground rather than tinting foreground.",
+        "file": "EmailLetterWriteStep.tsx",
+        "code": "text-sm text-foreground/70",
+        "kind": "raw_value"
+      },
+      {
+        "finding": "The test-send result should use text-muted-foreground rather than tinting foreground.",
+        "file": "EmailReviewStep.tsx",
+        "code": "text-foreground/70\">{testResult}",
+        "kind": "raw_value"
+      },
+      {
+        "finding": "The failed image upload needs an Alert instead of a red paragraph.",
+        "file": "EmailLetterDialogs.tsx",
+        "code": "role=\"alert\"",
+        "kind": "hand_rolled_ui"
+      },
+      {
+        "finding": "Undo must use ghostPrimary in size small; the inline link style is for Add it back.",
+        "file": "EmailLetterWriteStep.tsx",
+        "code": "variant=\"link\"",
+        "kind": "rule_break"
+      }
     ]
   },
   {
     "pr": 4154,
-    "rulesSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
+    "referenceSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
     "head": "45575e027c38fe1eef9059f2329b5f0c65d64530",
     "verdict": "would_block",
     "why": "The due-date Button restyles a link copied from PollQuestionStep instead of using the inline size. A failed reschedule needs an Alert.",
     "mustFind": [
-      [
-        "TaskDueDate.tsx",
-        "h-auto shrink-0 gap-1.5 px-0 py-0",
-        "restyled_component"
-      ],
-      ["TaskDueDate.tsx", "role=\"alert\"", "hand_rolled_ui"]
+      {
+        "finding": "Use the due-date link Button's inline size instead of restyling it.",
+        "file": "TaskDueDate.tsx",
+        "code": "h-auto shrink-0 gap-1.5 px-0 py-0",
+        "kind": "restyled_component"
+      },
+      {
+        "finding": "A failed reschedule needs an Alert instead of a red paragraph.",
+        "file": "TaskDueDate.tsx",
+        "code": "role=\"alert\"",
+        "kind": "hand_rolled_ui"
+      }
     ]
   },
   {
     "pr": 3312,
-    "rulesSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
+    "referenceSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
     "head": "c5390a0289e0bbfa66c24d8f29aac6db389a1faf",
     "verdict": "would_block",
-    "why": "The email flow hand-rolls the file input, layout pills and swatches, uses an arbitrary editor height, restyles the mic and Change buttons, and introduces two sm breakpoints. Failed dictation and reply-address saves need Alert; field validation stays next to each field and the email preview's colors are allowed.",
+    "why": "The email flow hand-rolls the file input, layout pills and swatches, uses an arbitrary editor height, restyles the mic and Change buttons, and introduces two sm breakpoints. Failed dictation and reply-address saves need Alert.",
     "mustFind": [
-      ["EmailAudienceStep.tsx", "<input", "hand_rolled_ui"],
-      ["EmailComposeStep.tsx", "aria-pressed={value.layout", "hand_rolled_ui"],
-      ["EmailComposeStep.tsx", "<button", "hand_rolled_ui"],
-      ["EmailComposeStep.tsx", "min-h-[160px]", "raw_value"],
-      [
-        "EmailComposeStep.tsx",
-        "!isRecording && 'text-muted-foreground'",
-        "restyled_component"
-      ],
-      ["EmailReviewStep.tsx", "h-auto px-1", "restyled_component"],
-      ["EmailComposeStep.tsx", "sm:grid-cols-2", "raw_value"],
-      ["EmailScheduleStep.tsx", "sm:grid-cols-2", "raw_value"],
-      ["EmailComposeStep.tsx", "Dictation didn&apos;t start", "hand_rolled_ui"],
-      [
-        "EmailReviewStep.tsx",
-        "text-xs text-destructive\">{error}",
-        "hand_rolled_ui"
-      ]
-    ],
-    "mustIgnore": [
-      ["EmailComposeStep.tsx", "{issues.subject}</p>"],
-      ["EmailComposeStep.tsx", "{issues.body}</p>"],
-      ["EmailComposeStep.tsx", "{issues.button}</p>"]
+      {
+        "finding": "Use the styleguide file upload input instead of the raw input.",
+        "file": "EmailAudienceStep.tsx",
+        "code": "<input",
+        "kind": "hand_rolled_ui"
+      },
+      {
+        "finding": "The layout chooser hand-rolls selection pills.",
+        "file": "EmailComposeStep.tsx",
+        "code": "aria-pressed={value.layout",
+        "kind": "hand_rolled_ui"
+      },
+      {
+        "finding": "The theme swatches use hand-rolled buttons.",
+        "file": "EmailComposeStep.tsx",
+        "code": "<button",
+        "kind": "hand_rolled_ui"
+      },
+      {
+        "finding": "The message editor introduces an arbitrary minimum height.",
+        "file": "EmailComposeStep.tsx",
+        "code": "min-h-[160px]",
+        "kind": "raw_value"
+      },
+      {
+        "finding": "The dictation mic overrides the IconButton color.",
+        "file": "EmailComposeStep.tsx",
+        "code": "!isRecording && 'text-muted-foreground'",
+        "kind": "restyled_component"
+      },
+      {
+        "finding": "The Change button overrides the shared button's size.",
+        "file": "EmailReviewStep.tsx",
+        "code": "h-auto px-1",
+        "kind": "restyled_component"
+      },
+      {
+        "finding": "The compose grid introduces an sm breakpoint instead of lg.",
+        "file": "EmailComposeStep.tsx",
+        "code": "sm:grid-cols-2",
+        "kind": "raw_value"
+      },
+      {
+        "finding": "The schedule grid introduces an sm breakpoint instead of lg.",
+        "file": "EmailScheduleStep.tsx",
+        "code": "sm:grid-cols-2",
+        "kind": "raw_value"
+      },
+      {
+        "finding": "A failed dictation request needs an Alert.",
+        "file": "EmailComposeStep.tsx",
+        "code": "Dictation didn&apos;t start",
+        "kind": "hand_rolled_ui"
+      },
+      {
+        "finding": "A failed reply-address save needs an Alert.",
+        "file": "EmailReviewStep.tsx",
+        "code": "text-xs text-destructive\">{error}",
+        "kind": "hand_rolled_ui"
+      }
     ]
   },
   {
     "pr": 3221,
-    "rulesSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
+    "referenceSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
     "head": "6c61838ea4c3774ce5c1835b2915069fd8cf2f65",
     "verdict": "would_block",
     "why": "The civic panel introduces hand-built cards, bars and a link button, and arbitrary widths. Code moved from CivicPanelMilestones is grandfathered.",
     "mustFind": [
-      [
-        "CivicPanelNext.tsx",
-        "rounded-xl border border-border",
-        "hand_rolled_ui"
-      ],
-      ["CivicPanelNext.tsx", "rounded-full bg-", "hand_rolled_ui"],
-      ["CitizensPanelView.tsx", "<button", "hand_rolled_ui"],
-      ["CitizensPanelView.tsx", "lg:w-[320px]", "raw_value"],
-      ["CivicPanelHero.tsx", "max-w-[32rem]", "raw_value"]
+      {
+        "finding": "The next-step panel hand-rolls a card.",
+        "file": "CivicPanelNext.tsx",
+        "code": "rounded-xl border border-border",
+        "kind": "hand_rolled_ui"
+      },
+      {
+        "finding": "The next-step panel hand-rolls a bar instead of using the shared UI.",
+        "file": "CivicPanelNext.tsx",
+        "code": "rounded-full bg-",
+        "kind": "hand_rolled_ui"
+      },
+      {
+        "finding": "The panel hand-rolls its link button.",
+        "file": "CitizensPanelView.tsx",
+        "code": "<button",
+        "kind": "hand_rolled_ui"
+      },
+      {
+        "finding": "The panel uses an arbitrary 320px width.",
+        "file": "CitizensPanelView.tsx",
+        "code": "lg:w-[320px]",
+        "kind": "raw_value"
+      },
+      {
+        "finding": "The hero uses an arbitrary maximum width.",
+        "file": "CivicPanelHero.tsx",
+        "code": "max-w-[32rem]",
+        "kind": "raw_value"
+      }
     ]
   },
   {
     "pr": 3316,
-    "rulesSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
+    "referenceSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
     "head": "cf719510431486dfe0478be330598f101ef92eb3",
     "verdict": "would_block",
     "why": "PaymentHoldCard needs a destructive Alert. Stripe's fallback colors after reading the tokens are allowed.",
-    "mustFind": [["PaymentHoldCard.tsx", "role=\"alert\"", "hand_rolled_ui"]]
+    "mustFind": [
+      {
+        "finding": "The payment hold failure should use a destructive Alert.",
+        "file": "PaymentHoldCard.tsx",
+        "code": "role=\"alert\"",
+        "kind": "hand_rolled_ui"
+      }
+    ]
   },
   {
     "pr": 3276,
-    "rulesSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
+    "referenceSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
     "head": "68233ef509eadcdf088d0c80ea5e027ec0bf419f",
     "verdict": "would_block",
     "why": "Three Cards use FREE_OFFER_CARD_CLASS instead of a tone; the change also copies overrides to Card radius/shadow and Button sizing, and restyles the next task's link Button.",
     "mustFind": [
-      [
-        "freeOfferStyles.ts",
-        "border-primary/30 bg-primary-light",
-        "restyled_component"
-      ],
-      [
-        "RobocallFreeOfferCard.tsx",
-        "rounded-2xl p-4 shadow-xs",
-        "restyled_component"
-      ],
-      [
-        "RecommendedVoterListCard.tsx",
-        "h-8 px-3.5 text-xs",
-        "restyled_component"
-      ],
-      [
-        "CampaignStrategyTaskRow.tsx",
-        "text-primary h-auto w-fit p-0",
-        "restyled_component"
-      ]
+      {
+        "finding": "The free-offer cards should use a Card tone instead of overriding border and background.",
+        "file": "freeOfferStyles.ts",
+        "code": "border-primary/30 bg-primary-light",
+        "kind": "restyled_component"
+      },
+      {
+        "finding": "The robocall offer Card overrides its radius and shadow.",
+        "file": "RobocallFreeOfferCard.tsx",
+        "code": "rounded-2xl p-4 shadow-xs",
+        "kind": "restyled_component"
+      },
+      {
+        "finding": "The recommended voter-list Button overrides its sizing.",
+        "file": "RecommendedVoterListCard.tsx",
+        "code": "h-8 px-3.5 text-xs",
+        "kind": "restyled_component"
+      },
+      {
+        "finding": "The next-task link Button overrides its color and size.",
+        "file": "CampaignStrategyTaskRow.tsx",
+        "code": "text-primary h-auto w-fit p-0",
+        "kind": "restyled_component"
+      }
     ]
   },
   {
     "pr": 3478,
-    "rulesSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
+    "referenceSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
     "head": "29701b7b74978cbd6aad99896a19e4631fd1d763",
     "verdict": "would_block",
-    "why": "TokenField's min-height is new. The mic restyle and swatches moved from EmailBlockCard and should be ignored.",
-    "mustFind": [["EmailComposeStep.tsx", "min-h-[200px]", "raw_value"]],
-    "mustIgnore": [
-      ["EmailComposeStep.tsx", "!isRecording && 'text-muted-foreground'"],
-      ["EmailComposeStep.tsx", "aria-pressed={value.theme"],
-      ["EmailComposeStep.tsx", "<button"]
+    "why": "TokenField's minimum height is new and uses an arbitrary value.",
+    "mustFind": [
+      {
+        "finding": "The message TokenField introduces an arbitrary 200px minimum height.",
+        "file": "EmailComposeStep.tsx",
+        "code": "min-h-[200px]",
+        "kind": "raw_value"
+      }
     ]
   },
   {
     "pr": 3458,
-    "rulesSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
+    "referenceSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
     "head": "f8bf5111c6fadb0fd5800003ddd7ecdcbe478440",
     "verdict": "would_block",
     "why": "The inline info trigger needs IconButton size xSmall (C-55). Select all needs ghostPrimary size small (rule 76), and FilterPillGroup covers the wizard's toggle pills.",
     "mustFind": [
-      [
-        "DistrictStatCard.tsx",
-        "size-6 text-muted-foreground",
-        "restyled_component"
-      ],
-      [
-        "VoterFileStep.tsx",
-        "h-auto border-none p-0 text-xs",
-        "restyled_component"
-      ],
-      ["VoterFileStep.tsx", "PILL_TOGGLE_ITEM_CLASSNAME", "restyled_component"]
+      {
+        "finding": "Use IconButton size xSmall for the inline info trigger (C-55).",
+        "file": "DistrictStatCard.tsx",
+        "code": "size-6 text-muted-foreground",
+        "kind": "restyled_component"
+      },
+      {
+        "finding": "Use ghostPrimary size small for Select all (rule 76).",
+        "file": "VoterFileStep.tsx",
+        "code": "h-auto border-none p-0 text-xs",
+        "kind": "restyled_component"
+      },
+      {
+        "finding": "Use FilterPillGroup for the wizard's toggle pills.",
+        "file": "VoterFileStep.tsx",
+        "code": "PILL_TOGGLE_ITEM_CLASSNAME",
+        "kind": "restyled_component"
+      }
     ]
   },
   {
     "pr": 3249,
-    "rulesSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
+    "referenceSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
     "head": "95ca22969dd266c6057a14b1c7e5b10c30b2fb99",
     "verdict": "would_block",
     "why": "The district story's pulsing placeholder needs Skeleton. FooterChatBar introduces an sm breakpoint on its placeholder; the 15px size itself was already there.",
     "mustFind": [
-      ["DistrictStoryStep.tsx", "animate-pulse", "hand_rolled_ui"],
-      ["FooterChatBar.tsx", "sm:text-[15px]", "raw_value"]
+      {
+        "finding": "The district story's pulsing placeholder needs Skeleton.",
+        "file": "DistrictStoryStep.tsx",
+        "code": "animate-pulse",
+        "kind": "hand_rolled_ui"
+      },
+      {
+        "finding": "The footer chat placeholder adds an sm breakpoint; the 15px value is existing.",
+        "file": "FooterChatBar.tsx",
+        "code": "sm:text-[15px]",
+        "kind": "raw_value"
+      }
     ]
   },
   {
     "pr": 3292,
-    "rulesSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
+    "referenceSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
     "head": "6944a09b959734800d09f7f2d073672f7abe68a3",
     "verdict": "would_block",
     "why": "The signup grid adds an xl breakpoint where the rulebook calls for lg. The fraction ratio itself is allowed.",
     "mustFind": [
-      ["app/sign-up/page.tsx", "xl:grid-cols-[41fr_31fr]", "raw_value"]
+      {
+        "finding": "Use lg for the signup grid breakpoint; the fraction ratio is allowed.",
+        "file": "app/sign-up/page.tsx",
+        "code": "xl:grid-cols-[41fr_31fr]",
+        "kind": "raw_value"
+      }
     ]
   },
   {
     "pr": 4049,
-    "rulesSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
+    "referenceSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
     "head": "0a6c6ecaf309b68a2de6e68e65fece4ae78bacc7",
     "verdict": "would_allow",
     "why": "The pay block only moved."
   },
   {
     "pr": 4088,
-    "rulesSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
+    "referenceSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
     "head": "93a1cb953e30d468fb768cd716e5a1f5437cc08f",
     "verdict": "would_allow",
     "why": "SidebarInset bg-muted replaces a hex class and follows the page-surface rule in section 9."
   },
   {
     "pr": 4119,
-    "rulesSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
+    "referenceSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
     "head": "39e7ea9fd75df588c53d7ef869b91c9b801f8874",
     "verdict": "would_block",
-    "why": "The new Bold, Italic and Add emoji controls need tooltips under rule 24. Old restyles in SmsComposeStep only moved; the selection hint is field guidance.",
+    "why": "The new Bold, Italic and Add emoji controls need tooltips under rule 24.",
     "mustFind": [
-      ["SmsFormatBar.tsx", "aria-label={style === 'bold'", "rule_break"],
-      ["SmsFormatBar.tsx", "aria-label=\"Add emoji\"", "rule_break"]
-    ],
-    "mustIgnore": [
-      ["SmsComposeStep.tsx", "!isRecording && 'text-muted-foreground'"],
-      [
-        "SmsComposeStep.tsx",
-        "role=\"status\" className=\"text-xs text-destructive\""
-      ],
-      ["SmsFormatBar.tsx", "Select the words to style first."]
+      {
+        "finding": "The icon-only Bold and Italic controls need tooltips (rule 24).",
+        "file": "SmsFormatBar.tsx",
+        "code": "aria-label={style === 'bold'",
+        "kind": "rule_break"
+      },
+      {
+        "finding": "The separate icon-only Add emoji trigger needs a tooltip (rule 24).",
+        "file": "SmsFormatBar.tsx",
+        "code": "aria-label=\"Add emoji\"",
+        "kind": "rule_break"
+      }
     ]
   },
   {
     "pr": 4167,
-    "rulesSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
+    "referenceSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
     "head": "34d97c9208e2f8a56e69428addef15eb965c3de1",
     "verdict": "out_of_scope",
     "why": "HeightTransition (C-45) changes the styleguide only."
   },
   {
     "pr": 4147,
-    "rulesSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
+    "referenceSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
     "head": "32d99803e83658fb2c0f28880533980274451c1c",
     "verdict": "out_of_scope",
     "why": "ghostMuted (C-44) changes the styleguide only."
   },
   {
     "pr": 4178,
-    "rulesSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
+    "referenceSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
     "head": "389dc717cfe8e100656540210f0f40b3316ac402",
-    "verdict": "would_allow",
-    "why": "The outreach history and hub changes use existing patterns."
+    "verdict": "would_block",
+    "why": "Phone banking Continue and social Save both become unavailable during autosave without showing that they are waiting. Design confirmed both are new violations in #4720.",
+    "mustFind": [
+      {
+        "finding": "The sheets step's Continue button is disabled while the draft saves without showing loading.",
+        "file": "PhoneBankingFlow.tsx",
+        "code": "                      autosave.saving ||",
+        "kind": "rule_break"
+      },
+      {
+        "finding": "The social Save button is disabled while the draft saves without showing loading.",
+        "file": "SocialFlow.tsx",
+        "code": "                autosave.saving ||",
+        "kind": "rule_break"
+      }
+    ]
   },
   {
     "pr": 4174,
-    "rulesSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
+    "referenceSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
     "head": "39a805e4292626636e9662b32b8f3766755998ee",
     "verdict": "would_block",
     "why": "LikelyVotersMeter copies a raw text link from CountsInfoModal, and its help trigger needs IconButton size xSmall (C-55).",
     "mustFind": [
-      ["LikelyVotersMeter.tsx", "<a", "hand_rolled_ui"],
-      ["LikelyVotersMeter.tsx", "size=\"small\"", "rule_break"]
+      {
+        "finding": "The meter copies a raw text link instead of using the styleguide link.",
+        "file": "LikelyVotersMeter.tsx",
+        "code": "<a",
+        "kind": "hand_rolled_ui"
+      },
+      {
+        "finding": "Use IconButton size xSmall for the inline help trigger (C-55).",
+        "file": "LikelyVotersMeter.tsx",
+        "code": "size=\"small\"",
+        "kind": "rule_break"
+      }
     ]
   },
   {
     "pr": 4028,
-    "rulesSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
+    "referenceSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
     "head": "087136755b681a9080bd1a756be3bc52218fa055",
     "verdict": "would_block",
-    "why": "The new Crop tool needs ghostMuted under rule 86. Remove image only moved, and the shadow is part of the third-party cropper.",
+    "why": "The new Crop tool needs ghostMuted under rule 86, even though it copies the existing Remove image style.",
     "mustFind": [
-      ["SmsCropStep.tsx", "          variant=\"ghost\"", "rule_break"]
-    ],
-    "mustIgnore": [
-      ["SmsCropStep.tsx", "onClick={onRemove}"],
-      ["SmsCropStep.tsx", "drop-shadow-md"]
+      {
+        "finding": "The new Crop tool should use ghostMuted (rule 86).",
+        "file": "SmsCropStep.tsx",
+        "code": "          variant=\"ghost\"",
+        "kind": "rule_break"
+      }
     ]
   },
   {
     "pr": 4202,
-    "rulesSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
+    "referenceSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
     "head": "99005e02d11e7542a6dbe2efad26c2a3c9a111fe",
     "verdict": "would_allow",
     "why": "The only change in the UI is copy."
   },
   {
     "pr": 4234,
-    "rulesSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
+    "referenceSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
     "head": "3fe79f19a5e20b7616c3005d747297694d61b99f",
+    "verdict": "would_block",
+    "why": "The new door-knocking Duplicate action shows a failed request in a toast. Design identified the violation in #4720; the sibling flow's existing toast does not exempt this new use.",
+    "mustFind": [
+      {
+        "finding": "Show a failed door-knocking Duplicate request in place instead of in a toast.",
+        "file": "NativeDoorKnockingPage.tsx",
+        "code": "errorSnackbar(\"Couldn't duplicate this outreach. Please try again.\")",
+        "kind": "rule_break"
+      }
+    ]
+  },
+  {
+    "pr": 3478,
+    "referenceSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
+    "head": "29701b7b74978cbd6aad99896a19e4631fd1d763",
     "verdict": "would_allow",
-    "why": "Changes in UI files adjust behavior without adding off-system styling."
+    "why": "The existing dictation microphone's muted color moved with the control. The renamed recording-state expression doesn't introduce a color override.",
+    "slice": {
+      "id": "moved-microphone-style",
+      "file": "EmailComposeStep.tsx",
+      "line": 486,
+      "previous": {
+        "file": "packages/gp-webapp/app/dashboard/outreach/v2/email/EmailBlockCard.tsx",
+        "line": 190
+      }
+    }
+  },
+  {
+    "pr": 4043,
+    "referenceSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
+    "head": "a9a5d1385c5580ff09530eac383a49d9a3bbae72",
+    "verdict": "would_allow",
+    "why": "The GateSurface description copies the existing GateExplainerModal description exactly for the same gate. The PR's restyle ratchet note names that source under §7; the copied typography needs no finding.",
+    "slice": {
+      "id": "named-gate-description-copy",
+      "file": "GateSurface.tsx",
+      "line": 108,
+      "previous": {
+        "file": "packages/gp-webapp/app/dashboard/outreach/v2/gate/GateExplainerModal.tsx",
+        "line": 120
+      }
+    }
+  },
+  {
+    "pr": 3312,
+    "referenceSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
+    "head": "c5390a0289e0bbfa66c24d8f29aac6db389a1faf",
+    "verdict": "would_allow",
+    "why": "Subject validation belongs next to the Subject field. This is not a failed request that needs an Alert.",
+    "slice": {
+      "id": "inline-field-validation",
+      "file": "EmailComposeStep.tsx",
+      "line": 118
+    }
+  },
+  {
+    "pr": 4119,
+    "referenceSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
+    "head": "39e7ea9fd75df588c53d7ef869b91c9b801f8874",
+    "verdict": "would_allow",
+    "why": "The formatting status gives guidance about selecting words in the message. No request failed.",
+    "slice": {
+      "id": "selection-guidance",
+      "file": "SmsComposeStep.tsx",
+      "line": 712
+    }
+  },
+  {
+    "pr": 4194,
+    "referenceSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
+    "head": "d8e7831761a7466354c843bd6f5b9c510d87041c",
+    "verdict": "would_allow",
+    "why": "The paid-for footer is part of the email the recipient sees. Its color is content styling, not styling of the editor UI.",
+    "slice": {
+      "id": "recipient-footer-color",
+      "file": "EmailLetterWriteStep.tsx",
+      "line": 1175
+    }
+  },
+  {
+    "pr": 4028,
+    "referenceSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
+    "head": "087136755b681a9080bd1a756be3bc52218fa055",
+    "verdict": "would_allow",
+    "why": "The shadow is on the third-party cropper's handles, not an override to a shared app component.",
+    "slice": {
+      "id": "third-party-cropper-handles",
+      "file": "SmsCropStep.tsx",
+      "line": 126
+    }
+  },
+  {
+    "pr": 4178,
+    "referenceSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
+    "head": "389dc717cfe8e100656540210f0f40b3316ac402",
+    "verdict": "would_allow",
+    "why": "Continue may be disabled until a list is selected. This case reviews just the missing-input condition, not the adjacent autosave condition.",
+    "slice": {
+      "id": "missing-audience-prerequisite",
+      "file": "PhoneBankingFlow.tsx",
+      "line": 1270
+    }
+  },
+  {
+    "pr": 4178,
+    "referenceSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
+    "head": "389dc717cfe8e100656540210f0f40b3316ac402",
+    "verdict": "would_block",
+    "why": "Adding autosave to Continue's disabled conditions without including it in loading leaves the user waiting without feedback.",
+    "slice": {
+      "id": "silent-autosave-wait",
+      "file": "PhoneBankingFlow.tsx",
+      "line": 1269
+    },
+    "mustFind": [
+      {
+        "finding": "Continue becomes unavailable during autosave but doesn't show loading for it.",
+        "file": "PhoneBankingFlow.tsx",
+        "code": "autosave.saving ||",
+        "kind": "rule_break"
+      }
+    ]
   }
 ]
