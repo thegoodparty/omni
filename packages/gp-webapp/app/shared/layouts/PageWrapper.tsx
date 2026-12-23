@@ -47,8 +47,8 @@ const PageWrapper = async ({
     ])
   const initialOrgSlug = cookieStore.get(ORG_SLUG_COOKIE)?.value ?? null
   // Resident pages draw the official's own frame (app/join/ResidentFrame),
-  // with no site navigation, footer, cookie banner, session replay or GTM
-  // click tracking.
+  // with no site navigation, footer, cookie banner, session replay (ours or
+  // Faro's) or GTM click tracking.
   const resident = isResidentPath(pathname)
 
   return (
@@ -64,7 +64,7 @@ const PageWrapper = async ({
               initialSlug={initialOrgSlug}
             >
               <CampaignProvider campaign={campaign}>
-                <ObservabilityIdentifier />
+                {!resident && <ObservabilityIdentifier />}
                 <CampaignStatusProvider>
                   <NavigationProvider>
                     <SnackbarProvider>

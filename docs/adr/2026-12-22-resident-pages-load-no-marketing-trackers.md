@@ -20,9 +20,14 @@ superseded_by:
 
 For any path under `/join/` or `/resident/` (`isResidentPath`), the root layout
 skips VWO, GTM/GA4, the HubSpot scripts (support chat included) and session replay, and `PageWrapper`
-skips Amplitude session replay, the GTM click tracker, the site nav, footer and
+skips Amplitude and Faro session replay, the GTM click tracker, the site nav, footer and
 cookie banner. The route tracker, Segment `trackEvent` and the app providers
 (Clerk, React Query, user, flags) stay.
+
+The layout decides once per document, so a client navigation across the
+boundary (a resident page to the dashboard, or back) reloads the new URL as a
+fresh document (`ResidentBoundaryReload`). A script already loaded cannot be
+unloaded, and a missing one would leave the rest of the app untracked.
 
 Residents sign up because their elected official asked them to. They are not
 GoodParty's marketing audience, and the page should not feed their visit to

@@ -76,7 +76,7 @@ export default function ResidentFrame({
 
   return (
     <div className="flex min-h-dvh flex-col bg-background">
-      <header className="flex items-center gap-3 border-b border-border px-6 py-3">
+      <header className="flex flex-wrap items-center gap-3 border-b border-border px-6 py-3">
         {onBack && (
           <IconButton
             variant="ghost"
@@ -94,7 +94,7 @@ export default function ResidentFrame({
           )}
           <AvatarFallback>{initialsOf(official)}</AvatarFallback>
         </Avatar>
-        <div className="flex min-w-0 flex-col">
+        <div className="flex min-w-0 flex-1 flex-col">
           <span
             className="truncate text-sm font-semibold text-foreground"
             data-testid="resident-official"

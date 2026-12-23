@@ -17,6 +17,7 @@ import { getReqPathname } from '@shared/utils/getReqPathname'
 import { ReactQueryProvider } from '@shared/query-client'
 import { isEmailPublicPath } from '@shared/utils/isEmailPublicPath'
 import { isResidentPath } from '@shared/utils/isResidentPath'
+import ResidentBoundaryReload from '@shared/layouts/ResidentBoundaryReload'
 
 // Production only (plus the env-var opt-in). The hs-scripts loader is also
 // HubSpot's tracking code, whose collected-forms feature scrapes any
@@ -169,6 +170,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
         <RouteTracker />
       </Suspense>
       {!resident && <AnalyticsSessionReplayMiddleware />}
+      <ResidentBoundaryReload resident={resident} />
       <PageWrapper>{children}</PageWrapper>
       {IS_PROD && !resident && (
         <noscript>
