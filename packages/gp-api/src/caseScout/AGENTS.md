@@ -207,17 +207,17 @@ every retry), `webhook-timestamp` (unix seconds) and `webhook-signature`
 (`v1,<base64 HMAC-SHA256 of "id.timestamp.body">`, keyed by the base64 part of
 the `whsec_` secret `CASE_SCOUT_DELEGATE_WEBHOOK_SECRET`).
 
-The Slack note goes to #bot-dev (the `botDev` webhook) in dev and
-#product-chats-digest (`productChatsDigest`, the Web API) in prod. It lists
+The Slack note goes to #bot-dev (`botDev`) in dev and
+#product-chats-digest (`productChatsDigest`) in prod, both through the Web API
+as the Slack app gp-api posts as (`SLACK_APP_BOT_TOKEN`). It lists
 each case with its source conversation, then each held draft with its source
 conversation and reason, the Databricks query that reads all those
 conversations, the night's counts and spend, and whether the handoff was held
 or sent. Spend is two lines (§ Spend): the measured cost tonight and month to
 date, where the month leaves out nights from before measuring and says how
 many; then the estimate the spend cap counts, tonight against the cap.
-#product-chats-digest is private, so the Slack app gp-api posts as
-(`SLACK_APP_BOT_TOKEN`) must be a member, or the note fails and the night
-dead-letters.
+#product-chats-digest is private, so the app must be a member of it (and of
+#bot-dev) or the note fails and the night dead-letters.
 
 **A scout case lands in `active` only once it passes.** It was drafted from a
 chat that went badly, so its statements are false on current code. `active`

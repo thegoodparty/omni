@@ -1,14 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { HttpService } from '@nestjs/axios'
 import { PinoLogger } from 'nestjs-pino'
-import { of } from 'rxjs'
 import { createMockLogger } from '@/shared/test-utils/mockLogger.util'
 import { SlackService } from './slack.service'
 import { SlackChannel, SlackMessageType } from '../slackService.types'
 
 vi.mock('../slackService.config', () => ({
   SLACK_CHANNEL_IDS: {
-    'bot-dev': { channelId: 'WEBHOOK_ID', channelToken: 'WEBHOOK_TOKEN' },
+    'bot-dev': { apiChannelId: 'C_DEV' },
     'shared-goodparty-peerly-10dlc': { apiChannelId: 'C_SHARED' },
     'bot-politics': { apiChannelId: undefined },
   },
@@ -25,32 +23,26 @@ const testMessage = {
 
 describe('SlackService.message', () => {
   let service: SlackService
-  let mockHttpPost: ReturnType<typeof vi.fn>
   let mockPostMessage: ReturnType<typeof vi.fn>
   let logger: PinoLogger
 
   beforeEach(() => {
-    mockHttpPost = vi.fn().mockReturnValue(of({ data: 'ok' }))
     logger = createMockLogger()
-    service = new SlackService(
-      { post: mockHttpPost } as Partial<HttpService> as HttpService,
-      logger,
-    )
+    service = new SlackService(logger)
     mockPostMessage = vi.fn().mockResolvedValue({ ok: true })
     service.client.chat.postMessage =
       mockPostMessage as unknown as typeof service.client.chat.postMessage
   })
 
-  it('posts a webhook-configured channel through the webhook URL', async () => {
+  it('posts a configured channel through chat.postMessage', async () => {
     const result = await service.message(testMessage, SlackChannel.botDev)
 
     expect(result).toBe('ok')
-    expect(mockHttpPost).toHaveBeenCalledWith(
-      expect.stringContaining('/WEBHOOK_ID/WEBHOOK_TOKEN'),
-      testMessage,
-      expect.anything(),
-    )
-    expect(mockPostMessage).not.toHaveBeenCalled()
+    expect(mockPostMessage).toHaveBeenCalledWith({
+      channel: 'C_DEV',
+      text: '',
+      blocks: testMessage.blocks,
+    })
   })
 
   // A Slack Connect channel owned by the other org can't have one of our
@@ -67,7 +59,6 @@ describe('SlackService.message', () => {
       text: '',
       blocks: testMessage.blocks,
     })
-    expect(mockHttpPost).not.toHaveBeenCalled()
   })
 
   // Callers roll back once-only claims (the nightly report's vendor
@@ -89,32 +80,29 @@ describe('SlackService.message', () => {
     )
   })
 
-  it('resolves undefined without calling Slack when the API channel ID is unset', async () => {
+  it('resolves undefined without calling Slack when the channel ID is unset', async () => {
     const result = await service.message(testMessage, SlackChannel.botPolitics)
 
     expect(result).toBeUndefined()
     expect(mockPostMessage).not.toHaveBeenCalled()
-    expect(mockHttpPost).not.toHaveBeenCalled()
   })
 })
 
-describe('SlackService when not configured', () => {
+describe('SlackService when SLACK_APP_BOT_TOKEN is unset', () => {
   afterEach(() => {
     vi.unstubAllEnvs()
     vi.resetModules()
   })
 
   it('logs once on construction and resolves undefined without calling Slack', async () => {
-    vi.stubEnv('SLACK_APP_ID', '')
     vi.stubEnv('SLACK_APP_BOT_TOKEN', '')
     vi.resetModules()
     const { SlackService: SS } = await import('./slack.service.js')
     const logger = createMockLogger()
-    const mockHttpPost = vi.fn()
-    const service = new SS(
-      { post: mockHttpPost } as Partial<HttpService> as HttpService,
-      logger,
-    )
+    const service = new SS(logger)
+    const mockPostMessage = vi.fn()
+    service.client.chat.postMessage =
+      mockPostMessage as unknown as typeof service.client.chat.postMessage
 
     expect(logger.warn).toHaveBeenCalledWith(
       expect.stringContaining('Slack notifications are disabled'),
@@ -123,6 +111,6 @@ describe('SlackService when not configured', () => {
     const result = await service.message(testMessage, SlackChannel.botDev)
 
     expect(result).toBeUndefined()
-    expect(mockHttpPost).not.toHaveBeenCalled()
+    expect(mockPostMessage).not.toHaveBeenCalled()
   })
 })
