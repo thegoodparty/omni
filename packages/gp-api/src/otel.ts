@@ -16,8 +16,8 @@ import {
   BatchLogRecordProcessor,
   LoggerProvider,
   type LogRecordProcessor,
+  type SdkLogRecord,
 } from '@opentelemetry/sdk-logs'
-import type { SdkLogRecord } from '@opentelemetry/sdk-logs/build/src/export/SdkLogRecord'
 import type { Attributes, Context } from '@opentelemetry/api'
 import { PrismaInstrumentation } from '@prisma/instrumentation'
 import { PinoInstrumentation } from '@opentelemetry/instrumentation-pino'
