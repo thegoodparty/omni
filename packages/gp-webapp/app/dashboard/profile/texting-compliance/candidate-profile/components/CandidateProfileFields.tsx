@@ -1,4 +1,5 @@
 'use client'
+import { useId } from 'react'
 import { Alert, AlertDescription, CircleAlertIcon } from '@styleguide'
 import dynamic from 'next/dynamic'
 import { MIN_BIO_LENGTH, WHY_RUNNING_PROMPT } from '../candidateProfile.utils'
@@ -33,6 +34,7 @@ export default function CandidateProfileFields({
   form,
   hideValidationAlert = false,
 }: CandidateProfileFieldsProps): React.JSX.Element {
+  const bioLabelId = useId()
   const {
     bioPlainLength,
     setBio,
@@ -64,12 +66,15 @@ export default function CandidateProfileFields({
         )}
 
       <div>
-        <div className="block text-sm font-medium">Your why</div>
+        <div id={bioLabelId} className="block text-sm font-medium">
+          Your why
+        </div>
         <p className="mb-1.5 text-sm text-muted-foreground">
           {WHY_RUNNING_PROMPT}
         </p>
         {initialBio !== null && (
           <RichEditor
+            ariaLabelledBy={bioLabelId}
             initialText={initialBio}
             onChangeCallback={setBio}
             onTextLengthChange={setBioPlainLength}

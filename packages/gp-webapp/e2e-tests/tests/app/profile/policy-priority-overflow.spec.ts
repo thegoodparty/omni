@@ -28,7 +28,10 @@ test.describe('Policy priority overflow (ENG-10268)', () => {
 
     // The rich-text "Policy focus" editor is the field that pushed the modal
     // wide in the original report; type a long no-space string into it too.
-    const editor = dialog.locator('.ql-editor')
+    const editor = dialog.getByRole('textbox', {
+      name: 'Policy focus',
+      exact: true,
+    })
     await editor.click()
     await editor.pressSequentially(LONG_NO_SPACE)
 

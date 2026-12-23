@@ -153,7 +153,7 @@ describe('PolicyForm — Help me rewrite', () => {
       screen.queryByRole('button', { name: /use this/i }),
     ).not.toBeInTheDocument()
 
-    // Save persists exactly that HTML — description must be Quill HTML, not
+    // Save persists exactly that HTML — description must be HTML, not
     // raw text.
     await user.click(screen.getByRole('button', { name: /save/i }))
     expect(onSave).toHaveBeenCalledWith({

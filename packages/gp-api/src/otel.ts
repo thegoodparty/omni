@@ -235,12 +235,12 @@ if (!headers) {
     resource: logResource,
     processors: [
       new JsonBodyLogRecordProcessor(
-        new BatchLogRecordProcessor(
-          new OTLPLogExporter({
+        new BatchLogRecordProcessor({
+          exporter: new OTLPLogExporter({
             url: `${endpoint}/v1/logs`,
             headers: parsedHeaders,
           }),
-        ),
+        }),
         resourceAttributes[ATTR_SERVICE_INSTANCE_ID],
       ),
     ],

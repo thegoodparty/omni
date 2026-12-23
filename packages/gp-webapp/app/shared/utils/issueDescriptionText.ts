@@ -1,6 +1,6 @@
 import { stripHtml } from 'string-strip-html'
 
-// WebsiteIssue descriptions are Quill HTML. string-strip-html decodes entities
+// WebsiteIssue descriptions are rich-text HTML. string-strip-html decodes entities
 // before stripping, so "fund &lt;$50M" becomes "fund <$50M" and then "<$50M"
 // is dropped as a malformed tag. Skip its decoding and decode the common
 // entities ourselves afterward (& last, so a literal "&amp;lt;" doesn't

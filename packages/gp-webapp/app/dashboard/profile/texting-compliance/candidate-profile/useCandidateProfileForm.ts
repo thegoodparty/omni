@@ -89,7 +89,7 @@ export const useCandidateProfileForm = ({
   // + red bio border) only surface once they've tried to submit.
   const [attemptedSubmit, setAttemptedSubmit] = useState(false)
   // `initialBio` must be captured exactly once and never change afterward.
-  // RichEditor re-pastes its content whenever `initialText` changes by value,
+  // RichEditor reloads its content whenever `initialText` changes by value,
   // so deriving it live from the query would clobber the user's in-progress
   // edits whenever a refetch lands (e.g. the post-submit `invalidateQueries`
   // or a window-focus refetch). `null` means "not seeded yet" so we defer

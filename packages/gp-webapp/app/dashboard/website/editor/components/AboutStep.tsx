@@ -1,3 +1,4 @@
+import { useId } from 'react'
 import Label from './Label'
 import IssuesForm from './IssuesForm'
 import H2 from '@shared/typography/H2'
@@ -42,6 +43,7 @@ export default function AboutStep({
   bioCharCount = 0,
   onBioCharCountChange,
 }: AboutStepProps): React.JSX.Element {
+  const bioLabelId = useId()
   const alertMessage =
     errors?.bio && errors?.issues
       ? 'Please complete Your Bio and add a Key Issue'
@@ -57,10 +59,11 @@ export default function AboutStep({
       {alertMessage && (
         <FilledErrorAlert className="mb-4">{alertMessage}</FilledErrorAlert>
       )}
-      <Label>
-        Your Bio <sup>*</sup>
+      <Label id={bioLabelId}>
+        Your Bio <sup aria-hidden="true">*</sup>
       </Label>
       <RichEditor
+        ariaLabelledBy={bioLabelId}
         initialText={initialBio}
         onChangeCallback={(content) => {
           onBioChange(content)
