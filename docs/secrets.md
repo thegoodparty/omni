@@ -162,6 +162,58 @@ Do everything except the value write, in one PR.
 Rotating is the same minus the code: the key already exists, so it is only the
 handoff step. Removing is the code change plus a handoff to delete the key.
 
+### gp-api Postgres rotation
+
+`DB_PASSWORD` goes with the primary host, user, and database in the task
+definition. `ELECTION_DATABASE_URL` supplies those details and the credential
+for the separate election database. A healthy task can still be using a session
+opened before rotation; health checks and the deploy's secret-key presence
+check do not prove that new connections can authenticate.
+
+1. Rehearse the cutover and recovery with synthetic credentials and disposable
+   Postgres. Have the database and release owners review the intended endpoints,
+   database names, roles, migration and runtime grants, and other clients that
+   share the login. Prefer an overlapping candidate login when approved and
+   supported. Today the primary `DB_USER` comes from the cluster's master
+   username; staging a separate login needs a task configuration change.
+   An in-place password change cannot keep both passwords valid; plan for
+   the gap before touching a shared environment.
+2. With the owners' approval, use ECS to start one **standalone** task from the
+   exact candidate task definition revision and image, with the service's
+   roles, subnets, and security groups. Override only the gp-api container's
+   command to `["check-db-credentials"]`. Do not put credentials in command or
+   environment overrides. The task uses the existing ECS secret injection.
+   The release train does not yet stage a candidate revision separately from
+   the service update. Before using this as a gate, release owners need to
+   approve how the train stages the candidate and deploys the tested revision.
+3. Require exit `0` from that container and a `passed` line for both `primary`
+   and `election`. The check uses a new, unpooled Postgres connection per
+   database, verifies the connected database and authenticated login, and
+   exits without running migrations, starting workers, or taking traffic. It
+   does not verify object grants or catch a valid election URL aimed at the
+   wrong environment; confirm the intended destination as part of review.
+   The probe allows 15 seconds per database. Missing results, timeouts, and
+   nonzero exits all block cutover.
+4. Repeat after any change to the candidate definition, DB login, or secret
+   version. ECS injects the current version at each launch unless the task
+   definition pins a version. Record the tested task revision, image digest, and
+   secret version metadata without values. Owners must either hold the DB login
+   and secret version fixed from probe start through rollout or approve a design
+   that pins the tested secret version and keeps its DB login valid.
+5. Roll out through the [release train](deployment.md#the-release-train-releaseyml).
+   Verify the intended revision is serving, replacements are healthy, and
+   primary and election-backed requests work. Keep an overlapping login
+   valid until prior tasks have drained and other consumers have switched.
+
+If the probe fails, keep the service on its serving revision and have the
+owners correct the candidate pairing before rechecking. If an in-place change
+has already broken fresh connections, the DB and secret owners must restore a
+matching login and secret version with an uncompromised credential. Changing
+the secret alone does not change the database password or refresh a running
+container. If an ECS update already landed, inspect which revision is actually
+serving and recover through the current release train with a verified credential
+pairing. gp-api has automatic ECS rollback disabled.
+
 ### The one step that needs an admin
 
 Writing the value. Post this in `#devs-only`, one message:
