@@ -6,7 +6,11 @@ import type { PersonOutput } from '@/contacts/schemas/person.schema'
 import { ContactsService } from '@/contacts/services/contacts.service'
 import { VoterQueryService } from '@/peopleDb/services/voterQuery.service'
 import { appEnvOverrides } from '@/shared/test-utils/appEnvOverrides'
-import { BadGatewayException } from '@nestjs/common'
+import {
+  BadGatewayException,
+  GatewayTimeoutException,
+  InternalServerErrorException,
+} from '@nestjs/common'
 import { AxiosError, AxiosHeaders } from 'axios'
 import { subMinutes } from 'date-fns'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -17,6 +21,7 @@ import {
   P2pSmsSettleState,
 } from '../../../generated/prisma'
 import { calcTextAmountInCents } from '../../../shared/util/textPricing.util'
+import { VOTER_QUERY_TIMEOUT_ERROR_CODE } from '@/shared/constants/voterData.consts'
 import { P2pPhoneListUploadService } from './p2pPhoneListUpload.service'
 import { PeerlyHttpService } from './peerlyHttp.service'
 import { PeerlyPhoneListService } from './peerlyPhoneList.service'
@@ -876,6 +881,26 @@ describe('a person added to the texting opt-out list', () => {
 })
 
 describe('POST /v1/p2p/phone-list/count', () => {
+  const voterTimeout = () =>
+    new GatewayTimeoutException({
+      message:
+        'The voter query took too long to run. Narrow the audience and try again.',
+      errorCode: VOTER_QUERY_TIMEOUT_ERROR_CODE,
+    })
+
+  const emptyPage = (totalResults: number) =>
+    ({
+      people: [],
+      pagination: {
+        totalResults,
+        currentPage: 1,
+        pageSize: 1,
+        totalPages: totalResults,
+        hasNextPage: totalResults > 1,
+        hasPreviousPage: false,
+      },
+    }) as never
+
   beforeEach(() => {
     stubDistrict()
   })
@@ -899,6 +924,66 @@ describe('POST /v1/p2p/phone-list/count', () => {
       distinctGeoTargetableCellPhone: true,
     })
   })
+
+  it('retries once on a voter-query timeout and returns the count', async () => {
+    await seedWinCampaign()
+    const findPeople = vi
+      .spyOn(service.app.get(VoterQueryService), 'findPeople')
+      .mockReset()
+      .mockRejectedValueOnce(voterTimeout())
+      .mockResolvedValueOnce(emptyPage(2))
+
+    const result = await service.client.post(
+      '/v1/p2p/phone-list/count',
+      {},
+      { headers: { [ORG_SLUG_HEADER]: WIN_SLUG } },
+    )
+
+    expect(result.status).toBe(201)
+    expect(result.data).toEqual({ count: 2 })
+    expect(findPeople).toHaveBeenCalledTimes(2)
+  })
+
+  it('returns the 504 with VOTER_QUERY_TIMEOUT when both attempts time out', async () => {
+    await seedWinCampaign()
+    const findPeople = vi
+      .spyOn(service.app.get(VoterQueryService), 'findPeople')
+      .mockReset()
+      .mockRejectedValue(voterTimeout())
+
+    const result = await service.client.post(
+      '/v1/p2p/phone-list/count',
+      {},
+      { headers: { [ORG_SLUG_HEADER]: WIN_SLUG } },
+    )
+
+    expect(result.status).toBe(504)
+    expect(result.data.errorCode).toBe(VOTER_QUERY_TIMEOUT_ERROR_CODE)
+    expect(findPeople).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([
+    ['a 502', () => new BadGatewayException('warehouse unreachable'), 502],
+    ['a 500', () => new InternalServerErrorException('boom'), 500],
+  ])(
+    'fails immediately on %s without retrying',
+    async (_label, makeError, status) => {
+      await seedWinCampaign()
+      const findPeople = vi
+        .spyOn(service.app.get(VoterQueryService), 'findPeople')
+        .mockReset()
+        .mockRejectedValueOnce(makeError())
+
+      const result = await service.client.post(
+        '/v1/p2p/phone-list/count',
+        {},
+        { headers: { [ORG_SLUG_HEADER]: WIN_SLUG } },
+      )
+
+      expect(result.status).toBe(status)
+      expect(findPeople).toHaveBeenCalledTimes(1)
+    },
+  )
 
   it('400s a list another organization owns', async () => {
     await seedWinCampaign()

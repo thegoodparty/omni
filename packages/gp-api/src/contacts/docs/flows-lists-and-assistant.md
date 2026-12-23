@@ -75,7 +75,9 @@ the list: it is one warehouse count over the same filter, `hasCellPhone`
 forced, the same opt-out scrub excluded, counting distinct cell numbers of
 people with a state, city and zip (`distinctGeoTargetableCellPhone` on
 `buildCountSql`, mirroring `hasGeoTargetableAddress` and the dedupe above).
-Change one side and change the other.
+Change one side and change the other. A `VOTER_QUERY_TIMEOUT` 504 from the
+10-second inline voter-read wait is retried once, like the phone-banking live
+refresh, before the 504 is returned; the count is never served stale.
 `docs/adr/2026-12-10-text-audience-count-is-a-distinct-phone-count.md`.
 
 **The audience cap is checked BEFORE the resolution, not during it.**
