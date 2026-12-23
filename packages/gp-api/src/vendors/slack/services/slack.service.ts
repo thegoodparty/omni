@@ -1,7 +1,4 @@
-import { HttpService } from '@nestjs/axios'
 import { Injectable, InternalServerErrorException } from '@nestjs/common'
-import { Headers, MimeTypes } from 'http-constants-ts'
-import { lastValueFrom } from 'rxjs'
 import { SLACK_CHANNEL_IDS } from '../slackService.config'
 import {
   FormattedSlackMessageArgs,
@@ -18,15 +15,10 @@ import { resolveEnvVar } from '../../../shared/env/env'
 const { WEBAPP_ROOT_URL } = process.env
 
 const SLACK_NOT_CONFIGURED_MESSAGE =
-  'Slack notifications are disabled: set SLACK_APP_ID and SLACK_APP_BOT_TOKEN'
+  'Slack notifications are disabled: set SLACK_APP_BOT_TOKEN'
 
-const slackAppId = resolveEnvVar('SLACK_APP_ID')
 const slackBotToken = resolveEnvVar('SLACK_APP_BOT_TOKEN')
-const slackConfigured = slackAppId.configured && slackBotToken.configured
-// In the disabled case the empty strings only keep these always-assigned;
-// callers touching `client` directly must check `isConfigured` first, since
-// an empty-token WebClient fires real requests that fail with invalid_auth.
-const slackAppIdValue = slackAppId.configured ? slackAppId.value : ''
+const slackConfigured = slackBotToken.configured
 
 // TODO: Replace w/ this: https://tools.slack.dev/node-slack-sdk/web-api 🤦‍♂️
 //  or better yet, this: https://www.npmjs.com/package/nestjs-slack
@@ -35,11 +27,12 @@ export class SlackService {
   public client: WebClient
   public readonly isConfigured = slackConfigured
 
-  constructor(
-    private readonly httpService: HttpService,
-    private readonly logger: PinoLogger,
-  ) {
+  constructor(private readonly logger: PinoLogger) {
     this.logger.setContext(SlackService.name)
+    // In the disabled case the empty string only keeps the client
+    // always-assigned; callers touching `client` directly must check
+    // `isConfigured` first, since an empty-token WebClient fires real requests
+    // that fail with invalid_auth.
     this.client = new WebClient(
       slackBotToken.configured ? slackBotToken.value : '',
     )
@@ -52,8 +45,7 @@ export class SlackService {
     // Slack channel config indexed by enum — Record index signature returns string | undefined
     // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
     const channelConfig = SLACK_CHANNEL_IDS[channel] as
-      | { channelId: string; channelToken: string; apiChannelId?: never }
-      | { apiChannelId: string | undefined; channelId?: never }
+      | { apiChannelId: string | undefined }
       | undefined
     if (!channelConfig) {
       throw new InternalServerErrorException(
@@ -65,45 +57,20 @@ export class SlackService {
   }
 
   async message(message: SlackMessage, channel: SlackChannel) {
-    // Matches the existing missing-apiChannelId contract below: resolve
-    // undefined and warn rather than throw, so callers' once-only claims
-    // (e.g. the nightly report's vendor escalations) roll back and retry.
+    // Resolve undefined and warn rather than throw, so callers' once-only
+    // claims (e.g. the nightly report's vendor escalations) roll back and
+    // retry.
     if (!slackConfigured) {
       this.logger.warn({ msg: SLACK_NOT_CONFIGURED_MESSAGE, channel })
       return undefined
     }
     const channelConfig = this.getChannelConfig(channel)
-    if ('apiChannelId' in channelConfig) {
-      return this.postViaWebApi(message, channelConfig.apiChannelId, channel)
-    }
-    const { channelId, channelToken } = channelConfig
-
-    try {
-      const { data } = (await lastValueFrom(
-        this.httpService.post(
-          `https://hooks.slack.com/services/${slackAppIdValue}/${channelId}/${channelToken}`,
-          message,
-          {
-            headers: {
-              [Headers.CONTENT_TYPE]: MimeTypes.APPLICATION_JSON,
-            },
-          },
-        ),
-      )) as { data: string }
-      return data
-    } catch (e: unknown) {
-      this.logger.warn({
-        msg: 'Failed to send slack message',
-        channel,
-        err: serializeError(e),
-      })
-      return undefined
-    }
+    return this.postViaWebApi(message, channelConfig.apiChannelId, channel)
   }
 
-  // Same failure contract as the webhook path: resolve undefined instead of
-  // throwing, so callers' once-only claims (e.g. the nightly report's vendor
-  // escalations) roll back and retry the next night.
+  // Same failure contract as the missing-token case: resolve undefined instead
+  // of throwing, so callers' once-only claims (e.g. the nightly report's
+  // vendor escalations) roll back and retry the next night.
   private async postViaWebApi(
     message: SlackMessage,
     apiChannelId: string | undefined,

@@ -187,13 +187,12 @@ travels with it instead of being retyped, and posts to the existing
 env var is `undefined` until it is configured in three environments, and the
 preview smoke test then fails for a reason that looks nothing like its cause.
 
-**Every gp-api post to `#tevyn-api` goes through the bot Web API.**
-`SlackChannel.botTevynApi` is an `apiChannelId` channel, so
-`SlackService.message` sends with `chat.postMessage` and the hand-off post
-uploads with `filesUploadV2`, both as the goodparty app, which is a member.
-`SLACK_BOT_TEVYN_API_CHANNEL_ID` holds the real channel id (`C…`). Don't put
-it back on a webhook pair: a webhook URL needs a `B…` id, and a webhook post
-that fails is dropped with only a warning.
+**Every gp-api Slack post goes through the bot Web API.**
+`SlackService.message` sends with `chat.postMessage` as the goodparty app,
+which must be a member of the channel; the hand-off post also uploads with
+`filesUploadV2`. Every `SLACK_*_CHANNEL_ID` holds a real channel id (`C…`), not
+a webhook `B…` id: `chat.postMessage` rejects a webhook id as `channel_not_found`,
+and a post that fails is dropped with only a warning.
 
 **An agent wave's post carries a fenced block** (`outreachId`, `sendAt`,
 `timeZone`, `mode`, `handler`, `env`, `repliesKey`) the swarm reads to schedule

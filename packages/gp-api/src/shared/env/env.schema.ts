@@ -100,13 +100,8 @@ export const ENV_VAR_CONTRACT: Record<string, EnvVarSpec> = {
 
   GOOGLE_API_KEY: { tier: 'degradable', feature: 'google-services' },
 
-  SLACK_APP_ID: { tier: 'degradable', feature: 'slack-notifications' },
   SLACK_APP_BOT_TOKEN: { tier: 'degradable', feature: 'slack-notifications' },
   SLACK_BOT_DEV_CHANNEL_ID: {
-    tier: 'degradable',
-    feature: 'slack-notifications',
-  },
-  SLACK_BOT_DEV_CHANNEL_TOKEN: {
     tier: 'degradable',
     feature: 'slack-notifications',
   },
@@ -114,15 +109,7 @@ export const ENV_VAR_CONTRACT: Record<string, EnvVarSpec> = {
     tier: 'degradable',
     feature: 'slack-notifications',
   },
-  SLACK_BOT_POLITICS_CHANNEL_TOKEN: {
-    tier: 'degradable',
-    feature: 'slack-notifications',
-  },
   SLACK_BOT_FEEDBACK_CHANNEL_ID: {
-    tier: 'degradable',
-    feature: 'slack-notifications',
-  },
-  SLACK_BOT_FEEDBACK_CHANNEL_TOKEN: {
     tier: 'degradable',
     feature: 'slack-notifications',
   },
@@ -130,15 +117,7 @@ export const ENV_VAR_CONTRACT: Record<string, EnvVarSpec> = {
     tier: 'degradable',
     feature: 'slack-notifications',
   },
-  SLACK_USER_FEEDBACK_CHANNEL_TOKEN: {
-    tier: 'degradable',
-    feature: 'slack-notifications',
-  },
   SLACK_BOT_10DLC_COMPLIANCE_CHANNEL_ID: {
-    tier: 'degradable',
-    feature: 'slack-notifications',
-  },
-  SLACK_BOT_10DLC_COMPLIANCE_CHANNEL_TOKEN: {
     tier: 'degradable',
     feature: 'slack-notifications',
   },
@@ -147,10 +126,6 @@ export const ENV_VAR_CONTRACT: Record<string, EnvVarSpec> = {
     feature: 'slack-notifications',
   },
   SLACK_CAS_CLICKUP_TASKS_CHANNEL_ID: {
-    tier: 'degradable',
-    feature: 'slack-notifications',
-  },
-  SLACK_CAS_CLICKUP_TASKS_CHANNEL_TOKEN: {
     tier: 'degradable',
     feature: 'slack-notifications',
   },

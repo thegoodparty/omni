@@ -126,7 +126,7 @@ describe('findPlaceholderFeatures', () => {
       feature: 'ai-chat',
       placeholder: 'your-anthropic-key',
     },
-    SLACK_APP_ID: { tier: 'degradable', feature: 'slack-notifications' },
+    SLACK_APP_BOT_TOKEN: { tier: 'degradable', feature: 'slack-notifications' },
     NODE_ENV: { tier: 'optional', placeholder: 'development' },
   }
 
@@ -134,7 +134,7 @@ describe('findPlaceholderFeatures', () => {
     expect(
       findPlaceholderFeatures(contract, {
         ANTHROPIC_API_KEY: 'your-anthropic-key',
-        SLACK_APP_ID: '',
+        SLACK_APP_BOT_TOKEN: '',
         NODE_ENV: 'development',
       }),
     ).toEqual(['ai-chat (ANTHROPIC_API_KEY)'])
