@@ -51,7 +51,9 @@ const verifyProCheckout = async (page: Page, inbound: boolean) => {
     timeout: 60_000,
   })
   await expect(
-    page.getByText("Let's gather a few things to unlock Pro"),
+    page.getByRole('heading', {
+      name: "Let's gather a few things to unlock Pro",
+    }),
   ).toBeVisible()
   // The overview names the verification details gathered before payment.
   await expect(page.getByText('Your filing details')).toBeVisible()
@@ -232,7 +234,9 @@ const verifyProCheckout = async (page: Page, inbound: boolean) => {
   await page.waitForURL(/\/dashboard\/pro-upgrade\/success/, {
     timeout: 60_000,
   })
-  await expect(page.getByText('Welcome to Pro')).toBeVisible()
+  await expect(
+    page.getByRole('heading', { name: 'Welcome to Pro' }),
+  ).toBeVisible()
   await expect(
     page.getByText('Your campaign has been submitted for verification.'),
   ).toBeVisible({ timeout: 30_000 })
