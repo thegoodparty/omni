@@ -107,7 +107,7 @@ export const test = base.extend<
             })
             return
           }
-          const response = await route.fetch()
+          const response = await route.fetch({ maxRetries: 2 })
           const body = await response.body()
           stats.networkRequests += 1
           stats.networkBytes += body.length
