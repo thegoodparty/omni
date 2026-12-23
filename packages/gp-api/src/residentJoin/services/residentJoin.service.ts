@@ -189,6 +189,8 @@ export class ResidentJoinService extends createPrismaBase(
       // @@id([civicPanelId, userId]) keeps one row; read back the winner
       // rather than erroring, so the response is always the persisted row and
       // never the request.
+      // The winner may be a join that carried no consent, so fill an empty
+      // stamp here too.
       if (!isUniqueConstraintError(err)) throw err
       await this.model.findUniqueOrThrow({
         where: {
@@ -196,6 +198,16 @@ export class ResidentJoinService extends createPrismaBase(
         },
         select: { userId: true },
       })
+      if (consent) {
+        await this.model.updateMany({
+          where: {
+            civicPanelId: panelId,
+            userId: user.id,
+            consentAcceptedAt: null,
+          },
+          data: consent,
+        })
+      }
       return { office, role: OrganizationRole.resident, alreadyMember: true }
     }
   }

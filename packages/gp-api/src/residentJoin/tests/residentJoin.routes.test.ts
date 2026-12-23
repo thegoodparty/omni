@@ -7,6 +7,7 @@ import {
   OrganizationRole,
 } from '../../generated/prisma'
 import { FeaturesService } from '@/features/services/features.service'
+import { ResidentJoinService } from '../services/residentJoin.service'
 import { SERVE_CIVIC_PANEL_SIGN_UP_FLAG } from '@goodparty_org/contracts'
 
 const service = useTestService()
@@ -377,6 +378,23 @@ describe('POST /v1/resident-join', () => {
     expect(first?.consentVersion).toBe('join-v1')
     expect(second?.consentVersion).toBe('join-v1')
     expect(second?.consentAcceptedAt).toEqual(first?.consentAcceptedAt)
+  })
+
+  it('keeps the form consent when a join without it wins the insert race', async () => {
+    pinFlag(true)
+    const office = await seedOffice()
+    await addSeat(office, service.user.id)
+    const joins = service.app.get(ResidentJoinService)
+    vi.spyOn(joins.model, 'findUnique').mockResolvedValueOnce(null)
+
+    const res = await service.client.post('/v1/resident-join', {
+      officeSlug: office.slug,
+      consentVersion: 'join-v1',
+    })
+
+    expect(res.status).toBe(200)
+    const [seat] = await seatsFor(office.slug)
+    expect(seat?.consentVersion).toBe('join-v1')
   })
 
   // Transitional: an old task can write a legacy `resident` row during the
