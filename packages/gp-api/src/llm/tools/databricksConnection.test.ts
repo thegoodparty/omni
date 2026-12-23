@@ -7,11 +7,11 @@ const KEYS = [
   'DATABRICKS_CLIENT_ID',
   'DATABRICKS_CLIENT_SECRET',
   'DATABRICKS_API_KEY',
-  'WIN_DATABRICKS_SERVER_HOSTNAME',
-  'WIN_DATABRICKS_HTTP_PATH',
-  'WIN_DATABRICKS_CLIENT_ID',
-  'WIN_DATABRICKS_CLIENT_SECRET',
-  'WIN_DATABRICKS_API_KEY',
+  'OTHER_DATABRICKS_SERVER_HOSTNAME',
+  'OTHER_DATABRICKS_HTTP_PATH',
+  'OTHER_DATABRICKS_CLIENT_ID',
+  'OTHER_DATABRICKS_CLIENT_SECRET',
+  'OTHER_DATABRICKS_API_KEY',
 ] as const
 
 const saved: Record<string, string | undefined> = {}
@@ -109,17 +109,17 @@ describe('resolveDatabricksConnection', () => {
     process.env.DATABRICKS_SERVER_HOSTNAME = 'serve-host'
     process.env.DATABRICKS_HTTP_PATH = '/sql/1.0/warehouses/serve'
     process.env.DATABRICKS_API_KEY = 'serve-pat'
-    process.env.WIN_DATABRICKS_SERVER_HOSTNAME = 'win-host'
-    process.env.WIN_DATABRICKS_HTTP_PATH = '/sql/1.0/warehouses/win'
-    process.env.WIN_DATABRICKS_CLIENT_ID = 'win-id'
-    process.env.WIN_DATABRICKS_CLIENT_SECRET = 'win-secret'
+    process.env.OTHER_DATABRICKS_SERVER_HOSTNAME = 'other-host'
+    process.env.OTHER_DATABRICKS_HTTP_PATH = '/sql/1.0/warehouses/other'
+    process.env.OTHER_DATABRICKS_CLIENT_ID = 'other-id'
+    process.env.OTHER_DATABRICKS_CLIENT_SECRET = 'other-secret'
 
-    expect(resolveDatabricksConnection('WIN_DATABRICKS_')).toEqual({
-      hostname: 'win-host',
-      httpPath: '/sql/1.0/warehouses/win',
+    expect(resolveDatabricksConnection('OTHER_DATABRICKS_')).toEqual({
+      hostname: 'other-host',
+      httpPath: '/sql/1.0/warehouses/other',
       accessToken: undefined,
-      oauthClientId: 'win-id',
-      oauthClientSecret: 'win-secret',
+      oauthClientId: 'other-id',
+      oauthClientSecret: 'other-secret',
     })
   })
 
@@ -128,6 +128,6 @@ describe('resolveDatabricksConnection', () => {
     process.env.DATABRICKS_HTTP_PATH = '/sql/1.0/warehouses/serve'
     process.env.DATABRICKS_API_KEY = 'serve-pat'
 
-    expect(resolveDatabricksConnection('WIN_DATABRICKS_')).toBeNull()
+    expect(resolveDatabricksConnection('OTHER_DATABRICKS_')).toBeNull()
   })
 })
