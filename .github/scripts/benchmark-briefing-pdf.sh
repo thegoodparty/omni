@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-: "${RUNNER_TEMP:?}" "${RESULTS:?}"
+: "${RUNNER_TEMP:?}" "${RESULTS:?}" "${BENCHMARK_BASE:?}"
 [[ "$(uname -sm)" == 'Linux x86_64' && "$(nproc)" -ge 4 ]]
 root=/sys/fs/cgroup
 grep -qw cpu "$root/cgroup.subtree_control"
@@ -55,7 +55,7 @@ export OMNI_TEST_POSTGRES_URL="postgresql://test_user:test_password@127.0.0.1:$p
 unset GITHUB_STEP_SUMMARY
 replay=packages/gp-api/scripts/event-loop-replay.mjs
 
-jq -n --arg commit "$(git rev-parse HEAD)" --arg base "$(git rev-parse HEAD^)" \
+jq -n --arg commit "$(git rev-parse HEAD)" --arg base "$BENCHMARK_BASE" \
   --arg node "$(node --version)" --arg kernel "$(uname -r)" --argjson runnerCpus "$(nproc)" \
   --arg cpuModel "$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2 | xargs)" \
   '{commit:$commit,base:$base,node:$node,kernel:$kernel,runnerCpus:$runnerCpus,cpuModel:$cpuModel,

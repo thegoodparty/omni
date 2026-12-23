@@ -26,10 +26,11 @@ jobs:
       - name: Compare CPU budgets on the same runner
         env:
           RESULTS: ${{ runner.temp }}/pdf-cpu-benchmark
+          BENCHMARK_BASE: 155f7bf06fcb9b766aafd4e31665f6ff0b03dd73
         run: bash .github/scripts/benchmark-briefing-pdf.sh
       - name: Retain benchmark measurements
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b68c6f43607fa02 # v4
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: pdf-cpu-benchmark-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/pdf-cpu-benchmark/*.json
