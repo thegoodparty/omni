@@ -1,8 +1,8 @@
 # Analytics event-health log (DATA-1952)
 
-Longitudinal history. `analytics_event_health.py` writes one dated section per run, newest
-at the top (below this header), so a flag can be tracked across passes: active ->
-anomaly-flagged -> dormant, with the first appearance of a divergence visible. See
+Recent runs. `analytics_event_health.py` writes one dated section per run, newest at the
+top (below this header), and keeps the last eight, so a flag can be tracked across passes:
+active -> anomaly-flagged -> dormant. Older runs are in this file's git history. See
 `books/monitor-analytics-event-health.md` for how to read and act on each section.
 
 ## Status legend

@@ -2307,3 +2307,19 @@ def test_select_candidates_judges_fresh_gaps_before_standing_low_value_ones():
             {"id": "z", "surface_type": "wizard_stage"}]
     prior = {"a": {"disposition": "new", "value": "low"}}
     assert [g["id"] for g in ig.select_candidates(gaps, prior, limit=1)] == ["z"]
+
+
+def test_prepend_log_keeps_only_the_newest_runs(tmp_path):
+    p = tmp_path / "log.md"
+    p.write_text("## 2026-07-06\n\nb\n\n## 2026-06-29\n\na\n\n## 2026-06-22\n\noldest\n")
+    ig.prepend_log(p, "## 2026-07-13\n\nnewest\n", keep_runs=2)
+    assert p.read_text() == "## 2026-07-13\n\nnewest\n\n## 2026-07-06\n\nb\n"
+
+
+def test_prepend_log_default_bound(tmp_path):
+    p = tmp_path / "log.md"
+    p.write_text("".join(f"## 2026-01-{d:02d}\n\nrun\n\n" for d in range(20, 0, -1)))
+    ig.prepend_log(p, "## 2026-02-01\n\nnewest\n")
+    dated = [ln for ln in p.read_text().splitlines() if ln.startswith("## 2026-")]
+    assert len(dated) == ig.LOG_KEEP_RUNS
+    assert dated[0] == "## 2026-02-01"

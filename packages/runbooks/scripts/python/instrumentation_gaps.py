@@ -58,6 +58,8 @@ CONFIG_PATH = HERE / "instrumentation_gaps_config.yaml"
 WATCHLIST_PATH = HERE / "monitored_events.yaml"
 DEFAULT_STATE = DATA_DIR / "instrumentation_gaps.json"
 DEFAULT_LOG = DATA_DIR / "instrumentation-gaps-log.md"
+# Older runs stay in git history; the committed log is a recent window, not an archive (DATA-2292).
+LOG_KEEP_RUNS = 8
 # Run-level counters, deliberately a sibling of DEFAULT_STATE rather than a key inside it:
 # that file is a flat map keyed by gap id and load_state rejects anything else. Same shape of
 # small companion file as amplitude_event_provenance_state.json.
@@ -1472,14 +1474,18 @@ def apply_seed_dispositions(
     return out, applied
 
 
-def prepend_log(log_path: Path, section: str) -> None:
+def prepend_log(log_path: Path, section: str, keep_runs: int = LOG_KEEP_RUNS) -> None:
     log_path.parent.mkdir(parents=True, exist_ok=True)
     existing = log_path.read_text() if log_path.exists() else ""
     match = re.search(r"^## \d{4}-\d{2}-\d{2}$", existing, re.MULTILINE)
     if match:
-        log_path.write_text(existing[: match.start()] + section + "\n" + existing[match.start():])
+        text = existing[: match.start()] + section + "\n" + existing[match.start():]
     else:
-        log_path.write_text(existing + ("\n" if existing else "") + section)
+        text = existing + ("\n" if existing else "") + section
+    runs = list(re.finditer(r"^## \d{4}-\d{2}-\d{2}$", text, re.MULTILINE))
+    if len(runs) > keep_runs:
+        text = text[: runs[keep_runs].start()].rstrip("\n") + "\n"
+    log_path.write_text(text)
 
 
 def main(argv: Sequence[str] | None = None) -> int:

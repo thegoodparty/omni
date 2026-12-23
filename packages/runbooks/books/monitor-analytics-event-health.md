@@ -1,7 +1,7 @@
 Reconcile every Amplitude event across three axes (declared intent, code presence, firing
 volume), classify each against the analytics-event-change SOP status model, detect
 firing-volume anomalies, track description-metadata completeness, and append a
-severity-ranked digest to a longitudinal log. Then investigate the loud flags in code,
+severity-ranked digest to a log of recent runs. Then investigate the loud flags in code,
 heal the watchlist, and hand metadata fixes to the event-metadata skill.
 
 Source of truth for the lifecycle model: the Analytics event change SOP (ClickUp doc
@@ -110,8 +110,8 @@ uv run analytics_event_health.py --no-log
 ```
 
 Prints the dated digest section, inserts it newest-first at the top of
-`instrumentation_data/analytics-event-health-log.md` (the growing longitudinal history,
-below the header), and writes `analytics_event_health_state.json` (the flagged set, for
+`instrumentation_data/analytics-event-health-log.md` (below the header; it keeps the last
+eight runs, about four weeks, and older runs live in its git history), and writes `analytics_event_health_state.json` (the flagged set, for
 next run's changes-since-last-run diff, plus the OKR latch records — their sticky
 pre-break reference survives only there). Useful flags:
 
@@ -269,8 +269,9 @@ Set as constants at the top of `analytics_event_health.py`:
 
 ## Output
 
-The committed durable artifacts are the longitudinal log and the diff state. The full JSON
-report (`--json`) and the remediation payloads are gitignored transients. Route rank-1/2
+The committed durable artifacts are the run log and the diff state. The full JSON
+report (`--json`) and the remediation payloads are gitignored transients. The report runs to
+hundreds of KB: query it with `jq` or Python, never load it whole into an agent's context. Route rank-1/2
 flags + their stage-2 verdicts to Eng/PM.
 
 ### How to read the digest
@@ -282,9 +283,9 @@ counting it as twenty-two made a week's queue look unworkable when it was eight 
 calls. Events elevated as OKR-adjacent are named on the cause line as well, so one is never
 legible only as part of a count.
 
-**Per-event detail** is the same flags, one row each, folded into a `<details>` block. This
-file is the longitudinal record, so every row a pass produced stays in it and a flag can
-still be traced across weeks.
+**Per-event detail** is the same flags, one row each, folded into a `<details>` block. The log
+keeps every row for its last eight runs, so a flag can be traced across about four weeks;
+for anything older, read the file's git history.
 
 A cause cannot be dismissed. It clears when it stops applying: the events are retired in
 Govern, re-pointed, or unwatched.
