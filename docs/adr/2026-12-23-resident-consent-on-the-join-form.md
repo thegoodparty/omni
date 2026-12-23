@@ -3,7 +3,7 @@ title: Residents agree to hear from the office on the join form, and never see a
 status: active
 decided_by: [agent]
 date: 2026-12-23
-code: ['#TBD']
+code: ['#4738']
 scope:
   - packages/gp-api/src/residentJoin/**
   - packages/contracts/src/residentJoin/**
