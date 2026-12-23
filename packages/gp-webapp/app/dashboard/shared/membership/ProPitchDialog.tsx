@@ -258,7 +258,7 @@ export const ProPitchDialog = ({
               the wrapped lines needs the sm: breakpoint spelled out too. */}
           <DialogHeader className="items-center gap-3 text-center sm:text-center">
             {planPitch.enabled && planPitch.plan === 'team' ? (
-              <TeamBadge size="large" className="h-[30px] w-[85px]" />
+              <TeamBadge size="large" className="h-[39px] w-[111px]" />
             ) : (
               <ProBadge size="large" className="h-[30px] w-[66px]" />
             )}
