@@ -8,6 +8,8 @@ exports[`renderEmailTemplate > photo_letter > renders the fixed letter 1`] = `
 
 Hi{{#if first_name}} {{first_name}}{{/if}}, I’m running for City Council because Maplewood’s roads have waited long enough. I’ll be knocking on doors this month and I’d love to hear what matters to you.
 
+
+
 Reply and tell me which street needs work first. I read every message, and I’ll walk it myself before the next town meeting.
 
 Volunteer with Dana https://example.org/dana-ortiz/volunteer
@@ -35,6 +37,8 @@ exports[`renderEmailTemplate > photo_letter > renders the fixed letter 2`] = `
   "text": "Two decisions coming to the council
 
 Hi{{#if first_name}} {{first_name}}{{/if}}, at our December 8 meeting the city engineer presents the Maple Ave traffic calming study, and we decide on building the Lincoln Park splash pad. I’d love to hear what you think before then.
+
+
 
 The meeting starts at 7:00 PM at City Hall, 200 Main St, and public comment comes right after the consent agenda. If you can’t come, reply to this email and I’ll share your view with the council.
 

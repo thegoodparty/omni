@@ -5,10 +5,8 @@ export type Route = { method: string; path: string; endpoint: string }
 
 // What an `@All()` handler actually answers on. Nest maps RequestMethod.ALL
 // onto the adapter's `all()` (REQUEST_METHOD_MAP in
-// @nestjs/core/helpers/router-method-factory.js), and fastify 5.8.5 fans `all()`
-// out over its eight supported methods — `printRoutes()` on a bare instance
-// carrying one `app.all('/probe', ...)` reports
-// `/probe (GET, HEAD, TRACE, DELETE, OPTIONS, PATCH, PUT, POST)`.
+// @nestjs/core/helpers/router-method-factory.js). The list below follows the
+// methods Fastify registers for `all()`, including QUERY as of Fastify 5.12.10.
 //
 // Written out rather than read from fastify because nothing exports it:
 // `supportedMethods` is module-private and `require('fastify').supportedMethods`
@@ -22,6 +20,7 @@ export const ALL_METHODS = [
   'DELETE',
   'OPTIONS',
   'PATCH',
+  'QUERY',
   'PUT',
   'POST',
 ] as const
