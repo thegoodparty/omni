@@ -225,3 +225,10 @@ landing page; the onboarding is one page with a `SETUP_STEPS` stepper —
 phone-verification, then address-and-consent, then the match — and the shell
 is under `app/resident/`); the product map entry is gp-api's
 `product-knowledge/productMap.ts`.
+
+Every resident page renders inside `ResidentFrame` (`app/join/ResidentFrame.tsx`):
+the official's photo, name and office in the header, and a bottom bar with the
+step's actions and "Powered by GoodParty.org". `officialAvatarUrl` on the office
+and panel responses is the owner's `User.avatar`, or null for initials.
+`/join/*` and `/resident/*` load no third-party scripts (ADR
+`2026-12-22-resident-pages-load-no-marketing-trackers.md`).

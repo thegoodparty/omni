@@ -6,6 +6,7 @@ import { serverRequest } from 'gpApi/server-request'
 import { getCurrentUserResidentPanels } from 'helpers/getCurrentUserResidentPanels'
 import pageMetaData from 'helpers/metadataHelper'
 import ResidentSetup from './ResidentSetup'
+import ResidentFrame from 'app/join/ResidentFrame'
 
 const meta = pageMetaData({
   title: 'Where do you live? | GoodParty.org',
@@ -82,6 +83,12 @@ export default async function ResidentSetupPage({
   // 404 is what the profile route answers the same caller.
   if (!panels.some((p) => p.officeSlug === officeSlug)) notFound()
 
+  const frameOffice = {
+    officialName: office.officialName,
+    officeName: office.officeName,
+    officialAvatarUrl: office.officialAvatarUrl,
+  }
+
   const existing = await serverRequest(
     'GET /v1/resident-join/profile',
     { officeSlug },
@@ -89,17 +96,14 @@ export default async function ResidentSetupPage({
   )
   if (!existing.ok) {
     return (
-      <div className="flex min-h-[calc(100vh-64px)] items-center justify-center bg-white px-6 py-12">
-        <div className="flex w-full max-w-[480px] flex-col gap-4">
-          <h1 className="text-[32px] leading-[44px] font-bold text-base-foreground font-outfit">
-            Where do you live?
-          </h1>
-          <p role="alert" className="text-sm text-destructive">
-            We couldn&rsquo;t load what you saved. Refresh the page to try
-            again.
-          </p>
-        </div>
-      </div>
+      <ResidentFrame office={frameOffice}>
+        <h1 className="text-2xl font-semibold text-foreground">
+          Where do you live?
+        </h1>
+        <p role="alert" className="text-sm text-destructive">
+          We couldn&rsquo;t load what you saved. Refresh the page to try again.
+        </p>
+      </ResidentFrame>
     )
   }
   const profile = existing.data.profile
@@ -110,6 +114,7 @@ export default async function ResidentSetupPage({
     <ResidentSetup
       officeSlug={officeSlug}
       officeName={office.officeName ?? 'your elected official'}
+      office={frameOffice}
       initialAddress={profile}
       initialStep={initialStep}
     />

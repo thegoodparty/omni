@@ -47,6 +47,7 @@ const seedOffice = async (options: OfficeOptions = {}) => {
           email: `${slug}@example.com`,
           firstName: 'Dana',
           lastName: 'Okafor',
+          avatar: 'https://assets.goodparty.org/test/dana.jpg',
         },
       })
     ).id
@@ -144,6 +145,7 @@ describe('GET /v1/resident-join', () => {
       officeSlug: slug,
       officeName: 'City Council',
       officialName: 'Dana Okafor',
+      officialAvatarUrl: 'https://assets.goodparty.org/test/dana.jpg',
     })
     expect(flag).toHaveBeenCalledWith({
       user: ownerId,
@@ -565,6 +567,7 @@ describe('GET /v1/resident-join/panels', () => {
         officeSlug: office.slug,
         officeName: 'City Council',
         officialName: 'Dana Okafor',
+        officialAvatarUrl: 'https://assets.goodparty.org/test/dana.jpg',
       },
     ])
     expect(asOther.status).toBe(200)

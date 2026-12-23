@@ -64,6 +64,7 @@ beforeEach(() => {
       officeSlug: SLUG,
       officeName: 'City Council',
       officialName: 'Dana Okafor',
+      officialAvatarUrl: null,
     },
   })
   getCurrentUserOrganizations.mockResolvedValue([])
@@ -72,6 +73,7 @@ beforeEach(() => {
       officeSlug: SLUG,
       officeName: 'City Council',
       officialName: 'Dana Okafor',
+      officialAvatarUrl: null,
     },
   ])
 })

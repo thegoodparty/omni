@@ -47,6 +47,7 @@ const office = {
   officeSlug: 'eo-city-council',
   officeName: 'City Council',
   officialName: 'Dana Okafor',
+  officialAvatarUrl: null,
 }
 
 const renderPage = async (): Promise<string | null> => {
@@ -80,12 +81,18 @@ describe('JoinLandingPage', () => {
   it('describes the panel without posting anything', async () => {
     await renderPage()
 
-    expect(screen.getByRole('heading')).toHaveTextContent(
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(
       'Share what matters to you',
     )
-    expect(
-      screen.getByText(/Dana Okafor represents City Council/),
-    ).toBeVisible()
+    // The official heads the page, so a resident can see who is asking.
+    expect(screen.getByTestId('resident-official')).toHaveTextContent(
+      'Dana Okafor',
+    )
+    expect(screen.getByText('City Council')).toBeVisible()
+    // What joining asks for is said before anything is asked.
+    expect(screen.getByTestId('join-shared')).toHaveTextContent(
+      'Your mobile number',
+    )
     expect(screen.getByTestId('join-start')).toBeVisible()
     // The only network call is the public lookup that names the office.
     expect(unAuthFetch).toHaveBeenCalledWith(
@@ -169,11 +176,9 @@ describe('JoinLandingPage', () => {
 
     await renderPage()
 
-    expect(
-      screen.getByText(
-        /Your elected official represents your elected official/,
-      ),
-    ).toBeVisible()
+    expect(screen.getByTestId('resident-official')).toHaveTextContent(
+      'Your elected official',
+    )
   })
 
   it('404s an office that is not open to sign-up', async () => {

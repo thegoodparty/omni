@@ -16,6 +16,9 @@ export const ResidentJoinOfficeSchema = z.object({
   officeName: z.string().nullable(),
   // The official's full name, as they sign their own posts.
   officialName: z.string().nullable(),
+  // The official's own profile photo, shown beside their name so a resident
+  // can see who is asking. Null when they never uploaded one.
+  officialAvatarUrl: z.string().nullable(),
 })
 export type ResidentJoinOffice = z.infer<typeof ResidentJoinOfficeSchema>
 
@@ -57,6 +60,7 @@ export const ResidentPanelSchema = z.object({
   officeSlug: z.string(),
   officeName: z.string().nullable(),
   officialName: z.string().nullable(),
+  officialAvatarUrl: z.string().nullable(),
 })
 export type ResidentPanel = z.infer<typeof ResidentPanelSchema>
 

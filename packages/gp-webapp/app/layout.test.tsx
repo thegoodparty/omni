@@ -49,11 +49,20 @@ const names = (node: ReactNode, out: string[] = []): string[] => {
   return out
 }
 
+const ids = (node: ReactNode, out: string[] = []): string[] => {
+  if (Array.isArray(node)) node.forEach((n) => ids(n, out))
+  else if (isValidElement<{ children?: ReactNode; id?: string }>(node)) {
+    if (node.props.id) out.push(node.props.id)
+    ids(node.props.children, out)
+  }
+  return out
+}
+
 const renderLayout = async (pathname: string) => {
   mockPathname.value = pathname
   const outer = await RootLayout({ children: <p>page</p> })
   const inner = (outer.type as (props: unknown) => ReactNode)(outer.props)
-  return { tree: outer, names: names(inner) }
+  return { tree: outer, names: names(inner), ids: ids(inner) }
 }
 
 describe('RootLayout', () => {
@@ -71,9 +80,25 @@ describe('RootLayout', () => {
   })
 
   it('still loads the trackers elsewhere', async () => {
-    const { names: used } = await renderLayout('/dashboard')
+    const { names: used, ids: scriptIds } = await renderLayout('/dashboard')
     expect(used).toEqual(
       expect.arrayContaining(['VwoScript', 'RouteTracker', 'PageWrapper']),
     )
+    expect(scriptIds).toContain('gtm')
+  })
+
+  // A resident's first contact with their official must not feed our
+  // marketing tools; the product events that measure the sign-up still run.
+  it('loads no marketing tracker or replay on resident pages', async () => {
+    for (const path of ['/join/eo-maplewood', '/resident/setup/eo-maplewood']) {
+      const { names: used, ids: scriptIds } = await renderLayout(path)
+      expect(used).not.toContain('VwoScript')
+      expect(used).not.toContain('AnalyticsSessionReplayMiddleware')
+      expect(scriptIds).not.toContain('gtm')
+      expect(scriptIds).not.toContain('hs-script-loader')
+      expect(used).toEqual(
+        expect.arrayContaining(['RouteTracker', 'PageWrapper']),
+      )
+    }
   })
 })

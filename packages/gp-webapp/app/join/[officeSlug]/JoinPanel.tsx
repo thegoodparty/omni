@@ -1,14 +1,20 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useUser } from '@clerk/nextjs'
-import { Alert, Button, Spinner } from '@styleguide'
+import { Alert, Button, CheckIcon, Spinner } from '@styleguide'
 import { clientRequest } from 'gpApi/typed-request'
 import { consumePendingJoin } from '../pendingJoin'
 import { residentSetupPath } from '../paths'
 import JoinForm from './JoinForm'
+import ResidentFrame, { type ResidentFrameOffice } from '../ResidentFrame'
+
+const SHARED = [
+  'Your name and email',
+  'Your mobile number',
+  'Your home address',
+]
 
 // The office's landing page is the whole public surface: it describes the panel
 // and, until the visitor presses Join, writes nothing. Pressing Join reveals the
@@ -21,12 +27,17 @@ import JoinForm from './JoinForm'
 // exists to close; the only state carried across the Google redirect is a
 // marker this tab wrote to `sessionStorage` when its own Join button was
 // pressed.
+//
+// The landing leads with a note from the official (the one-pager's Proposal
+// A) and says what joining asks for before anything is asked.
 export default function JoinPanel({
   officeSlug,
   officeName,
+  office,
 }: {
   officeSlug: string
   officeName: string
+  office: ResidentFrameOffice
 }): React.JSX.Element {
   const router = useRouter()
   const { isLoaded, isSignedIn } = useUser()
@@ -71,64 +82,96 @@ export default function JoinPanel({
 
   if (error) {
     return (
-      <div className="flex flex-col items-center gap-4">
+      <ResidentFrame
+        office={office}
+        actions={
+          <Button
+            size="large"
+            className="w-full"
+            onClick={() => void join()}
+            data-testid="join-retry"
+          >
+            Try again
+          </Button>
+        }
+      >
         <Alert variant="destructive">{error}</Alert>
-        <Button
-          className="w-full"
-          onClick={() => void join()}
-          data-testid="join-retry"
-        >
-          Try again
-        </Button>
-      </div>
+      </ResidentFrame>
     )
   }
 
   if (phase === 'joining') {
     return (
-      <div
-        className="flex items-center justify-center py-6"
-        data-testid="join-finishing"
-      >
-        <Spinner />
-      </div>
+      <ResidentFrame office={office}>
+        <div
+          className="flex items-center justify-center py-6"
+          data-testid="join-finishing"
+        >
+          <Spinner />
+        </div>
+      </ResidentFrame>
     )
   }
 
   if (phase === 'form') {
     return (
-      <JoinForm
-        officeSlug={officeSlug}
-        officeName={officeName}
-        onSignedIn={() => void join()}
-      />
+      <ResidentFrame office={office} onBack={() => setPhase('idle')}>
+        <JoinForm
+          officeSlug={officeSlug}
+          officeName={officeName}
+          onSignedIn={() => void join()}
+        />
+      </ResidentFrame>
     )
   }
 
   return (
-    <div className="flex flex-col items-center gap-4">
-      <Button
-        className="w-full"
-        disabled={!isLoaded}
-        onClick={() => {
-          if (isSignedIn) {
-            void join()
-            return
-          }
-          setPhase('form')
-        }}
-        data-testid="join-start"
+    <ResidentFrame
+      office={office}
+      actions={
+        <Button
+          size="large"
+          className="w-full"
+          disabled={!isLoaded}
+          onClick={() => {
+            if (isSignedIn) {
+              void join()
+              return
+            }
+            setPhase('form')
+          }}
+          data-testid="join-start"
+        >
+          Join
+        </Button>
+      }
+    >
+      <div className="mb-4 flex flex-col gap-2">
+        <h1 className="text-2xl font-semibold text-foreground">
+          Share what matters to you
+        </h1>
+        <p className="text-sm text-muted-foreground">
+          I want to hear from everyone I represent. Join and I&rsquo;ll text you
+          about once a month.
+        </p>
+      </div>
+      <div
+        className="flex flex-col gap-3 rounded-lg border border-border p-4"
+        data-testid="join-shared"
       >
-        Join
-      </Button>
-      <p className="text-center text-xs leading-4 text-muted-foreground">
-        Joining takes a minute, and you can leave at any time.
-      </p>
-      <p className="text-center text-sm text-muted-foreground">
-        <Link href="/" className="underline">
-          Learn about GoodParty.org
-        </Link>
-      </p>
-    </div>
+        <h2 className="text-sm font-semibold text-foreground">
+          What you&rsquo;ll share
+        </h2>
+        <ul className="flex flex-col gap-3">
+          {SHARED.map((item) => (
+            <li key={item} className="flex items-center gap-2 text-sm">
+              <CheckIcon className="size-4 shrink-0 text-primary" />
+              {item}
+            </li>
+          ))}
+        </ul>
+        <p className="text-sm text-muted-foreground">Takes about 2 minutes.</p>
+      </div>
+    </ResidentFrame>
   )
 }
