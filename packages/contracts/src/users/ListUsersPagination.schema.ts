@@ -4,6 +4,7 @@ import {
   paginationFilter,
 } from '../shared/Pagination.schema'
 import { USER_SCALAR_FIELDS } from '../generated/scalarFields'
+import { ProStatusFilterSchema, UserTypeSchema } from './UserSegments'
 
 export const USER_SORT_KEYS = USER_SCALAR_FIELDS
 
@@ -17,6 +18,8 @@ export const ListUsersPaginationSchema = FilterablePaginationSchema({
       .enum(['true', 'false'])
       .transform((v) => v === 'true')
       .optional(),
+    proStatus: ProStatusFilterSchema.optional(),
+    userType: UserTypeSchema.optional(),
   },
 })
 

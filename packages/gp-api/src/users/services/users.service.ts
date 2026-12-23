@@ -10,7 +10,17 @@ import { ClerkClient } from '@clerk/backend'
 import {
   type CrmEmailSync,
   type ListUsersPagination,
+  type UserPlan,
+  type UserType,
 } from '@goodparty_org/contracts'
+import {
+  todayUtc,
+  proStatusWhere,
+  userPlan,
+  userTypes,
+  userTypeWhere,
+  USER_SEGMENT_INCLUDE,
+} from '../util/userSegments.util'
 import {
   BadGatewayException,
   BadRequestException,
@@ -57,6 +67,8 @@ import {
 export type ResolvedActorIdentity =
   | { source: 'clerk'; clerkId: string }
   | { source: 'email-fallback'; email: string }
+
+export type ListedUser = User & { plan: UserPlan; userTypes: UserType[] }
 
 const REGISTER_USER_CRM_FORM_ID = '37d98f01-7062-405f-b0d1-c95179057db1'
 
@@ -1078,8 +1090,15 @@ export class UsersService extends createPrismaBase(MODELS.User) {
     lastName,
     email,
     isPro,
-  }: ListUsersPagination): Promise<PaginatedResults<User>> {
+    proStatus,
+    userType,
+  }: ListUsersPagination): Promise<PaginatedResults<ListedUser>> {
+    const today = todayUtc()
     const where: Prisma.UserWhereInput = {
+      // The segment filters all reach through `campaigns` or
+      // `electedOffices`, so they sit in AND rather than as spread keys
+      // that would overwrite each other.
+      AND: [proStatusWhere(proStatus), userTypeWhere(userType, today)],
       ...(firstName
         ? {
             firstName: {
@@ -1103,12 +1122,19 @@ export class UsersService extends createPrismaBase(MODELS.User) {
       ...(isPro === false ? { campaigns: { none: { isPro: true } } } : {}),
     }
 
-    const data = await this.model.findMany({
+    const rows = await this.model.findMany({
       skip,
       take: limit,
       orderBy: { [sortBy]: sortOrder },
       where,
+      include: USER_SEGMENT_INCLUDE,
     })
+
+    const data = rows.map(({ campaigns, electedOffices, ...user }) => ({
+      ...user,
+      plan: userPlan(campaigns),
+      userTypes: userTypes(campaigns, electedOffices, today),
+    }))
 
     return {
       data,

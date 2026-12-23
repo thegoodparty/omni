@@ -20,6 +20,7 @@ import { UsersService } from './services/users.service'
 import {
   ChangeUserEmailOutputSchema,
   ListUsersPaginationSchema,
+  ListUserOutputSchema,
   ReadUserOutputSchema,
 } from '@goodparty_org/contracts'
 import { User } from '../generated/prisma'
@@ -64,7 +65,7 @@ export class UsersController {
 
   @UseGuards(M2MOnly)
   @Get()
-  @ResponseSchema(PaginatedResponseSchema(ReadUserOutputSchema))
+  @ResponseSchema(PaginatedResponseSchema(ListUserOutputSchema))
   async list(@Query() query: ListUsersPaginationDto) {
     const { data, meta } = await this.usersService.listUsers(query)
     return { data, meta }

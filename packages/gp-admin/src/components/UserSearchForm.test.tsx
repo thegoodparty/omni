@@ -309,6 +309,92 @@ describe('UserSearchForm', () => {
     })
   })
 
+  describe('Pro status and user type filters', () => {
+    it('renders every Pro status and user type option', () => {
+      render(<UserSearchForm />)
+
+      for (const name of [
+        'All users',
+        'All Pro',
+        'New Pro',
+        'Team',
+        'Legacy Pro',
+        'Not Pro',
+        'All types',
+        'Active candidate',
+        'Inactive candidate',
+        'Active EO',
+        'Former EO',
+      ]) {
+        expect(screen.getByRole('radio', { name })).toBeInTheDocument()
+      }
+    })
+
+    it('sets pro_status in the URL', async () => {
+      const user = userEvent.setup()
+      render(<UserSearchForm />)
+
+      await user.click(screen.getByRole('radio', { name: 'Legacy Pro' }))
+
+      await waitFor(() => {
+        expect(mockReplace).toHaveBeenCalledWith(
+          '/dashboard/users?pro_status=legacy_pro'
+        )
+      })
+    })
+
+    it('combines user_type with pro_status and the search', async () => {
+      const user = userEvent.setup()
+      render(<UserSearchForm />)
+
+      await user.type(
+        screen.getByPlaceholderText('Enter email address...'),
+        'jo'
+      )
+      await user.click(screen.getByRole('radio', { name: 'Team' }))
+      await user.click(screen.getByRole('radio', { name: 'Active EO' }))
+
+      await waitFor(() => {
+        expect(mockReplace).toHaveBeenLastCalledWith(
+          '/dashboard/users?email=jo&pro_status=team&user_type=active_eo'
+        )
+      })
+    })
+
+    it('reads both filters from the URL', () => {
+      mockSearchParamsValues['pro_status'] = 'new_pro'
+      mockSearchParamsValues['user_type'] = 'former_eo'
+
+      render(<UserSearchForm />)
+
+      expect(screen.getByRole('radio', { name: 'New Pro' })).toBeChecked()
+      expect(screen.getByRole('radio', { name: 'Former EO' })).toBeChecked()
+    })
+
+    it('falls back to All for unknown values in the URL', () => {
+      mockSearchParamsValues['pro_status'] = 'bogus'
+      mockSearchParamsValues['user_type'] = 'bogus'
+
+      render(<UserSearchForm />)
+
+      expect(screen.getByRole('radio', { name: 'All users' })).toBeChecked()
+      expect(screen.getByRole('radio', { name: 'All types' })).toBeChecked()
+    })
+
+    it('Clear resets both filters', async () => {
+      const user = userEvent.setup()
+      mockSearchParamsValues['pro_status'] = 'team'
+      mockSearchParamsValues['user_type'] = 'active_candidate'
+      render(<UserSearchForm />)
+
+      await user.click(screen.getByRole('button', { name: /clear/i }))
+
+      expect(mockPush).toHaveBeenCalledWith('/dashboard/users')
+      expect(screen.getByRole('radio', { name: 'All users' })).toBeChecked()
+      expect(screen.getByRole('radio', { name: 'All types' })).toBeChecked()
+    })
+  })
+
   describe('clear functionality', () => {
     it('shows clear button when email has value', async () => {
       const user = userEvent.setup()

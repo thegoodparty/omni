@@ -2,11 +2,13 @@
 
 import { Button, Flex, Box, Text, SegmentedControl } from '@radix-ui/themes'
 import { HiX } from 'react-icons/hi'
+import { useUserSearch, SEARCH_TAB } from '@/lib/hooks/useUserSearch'
 import {
-  useUserSearch,
-  SEARCH_TAB,
-  type ProFilter,
-} from '@/lib/hooks/useUserSearch'
+  PRO_STATUS_OPTIONS,
+  USER_TYPE_OPTIONS,
+  type ProStatusOption,
+  type UserTypeOption,
+} from '@/app/dashboard/users/types'
 import { EmailSearchInput } from './EmailSearchInput'
 import { NameSearchInput } from './NameSearchInput'
 
@@ -21,6 +23,8 @@ export function UserSearchForm() {
     showClear,
     proFilter,
     setProFilter,
+    userTypeFilter,
+    setUserTypeFilter,
   } = useUserSearch()
 
   return (
@@ -72,14 +76,32 @@ export function UserSearchForm() {
               Pro status
             </Text>
             <SegmentedControl.Root
+              aria-label="Pro status"
               value={proFilter}
-              onValueChange={(v) => setProFilter(v as ProFilter)}
+              onValueChange={(v) => setProFilter(v as ProStatusOption)}
             >
-              <SegmentedControl.Item value="all">All</SegmentedControl.Item>
-              <SegmentedControl.Item value="pro">Pro</SegmentedControl.Item>
-              <SegmentedControl.Item value="not_pro">
-                Not Pro
-              </SegmentedControl.Item>
+              {PRO_STATUS_OPTIONS.map(({ value, label }) => (
+                <SegmentedControl.Item key={value} value={value}>
+                  {label}
+                </SegmentedControl.Item>
+              ))}
+            </SegmentedControl.Root>
+          </Box>
+
+          <Box>
+            <Text as="label" size="2" weight="medium" mb="2" mr="2">
+              User type
+            </Text>
+            <SegmentedControl.Root
+              aria-label="User type"
+              value={userTypeFilter}
+              onValueChange={(v) => setUserTypeFilter(v as UserTypeOption)}
+            >
+              {USER_TYPE_OPTIONS.map(({ value, label }) => (
+                <SegmentedControl.Item key={value} value={value}>
+                  {label}
+                </SegmentedControl.Item>
+              ))}
             </SegmentedControl.Root>
           </Box>
         </Flex>

@@ -9,10 +9,15 @@ const LOCATORS = {
   emailModeButton: (page: Page) => page.getByRole('radio', { name: 'Email' }),
   nameModeButton: (page: Page) => page.getByRole('radio', { name: 'Name' }),
   resultsTable: (page: Page) => page.getByRole('table'),
-  proAllButton: (page: Page) => page.getByRole('radio', { name: 'All' }),
-  proYesButton: (page: Page) =>
-    page.getByRole('radio', { name: 'Pro', exact: true }),
+  proAllButton: (page: Page) => page.getByRole('radio', { name: 'All users' }),
+  allProButton: (page: Page) => page.getByRole('radio', { name: 'All Pro' }),
+  legacyProButton: (page: Page) =>
+    page.getByRole('radio', { name: 'Legacy Pro' }),
   proNoButton: (page: Page) => page.getByRole('radio', { name: 'Not Pro' }),
+  userTypeAllButton: (page: Page) =>
+    page.getByRole('radio', { name: 'All types' }),
+  activeEoButton: (page: Page) =>
+    page.getByRole('radio', { name: 'Active EO' }),
 }
 
 test.describe('Users Page', () => {
@@ -155,49 +160,54 @@ test.describe('Users Search - Clear', () => {
   })
 })
 
-test.describe('Users Search - Pro filter', () => {
+test.describe('Users Search - Pro status and user type filters', () => {
   test.beforeEach(async ({ page }) => {
     await signIn(page, TEST_USERS.DEV_ADMIN)
     await page.goto('/dashboard/users')
   })
 
-  test('renders Pro status segmented control with All/Pro/Not Pro', async ({
-    page,
-  }) => {
-    await expect(page.getByText('Pro status')).toBeVisible()
-    await expect(LOCATORS.proAllButton(page)).toBeVisible()
-    await expect(LOCATORS.proYesButton(page)).toBeVisible()
-    await expect(LOCATORS.proNoButton(page)).toBeVisible()
+  test('renders both filters', async ({ page }) => {
+    await expect(
+      page.locator('label').getByText('Pro status', { exact: true })
+    ).toBeVisible()
+    await expect(
+      page.locator('label').getByText('User type', { exact: true })
+    ).toBeVisible()
+    await expect(LOCATORS.proAllButton(page)).toBeChecked()
+    await expect(LOCATORS.userTypeAllButton(page)).toBeChecked()
   })
 
-  test('selecting Pro sets is_pro=true in URL', async ({ page }) => {
-    await LOCATORS.proYesButton(page).click()
-    await expect(page).toHaveURL(/is_pro=true/)
+  test('selecting All Pro sets pro_status=all_pro in URL', async ({ page }) => {
+    await LOCATORS.allProButton(page).click()
+    await expect(page).toHaveURL(/pro_status=all_pro/)
   })
 
-  test('selecting Not Pro sets is_pro=false in URL', async ({ page }) => {
+  test('selecting Not Pro sets pro_status=not_pro in URL', async ({ page }) => {
     await LOCATORS.proNoButton(page).click()
-    await expect(page).toHaveURL(/is_pro=false/)
+    await expect(page).toHaveURL(/pro_status=not_pro/)
   })
 
-  test('selecting All removes the is_pro param', async ({ page }) => {
-    await LOCATORS.proYesButton(page).click()
-    await expect(page).toHaveURL(/is_pro=true/)
+  test('selecting All users removes the pro_status param', async ({ page }) => {
+    await LOCATORS.legacyProButton(page).click()
+    await expect(page).toHaveURL(/pro_status=legacy_pro/)
     await LOCATORS.proAllButton(page).click()
-    await expect(page).not.toHaveURL(/is_pro=/)
+    await expect(page).not.toHaveURL(/pro_status=/)
   })
 
-  test('Pro filter combines with email filter in URL', async ({ page }) => {
+  test('filters combine with the email search in URL', async ({ page }) => {
     await LOCATORS.emailInput(page).fill('tomer@goodparty.org')
-    await LOCATORS.proYesButton(page).click()
+    await LOCATORS.allProButton(page).click()
+    await LOCATORS.activeEoButton(page).click()
     await expect(page).toHaveURL(/email=tomer%40goodparty\.org/)
-    await expect(page).toHaveURL(/is_pro=true/)
+    await expect(page).toHaveURL(/pro_status=all_pro/)
+    await expect(page).toHaveURL(/user_type=active_eo/)
   })
 
-  test('Clear resets Pro filter back to All', async ({ page }) => {
-    await page.goto('/dashboard/users?is_pro=true')
+  test('Clear resets both filters back to All', async ({ page }) => {
+    await page.goto('/dashboard/users?pro_status=team&user_type=former_eo')
     await LOCATORS.clearButton(page).click()
     await expect(page).toHaveURL('/dashboard/users')
     await expect(LOCATORS.proAllButton(page)).toBeChecked()
+    await expect(LOCATORS.userTypeAllButton(page)).toBeChecked()
   })
 })

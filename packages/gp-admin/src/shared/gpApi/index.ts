@@ -12,6 +12,7 @@ export type {
   UpdateUserInput,
   UserMetaData,
   ListUsersPagination,
+  ListUserOutput,
   ReadCampaignOutput,
   ReadCampaignOutput as Campaign,
   CampaignDetails,

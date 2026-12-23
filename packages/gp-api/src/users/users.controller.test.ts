@@ -108,8 +108,15 @@ describe('UsersController', () => {
   describe('list', () => {
     it('returns paginated users parsed through ReadUserOutputSchema', async () => {
       const mockUsers = [
-        mockUser,
-        { ...mockUser, id: 2, email: 'jane@example.com', firstName: 'Jane' },
+        { ...mockUser, plan: 'not_pro' as const, userTypes: [] },
+        {
+          ...mockUser,
+          id: 2,
+          email: 'jane@example.com',
+          firstName: 'Jane',
+          plan: 'team' as const,
+          userTypes: ['active_candidate' as const, 'active_eo' as const],
+        },
       ]
       const mockMeta = { total: 2, offset: 0, limit: 10 }
 
@@ -132,7 +139,7 @@ describe('UsersController', () => {
 
     it('returns raw user data from the service', async () => {
       vi.spyOn(usersService, 'listUsers').mockResolvedValue({
-        data: [mockUser],
+        data: [{ ...mockUser, plan: 'not_pro' as const, userTypes: [] }],
         meta: { total: 1, offset: 0, limit: 10 },
       })
 
@@ -172,6 +179,26 @@ describe('UsersController', () => {
       await controller.list({ offset: 0, limit: 10, isPro: false })
       expect(usersService.listUsers).toHaveBeenCalledWith(
         expect.objectContaining({ isPro: false }),
+      )
+    })
+
+    it('forwards the proStatus and userType filters to the service', async () => {
+      vi.spyOn(usersService, 'listUsers').mockResolvedValue({
+        data: [],
+        meta: { total: 0, offset: 0, limit: 10 },
+      })
+
+      await controller.list({
+        offset: 0,
+        limit: 10,
+        proStatus: 'legacy_pro',
+        userType: 'former_eo',
+      })
+      expect(usersService.listUsers).toHaveBeenCalledWith(
+        expect.objectContaining({
+          proStatus: 'legacy_pro',
+          userType: 'former_eo',
+        }),
       )
     })
 
