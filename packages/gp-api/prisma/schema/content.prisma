@@ -1,0 +1,26 @@
+/// Deprecated and unread: #4731 removed every reader of the `content` table.
+/// Dropped in the follow-up PR that ships the drop migration — an old task
+/// still serves the content routes during a rollout, so the table outlives its
+/// last reader by one deploy.
+enum ContentType {
+  aiChatPrompt
+  aiContentCategories
+  aiContentTemplate
+  candidateContentPrompts
+  contentPromptsQuestions
+  onboardingPrompts
+  pledge
+  promptInputFields
+}
+
+/// Deprecated and unread, see `ContentType`.
+model Content {
+  createdAt DateTime?   @default(now()) @map("created_at")
+  updatedAt DateTime?   @updatedAt @map("updated_at")
+  id        String      @id
+  type      ContentType
+  data      Json        @db.JsonB
+
+  @@index([type])
+  @@map("content")
+}
