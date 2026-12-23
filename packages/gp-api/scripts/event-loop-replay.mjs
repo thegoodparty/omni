@@ -9,7 +9,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { createEventLoopProbe } from './event-loop-probe.mjs'
 
@@ -98,9 +98,29 @@ const run = async (replay, logPath) => {
   const { file, pattern, labels } = replay
   appendFileSync(logPath, '')
   const started = performance.now()
+  const command = replay.command ?? 'npm'
+  const args = replay.args ?? [
+    'test',
+    '--',
+    file,
+    '-t',
+    pattern,
+    '--maxWorkers=1',
+  ]
+  const launcher = process.env.GP_API_BENCHMARK_LAUNCHER
+  const group = process.env.GP_API_BENCHMARK_CGROUP
+  if (
+    group &&
+    readFileSync('/proc/self/cgroup', 'utf8').trim() ===
+      `0::/${basename(group)}`
+  ) {
+    throw new Error(
+      'The HTTP probe and watchdog must remain outside the worker cgroup',
+    )
+  }
   const child = spawn(
-    replay.command ?? 'npm',
-    replay.args ?? ['test', '--', file, '-t', pattern, '--maxWorkers=1'],
+    launcher ?? command,
+    launcher ? [command, ...args] : args,
     {
       cwd: new URL('..', import.meta.url),
       env: {
@@ -233,6 +253,11 @@ const run = async (replay, logPath) => {
         gcCount: asNumber(gc?.gcCount),
         gcMs: asNumber(gc?.gcMs),
         maxGcMs: asNumber(gc?.maxGcMs),
+        worstGapThreadCpuMs: asNumber(event.worstGapThreadCpuMs),
+        worstGapGcOverlapMs: asNumber(gc?.worstGapGcOverlapMs),
+        cpuThrottledPeriods: asNumber(event.cpuThrottledPeriods),
+        cpuThrottledMs: asNumber(event.cpuThrottledMs),
+        cgroupCpuMs: asNumber(event.cgroupCpuMs),
       }
     })
   const missingMeasurements = labels.filter(

@@ -1,0 +1,37 @@
+name: gp-api PDF CPU benchmark
+
+on:
+  push:
+    branches: [nikao/gp-api-pdf-cpu-benchmark]
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node-workspace
+        with:
+          app: gp-api
+          workspace: packages/gp-api
+          build-contracts: 'true'
+          build-nest-common: 'true'
+          prisma-generate-script: generate:prisma:gp-api
+          route-types: 'true'
+      - name: Compare CPU budgets on the same runner
+        env:
+          RESULTS: ${{ runner.temp }}/pdf-cpu-benchmark
+        run: bash .github/scripts/benchmark-briefing-pdf.sh
+      - name: Retain benchmark measurements
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b68c6f43607fa02 # v4
+        with:
+          name: pdf-cpu-benchmark-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/pdf-cpu-benchmark/*.json
+          retention-days: 7
+          if-no-files-found: warn

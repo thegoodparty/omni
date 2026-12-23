@@ -1,4 +1,5 @@
-import { appendFileSync, existsSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync } from 'node:fs'
+import { basename } from 'node:path'
 import { performance, PerformanceObserver } from 'node:perf_hooks'
 import type { PerformanceEntry } from 'node:perf_hooks'
 import { clearInterval, setInterval } from 'node:timers'
@@ -8,6 +9,20 @@ const INTERVAL_MS = 10
 const PROBE_READY_TIMEOUT_MS = 2000
 
 export const EVENT_LOOP_REPLAY_PROBE_PATH = '/__event-loop-replay-probe'
+
+const readCpuBudget = (group: string) => {
+  const stats = Object.fromEntries(
+    readFileSync(`${group}/cpu.stat`, 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => line.split(' ')),
+  )
+  return {
+    cpuMs: Number(stats.usage_usec) / 1000,
+    throttledPeriods: Number(stats.nr_throttled),
+    throttledMs: Number(stats.throttled_usec) / 1000,
+  }
+}
 
 export const startEventLoopHeartbeat = (
   observeGap: (previousTick: number, now: number) => void,
@@ -51,10 +66,28 @@ export const measureEventLoopReplay = async <T>(
     }
   }
 
-  let maxGapMs = 0
-  const heartbeat = startEventLoopHeartbeat((previousTick, now) => {
-    maxGapMs = Math.max(maxGapMs, now - previousTick)
-  })
+  const group = process.env.GP_API_BENCHMARK_CGROUP
+  if (
+    group &&
+    readFileSync('/proc/self/cgroup', 'utf8').trim() !==
+      `0::/${basename(group)}`
+  ) {
+    throw new Error('Replay worker is outside its assigned cgroup')
+  }
+  let worstGap = { start: 0, end: 0, cpuMs: 0 }
+  let lastCpu = process.threadCpuUsage()
+  const observeGap = (start: number, end: number) => {
+    const cpu = process.threadCpuUsage()
+    if (end - start > worstGap.end - worstGap.start) {
+      worstGap = {
+        start,
+        end,
+        cpuMs: (cpu.user - lastCpu.user + cpu.system - lastCpu.system) / 1000,
+      }
+    }
+    lastCpu = cpu
+  }
+  const heartbeat = startEventLoopHeartbeat(observeGap)
   const gcEntries: PerformanceEntry[] = []
   const gc = new PerformanceObserver((list) => {
     gcEntries.push(...list.getEntries())
@@ -68,10 +101,12 @@ export const measureEventLoopReplay = async <T>(
       logPath,
       JSON.stringify({ stage: 'started', label, atMs: startedAtMs }) + '\n',
     )
+    const startBudget = group ? readCpuBudget(group) : null
     const started = performance.now()
     const startCpu = process.threadCpuUsage()
     heartbeat.reset(started)
-    maxGapMs = 0
+    lastCpu = startCpu
+    worstGap = { start: started, end: started, cpuMs: 0 }
     try {
       return await workload()
     } finally {
@@ -79,8 +114,9 @@ export const measureEventLoopReplay = async <T>(
       const finished = performance.now()
       const cpu = process.threadCpuUsage(startCpu)
       // A settled promise can beat the timer that observed its stall.
-      maxGapMs = Math.max(maxGapMs, finished - heartbeat.previousTick)
+      observeGap(heartbeat.previousTick, finished)
       heartbeat.stop()
+      const endBudget = group ? readCpuBudget(group) : null
       appendFileSync(
         logPath,
         JSON.stringify({
@@ -88,9 +124,17 @@ export const measureEventLoopReplay = async <T>(
           label,
           atMs: finishedAtMs,
           elapsedMs: finished - started,
-          maxGapMs,
+          maxGapMs: worstGap.end - worstGap.start,
+          worstGapThreadCpuMs: worstGap.cpuMs,
           threadCpuUserMs: cpu.user / 1000,
           threadCpuSystemMs: cpu.system / 1000,
+          ...(startBudget &&
+            endBudget && {
+              cgroupCpuMs: endBudget.cpuMs - startBudget.cpuMs,
+              cpuThrottledPeriods:
+                endBudget.throttledPeriods - startBudget.throttledPeriods,
+              cpuThrottledMs: endBudget.throttledMs - startBudget.throttledMs,
+            }),
         }) + '\n',
       )
       // GC entries may arrive after the microtask that ended the workload.
@@ -111,6 +155,16 @@ export const measureEventLoopReplay = async <T>(
           gcCount: pauses.length,
           gcMs: pauses.reduce((sum, duration) => sum + duration, 0),
           maxGcMs: Math.max(0, ...pauses),
+          worstGapGcOverlapMs: gcEntries.reduce(
+            (sum, { startTime, duration }) =>
+              sum +
+              Math.max(
+                0,
+                Math.min(worstGap.end, startTime + duration) -
+                  Math.max(worstGap.start, startTime),
+              ),
+            0,
+          ),
         }) + '\n',
       )
     }
