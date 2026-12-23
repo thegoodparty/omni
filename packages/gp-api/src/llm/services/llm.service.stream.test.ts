@@ -91,7 +91,6 @@ describe('LlmService.streamChatCompletion', () => {
       'AI_MODELS',
       'bedrock.anthropic.claude-sonnet-4-6,bedrock.anthropic.claude-opus-4-7',
     )
-    vi.stubEnv('TOGETHER_AI_KEY', undefined)
   })
 
   afterEach(() => {
@@ -775,7 +774,6 @@ describe('LlmService.buildToolSet (via streamChatCompletion)', () => {
   beforeEach(() => {
     vi.stubEnv('ANTHROPIC_API_KEY', 'test-anthropic-key')
     vi.stubEnv('AI_MODELS', 'bedrock.anthropic.claude-sonnet-4-6')
-    vi.stubEnv('TOGETHER_AI_KEY', undefined)
   })
 
   afterEach(() => {
@@ -1153,7 +1151,6 @@ describe('toModelMessages conversion', () => {
   beforeEach(() => {
     vi.stubEnv('ANTHROPIC_API_KEY', 'test-anthropic-key')
     vi.stubEnv('AI_MODELS', 'bedrock.anthropic.claude-sonnet-4-6')
-    vi.stubEnv('TOGETHER_AI_KEY', undefined)
   })
 
   afterEach(() => {
