@@ -36,7 +36,7 @@ Start with what you know. In `mustFind`, write a short `finding` that identifies
 }
 ```
 
-A `would_block` case can name one verified finding. Unlisted findings on it need human review before they count as false positives. To test a tempting false positive, write a separate `would_allow` case. It expects zero findings. Keep the full-PR cases for integration and give each focused case one judgment to test.
+A `would_block` case can name one verified finding. Unlisted findings on it need human review before they count as false positives. To test a tempting false positive, write a separate `would_allow` case. It expects zero findings. For a visual copy allowed by §7, name the existing screen and pin the source of the copy in `slice.previous`. Keep the full-PR cases for integration and give each focused case one judgment to test.
 
 To focus a case on part of a historical PR, add a `slice` with a short `id`, `file`, and `line` from the pinned head. For example, the `4178-missing-audience-prerequisite` case tests whether Continue can wait for a list selection; `4178-silent-autosave-wait` tests the adjacent condition independently. Each slice retains its PR provenance. The selected line must already be an eligible addition in the full snapshot. Nearby source and an optional `previous` location (`file` and `line` from the base) are context only. Review slices in the standard and policy suites; the focused experiments use the original full PRs.
 

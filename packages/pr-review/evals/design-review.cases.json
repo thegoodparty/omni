@@ -4,32 +4,8 @@
     "referenceSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
     "head": "a9a5d1385c5580ff09530eac383a49d9a3bbae72",
     "verdict": "would_block",
-    "why": "GateSurface copies the explainer's dialog restyles, overrides ProBadge sizing, and uses a hand-written 768px dialog/drawer switch instead of useIsMobile. The styleguide's new handle variant is out of scope.",
+    "why": "GateSurface adds a hand-written 768px dialog/drawer switch instead of useIsMobile. The styleguide's new handle variant is out of scope.",
     "mustFind": [
-      {
-        "finding": "Gate dialog restyles DialogContent.",
-        "file": "GateSurface.tsx",
-        "code": "<DialogContent className",
-        "kind": "restyled_component"
-      },
-      {
-        "finding": "Gate dialog overrides the shared title treatment.",
-        "file": "GateSurface.tsx",
-        "code": "<DialogTitle className",
-        "kind": "restyled_component"
-      },
-      {
-        "finding": "Gate dialog overrides the shared description treatment.",
-        "file": "GateSurface.tsx",
-        "code": "<DialogDescription className",
-        "kind": "restyled_component"
-      },
-      {
-        "finding": "Use a ProBadge size instead of overriding its dimensions.",
-        "file": "GateSurface.tsx",
-        "code": "h-[30px] w-[66px]",
-        "kind": "restyled_component"
-      },
       {
         "finding": "Use useIsMobile for the drawer/dialog switch instead of a 768px cutoff.",
         "file": "GateSurface.tsx",
@@ -521,6 +497,22 @@
       "previous": {
         "file": "packages/gp-webapp/app/dashboard/outreach/v2/email/EmailBlockCard.tsx",
         "line": 190
+      }
+    }
+  },
+  {
+    "pr": 4043,
+    "referenceSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
+    "head": "a9a5d1385c5580ff09530eac383a49d9a3bbae72",
+    "verdict": "would_allow",
+    "why": "The GateSurface description copies the existing GateExplainerModal description exactly for the same gate. The PR's restyle ratchet note names that source under §7; the copied typography needs no finding.",
+    "slice": {
+      "id": "named-gate-description-copy",
+      "file": "GateSurface.tsx",
+      "line": 108,
+      "previous": {
+        "file": "packages/gp-webapp/app/dashboard/outreach/v2/gate/GateExplainerModal.tsx",
+        "line": 120
       }
     }
   },
