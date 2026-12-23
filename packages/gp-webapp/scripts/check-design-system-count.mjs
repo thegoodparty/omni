@@ -118,7 +118,7 @@ const BASELINES = {
   // so iPhone stops zooming the page when it is focused.
   // -7: a failed payment or request in the robocall, SMS and Serve poll
   // checkouts is Alert variant="destructive", not a red-bordered Card.
-  restyledComponents: 269,
+  restyledComponents: 252,
 }
 
 const PACKAGE_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')

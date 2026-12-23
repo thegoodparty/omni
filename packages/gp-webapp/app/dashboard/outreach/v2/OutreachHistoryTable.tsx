@@ -856,7 +856,7 @@ export const OutreachHistoryTable = ({
       <Card className="hidden overflow-hidden p-0 lg:block">
         {/* Prototype table metrics: muted header labels, 44px data rows
             (vs the styleguide's 56px default), 16px first/last padding. */}
-        <Table className="w-full [&_th]:text-muted-foreground [&_td]:h-11 [&_th:first-child]:!pl-4 [&_td:first-child]:!pl-4 [&_th:last-child]:!pr-4 [&_td:last-child]:!pr-4">
+        <Table density="compact">
           <TableHeader>
             <TableRow>
               <TableHead className="whitespace-nowrap">Date</TableHead>
@@ -906,7 +906,7 @@ export const OutreachHistoryTable = ({
                         : undefined
                     }
                   >
-                    <TableCell className="whitespace-nowrap text-muted-foreground">
+                    <TableCell tone="muted" className="whitespace-nowrap">
                       {rowDisplayDate(row) ?? (
                         <span className="text-muted-foreground">
                           {emptyValue}
@@ -916,7 +916,7 @@ export const OutreachHistoryTable = ({
                     <TableCell>
                       <ChannelBadge type={row.outreachType} />
                     </TableCell>
-                    <TableCell className="max-w-0 font-medium">
+                    <TableCell className="max-w-0">
                       <span className="flex items-center gap-2">
                         <span className="min-w-0 truncate">
                           {row.name || row.title || copy.untitled}
@@ -924,10 +924,10 @@ export const OutreachHistoryTable = ({
                         <TurfBadge row={row} />
                       </span>
                     </TableCell>
-                    <TableCell className="whitespace-nowrap text-muted-foreground">
+                    <TableCell tone="muted" className="whitespace-nowrap">
                       <RowMetric row={row} detailFetcher={detailFetcher} />
                     </TableCell>
-                    <TableCell className="whitespace-nowrap text-sm text-muted-foreground">
+                    <TableCell tone="muted" className="whitespace-nowrap">
                       <RowResults
                         row={row}
                         detailFetcher={detailFetcher}
@@ -995,7 +995,7 @@ export const OutreachHistoryTable = ({
                     )}
                   </div>
                 </div>
-                <span className="flex items-center gap-2 text-base font-medium text-foreground">
+                <span className="flex items-center gap-2 text-base text-foreground">
                   <span className="min-w-0 truncate">
                     {row.name || row.title || copy.untitled}
                   </span>

@@ -2903,7 +2903,7 @@ next free C-ID and status `proposed`.
 - **Replaces today:** Table restyles in the outreach history and import tables.
 - **Also (audit 2026-11-12):** `dashboard/outreach/v2/OutreachHistoryTable.tsx:698`, `dashboard/contacts/crm/import/UploadHistory.tsx:105`, and 8 more, see `product-design-gaps-locations.md`.
 - **Exists in DS?** Partly.
-- **Priority:** low · **Status:** proposed · ClickUp: —
+- **Priority:** low · **Status:** approved by Eugene 2026-12-22 (`Table density="compact"`, `TableCell tone="muted"`) · ClickUp: —
 - **Owner:** developers (design reviews the component PR)
 
 ### C-33 Focus ring migration
