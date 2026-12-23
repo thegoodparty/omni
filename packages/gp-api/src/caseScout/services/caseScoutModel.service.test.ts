@@ -1,4 +1,5 @@
 import {
+  APICallError,
   generateText,
   NoObjectGeneratedError,
   type LanguageModelUsage,
@@ -109,6 +110,52 @@ describe('CaseScoutModelService', () => {
     )
     expect(lastCall()?.tools).toBeUndefined()
     expect(lastCall()?.maxRetries).toBe(0)
+  })
+
+  it('retries a transient drafting call error before failing', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.mocked(generateText)
+        .mockRejectedValueOnce(
+          new APICallError({
+            message: 'Cannot connect to API',
+            url: 'https://api.anthropic.com/v1/messages',
+            requestBodyValues: {},
+            isRetryable: true,
+          }),
+        )
+        .mockResolvedValueOnce({ text: '{"outcome":"coveredBy"}' } as never)
+      const pending = new CaseScoutModelService().draftCase(
+        'the drafting instructions',
+        '# session s',
+        signal,
+      )
+      await vi.runAllTimersAsync()
+      await expect(pending).resolves.toBe('{"outcome":"coveredBy"}')
+      expect(generateText).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not retry a drafting call error that is not transient', async () => {
+    vi.mocked(generateText).mockRejectedValue(
+      new APICallError({
+        message: 'invalid request',
+        url: 'https://api.anthropic.com/v1/messages',
+        requestBodyValues: {},
+        statusCode: 400,
+        isRetryable: false,
+      }),
+    )
+    await expect(
+      new CaseScoutModelService().draftCase(
+        'the drafting instructions',
+        '# session s',
+        signal,
+      ),
+    ).rejects.toThrow('invalid request')
+    expect(generateText).toHaveBeenCalledTimes(1)
   })
 
   it('turns a failed second read call into a SecondReadCallError', async () => {

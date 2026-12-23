@@ -68,8 +68,9 @@ export class DraftingError extends Error {}
 export type Drafter = Pick<CaseScoutModelService, 'draftCase'>
 
 // One drafting call, retried once when the reply cannot be read. A failed
-// call is not retried, as in the Python reader. The draft job, the quality
-// bench and the de-identifier eval all draft through here.
+// call is not retried here; the model call retries a transient connection
+// error before surfacing. The draft job, the quality bench and the
+// de-identifier eval all draft through here.
 export const draftCandidate = async (
   drafter: Drafter,
   session: Session,
