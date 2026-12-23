@@ -382,19 +382,45 @@ describe('POST /v1/resident-join', () => {
 
   it('keeps the form consent when a join without it wins the insert race', async () => {
     pinFlag(true)
-    const office = await seedOffice()
-    await addSeat(office, service.user.id)
-    const joins = service.app.get(ResidentJoinService)
-    vi.spyOn(joins.model, 'findUnique').mockResolvedValueOnce(null)
+    const { slug } = await seedOffice()
+    const seats = service.app.get(ResidentJoinService).model
+    const findUnique = seats.findUnique.bind(seats)
+    const create = seats.create.bind(seats)
 
-    const res = await service.client.post('/v1/resident-join', {
-      officeSlug: office.slug,
-      consentVersion: 'join-v1',
+    // Both joins read "no seat" before either inserts, and the one without
+    // consent inserts first, so the consent-carrying join is the loser.
+    let arrived = 0
+    let bothRead = (): void => undefined
+    const reads = new Promise<void>((resolve) => (bothRead = resolve))
+    vi.spyOn(seats, 'findUnique').mockImplementation((args) => {
+      arrived += 1
+      if (arrived === 2) bothRead()
+      return reads.then(() => findUnique(args)) as ReturnType<typeof findUnique>
+    })
+    let plainInserted = (): void => undefined
+    const plainInsert = new Promise<void>(
+      (resolve) => (plainInserted = resolve),
+    )
+    vi.spyOn(seats, 'create').mockImplementation((args) => {
+      const insert = args.data.consentVersion
+        ? plainInsert.then(() => create(args))
+        : create(args).finally(plainInserted)
+      return insert as ReturnType<typeof create>
     })
 
-    expect(res.status).toBe(200)
-    const [seat] = await seatsFor(office.slug)
-    expect(seat?.consentVersion).toBe('join-v1')
+    const [withConsent, without] = await Promise.all([
+      service.client.post('/v1/resident-join', {
+        officeSlug: slug,
+        consentVersion: 'join-v1',
+      }),
+      service.client.post('/v1/resident-join', { officeSlug: slug }),
+    ])
+
+    expect(withConsent.status).toBe(200)
+    expect(without.status).toBe(200)
+    const rows = await seatsFor(slug)
+    expect(rows).toHaveLength(1)
+    expect(rows[0]?.consentVersion).toBe('join-v1')
   })
 
   // Transitional: an old task can write a legacy `resident` row during the
