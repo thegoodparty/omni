@@ -10,6 +10,7 @@ import {
   CIVIC_PANEL_SEGMENT,
   CONTACT_REST_DAYS,
   MAX_OVERLAP_SAVED_FILTER_SETS,
+  PACK_EXCLUDED_PEOPLE_MAX,
   FollowUpStatusSchema,
   type FollowUpStatusResponse,
   CivicPanelStatusSchema,
@@ -36,6 +37,8 @@ import {
   ContactStatusSource,
   FollowUpStatus,
   CivicPanelStatus,
+  DoNotKnockStatus,
+  NotAVoterStatus,
   Organization,
 } from '../../generated/prisma'
 import { FastifyReply } from 'fastify'
@@ -2197,6 +2200,126 @@ export class ContactsService {
       options.dataset,
     )
     return counts
+  }
+
+  // The door-knocking picker's saved-list counts. Each list resolves through
+  // the same filter/sample/boundary resolution list detail runs, then counts
+  // distinct households with the pack's own household key and row gate, so a
+  // normal list keeps the map's count and a frozen sample counts only its
+  // drawn people. Suppressed people are left out the way the pack's knockable
+  // plane leaves them out. Counts run in one batch statement per 25 lists.
+  async attachDoorKnockingHouseholds<
+    Filter extends ContactsFilterResolutionInput & { id: number },
+  >(
+    organization: Organization,
+    filters: Filter[],
+  ): Promise<(Filter & { doorKnockingHouseholds: number | null })[]> {
+    if (filters.length === 0) return []
+    const counts: (number | null)[] = filters.map(() => null)
+    const [doNotKnockIds, notAVoterIds] = await Promise.all([
+      this.contactStatusService.personIdsByFieldValue(
+        organization.slug,
+        ContactStatusField.do_not_knock,
+        [DoNotKnockStatus.active],
+      ),
+      this.contactStatusService.personIdsByFieldValue(
+        organization.slug,
+        ContactStatusField.not_a_voter,
+        [NotAVoterStatus.moved, NotAVoterStatus.deceased],
+      ),
+    ])
+    const excluded = [...new Set([...doNotKnockIds, ...notAVoterIds])]
+    // Once per statement, not once per list: the scope predicate is shared by
+    // every COUNT_IF in the batch, and repeating up to 100k ids 25 times would
+    // cross the warehouse statement-size limit for the largest orgs.
+    const sharedFilters =
+      excluded.length > 0 && excluded.length <= PACK_EXCLUDED_PEOPLE_MAX
+        ? { id: { notIn: excluded } }
+        : {}
+
+    const toCount: {
+      index: number
+      set: {
+        filters: FilterObject
+        search?: string
+        idOverrides?: IdOverrides
+        contactsMadeIdOverrides?: IdOverrides
+        affinityColumn?: AffinityColumn
+      }
+    }[] = []
+    const resolveOne = async (filter: Filter) => {
+      try {
+        const resolved = await this.resolveSavedFilterForQuery(
+          organization,
+          filter,
+        )
+        if (resolved.empty) return 'empty' as const
+        return {
+          filters: resolved.filters,
+          search: filter.search || undefined,
+          idOverrides: resolved.idOverrides,
+          contactsMadeIdOverrides: resolved.contactsMadeIdOverrides,
+          affinityColumn: await this.affinityColumnFor(
+            organization,
+            resolved.filters,
+          ),
+        }
+      } catch (err) {
+        if (err instanceof HttpException && err.getStatus() < 500) return null
+        throw err
+      }
+    }
+    const resolvedSets: Awaited<ReturnType<typeof resolveOne>>[] = []
+    for (let i = 0; i < filters.length; i += FILTER_RESOLUTION_CONCURRENCY) {
+      resolvedSets.push(
+        ...(await Promise.all(
+          filters.slice(i, i + FILTER_RESOLUTION_CONCURRENCY).map(resolveOne),
+        )),
+      )
+    }
+    resolvedSets.forEach((set, index) => {
+      if (set === 'empty') counts[index] = 0
+      else if (set) toCount.push({ index, set })
+    })
+    if (toCount.length > 0) {
+      const batches: (typeof toCount)[] = []
+      for (let i = 0; i < toCount.length; i += MAX_FILTER_SET_COUNTS) {
+        batches.push(toCount.slice(i, i + MAX_FILTER_SET_COUNTS))
+      }
+      try {
+        await this.withOrgDistrictResolution(
+          organization,
+          async ({ districtId, dataset }) => {
+            for (const batch of batches) {
+              const batchCounts =
+                await this.voterQueryService.getFilterSetHouseholdCounts(
+                  FilterSetCountsDTO.create({
+                    districtId,
+                    filters: sharedFilters,
+                    sets: batch.map(({ set }) => set),
+                  }),
+                  dataset,
+                )
+              batch.forEach(({ index }, j) => {
+                counts[index] = batchCounts[j] ?? null
+              })
+            }
+          },
+        )
+      } catch (err) {
+        // Counts are an enrichment on a list read the picker still needs when
+        // the warehouse is down or a batch is refused; return the rows with
+        // null counts instead of losing every saved list.
+        this.logger.warn(
+          { organizationSlug: organization.slug, err },
+          'door-knocking saved-list counts unavailable',
+        )
+      }
+    }
+    return filters.map((filter, index) => ({
+      ...filter,
+      doorKnockingHouseholds: counts[index] ?? null,
+    }))
   }
 
   // Demographics + reachable-by-channel counts + outreach history for a

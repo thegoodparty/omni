@@ -193,6 +193,18 @@ export class VoterQueryService {
     })
   }
 
+  async getFilterSetHouseholdCounts(
+    dto: FilterSetCountsDTO,
+    dataset: PeopleDataset,
+  ): Promise<number[]> {
+    return this.readLog.measure({
+      op: 'filter-set-household-counts',
+      districtId: dto.districtId,
+      dataset,
+      read: () => this.databricks.getFilterSetHouseholdCounts(dto, dataset),
+    })
+  }
+
   async samplePeople(dto: SamplePeopleDTO, dataset: PeopleDataset) {
     return this.readLog.measure({
       op: 'sample',

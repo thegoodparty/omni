@@ -1139,6 +1139,22 @@ describe('CreateListFlow', () => {
     expect(audiencePicker()).toHaveTextContent('12,000 doors')
   })
 
+  it('shows an error and stops loading when a picked list has no count', async () => {
+    await renderAtWho({
+      savedLists: [
+        { id: 4, name: 'Uncounted list', households: null, filters: {} },
+      ],
+    })
+    await pickList(/Uncounted list/)
+
+    const button = screen.getByRole('button', { name: 'Continue' })
+    expect(button).toBeDisabled()
+    expect(button).toHaveAttribute('data-loading', 'false')
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'We couldn’t get this list’s size. Pick another list or try again.',
+    )
+  })
+
   it('refuses to continue from an audience holding nobody', async () => {
     await renderAtWho({ districtHouseholds: 0 })
 
@@ -1708,7 +1724,7 @@ describe('CreateListFlow steps', () => {
     )
 
     expect(
-      screen.getByRole('button', { name: 'Continue (12,000)' }),
+      screen.getByRole('button', { name: 'Continue (820)' }),
     ).toBeDisabled()
     expect(screen.getByRole('alert')).toHaveTextContent(
       'No contacts match this list’s support status filters',
@@ -1749,9 +1765,7 @@ describe('CreateListFlow steps', () => {
       />,
     )
 
-    expect(
-      screen.getByRole('button', { name: 'Continue (12,000)' }),
-    ).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Continue (820)' })).toBeEnabled()
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
@@ -1869,7 +1883,7 @@ describe('CreateListFlow steps', () => {
 
     const { rerender } = await renderAtWho(props)
     await pickList(/Super voters/)
-    fireEvent.click(screen.getByRole('button', { name: 'Continue (1,500)' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Continue (1,240)' }))
 
     rerender(<CreateListFlow {...props} step="name" />)
     advanceToDraw(rerender, props)
@@ -1935,7 +1949,7 @@ describe('CreateListFlow steps', () => {
     const { rerender } = await renderAtWho(props)
     // Pick a saved list to commit an audience and enable Continue.
     await pickList(/Precinct 2 homeowners/)
-    fireEvent.click(screen.getByRole('button', { name: 'Continue (1,500)' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Continue (820)' }))
     expect(onStepChange).toHaveBeenCalledWith('points')
 
     rerender(<CreateListFlow {...props} step="points" />)
@@ -2380,7 +2394,7 @@ describe('CreateListFlow preselected list', () => {
     }
 
     const { rerender } = await renderAtWho(props)
-    fireEvent.click(screen.getByRole('button', { name: 'Continue (1,500)' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Continue (1,240)' }))
 
     rerender(<CreateListFlow {...props} step="name" />)
     advanceToDraw(rerender, props)

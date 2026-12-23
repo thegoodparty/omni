@@ -12,6 +12,17 @@ export const savedListsQueryOptions = queryOptions({
     ),
 })
 
+// The create flow's picker: the same saved lists with each row carrying its
+// server-resolved door count. Kept on its own key so the rail/details reads
+// that never show a count do not pay for the warehouse read.
+export const savedListsWithDoorCountsQueryOptions = queryOptions({
+  queryKey: ['door-knocking-saved-lists', 'door-counts'],
+  queryFn: () =>
+    clientRequest('GET /v1/voters/voter-file/filters', {
+      includeDoorKnockingCounts: true,
+    }).then((res) => res.data),
+})
+
 // The prefix every rail cache entry shares. Invalidating on it clears both
 // surfaces' entries at once, which is what every mutation below wants: they
 // are all reached by turf id from whichever rail is on screen, and a write

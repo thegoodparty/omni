@@ -1952,7 +1952,7 @@ export type APIEndpoints = {
     Response: SegmentResponse
   }
   'GET /v1/voters/voter-file/filters': {
-    Request: {}
+    Request: { includeDoorKnockingCounts?: boolean }
     Response: SegmentResponse[]
   }
   'GET /v1/campaigns/mine/recommended-lists': {

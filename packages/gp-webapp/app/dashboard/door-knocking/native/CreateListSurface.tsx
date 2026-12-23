@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useQueries, useQuery } from '@tanstack/react-query'
 import type {
   OutreachFlowSource,
   OutreachLaunchSource,
@@ -13,7 +13,7 @@ import {
 import {
   addressPreviewQueryOptions,
   audienceCheckQueryOptions,
-  savedListsQueryOptions,
+  savedListsWithDoorCountsQueryOptions,
   TURF_COLORS,
 } from './turfQueries'
 import { voterPackQueryOptions } from './useVoterPack'
@@ -31,7 +31,7 @@ import type {
   RecommendedListVariant,
   VotedStatus,
 } from '@goodparty_org/contracts'
-import type { TurfDraft } from './turfDrafts'
+import { isDrawnTurf, type TurfDraft } from './turfDrafts'
 import { audienceOptions } from './createFlow/savedListOptions'
 import type { PrecinctOptionsResult } from 'app/dashboard/contacts/crm/wizard/usePrecinctOptions'
 import type { PolygonRing } from './VoterMapCanvas'
@@ -222,6 +222,11 @@ export const useCreateListDraw = (seedColor: string = TURF_COLORS[0]) => {
 // `filters` shades dots while the flow is open and `ring` comes back off the
 // canvas, so both live up there and arrive as props. So does `step`: the page
 // hides the rail, masks the dots and gates the header button on it.
+export interface ServerPreviewState {
+  active: boolean
+  draftStats: Map<string, PolygonStats>
+}
+
 export interface CreateListSurfaceProps {
   step: CreateFlowStep
   filters: VoterFileFilters
@@ -346,6 +351,12 @@ export interface CreateListSurfaceProps {
   // the orchestrator because the pack is: this surface never decodes one.
   // A draft missing from the map has no answer yet and prints as such.
   draftStats: Map<string, PolygonStats>
+  // When the picked list carries a frozen sample or a clause the pack has no
+  // plane for, this surface asks gp-api's address preview for the draft shapes
+  // and reports those exact counts here so the map, drawing panel and stop-cap
+  // gate stop reading the pack's whole-district shading. Null when the picked
+  // audience is pack-previewable again (or the flow closed).
+  onServerPreviewChange?: (state: ServerPreviewState | null) => void
   onSelectDraft: (clientId: string) => void
   onRemoveDraft: (clientId: string) => void
   // The same pair for a recommendation carried in on `?recommended=`.
@@ -370,6 +381,19 @@ export interface CreateListSurfaceProps {
 
 // Stable identity, so the page's effect does not refire every render.
 const NO_PRECINCTS: string[] = []
+
+// Dragging a vertex rewrites the polygon on every frame; wait for the gesture
+// to settle before asking people-db for that draft's exact preview.
+const SERVER_PREVIEW_DEBOUNCE_MS = 350
+
+const closedPolygon = (ring: PolygonRing) => {
+  const closed =
+    ring[0]?.[0] !== ring[ring.length - 1]?.[0] ||
+    ring[0]?.[1] !== ring[ring.length - 1]?.[1]
+      ? [...ring, ring[0] as [number, number]]
+      : ring
+  return { type: 'Polygon' as const, coordinates: [closed] }
+}
 
 export default function CreateListSurface({
   step,
@@ -405,6 +429,7 @@ export default function CreateListSurface({
   onJoinSaveStateChange,
   turfDrafts,
   draftStats,
+  onServerPreviewChange,
   onSelectDraft,
   onRemoveDraft,
   preselectedRecommendedVariant,
@@ -427,7 +452,7 @@ export default function CreateListSurface({
   //
   // Above the preview rather than below it because the preview request now
   // reads from it: a picked list's clauses are part of what is asked.
-  const savedListsQuery = useQuery(savedListsQueryOptions)
+  const savedListsQuery = useQuery(savedListsWithDoorCountsQueryOptions)
   const packQuery = useQuery({ ...voterPackQueryOptions, enabled: false })
   const audience = useMemo(
     () =>
@@ -477,15 +502,10 @@ export default function CreateListSurface({
   // evaluation rather than from the pack — the pack carries no address at
   // all. Closing the ring the way the save path does, so the polygon
   // previewed and the polygon saved are the same geometry.
-  const previewPolygon = useMemo(() => {
-    if (!previewRing) return null
-    const closed =
-      previewRing[0]?.[0] !== previewRing[previewRing.length - 1]?.[0] ||
-      previewRing[0]?.[1] !== previewRing[previewRing.length - 1]?.[1]
-        ? [...previewRing, previewRing[0] as [number, number]]
-        : previewRing
-    return { type: 'Polygon' as const, coordinates: [closed] }
-  }, [previewRing])
+  const previewPolygon = useMemo(
+    () => (previewRing ? closedPolygon(previewRing) : null),
+    [previewRing],
+  )
   // The draft plus whatever the draft cannot hold. `filters` is booleans, and a
   // saved list's support-status, activity and precinct clauses are not — so
   // assembling this request from the draft alone asked gp-api about the whole
@@ -553,6 +573,89 @@ export default function CreateListSurface({
   // cut at all. `data` is undefined in both states, so the `=== true` is the
   // whole of that policy.
   const audienceEmpty = audienceCheckQuery.data?.empty === true
+
+  const drawnDrafts = useMemo(
+    () => turfDrafts.filter(isDrawnTurf),
+    [turfDrafts],
+  )
+  // Debounced so a vertex drag (which rewrites the polygon every frame) asks
+  // the server once when it settles, not once per intermediate shape.
+  const [previewDrafts, setPreviewDrafts] = useState(drawnDrafts)
+  useEffect(() => {
+    const timer = setTimeout(
+      () => setPreviewDrafts(drawnDrafts),
+      SERVER_PREVIEW_DEBOUNCE_MS,
+    )
+    return () => clearTimeout(timer)
+  }, [drawnDrafts])
+  const listNeedsServerPreview = Boolean(
+    selectedList &&
+    (selectedList.sampleSize != null ||
+      Object.keys(savedListUnshadeableCriteria(selectedList)).some(
+        (key) => key !== 'precincts',
+      )),
+  )
+  // The pack has no person ids, so a frozen sample cannot be shaded and the
+  // map's filter columns undercount criteria such as support status. The
+  // server address preview resolves the saved list itself (sample, boundary
+  // and all), so per-draft previews are the exact draw counts and the cap
+  // gate for these lists; a pending or failed preview leaves the count absent
+  // (fail-open) rather than blocking a turf on the district's number.
+  const draftPreviewQueries = useQueries({
+    queries:
+      listNeedsServerPreview && step === 'draw'
+        ? previewDrafts.map((draft) =>
+            addressPreviewQueryOptions(
+              closedPolygon(draft.polygon),
+              previewFilters,
+              selectedList?.id,
+            ),
+          )
+        : [],
+  })
+  const serverDraftStats = new Map<string, PolygonStats>()
+  if (listNeedsServerPreview) {
+    draftPreviewQueries.forEach((query, index) => {
+      const previewed = previewDrafts[index]
+      if (!previewed || !query.data) return
+      const current = drawnDrafts.find(
+        (draft) => draft.clientId === previewed.clientId,
+      )
+      // The preview describes the settled shape, not a drag in progress.
+      if (!current || current.polygon !== previewed.polygon) return
+      serverDraftStats.set(previewed.clientId, {
+        stops: query.data.stops,
+        people: query.data.people,
+        households: query.data.doors,
+        partyMix: [],
+        ageMix: [],
+      })
+    })
+  }
+  const effectiveDraftStats = listNeedsServerPreview
+    ? serverDraftStats
+    : draftStats
+  useEffect(() => {
+    if (!onServerPreviewChange) return
+    onServerPreviewChange(
+      listNeedsServerPreview
+        ? { active: true, draftStats: serverDraftStats }
+        : null,
+    )
+  }, [
+    onServerPreviewChange,
+    listNeedsServerPreview,
+    draftPreviewQueries,
+    previewDrafts,
+    drawnDrafts,
+    serverDraftStats,
+  ])
+  useEffect(
+    () => () => {
+      onServerPreviewChange?.(null)
+    },
+    [onServerPreviewChange],
+  )
 
   const previewQuery = useQuery({
     ...addressPreviewQueryOptions(
@@ -642,7 +745,7 @@ export default function CreateListSurface({
       joinSaveRequest={joinSaveRequest}
       onJoinSaveStateChange={onJoinSaveStateChange}
       turfDrafts={turfDrafts}
-      draftStats={draftStats}
+      draftStats={effectiveDraftStats}
       onSelectDraft={onSelectDraft}
       onRemoveDraft={onRemoveDraft}
       launchSource={launchSource}
