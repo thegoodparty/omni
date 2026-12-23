@@ -45,6 +45,7 @@ let secretsClient: SecretsManagerClient | null = null
 let lastRefreshAt = 0
 let lastRefreshSucceeded = false
 let refreshInFlight: Promise<boolean> | null = null
+let refreshInFlightForced = false
 let refreshTimer: NodeJS.Timeout | null = null
 let refreshedPassword: string | null = null
 
@@ -154,26 +155,36 @@ const fetchAndApplySecret = async (
 
 export const refreshDatabaseCredentials = async (
   logger?: CredentialLogger,
+  options: { force?: boolean } = {},
 ): Promise<boolean> => {
   const arn = getSecretArn()
   if (!arn) return false
-  if (refreshInFlight) return refreshInFlight
+  const force = options.force === true
 
-  const now = Date.now()
-  if (now - lastRefreshAt < REFRESH_MIN_INTERVAL_MS) {
-    return lastRefreshSucceeded
+  for (;;) {
+    if (refreshInFlight) {
+      if (!force || refreshInFlightForced) return refreshInFlight
+      await refreshInFlight
+      continue
+    }
+
+    const now = Date.now()
+    if (!force && now - lastRefreshAt < REFRESH_MIN_INTERVAL_MS) {
+      return lastRefreshSucceeded
+    }
+    lastRefreshAt = now
+    refreshInFlightForced = force
+    refreshInFlight = fetchAndApplySecret(arn, logger)
+      .then((succeeded) => {
+        lastRefreshSucceeded = succeeded
+        return succeeded
+      })
+      .finally(() => {
+        refreshInFlight = null
+        refreshInFlightForced = false
+      })
+    return refreshInFlight
   }
-  lastRefreshAt = now
-
-  refreshInFlight = fetchAndApplySecret(arn, logger)
-    .then((succeeded) => {
-      lastRefreshSucceeded = succeeded
-      return succeeded
-    })
-    .finally(() => {
-      refreshInFlight = null
-    })
-  return refreshInFlight
 }
 
 export const startDatabaseCredentialRefresh = (
@@ -198,5 +209,6 @@ export const resetDatabaseCredentialStateForTest = (): void => {
   lastRefreshAt = 0
   lastRefreshSucceeded = false
   refreshInFlight = null
+  refreshInFlightForced = false
   refreshedPassword = null
 }

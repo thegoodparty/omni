@@ -185,19 +185,21 @@ export class PrismaService implements OnModuleInit, OnModuleDestroy {
 
   private async ensureCredential(generation: number): Promise<boolean> {
     if (this.generation !== generation) return true
-    return await this.refreshCredential()
+    return await this.refreshCredential(true)
   }
 
-  private async refreshCredential(): Promise<boolean> {
+  private async refreshCredential(force: boolean): Promise<boolean> {
     if (this.refreshPromise) return this.refreshPromise
-    this.refreshPromise = this.doRefreshCredential().finally(() => {
+    this.refreshPromise = this.doRefreshCredential(force).finally(() => {
       this.refreshPromise = null
     })
     return this.refreshPromise
   }
 
-  private async doRefreshCredential(): Promise<boolean> {
-    const refreshed = await refreshDatabaseCredentials(this.logger)
+  private async doRefreshCredential(force: boolean): Promise<boolean> {
+    const refreshed = await refreshDatabaseCredentials(this.logger, {
+      force,
+    })
     if (!refreshed) return false
     const url = process.env.DATABASE_URL
     if (!url) return false

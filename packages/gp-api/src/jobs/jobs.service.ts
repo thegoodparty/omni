@@ -229,7 +229,7 @@ export class JobsService
     this.boss.on('error', (err) => {
       this.logger.error({ err }, 'pg-boss error')
       if (err instanceof Error && isDatabaseAuthError(err)) {
-        void refreshDatabaseCredentials(this.logger)
+        void refreshDatabaseCredentials(this.logger, { force: true })
       }
     })
     this.boss.on('warning', (warning) =>

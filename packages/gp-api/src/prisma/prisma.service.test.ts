@@ -22,10 +22,20 @@ type ClientState = {
   calls: string[]
 }
 
-const { send, clients } = vi.hoisted(() => ({
-  send: vi.fn(),
-  clients: [] as ClientState[],
-}))
+type QueryHandler = (event: {
+  query: string
+  params: string
+  duration: number
+}) => void
+
+const { send, clients, queryHandlers } = vi.hoisted(() => {
+  process.env.ENABLE_QUERY_LOGGING = 'true'
+  return {
+    send: vi.fn(),
+    clients: [] as ClientState[],
+    queryHandlers: [] as QueryHandler[],
+  }
+})
 
 vi.mock('@aws-sdk/client-secrets-manager', () => ({
   SecretsManagerClient: class {
@@ -81,7 +91,8 @@ vi.mock('../generated/prisma', async () => {
       clients.push(this.state)
     }
 
-    $on() {
+    $on(eventType: string, callback: QueryHandler) {
+      if (eventType === 'query') queryHandlers.push(callback)
       return this
     }
     $connect = () => Promise.resolve()
@@ -94,7 +105,10 @@ vi.mock('../generated/prisma', async () => {
           : extension
       const hook = resolved.query?.$allOperations
       const extended = {
-        $on: () => extended,
+        $on: (eventType: string, callback: QueryHandler) => {
+          if (eventType === 'query') queryHandlers.push(callback)
+          return extended
+        },
         $connect: () => this.$connect(),
         $disconnect: () => this.$disconnect(),
         campaign: {
@@ -123,11 +137,15 @@ vi.mock('../generated/prisma', async () => {
 })
 
 import { PrismaService } from './prisma.service'
-import { resetDatabaseCredentialStateForTest } from './util/databaseCredentials.util'
+import {
+  refreshDatabaseCredentials,
+  resetDatabaseCredentialStateForTest,
+} from './util/databaseCredentials.util'
 
 describe('PrismaService credential refresh', () => {
   beforeEach(() => {
     clients.length = 0
+    queryHandlers.length = 0
     send.mockReset()
     resetDatabaseCredentialStateForTest()
     vi.stubEnv(
@@ -140,6 +158,59 @@ describe('PrismaService credential refresh', () => {
   afterEach(() => {
     resetDatabaseCredentialStateForTest()
     vi.unstubAllEnvs()
+  })
+
+  it('omits query params for agent_message queries but keeps them elsewhere', async () => {
+    const logger = createMockLogger()
+    const service = new PrismaService(logger)
+    await service.onModuleInit()
+    const handler = queryHandlers[0]
+    expect(handler).toBeDefined()
+    handler?.({
+      query: 'SELECT * FROM "agent_message" WHERE id = $1',
+      params: '[private-message]',
+      duration: 1,
+    })
+    expect(logger.debug).toHaveBeenLastCalledWith(
+      {
+        query: 'SELECT * FROM "agent_message" WHERE id = $1',
+        durationMs: 1,
+      },
+      'Completed SQL Query',
+    )
+    handler?.({
+      query: 'SELECT * FROM "campaign" WHERE id = $1',
+      params: '[1]',
+      duration: 2,
+    })
+    expect(logger.debug).toHaveBeenLastCalledWith(
+      {
+        query: 'SELECT * FROM "campaign" WHERE id = $1',
+        params: '[1]',
+        durationMs: 2,
+      },
+      'Completed SQL Query',
+    )
+    await service.onModuleDestroy()
+  })
+
+  it('forces a fresh secret read on P1000 despite the refresh cooldown', async () => {
+    send.mockResolvedValueOnce({
+      SecretString: JSON.stringify({ DB_PASSWORD: 'oldpass' }),
+    })
+    await expect(refreshDatabaseCredentials()).resolves.toBe(true)
+    send.mockResolvedValueOnce({
+      SecretString: JSON.stringify({ DB_PASSWORD: 'newpass' }),
+    })
+
+    const service = new PrismaService(createMockLogger())
+    await service.onModuleInit()
+    const rows = await service.campaign.findMany({})
+    expect(rows).toEqual([
+      { datasourceUrl: 'postgresql://gpuser:newpass@db.internal:5432/gpdb' },
+    ])
+    expect(send).toHaveBeenCalledTimes(2)
+    await service.onModuleDestroy()
   })
 
   it('rebuilds the client and retries a read after P1000', async () => {

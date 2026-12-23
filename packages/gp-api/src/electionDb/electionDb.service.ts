@@ -207,7 +207,9 @@ export class ElectionDbService implements OnModuleInit, OnModuleDestroy {
   private async doRefreshCredential(
     failedClient: ElectionDbPrismaClient,
   ): Promise<boolean> {
-    const refreshed = await refreshDatabaseCredentials()
+    const refreshed = await refreshDatabaseCredentials(undefined, {
+      force: true,
+    })
     if (!refreshed) return false
     const url = getElectionDatabaseUrl()
     if (!url) return false

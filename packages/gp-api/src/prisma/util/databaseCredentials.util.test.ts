@@ -75,6 +75,26 @@ describe('database credentials', () => {
     )
   })
 
+  it('bypasses the cooldown when an auth failure forces a fetch', async () => {
+    send
+      .mockResolvedValueOnce({
+        SecretString: JSON.stringify({ DB_PASSWORD: 'stale-pass' }),
+      })
+      .mockResolvedValueOnce({
+        SecretString: JSON.stringify({ DB_PASSWORD: 'rotated-pass' }),
+      })
+
+    await expect(refreshDatabaseCredentials()).resolves.toBe(true)
+    await expect(refreshDatabaseCredentials()).resolves.toBe(true)
+    expect(send).toHaveBeenCalledTimes(1)
+
+    await expect(
+      refreshDatabaseCredentials(undefined, { force: true }),
+    ).resolves.toBe(true)
+    expect(send).toHaveBeenCalledTimes(2)
+    expect(getDatabasePassword()).toBe('rotated-pass')
+  })
+
   it('shares one fetch between concurrent auth failures', async () => {
     send.mockResolvedValue({
       SecretString: JSON.stringify({ DB_PASSWORD: 'newpass' }),
