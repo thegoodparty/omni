@@ -45,6 +45,15 @@ describe('RoutePayloadTargetSchema notes', () => {
     ).not.toContain('notes')
   })
 
+  it('accepts mayHaveMoved null when the live lookup was unavailable', () => {
+    expect(
+      RoutePayloadTargetSchema.parse({
+        ...snapshotTarget,
+        mayHaveMoved: null,
+      }).mayHaveMoved,
+    ).toBeNull()
+  })
+
   it('accepts a populated block with its full count', () => {
     const parsed = RoutePayloadTargetSchema.parse({
       ...snapshotTarget,
