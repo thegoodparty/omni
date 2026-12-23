@@ -103,6 +103,10 @@ only sent ones take a reply.
   `## For designers` section in `docs/product-design.md` §7. On a prototype, `proposed`
   until there is code.
 - **Keep:** a Part 4 entry `exception until <date>`. An expired one is a finding again.
+- **Inherited, kept:** add it to `docs/product-design-gaps-locations.md` in
+  the same branch: a row under its zone and gap, or a higher `+N` on the row
+  that already lists that file for that gap. Leave the zone and count totals
+  to the sprint cleanup, so parallel PRs don't conflict.
 - Leave a short list of findings and decisions in the PR body (or
   `findings.md` next to a prototype).
 

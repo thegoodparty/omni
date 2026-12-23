@@ -319,6 +319,7 @@ screens at once.
 - **G-133** Polls: topics from priorities (needs a decision first).
 - **G-134** Outreach: the history heading and caption.
 - **G-135** Overlays: one drawer height on a phone.
+- **G-136** Every area: failed requests as an `Alert`, not small red text.
 
 ## How to use this file
 
@@ -655,6 +656,7 @@ record.
   `dashboard/outreach/v2/OutreachDetailsDrawer.tsx`,
   `dashboard/priorities/components/PrioritiesHub.tsx`.
 - **Seen on screen (visual pass 2026-11-12):** Profile (Serve, desktop and mobile).
+- **Also (sweep 2026-12-22):** the autosave failure `Alert` in SMS, robocall, social and phone banking has nothing to press; see `product-design-gaps-locations.md`.
 - **Proposal:** an inline saved state next to the Save action; never reload
   the page; removals confirmed with a toast that can undo.
 - **Status:** open · ClickUp: —
@@ -675,6 +677,7 @@ record.
   `dashboard/website/domain/components/DeleteDomain.tsx` has no guard against
   a second press.
 - **Also (audit 2026-11-12):** `dashboard/outreach/v2/sms/SmsComposeStep.tsx:517`, `dashboard/ordinances/components/QualityReport.tsx:363`, `dashboard/door-knocking/native/RecordKnockStepForm.tsx:892`, `onboarding/components/OnboardingFlow.tsx:1517`, and 26 more, see `product-design-gaps-locations.md`.
+- **Also (sweep 2026-12-22):** 82 more places in 58 files: buttons that draw their own spinner or grey out while their request runs, see `product-design-gaps-locations.md`.
 - **Proposal:** always `Button loading`, including inside confirm dialogs.
 - **Status:** open · ClickUp: —
 
@@ -1953,6 +1956,7 @@ lg:grid-cols-N`), with a mode-keyed copy object for the heading and
 - **Where:** `dashboard/website/components/WebsitePage.tsx:34`,
   `dashboard/website/editor/components/AboutStep.tsx:11`. Door knocking is
   G-35; form errors are G-06.
+- **Also (sweep 2026-12-22):** 118 more `errorSnackbar` calls in 58 files; some are form errors (G-06). See `product-design-gaps-locations.md`.
 - **Proposal:** `Alert variant="destructive"` next to the button with Try
   again; toasts only for low-stakes confirmations.
 - **Status:** open · ClickUp: —
@@ -2453,6 +2457,20 @@ the same ID.
   banking already share, set by the Drawer itself (a size option, then C-01)
   instead of a `className` on each call site. Short drawers that fit without
   scrolling keep their content height.
+- **Status:** open · ClickUp: —
+
+### G-136 Failed requests shown as small red text
+
+- **Rule:** §6 (a failed request is an `Alert variant="destructive"`, with
+  Try again when nothing beside it can be pressed again), learned.md rule 86
+- **What the user sees:** a line of small red text under a button or field
+  after something failed, easy to miss and with nothing to press. An error
+  about one field's value next to that field is fine; this is about failed
+  requests, uploads and dictation.
+- **Where:** 131 places in 92 files, see `product-design-gaps-locations.md`. The shared `dashboard/briefings/shared/DictationFeedback.tsx` and
+  `dashboard/shared/ConfirmDeleteDialog.tsx` reach many screens at once.
+- **Proposal:** `Alert variant="destructive"` in place of the text, Try again
+  as `Button variant="alertOutline"` in `AlertAction`.
 - **Status:** open · ClickUp: —
 
 ### Product bugs seen during the visual pass
