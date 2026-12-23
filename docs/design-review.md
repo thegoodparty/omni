@@ -13,7 +13,7 @@ The pilot looks for raw visual values, overrides to styleguide components, hand-
 
 ## Try it before enabling reviews for everyone
 
-Both rollout variables can stay unset when the workflow lands on `main`. With neither set, automatic jobs skip before installing dependencies, calling Bedrock, or posting to any PR.
+Both rollout variables can stay unset. With neither set, automatic UI review skips inference and publication. Same-repository PRs that change design policy or eval expectations still run the policy replay below.
 
 1. Open [PR review (advisory)](https://github.com/thegoodparty/omni/actions/workflows/pr-review.yml) and choose **Run workflow** on `main`. The default **smoke** suite replays three historical cases: [#4040](https://github.com/thegoodparty/omni/pull/4040) should catch a `TeamBadge` sizing override, [#4088](https://github.com/thegoodparty/omni/pull/4088) should allow a surface-token fix, and [#4167](https://github.com/thegoodparty/omni/pull/4167) should skip a styleguide-only diff. Choose **full** to replay every labeled case. Both suites make three attempts per case and post no PR comments.
 2. To test publication, set the `DESIGN_REVIEW_PILOT_PR` repository Actions variable to the number of one same-repository draft PR targeting `main`. Push a commit or mark the PR ready for review. Check the advisory comment, exact head SHA, and linked `review.json`. Delete the variable when you finish.
@@ -23,9 +23,30 @@ Both rollout variables can stay unset when the workflow lands on `main`. With ne
 
 1. Reply on the PR with the reviewed SHA, the file and line, what the bot got wrong or missed, and the rule or exception that applies.
 2. A human must confirm the expected verdict and finding in that thread. A bot result or an unconfirmed reply does not become a case.
-3. Edit [the case list](../packages/pr-review/evals/design-review.cases.json) in GitHub. Add the PR number, exact `head`, the `mergeBase` from the run record as `base`, the full commit SHA of the rulebook used to label it as `rulesSha`, the expected `verdict`, and a `why` with a link to the human confirmation. Use `mustFind` entries like `["Component.tsx", "sm:grid-cols-2", "raw_value"]` and `mustIgnore` entries like `["Component.tsx", "{issues.subject}</p>"]`. A `mustFind` snippet must identify a citable added line; `mustIgnore` can also identify an addition marked as unchanged context. Each path is a filename or path suffix. Omit `base` for a historical case replayed against the commit's first parent. Do not copy customer data, credentials, or any other private material into a case.
+3. Edit [the case list](../packages/pr-review/evals/design-review.cases.json). Add the PR number, exact `head`, the `mergeBase` from the run record as `base`, and the expected `verdict`. Use `why` for the PR-level reason and a link to the human confirmation. Leave out `base` to compare with `head`'s first parent. Do not copy customer data, credentials, or any other private material into a case.
 
-The initial cases come from [the design-check skill's human-labeled PRs](../.claude/skills/design-check/evals.md), scoped to gp-webapp and labeled against [the rulebook at #4702](https://github.com/thegoodparty/omni/pull/4702). Every replay variant reads the rules and tokens from the case's `rulesSha` and checks dated exceptions as of that commit's UTC date. The `base` and `head` select the diff. Give new rules new cases with their own `rulesSha` so older answers stay valid. A replay uses the same reviewer as CI and makes three attempts per case through [Judge](agent-evals.md#expected-result-suites).
+Start with what you know. In `mustFind`, write a short `finding` that identifies the UI problem and why it breaks the rule. Add the `file`, an identifying snippet of added `code`, and the expected `kind` for the automated check. For example:
+
+```json
+{
+  "finding": "Undo must use ghostPrimary in size small; the inline link style is for Add it back.",
+  "file": "EmailLetterWriteStep.tsx",
+  "code": "variant=\"link\"",
+  "kind": "rule_break"
+}
+```
+
+Use `mustIgnore` only for a known allowed change worth checking. Each entry gives the `why`, `file`, and `code`; the code may be marked unchanged. A `would_block` case can name one verified finding. Unlisted findings on it need human review before they count as false positives. A confirmed `would_allow` case expects zero blocking findings.
+
+## Change the design policy
+
+- **Review policy:** [design reviewer policy](design-review-policy.md) explains how to apply [product design](product-design.md), [learned rules](design-memory/learned.md), and Part 4 of [component decisions](product-design-gaps.md) to a PR. Design can edit these documents to change what the reviewer requires, prefers, or exempts. A dated exception is policy too.
+- **Code evidence:** each case's `base` and `head` fix the code being replayed. The catalog and tokens come from `head` unless the case sets `referenceSha`. Existing fixtures preserve the reference material originally used to label them at [#4702](https://github.com/thegoodparty/omni/pull/4702), including cases that predate the catalog. That reference does not select the rules.
+- **Expected behavior:** the case list records human judgment. The standard suite reads current policy so changing a rule can improve the reviewer on existing examples. The controlled **formats**, **evidence**, and **discovery** experiments keep their original policy and exception date fixed.
+
+When a same-repository PR changes policy, the trusted workflow replays the same fixtures with the current and proposed text, holding code evidence, the model, and the exception date fixed. It reports failures already present on `main` and candidate-only differences in the PR check summary. A newly failing assertion in at least two paired trials fails the policy comparison. Individual misses, incomplete trials, and edited or removed cases are visible separately. A change to expectations alone replays just the changed cases. Review the changed rule and the linked evidence before correcting or removing a case; the workflow never changes a label. A candidate-only failure is evidence to investigate, not proof that a rule is contradictory.
+
+For policy that has already changed on `main`, choose **policy** in the manual workflow. It compares the original [#4702](https://github.com/thegoodparty/omni/pull/4702) rulebook with current policy against today's case list and reports the same differences.
 
 ```sh
 npm ci --ignore-scripts
@@ -35,7 +56,7 @@ DESIGN_REVIEW_PREFLIGHT=1 npm run eval -w packages/pr-review
 npm run eval -w packages/pr-review
 ```
 
-Use Node from `.nvmrc` and a checkout with the fixture commits. A PR's head may not be in the main branch history after a squash merge. If it is missing locally, fetch `refs/pull/<PR number>/head` from `origin` and verify it supplies the exact fixture commit before replaying. Preflight loads the historical rules and verifies scope and anchors without calling a model. Live replays use your existing AWS credential chain (for example, `AWS_PROFILE`) with access to invoke the Claude inference profile from `us-west-2`. Run one case with `-- -t <PR number>` before spending on the full suite.
+Use Node from `.nvmrc` and a checkout with the fixture commits. New cases in the policy replay must use refs in trusted `main` history, for example the commit produced by a squash merge. Preflight checks policy inputs, scope and anchors without calling a model. Live replays use your existing AWS credential chain (for example, `AWS_PROFILE`) with access to invoke the Claude inference profile from `us-west-2`. Run one case with `-- -t <PR number>` before spending on the full suite.
 
 ## Change the review model
 
@@ -63,7 +84,9 @@ Choose **evidence** to adjudicate the same six leads on [#3478](https://github.c
 
 Choose **discovery** to replay [#4194](https://github.com/thegoodparty/omni/pull/4194) with the full-diff reviewer, the same reviewer on file batches, and the same batches with syntax hints from eligible added lines. Large files get their own batch; the remaining files stay together. Every eligible line belongs to exactly one batch. The two batch arms split the same 6,000 review tokens and 4,000 repair tokens across their calls and each has one two-minute deadline. Use the JSONL batch records to check coverage, format and citation failures, exact-anchor grades, and whether Undo and the upload Alert were identified with supporting evidence. Syntax hints are leads, not findings; the reviewer also scans the rest of the batch. An incomplete batch makes the overall arm **Not evaluated**. The original CI arm supplies the test assertions; its failures do not prevent the comparison rows from being saved.
 
-The two focused Actions suites run three serial trials per PR on low-effort Opus 5.5 with native JSON and exact quotes, without posting PR comments. The artifacts retain parsed drafts separately from validated findings or decisions so a missed subject, a rejected citation, and incomplete coverage can be counted independently. Use the source pins to audit semantic support and any extra findings, and compare supported findings with the ratchet. For a credential-free local check, run `DESIGN_REVIEW_PREFLIGHT=1 DESIGN_REVIEW_EVAL_FOCUS=evidence npm run eval -w packages/pr-review` and repeat with `discovery`. For a live local replay, use a clean checkout, omit `DESIGN_REVIEW_PREFLIGHT`, set `PR_REVIEW_MODEL=us.anthropic.claude-opus-5-5` to match Actions, and set `DESIGN_REVIEW_EVAL_REPORT` to a fresh JSONL path to save the records.
+Choose **source** to compare diff-only review with model-directed source reads on the four evidence and discovery cases. Both arms use the same current policy and output budget. The source arm records its read count, returned bytes, and navigation steps.
+
+The focused Actions suites run three serial trials per PR on low-effort Opus 5.5 with native JSON and exact quotes, without posting PR comments. The artifacts retain parsed drafts separately from validated findings or decisions where available. Use the source pins to audit semantic support and extra findings, and compare supported findings with the ratchet. For a credential-free local check, run `DESIGN_REVIEW_PREFLIGHT=1 DESIGN_REVIEW_EVAL_FOCUS=evidence npm run eval -w packages/pr-review` and repeat with `discovery` or `source`. For a live local replay, use a clean checkout, omit `DESIGN_REVIEW_PREFLIGHT`, set `PR_REVIEW_MODEL=us.anthropic.claude-opus-5-5` to match Actions, and set `DESIGN_REVIEW_EVAL_REPORT` to a fresh JSONL path to save the records.
 
 The review job uses the `production` GitHub environment, which allows only `main`, so GitHub OIDC presents the environment subject trusted by `AWS_ROLE_ARN` on both PR events and manual replays. The job creates no deployment record. Its short-lived AWS session is scoped to Bedrock inference through US Claude profiles and passed only to the review or eval step. No provider API key is needed.
 
@@ -76,5 +99,7 @@ Use the newest record per PR head when measuring the pilot. Count human-confirme
 [`packages/pr-review/src/runner.ts`](../packages/pr-review/src/runner.ts) owns bounded snapshot loading, structured AI SDK output, evidence validation and verdict records. A reviewer supplies its trusted rules, file filters, finding kinds, and verdict rule. Register a new reviewer in `src/cli.ts` and the workflow matrix. Keep privileged jobs pinned to the trusted base; PR commits are fetched as Git objects and never checked out or executed. The publisher checks the live PR head before writing and rejects runs older than the current comment.
 
 The runner labels eligible added lines in the pinned, scoped diff with IDs. A contiguous replacement that differs only in leading indentation, or a uniquely matched block of deleted and added code, is marked `+[unchanged]` and kept as context. Ambiguous matches and copies without a corresponding deletion remain eligible. The labels count toward the diff size limit. Live reviews and the standard replay require the model to supply an eligible ID and an exact excerpt. The runner checks that the excerpt is on the cited line before resolving its path and line from Git.
+
+The source-enabled reviewer may ask for numbered excerpts or literal search results from the pinned base and head. Its tools can read only production webapp and styleguide source through fixed Git operations. They cannot read the host filesystem, answer key, or environment, and cannot run a shell, execute PR code, or make arbitrary network requests. The reviewer gets at most four navigation steps, ten source calls, and 12,000 source bytes inside the existing timeout and review-token budget. The final native structured call has no tools. Extra context cannot make a line eligible for publication.
 
 If a complete review has rejected citations and all findings use allowed kinds, the same model gets one repair call within the original two-minute inference budget. It can supply only a replacement ID and, for live reviews and the standard replay, a corrected quote. All repaired citations must pass the original validation before the verdict is issued. A failed or incomplete repair leaves the result **Not evaluated** and keeps the originally resolved findings in the artifact.

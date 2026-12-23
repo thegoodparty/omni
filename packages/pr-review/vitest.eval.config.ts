@@ -11,6 +11,7 @@ export default defineConfig({
       focusedReplay === 'discovery'
         ? 390_000
         : focusedReplay === 'evidence' ||
+            focusedReplay === 'source' ||
             process.env.DESIGN_REVIEW_EVAL_COMPARISON === '1' ||
             process.env.DESIGN_REVIEW_EVAL_DISPOSITIONS === '1'
           ? 270_000

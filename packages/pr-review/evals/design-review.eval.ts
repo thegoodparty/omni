@@ -1,64 +1,47 @@
 import { randomUUID } from 'node:crypto'
-import { appendFileSync } from 'node:fs'
+import { appendFileSync, readFileSync } from 'node:fs'
 import {
   defineExpectedResultEvalSuite,
   type ExpectedResultCheckContext,
   type ExpectedResultRunContext,
 } from '@goodparty_org/judge'
 import { describe, expect, it } from 'vitest'
-import { z } from 'zod'
 import {
-  designFindingKinds,
   designReviewer,
   designReviewInstructions,
   designReviewRules,
 } from '../src/design'
+import { designSource } from '../src/design-source'
 import { modelId, reviewModel } from '../src/model'
 import {
   reviewLimits,
   runReview,
   runSnapshotReview,
-  type Finding,
   type ReviewDraft,
-  type ReviewResult,
 } from '../src/runner'
-import { git, snapshot } from '../src/snapshot'
-import fixtures from './design-review.cases.json'
+import { git } from '../src/snapshot'
+import {
+  cases,
+  grade,
+  loadCase,
+  originalRulebook,
+  type EvalCase,
+  type EvalOutput,
+} from './design-review.cases'
 import { discoveryBatches, runDiscoveryReplay } from './design-review.discovery'
 import { runDispositionReplays } from './design-review.dispositions'
 import { evidencePackets, runEvidenceReplays } from './design-review.evidence'
 import { withPromptedJson } from './design-review.format'
 import { runSkillReview, skillRef } from './design-review.skill'
 
-const sha = z.string().regex(/^[a-f0-9]{40}$/)
-const cases = z
-  .array(
-    z.object({
-      pr: z.number().int().positive(),
-      head: sha,
-      base: sha.optional(),
-      rulesSha: sha,
-      verdict: z.enum(['would_block', 'would_allow', 'out_of_scope']),
-      why: z.string().min(1),
-      mustFind: z
-        .array(
-          z.tuple([
-            z.string().min(1),
-            z.string().min(1),
-            z.enum(designFindingKinds),
-          ]),
-        )
-        .default([]),
-      mustIgnore: z
-        .array(z.tuple([z.string().min(1), z.string().min(1)]))
-        .default([]),
-    }),
-  )
-  .parse(fixtures)
-
 const preflight = process.env.DESIGN_REVIEW_PREFLIGHT === '1'
 const focus = process.env.DESIGN_REVIEW_EVAL_FOCUS
-if (focus && focus !== 'evidence' && focus !== 'discovery')
+if (
+  focus &&
+  focus !== 'evidence' &&
+  focus !== 'discovery' &&
+  focus !== 'source'
+)
   throw new Error(`Unknown focused design replay: ${focus}`)
 const outputFormat =
   !focus && process.env.DESIGN_REVIEW_EVAL_FORMAT === 'prompted'
@@ -80,43 +63,16 @@ const dispositions =
 const focusCases = {
   evidence: [3478, 4119, 4154],
   discovery: [4194],
+  source: [3478, 4119, 4154, 4194],
 }
 
-type EvalCase = (typeof cases)[number]
-type EvalOutput = Pick<ReviewResult, 'verdict'> & {
-  findings: (Finding & { source: string })[]
-}
 type EvidenceOutput = {
   evidence: { variant: string; status: string; reason?: string }[]
 }
 type RunOutput = EvalOutput | EvidenceOutput | { preflight: true }
 
-const grade = (input: EvalCase, { verdict, findings }: EvalOutput) => {
-  const matches = (file: string, code: string, kind?: Finding['kind']) =>
-    findings.some(
-      (finding) =>
-        (!kind || finding.kind === kind) &&
-        finding.path.endsWith(`/${file}`) &&
-        finding.source.includes(code),
-    )
-  const missing = input.mustFind.filter(
-    ([file, code, kind]) => !matches(file, code, kind),
-  )
-  const unexpected = input.mustIgnore.filter(([file, code]) =>
-    matches(file, code),
-  )
-  const verdictMatch = verdict === input.verdict
-  return {
-    pass: verdictMatch && !missing.length && !unexpected.length,
-    verdictMatch,
-    missing,
-    unexpected,
-    wrongKind: missing.filter(([file, code]) => matches(file, code)),
-    excerptsMatchingSource: findings.filter(
-      ({ source, evidence }) => evidence && source.includes(evidence),
-    ).length,
-  }
-}
+const reviewerSha = git(['rev-parse', 'HEAD']).trim()
+const reviewDateNow = new Date().toISOString().slice(0, 10)
 
 const suite = {
   run: async (
@@ -124,46 +80,35 @@ const suite = {
     { annotate }: ExpectedResultRunContext,
     trial?: number,
   ): Promise<RunOutput> => {
-    const { head, rulesSha } = input
-    const base = input.base ?? git(['rev-parse', `${head}^1`]).trim()
-    const refs = { base, head }
-    const rules = designReviewRules((path) =>
-      git(['show', `${rulesSha}:${path}`]),
+    const { head } = input
+    const referenceSha = input.referenceSha ?? head
+    const historicalPolicy =
+      focus === 'evidence' ||
+      focus === 'discovery' ||
+      process.env.DESIGN_REVIEW_EVAL_HISTORICAL === '1'
+    const rulesSha = historicalPolicy ? originalRulebook : reviewerSha
+    const rules = designReviewRules(
+      (path) =>
+        preflight && !historicalPolicy
+          ? readFileSync(new URL(`../../../${path}`, import.meta.url), 'utf8')
+          : git(['show', `${rulesSha}:${path}`]),
+      (path) => git(['show', `${referenceSha}:${path}`]),
+      historicalPolicy,
     )
-    const reviewDate = new Date(
-      git(['show', '-s', '--format=%cI', rulesSha]).trim(),
-    )
-      .toISOString()
-      .slice(0, 10)
-    const { roots, includesPath, scopePatch } = designReviewer
-    const reviewSnapshot = snapshot(refs, roots, includesPath, scopePatch)
+    const reviewDate = historicalPolicy
+      ? new Date(git(['show', '-s', '--format=%cI', rulesSha]).trim())
+          .toISOString()
+          .slice(0, 10)
+      : reviewDateNow
+    const {
+      refs,
+      change: reviewSnapshot,
+      checkAnchors,
+      sourceAt,
+      withSource,
+    } = loadCase(input)
+    checkAnchors(input)
     const { addedLines, files } = reviewSnapshot
-    const lines = [...addedLines.values()]
-    for (const [suffix, code] of input.mustFind) {
-      expect(
-        lines.some(
-          ({ path, source }) =>
-            path.endsWith(`/${suffix}`) && source.includes(code),
-        ),
-        `Fixture anchor missing: ${suffix}: ${code}`,
-      ).toBe(true)
-    }
-    for (const [suffix, code] of input.mustIgnore) {
-      expect(
-        files.some(
-          ({ path, patch }) =>
-            path.endsWith(`/${suffix}`) &&
-            patch
-              .split('\n')
-              .some(
-                (line) =>
-                  /^\+\[(?:L\d+|unchanged)\] /.test(line) &&
-                  line.slice(line.indexOf('] ') + 2).includes(code),
-              ),
-        ),
-        `Fixture anchor missing: ${suffix}: ${code}`,
-      ).toBe(true)
-    }
 
     const packets =
       focus === 'evidence'
@@ -181,10 +126,7 @@ const suite = {
       expect(batchedIds.sort()).toEqual([...addedLines.keys()].sort())
     }
 
-    if (!model) {
-      expect(addedLines.size > 0).toBe(input.verdict !== 'out_of_scope')
-      return { preflight: true }
-    }
+    if (!model) return { preflight: true }
 
     const instructions = designReviewInstructions(rules, reviewDate)
     const reviewer = { ...designReviewer, instructions: () => instructions }
@@ -192,10 +134,9 @@ const suite = {
       pr: input.pr,
       ...refs,
       rulesSha,
+      referenceSha,
       reviewDate,
-      reviewerSha:
-        process.env.GITHUB_SHA ??
-        (focus ? git(['rev-parse', 'HEAD']).trim() : undefined),
+      reviewerSha,
       model: `bedrock/${modelId}`,
       effort: model.providerOptions.bedrock.effort,
       outputFormat,
@@ -239,19 +180,15 @@ const suite = {
             draft = response
           },
         })
-      : await runReview(reviewer, refs, model, citationMode)
-    const sourceAt = (path: string, line: number) =>
-      lines.find((anchor) => anchor.path === path && anchor.line === line)
-        ?.source ?? ''
-    const withSource = (
-      review: Pick<ReviewResult, 'verdict' | 'findings'>,
-    ): EvalOutput => ({
-      verdict: review.verdict,
-      findings: review.findings.map((finding) => ({
-        ...finding,
-        source: sourceAt(finding.path, finding.line),
-      })),
-    })
+      : await runReview(
+          reviewer,
+          refs,
+          model,
+          citationMode,
+          !focus && outputFormat === 'native' && citationMode === 'quoted'
+            ? () => designSource(refs)
+            : undefined,
+        )
     if (reportPath) {
       const record = {
         ...metadata,
@@ -269,6 +206,24 @@ const suite = {
       `bedrock/${modelId} · ${head} · ${result.reason ?? result.verdict}${diagnostics} · ${result.durationMs}ms · ${JSON.stringify(result.usage ?? {})}`,
       'review-run',
     )
+    if (focus === 'source') {
+      const review = await runSnapshotReview(
+        reviewer,
+        () => reviewSnapshot,
+        model,
+        { source: () => designSource(refs) },
+      )
+      const scored = grade(input, withSource(review))
+      if (reportPath)
+        appendFileSync(
+          reportPath,
+          `${JSON.stringify({ ...metadata, variant: 'source', ...review, grade: scored })}\n`,
+        )
+      await annotate(
+        `${review.reason ?? review.verdict} · ${scored.pass ? 'match' : 'mismatch'} · ${review.sourceLookup?.calls ?? 0} source calls · ${review.durationMs}ms`,
+        'source',
+      )
+    }
     if (batches) {
       const order = trial === 2 ? [true, false] : [false, true]
       for (const [index, seeded] of order.entries()) {
@@ -318,7 +273,7 @@ const suite = {
       ] as const) {
         const scored = grade(input, withSource(review))
         const unraisedAnchors = input.mustFind.filter(
-          ([file, code]) =>
+          ({ file, code }) =>
             !review.candidates.some(
               ({ path, line }) =>
                 path.endsWith(`/${file}`) &&
@@ -355,12 +310,12 @@ const suite = {
         }
         expect(output.verdict, input.why).toBe(input.verdict)
         const { missing, unexpected } = grade(input, output)
-        const [file, code, kind] = missing[0] ?? []
-        expect(missing, `Missing ${kind}: ${file}: ${code}`).toHaveLength(0)
-        const [ignoredFile, ignoredCode] = unexpected[0] ?? []
+        expect(missing, `Missing finding: ${missing[0]?.finding}`).toHaveLength(
+          0,
+        )
         expect(
           unexpected,
-          `Unexpected finding: ${ignoredFile}: ${ignoredCode}`,
+          `Unexpected finding: ${unexpected[0]?.why}`,
         ).toHaveLength(0)
       },
     })),

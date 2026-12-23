@@ -16,11 +16,16 @@ export const DIFF_LIMIT = 400_000
 
 export class DiffTooLarge extends Error {}
 
-export const git = (args: string[], maxBuffer = 2 * DIFF_LIMIT) =>
+export const git = (
+  args: string[],
+  maxBuffer = 2 * DIFF_LIMIT,
+  timeout?: number,
+) =>
   execFileSync('git', ['--literal-pathspecs', ...args], {
     cwd: fileURLToPath(new URL('../../../', import.meta.url)),
     encoding: 'utf8',
     maxBuffer,
+    timeout,
     stdio: ['ignore', 'pipe', 'pipe'],
   })
 

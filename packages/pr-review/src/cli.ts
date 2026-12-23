@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { z } from 'zod'
 import { reviewComment } from './comment'
 import { designReviewer } from './design'
+import { designSource } from './design-source'
 import { modelId, reviewModel } from './model'
 import { runReview, type ReviewResult } from './runner'
 import { git } from './snapshot'
@@ -50,10 +51,13 @@ const evaluate = async (): Promise<ReviewResult> => {
   } catch {
     return unavailable('snapshot_unavailable')
   }
+  const refs = { base: mergeBase, head: input.REVIEW_HEAD }
   return runReview(
     reviewer,
-    { base: mergeBase, head: input.REVIEW_HEAD },
+    refs,
     process.env.REVIEW_BEDROCK_ENABLED === 'true' ? reviewModel() : undefined,
+    'quoted',
+    () => designSource(refs),
   )
 }
 
