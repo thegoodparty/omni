@@ -651,11 +651,9 @@ export class CampaignManagerHandler implements ChatScopeHandler<CampaignManagerC
       })
     }
 
-    // Aggregate-only constituent data against the dedicated Win mart
-    // (sp_win_agent credential + win_agent_voters allowlist + the shared SQL
-    // validator + cell-size floor). Registers only when the provider is
-    // configured and the campaign's district resolved into server-bound
-    // filters — otherwise it stays dark.
+    // Aggregate-only constituent data through the shared people data tools.
+    // Registers only when the provider is configured and the campaign's
+    // district resolved into server-bound filters — otherwise it stays dark.
     if (this.peopleData && ctx.peopleScope) {
       Object.assign(tools, chatPeopleTools(this.peopleData, ctx.peopleScope))
     }

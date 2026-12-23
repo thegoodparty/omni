@@ -409,8 +409,7 @@ export const ENV_VAR_CONTRACT: Record<string, EnvVarSpec> = {
   OTEL_SERVICE_INSTANCE_ID: { tier: 'optional' },
 
   // The shared Serve credential (default prefix in
-  // llm/tools/databricksConnection.ts's resolveDatabricksConnection()) and
-  // Campaign Manager's dedicated identity (WIN_DATABRICKS_ prefix). Read via
+  // llm/tools/databricksConnection.ts's resolveDatabricksConnection()). Read via
   // `process.env[\`${prefix}SUFFIX\`]` template-literal indirection, not a
   // literal `process.env.X` — a plain grep misses these.
   DATABRICKS_SERVER_HOSTNAME: { tier: 'optional' },
@@ -418,10 +417,6 @@ export const ENV_VAR_CONTRACT: Record<string, EnvVarSpec> = {
   DATABRICKS_CLIENT_ID: { tier: 'optional' },
   DATABRICKS_CLIENT_SECRET: { tier: 'optional' },
   DATABRICKS_API_KEY: { tier: 'optional' },
-  WIN_DATABRICKS_SERVER_HOSTNAME: { tier: 'optional' },
-  WIN_DATABRICKS_HTTP_PATH: { tier: 'optional' },
-  WIN_DATABRICKS_CLIENT_ID: { tier: 'optional' },
-  WIN_DATABRICKS_CLIENT_SECRET: { tier: 'optional' },
 }
 
 export const envSchema = z.object(

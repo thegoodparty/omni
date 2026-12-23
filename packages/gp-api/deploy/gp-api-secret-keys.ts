@@ -43,7 +43,6 @@ const SHARED = [
   'STRIPE_WEBSOCKET_SECRET',
   'TRANSCRIPTION_SECRET',
   'VERCEL_TOKEN',
-  'WIN_DATABRICKS_CLIENT_SECRET',
 ] as const
 
 const NOT_ON_PREVIEW: readonly string[] = [
