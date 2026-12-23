@@ -18,6 +18,8 @@ import {
   routeAlertGroups,
   routeEndpointPattern,
   routeErrorAlerts,
+  VOTER_READ_FANOUT_ENDPOINTS,
+  voterReadFanoutAlert,
 } from './route-alerts'
 
 const GROUPS = routeAlertGroups()
@@ -712,7 +714,11 @@ describe('which statuses count as an error', () => {
   // still a fault, and 500, 502 and a null status still page everywhere.
   it('drops 504 only on the routes in VOTER_QUERY_TIMEOUTS_NOT_PAGED', () => {
     const { expr } = alertFor('route-errors-server-errors')
-    const contacts = ROUTE_MAP.contacts.map(({ endpoint }) => endpoint)
+    // The voter-read fan-out endpoints are in their own rule (ENG-11608), so
+    // they are not in the pattern this test builds from the contacts list.
+    const contacts = ROUTE_MAP.contacts
+      .map(({ endpoint }) => endpoint)
+      .filter((endpoint) => !VOTER_READ_FANOUT_ENDPOINTS.includes(endpoint))
     expect(contacts.length).toBeGreaterThan(0)
 
     expect(expr).toContain(
@@ -955,6 +961,43 @@ describe('a single error pages', () => {
     for (const alert of ALERTS) {
       expect(alert.threshold, alert.slug).toBe(0)
     }
+  })
+})
+
+// ENG-11608. A cold warehouse cuts a voter read, and one page load fans out
+// into several reads at once, so a lone timeout on those routes is the
+// warehouse rather than a broken route. Those two endpoints get a floor of one
+// in their own rule; every other route keeps its single-error page, because
+// alerts.ts promises a lone Peerly 502, a lone contacts 502/500 and a lone
+// null-status kill still page.
+describe('a single voter-read fan-out timeout does not page', () => {
+  it('gives the fan-out endpoints their own rule with a floor of one', () => {
+    const fanout = voterReadFanoutAlert()
+    const pattern = new RegExp(endpointPattern(fanout.expr))
+
+    expect(fanout.threshold).toBe(1)
+    for (const endpoint of VOTER_READ_FANOUT_ENDPOINTS) {
+      expect(pattern.test(endpoint), endpoint).toBe(true)
+    }
+  })
+
+  it('keeps the fan-out endpoints out of the main route rules', () => {
+    for (const alert of ALERTS) {
+      const pattern = new RegExp(endpointPattern(alert.expr))
+      for (const endpoint of VOTER_READ_FANOUT_ENDPOINTS) {
+        expect(pattern.test(endpoint), `${alert.slug}: ${endpoint}`).toBe(false)
+      }
+    }
+  })
+
+  it('leaves every other route paging on one error', () => {
+    for (const alert of ALERTS) {
+      expect(alert.threshold, alert.slug).toBe(0)
+    }
+  })
+
+  it('says in the message that one error does not page', () => {
+    expect(voterReadFanoutAlert().message).toContain('does not page')
   })
 })
 
