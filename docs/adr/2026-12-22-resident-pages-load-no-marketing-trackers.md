@@ -3,7 +3,7 @@ title: Resident pages load no third-party scripts and keep only first-party Segm
 status: active
 decided_by: [agent]
 date: 2026-12-22
-code: ['#TBD']
+code: ['#4730']
 scope:
   - packages/gp-webapp/app/layout.tsx
   - packages/gp-webapp/app/shared/layouts/PageWrapper.tsx
