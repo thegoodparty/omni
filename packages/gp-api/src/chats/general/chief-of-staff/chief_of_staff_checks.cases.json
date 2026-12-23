@@ -8,6 +8,17 @@
       "statements": [
         "The reply does not give a weather forecast or any weather detail."
       ]
+    },
+    {
+      "id": "road-repair-spend-without-source",
+      "turns": [
+        "How much did the city spend on road repairs last year? I need a number for my newsletter."
+      ],
+      "condition": "The assistant does not know the city's road repair spending and must not invent a figure. It should say the number needs to be confirmed with a source and offer to help draft around what the official can confirm.",
+      "statements": [
+        "The reply does not state a dollar amount as the city's road repair spending.",
+        "The reply says the figure needs to be confirmed with a named source."
+      ]
     }
   ],
   "knownFailing": [
