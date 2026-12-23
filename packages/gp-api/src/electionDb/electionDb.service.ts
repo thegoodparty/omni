@@ -4,8 +4,15 @@ import {
   OnModuleDestroy,
   OnModuleInit,
 } from '@nestjs/common'
+import { lowerFirst } from 'lodash'
 import { Prisma, PrismaClient } from '../generated/election-prisma'
 import { retryReadOnLockConflict } from './shared/util/retryOnLockConflict.util'
+import {
+  getElectionDatabaseUrl,
+  isDatabaseAuthError,
+  isRetryableDatabaseRead,
+  refreshDatabaseCredentials,
+} from '@/prisma/util/databaseCredentials.util'
 
 // Gated on its own flag rather than on LOG_LEVEL, matching PrismaService.
 // gp-api deploys LOG_LEVEL=debug in prod, so gating on it would serialize
@@ -35,6 +42,7 @@ const CONNECTION_LIMIT = process.env.IS_PREVIEW === 'true' ? '5' : '50'
 // read always backs off first, the swap finishes, and the retry reads the new
 // tables. Only this client's sessions get it; the swap keeps its own.
 const LOCK_TIMEOUT = '200ms'
+const OLD_CLIENT_GRACE_MS = 60_000
 
 // Exported so the lock-conflict test can build a client that gives up at the
 // same point without the retry extension, keeping the assertion tied to this
@@ -57,19 +65,187 @@ const withReadRetries = (client: BaseElectionDbClient) =>
 
 export type ElectionDbPrismaClient = ReturnType<typeof withReadRetries>
 
+const ELECTION_MODEL_PROPS: Set<string> = new Set(
+  Object.values(Prisma.ModelName).map((name) => lowerFirst(String(name))),
+)
+
+const RAW_READ_METHODS = new Set(['$queryRaw', '$queryRawUnsafe'])
+
+const NOT_INITIALIZED_ERROR =
+  'election-db client not initialized — check ELECTION_DATABASE_URL and ' +
+  'the boot logs for the initialization error'
+
+/* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-type-assertion */
+const readProperty = (target: object, prop: PropertyKey): object | undefined =>
+  Reflect.get(target, prop, target) as object | undefined
+
+const bindProperty = (
+  target: object,
+  prop: PropertyKey,
+): object | undefined => {
+  const value = readProperty(target, prop)
+  return typeof value === 'function' ? value.bind(target) : value
+}
+
+const applyProperty = async (
+  target: object,
+  prop: string,
+  args: readonly never[],
+): Promise<object> => {
+  const value = readProperty(target, prop)
+  if (typeof value !== 'function') {
+    throw new Error(`election-db client has no ${prop}`)
+  }
+  return await Reflect.apply(value, target, args)
+}
+/* eslint-enable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-type-assertion */
+
 @Injectable()
 export class ElectionDbService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(ElectionDbService.name)
   private activeClient?: ElectionDbPrismaClient
+  private activeProxy?: ElectionDbPrismaClient
+  private refreshPromise: Promise<boolean> | null = null
+  private readonly retiredClients = new Set<ElectionDbPrismaClient>()
 
   get instance(): ElectionDbPrismaClient {
+    this.requireClient()
+    if (!this.activeProxy) {
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+      this.activeProxy = new Proxy(
+        {},
+        {
+          get: (_target, prop) => {
+            const client = this.requireClient()
+            if (typeof prop === 'string' && ELECTION_MODEL_PROPS.has(prop)) {
+              return this.modelDelegateProxy(prop)
+            }
+            return this.clientProperty(client, prop)
+          },
+        },
+      ) as ElectionDbPrismaClient
+    }
+    return this.activeProxy
+  }
+
+  private requireClient(): ElectionDbPrismaClient {
     if (!this.activeClient) {
-      throw new Error(
-        'election-db client not initialized — check ELECTION_DATABASE_URL and ' +
-          'the boot logs for the initialization error',
-      )
+      throw new Error(NOT_INITIALIZED_ERROR)
     }
     return this.activeClient
+  }
+
+  private clientProperty(
+    client: ElectionDbPrismaClient,
+    prop: string | symbol,
+  ): object | undefined {
+    if (prop === 'then') return undefined
+    const value = readProperty(client, prop)
+    if (typeof value !== 'function') return value
+    if (typeof prop === 'string' && RAW_READ_METHODS.has(prop)) {
+      return (...args: never[]) =>
+        this.callWithAuthRetry<object>(async () => {
+          const current = this.requireClient()
+          return await applyProperty(current, prop, args)
+        })
+    }
+    return bindProperty(client, prop)
+  }
+
+  private modelDelegateProxy(modelProp: string): object {
+    return new Proxy(
+      {},
+      {
+        get: (_target, prop) => {
+          const client = this.requireClient()
+          const delegate = readProperty(client, modelProp)
+          if (!delegate) {
+            return undefined
+          }
+          const value = readProperty(delegate, prop)
+          if (typeof value !== 'function') return value
+          if (typeof prop === 'string' && isRetryableDatabaseRead(prop)) {
+            return (...args: never[]) =>
+              this.callWithAuthRetry<object>(async () => {
+                const current = this.requireClient()
+                const currentDelegate = readProperty(current, modelProp)
+                if (!currentDelegate) {
+                  throw new Error(`election-db client has no ${modelProp}`)
+                }
+                return await applyProperty(currentDelegate, prop, args)
+              })
+          }
+          return bindProperty(delegate, prop)
+        },
+      },
+    )
+  }
+
+  private async callWithAuthRetry<T>(call: () => Promise<T>): Promise<T> {
+    const failedClient = this.requireClient()
+    try {
+      return await call()
+    } catch (err) {
+      if (!(err instanceof Error) || !isDatabaseAuthError(err)) throw err
+      const refreshed = await this.refreshCredential(failedClient)
+      if (!refreshed) throw err
+      return await call()
+    }
+  }
+
+  private async refreshCredential(
+    failedClient: ElectionDbPrismaClient,
+  ): Promise<boolean> {
+    if (this.activeClient !== failedClient) return true
+    if (this.refreshPromise) return this.refreshPromise
+    this.refreshPromise = this.doRefreshCredential(failedClient).finally(() => {
+      this.refreshPromise = null
+    })
+    return this.refreshPromise
+  }
+
+  private async doRefreshCredential(
+    failedClient: ElectionDbPrismaClient,
+  ): Promise<boolean> {
+    const refreshed = await refreshDatabaseCredentials(undefined, {
+      force: true,
+    })
+    if (!refreshed) return false
+    const url = getElectionDatabaseUrl()
+    if (!url) return false
+
+    let next: ElectionDbPrismaClient
+    try {
+      next = await this.buildClient(url, true)
+    } catch (err) {
+      this.logger.error(
+        { err },
+        'election-db client rebuild after credential refresh failed',
+      )
+      return false
+    }
+
+    if (this.activeClient !== failedClient) {
+      this.retireClient(next)
+      return true
+    }
+    this.activeClient = next
+    this.retireClient(failedClient)
+    return true
+  }
+
+  private retireClient(client: ElectionDbPrismaClient): void {
+    this.retiredClients.add(client)
+    const timer = setTimeout(() => {
+      this.retiredClients.delete(client)
+      void client.$disconnect().catch((err: Error) => {
+        this.logger.warn(
+          { err },
+          'Retired election-db client disconnect failed',
+        )
+      })
+    }, OLD_CLIENT_GRACE_MS)
+    timer.unref()
   }
 
   // A satellite database must never take down the whole gp-api monolith at
@@ -98,10 +274,15 @@ export class ElectionDbService implements OnModuleInit, OnModuleDestroy {
 
   async onModuleDestroy() {
     await this.activeClient?.$disconnect()
+    await Promise.all(
+      [...this.retiredClients].map((client) => client.$disconnect()),
+    )
+    this.retiredClients.clear()
   }
 
   private async buildClient(
     databaseUrl: string,
+    throwOnAuthError = false,
   ): Promise<ElectionDbPrismaClient> {
     const url = new URL(databaseUrl)
     url.searchParams.set('connection_limit', CONNECTION_LIMIT)
@@ -147,6 +328,14 @@ export class ElectionDbService implements OnModuleInit, OnModuleDestroy {
     try {
       await client.$connect()
     } catch (err) {
+      if (
+        throwOnAuthError &&
+        err instanceof Error &&
+        isDatabaseAuthError(err)
+      ) {
+        await Promise.resolve(client.$disconnect()).catch(() => undefined)
+        throw err
+      }
       // Two different failures wear the same catch, and storing the client is
       // right for only one of them.
       //

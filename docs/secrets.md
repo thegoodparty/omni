@@ -114,6 +114,16 @@ adding one needs a code change:
 blob is automatically scrubbed from logs. That only covers the Node services —
 gp-ai does its own redaction.
 
+Dev and prod gp-api tasks also hold `DATABASE_SECRET_ARN`, the ARN of their
+secret, and their task role may `GetSecretValue` on it. Running tasks re-read
+`DB_PASSWORD` and `ELECTION_DATABASE_URL` from it on a 30-second timer, and
+immediately when a database connection is rejected with an authentication
+error (Prisma P1000). The timer updates the shared password so pg-boss, the
+queue reporter and the poll export pool use it on new connections; the Prisma
+clients rebuild their pools and retry the read when a query hits P1000.
+Previews do not get the ARN or the grant and use the credentials injected at
+task start.
+
 **Never read a secret value in IaC.** A `data "aws_secretsmanager_secret_version"`
 writes the whole blob to state in **plaintext** and makes every plan need
 `GetSecretValue`, and a managed `aws_secretsmanager_secret_version` is refreshed
@@ -160,7 +170,11 @@ Do everything except the value write, in one PR.
 6. **Then do the handoff, below.**
 
 Rotating is the same minus the code: the key already exists, so it is only the
-handoff step. Removing is the code change plus a handoff to delete the key.
+handoff step. Rotating `DB_PASSWORD` or `ELECTION_DATABASE_URL` in dev or prod
+is a write plus the running tasks' credential refresh: after the write, old
+tasks re-read the secret within 30 seconds and on the first rejected
+connection, so the rotation does not need to race a rolling restart to drain
+them. Removing is the code change plus a handoff to delete the key.
 
 ### The one step that needs an admin
 

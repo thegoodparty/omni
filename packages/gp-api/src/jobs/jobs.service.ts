@@ -28,7 +28,11 @@ import {
   type WorkOptions,
 } from 'pg-boss'
 import { PrismaService } from '@/prisma/prisma.service'
-import { requireEnv } from '@/shared/util/env.util'
+import {
+  databaseConnectionOptions,
+  isDatabaseAuthError,
+  refreshDatabaseCredentials,
+} from '@/prisma/util/databaseCredentials.util'
 import { OTEL_SERVICE_ENVIRONMENT } from '@/shared/util/appEnvironment.util'
 // Types only: JobsModule hands the registry in (JOBS_REGISTRY), because the
 // registry imports feature services and they import this file.
@@ -201,7 +205,7 @@ export class JobsService
     // Read at construction, not import: useTestService swaps DATABASE_URL
     // per suite before it boots the app.
     this.boss = new PgBoss({
-      connectionString: requireEnv('DATABASE_URL'),
+      ...databaseConnectionOptions(),
       max: IS_TEST ? 3 : process.env.IS_PREVIEW === 'true' ? 3 : 10,
       application_name: 'gp-api-jobs',
       // Prisma migrations own the pgboss schema (src/jobs/AGENTS.md). With
@@ -222,7 +226,12 @@ export class JobsService
       registerInstance: !IS_TEST,
       __test__enableSpies: IS_TEST,
     })
-    this.boss.on('error', (err) => this.logger.error({ err }, 'pg-boss error'))
+    this.boss.on('error', (err) => {
+      this.logger.error({ err }, 'pg-boss error')
+      if (err instanceof Error && isDatabaseAuthError(err)) {
+        void refreshDatabaseCredentials(this.logger, { force: true })
+      }
+    })
     this.boss.on('warning', (warning) =>
       this.logger.warn({ warning }, 'pg-boss warning'),
     )
@@ -559,7 +568,7 @@ export class JobsService
     try {
       if (!connection) {
         const opened = new Client({
-          connectionString: requireEnv('DATABASE_URL'),
+          ...databaseConnectionOptions(),
           application_name: 'gp-api-jobs-reporter',
           keepAlive: true,
         })
