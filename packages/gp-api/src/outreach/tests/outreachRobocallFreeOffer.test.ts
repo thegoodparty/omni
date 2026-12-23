@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { HttpStatus } from '@nestjs/common'
 import type { ClerkClient } from '@clerk/backend'
-import { addDays, getUnixTime } from 'date-fns'
+import { addDays } from 'date-fns'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import Stripe from 'stripe'
 import { useTestService } from '@/test-service'
@@ -51,7 +51,6 @@ const PRECINCTS = ['P1', 'P2', 'P3', 'P4'].map((precinct) => ({
 const TREATMENT = ['WILLIAMSON|P1', 'WILLIAMSON|P3']
 
 const promotionCodesList = vi.fn()
-const promotionCodesCreate = vi.fn()
 const promotionCodesUpdate = vi.fn()
 const clerkGetUser = vi.fn()
 
@@ -120,17 +119,11 @@ beforeEach(async () => {
   vi.spyOn(stripeClient.promotionCodes, 'list').mockImplementation(
     promotionCodesList,
   )
-  vi.spyOn(stripeClient.promotionCodes, 'create').mockImplementation(
-    promotionCodesCreate,
-  )
   vi.spyOn(stripeClient.promotionCodes, 'update').mockImplementation(
     promotionCodesUpdate,
   )
   promotionCodesUpdate.mockResolvedValue({})
   promotionCodesList.mockResolvedValue(listResult(offerPromo()))
-  promotionCodesCreate.mockImplementation(async (params) =>
-    offerPromo({ code: params.code }),
-  )
   const clerk = service.app.get<ClerkClient>(CLERK_CLIENT_PROVIDER_TOKEN)
   vi.spyOn(clerk.users, 'getUser').mockImplementation(clerkGetUser)
   clerkGetUser.mockResolvedValue(clerkUser('tests@goodparty.org'))
@@ -551,153 +544,7 @@ describe('GET /v1/campaigns/mine/robocall-offer', () => {
   })
 })
 
-describe('the offer code', () => {
-  it('is one code per campaign, expiring after Election Day', async () => {
-    await enroll()
-    const offer = service.app.get(RobocallFreeOfferService)
-    const organization = await service.prisma.organization.findUniqueOrThrow({
-      where: { slug: orgSlug },
-    })
-    promotionCodesList.mockResolvedValue(listResult(null))
-
-    const first = await createDraft(offerListId)
-    const code = await offer.codeForDraft({
-      organization,
-      campaign,
-      outreachId: first,
-      voterFileFilterId: offerListId,
-    })
-
-    expect(code).toMatch(/^GPOFFER-[A-Z2-9]{8}$/)
-    expect(promotionCodesCreate).toHaveBeenCalledWith(
-      expect.objectContaining({
-        code,
-        promotion: { type: 'coupon', coupon: 'robocall-free-offer-2026-11' },
-        max_redemptions: 1,
-        expires_at: getUnixTime(new Date('2026-11-04T00:00:00Z')),
-        metadata: { experiment: EXPERIMENT, campaignId: String(campaign.id) },
-      }),
-    )
-
-    // Stripe now lists the code as live, so the next draft gets it back.
-    promotionCodesList.mockResolvedValue(
-      listResult(offerPromo({ code: code! })),
-    )
-    promotionCodesCreate.mockClear()
-    const second = await createDraft(offerListId)
-
-    expect(
-      await offer.codeForDraft({
-        organization,
-        campaign,
-        outreachId: second,
-        voterFileFilterId: offerListId,
-      }),
-    ).toBe(code)
-    expect(promotionCodesCreate).not.toHaveBeenCalled()
-  })
-
-  it('is shared by two drafts opened at once and pays for only one run', async () => {
-    await enroll()
-    const offer = service.app.get(RobocallFreeOfferService)
-    const organization = await service.prisma.organization.findUniqueOrThrow({
-      where: { slug: orgSlug },
-    })
-    // Stripe's promotion codes as one store: unique by code, `active`
-    // filterable, flipped by update.
-    const codes = new Map<string, Stripe.PromotionCode>()
-    const find = (params: { code: string; active?: boolean }) => {
-      const promo = codes.get(params.code)
-      return listResult(
-        promo && (params.active === undefined || promo.active === params.active)
-          ? promo
-          : null,
-      )
-    }
-    // Both drafts look the code up before either creates it.
-    let lookups = 0
-    const { promise: bothLookedUp, resolve: releaseLookups } =
-      Promise.withResolvers<void>()
-    promotionCodesList.mockImplementation(async (params) => {
-      lookups += 1
-      if (lookups === 2) releaseLookups()
-      if (lookups <= 2) await bothLookedUp
-      return find(params)
-    })
-    promotionCodesCreate.mockImplementation(async (params) => {
-      if (codes.has(params.code)) {
-        throw new Error(`A promotion code ${params.code} already exists`)
-      }
-      const promo = offerPromo({ id: 'promo_offer', code: params.code })
-      codes.set(params.code, promo)
-      return promo
-    })
-    promotionCodesUpdate.mockImplementation(async (id, params) => {
-      for (const promo of codes.values()) {
-        if (promo.id === id) Object.assign(promo, { active: params.active })
-      }
-      return {}
-    })
-
-    const first = await createDraft(offerListId)
-    const second = await createDraft(offerListId)
-    const draftCode = (outreachId: number) =>
-      offer.codeForDraft({
-        organization,
-        campaign,
-        outreachId,
-        voterFileFilterId: offerListId,
-      })
-    const [firstCode, secondCode] = await Promise.all([
-      draftCode(first),
-      draftCode(second),
-    ])
-
-    expect(firstCode).toMatch(/^GPOFFER-/)
-    expect(secondCode).toBe(firstCode)
-    expect(promotionCodesCreate).toHaveBeenCalledTimes(2)
-    expect(codes.size).toBe(1)
-
-    expect((await applyPromo(first, firstCode!)).status).toBe(
-      HttpStatus.CREATED,
-    )
-    expect((await applyPromo(second, secondCode!)).status).toBe(
-      HttpStatus.CREATED,
-    )
-    const results = await Promise.all([authorize(first), authorize(second)])
-
-    expect(results.map((result) => result.status).sort()).toEqual([
-      HttpStatus.CREATED,
-      HttpStatus.BAD_REQUEST,
-    ])
-    const redeemed = await service.prisma.outreachRobocall.findMany({
-      where: { promoRedeemedAt: { not: null } },
-    })
-    expect(redeemed).toHaveLength(1)
-
-    // Canceling the run before it dials hands the code back, and the same
-    // code pays for a fresh draft.
-    const cancel = await service.client.post(
-      `/v1/outreach/${redeemed[0]!.outreachId}/cancel`,
-      {},
-      orgHeaders(),
-    )
-    expect(cancel.status).toBe(HttpStatus.CREATED)
-    promotionCodesCreate.mockClear()
-    const third = await createDraft(offerListId)
-    const restored = await draftCode(third)
-
-    expect(restored).toBe(firstCode)
-    expect(promotionCodesCreate).not.toHaveBeenCalled()
-    expect((await applyPromo(third, restored!)).status).toBe(HttpStatus.CREATED)
-    const rebooked = await authorize(third)
-    expect(rebooked.status).toBe(HttpStatus.CREATED)
-    expect(rebooked.data).toMatchObject({
-      status: 'authorized',
-      authorizedAmountInCents: 0,
-    })
-  })
-
+describe('the offer promo codes', () => {
   it('applies to the offer list and schedules the run at $0 with no card', async () => {
     await enroll()
     const draft = await createDraft(offerListId)

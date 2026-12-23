@@ -79,7 +79,7 @@ const seedOffice = async (options: OfficeOptions = {}) => {
 const authHeaderFor = (clerkId: string) => ({
   Authorization: `Bearer ${jwt.sign(
     { sub: clerkId },
-    process.env.AUTH_SECRET!,
+    process.env.TRANSCRIPTION_SECRET!,
     {
       expiresIn: '1h',
     },

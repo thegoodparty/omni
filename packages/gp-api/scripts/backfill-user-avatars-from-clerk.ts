@@ -21,7 +21,7 @@
  *
  * Required env vars:
  *   DATABASE_URL, CLERK_SECRET_KEY, GP_API_MACHINE_SECRET,
- *   AUTH_SECRET, ASSET_DOMAIN, plus AWS credentials
+ *   TRANSCRIPTION_SECRET, ASSET_DOMAIN, plus AWS credentials
  *   with write access to the assets bucket.
  */
 import '../src/configrc'

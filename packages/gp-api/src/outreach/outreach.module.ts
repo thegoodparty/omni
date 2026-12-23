@@ -170,9 +170,9 @@ import { CrmModule } from '@/crm/crmModule'
     // first name on each reply. PeopleQueryModule imports only HttpModule and
     // ClerkModule, so this edge adds no cycle and needs no forwardRef.
     PeopleQueryModule,
-    // For RobocallFreeOfferService: the robocall pay path applies and checks
-    // the free offer's code. Offer -> Contacts -> Campaigns -> Peerly loops
-    // back here, the same cycle the ContactsModule edge above defers.
+    // For RobocallFreeOfferService: the robocall pay path checks a free offer
+    // code's binding. Offer -> Contacts -> Campaigns -> Peerly loops back
+    // here, the same cycle the ContactsModule edge above defers.
     forwardRef(() => RobocallFreeOfferModule),
   ],
   controllers: [

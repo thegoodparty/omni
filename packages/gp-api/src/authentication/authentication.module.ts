@@ -6,10 +6,10 @@ import { GithubOidcService } from './githubOidc.service'
 
 const JWT_EXPIRATION = '1y'
 
-if (!process.env.AUTH_SECRET) {
+if (!process.env.TRANSCRIPTION_SECRET) {
   const logger = new Logger('AuthenticationModule')
   const msg =
-    'AUTH_SECRET is required for application startup — run `npm run setup`'
+    'TRANSCRIPTION_SECRET is required for application startup — run `npm run setup`'
   logger.error(msg)
   throw new Error(msg)
 }
@@ -20,7 +20,7 @@ if (!process.env.AUTH_SECRET) {
     ClerkModule,
     JwtModule.register({
       global: true,
-      secret: process.env.AUTH_SECRET,
+      secret: process.env.TRANSCRIPTION_SECRET,
       signOptions: { expiresIn: JWT_EXPIRATION },
     }),
   ],

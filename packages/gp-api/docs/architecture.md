@@ -60,4 +60,4 @@ Shared types between `gp-api` and `gp-webapp`/`gp-admin` flow through `@goodpart
 
 ## Bootstrap
 
-`src/app.ts` exports `bootstrap()` used by both `main.ts` and `src/test-service.ts`. Global prefix is `/v1`. Fastify plugins: helmet, CORS, cookies, multipart (10MB).
+`src/app.ts` exports `bootstrap()` used by both `main.ts` and `src/test-service.ts`. Global prefix is `/v1`. Fastify plugins: helmet, CORS, multipart (10MB).

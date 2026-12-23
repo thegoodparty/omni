@@ -38,7 +38,7 @@ export const ENV_VAR_CONTRACT: Record<string, EnvVarSpec> = {
   // --- Required: boot fails fast without these ------------------------
   DATABASE_URL: { tier: 'required' },
   CORS_ORIGIN: { tier: 'required' },
-  AUTH_SECRET: { tier: 'required' },
+  TRANSCRIPTION_SECRET: { tier: 'required' },
   CLERK_PUBLISHABLE_KEY: { tier: 'required' },
   CLERK_SECRET_KEY: { tier: 'required' },
   GP_API_MACHINE_SECRET: { tier: 'required' },

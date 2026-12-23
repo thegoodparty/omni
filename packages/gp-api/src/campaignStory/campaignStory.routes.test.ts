@@ -224,7 +224,7 @@ describe('CampaignStory routes', () => {
             ...headers,
             Authorization: `Bearer ${jwt.sign(
               { sub: manager.clerkId },
-              process.env.AUTH_SECRET!,
+              process.env.TRANSCRIPTION_SECRET!,
               { expiresIn: '1h' },
             )}`,
           },

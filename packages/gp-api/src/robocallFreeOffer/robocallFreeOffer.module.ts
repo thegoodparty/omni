@@ -3,7 +3,6 @@ import { ContactsModule } from '@/contacts/contacts.module'
 import { ElectionsModule } from '@/elections/elections.module'
 import { PeopleQueryModule } from '@/peopleDb/peopleQuery.module'
 import { ClerkModule } from '@/vendors/clerk/clerk.module'
-import { StripeModule } from 'src/vendors/stripe/stripe.module'
 import { RobocallFreeOfferService } from './services/robocallFreeOffer.service'
 
 // The offer's endpoint lives with recommended lists (it sizes the offer
@@ -17,7 +16,6 @@ import { RobocallFreeOfferService } from './services/robocallFreeOffer.service'
     ClerkModule,
     ElectionsModule,
     PeopleQueryModule,
-    StripeModule,
   ],
   providers: [RobocallFreeOfferService],
   exports: [RobocallFreeOfferService],
