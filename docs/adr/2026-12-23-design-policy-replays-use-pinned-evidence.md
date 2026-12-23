@@ -3,7 +3,7 @@ title: Design policy replays hold code evidence fixed and run from trusted main
 status: active
 decided_by: [oakinh]
 date: 2026-12-23
-code: []
+code: ['#4732']
 scope:
   - .github/workflows/pr-review.yml
   - packages/pr-review/**

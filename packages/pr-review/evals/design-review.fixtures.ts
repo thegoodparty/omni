@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { designFindingKinds, designReviewer } from '../src/design'
 import type { ReviewResult } from '../src/runner'
 import { git, snapshot } from '../src/snapshot'
-import fixtures from './design-review.cases.json'
+import caseData from './design-review.cases.json'
 
 export const revision = z.string().regex(/^[a-f0-9]{40}$/)
 export const originalRulebook = '58b28de80574f5c26d19f9f96c7a21f326c17784'
@@ -34,7 +34,7 @@ export const casesSchema = z
     'PR numbers must be unique',
   )
 
-export const cases = casesSchema.parse(fixtures)
+export const cases = casesSchema.parse(caseData)
 export type EvalCase = (typeof cases)[number]
 export type EvalOutput = Pick<ReviewResult, 'verdict'> & {
   findings: (ReviewResult['findings'][number] & { source: string })[]

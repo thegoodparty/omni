@@ -27,7 +27,7 @@ import {
   originalRulebook,
   type EvalCase,
   type EvalOutput,
-} from './design-review.cases'
+} from './design-review.fixtures'
 import { discoveryBatches, runDiscoveryReplay } from './design-review.discovery'
 import { runDispositionReplays } from './design-review.dispositions'
 import { evidencePackets, runEvidenceReplays } from './design-review.evidence'

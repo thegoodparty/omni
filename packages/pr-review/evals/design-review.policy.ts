@@ -17,7 +17,7 @@ import {
   originalRulebook,
   revision,
   type EvalCase,
-} from './design-review.cases'
+} from './design-review.fixtures'
 
 const casePath = 'packages/pr-review/evals/design-review.cases.json'
 const trusted = revision.parse(git(['rev-parse', 'HEAD']).trim())
