@@ -18,7 +18,6 @@ Entry point is `seed/seed.ts`. `npm run migrate:reset` invokes it after wiping t
 | `websiteData.ts`        | Per-campaign website seed data                                                 |
 | `mtfcc.ts`              | Loads `data/mtfcc.csv` (Census MAF/TIGER feature class codes)                  |
 | `offices.ts`            | Loads office reference data                                                    |
-| `contentful.ts`         | Mirrors a snapshot of Contentful entries into the DB                           |
 | `fixedCampaigns.json`   | Pinned campaigns used by integration tests for stable IDs                      |
 | `scenarios.ts`          | One-off scenario scripts: `npx tsx seed/scenarios.ts pro\|demo\|freeTexts`     |
 | `factories/`            | Per-model factories (`campaign.factory.ts`, `user.factory.ts`, etc.)           |
@@ -37,6 +36,5 @@ Entry point is `seed/seed.ts`. `npm run migrate:reset` invokes it after wiping t
 
 - **Seeded emails must be Clerk-registrable.** `ensureClerkUser` creates real Clerk users, and Clerk rejects unroutable TLDs like `.local` with a 422. Use `@example.com`; avoid `@test.goodparty.org`, which the `deleteTestUsers` cron sweeps from both the DB and Clerk after 24h.
 - **`getTypeArg()` parses `process.argv`** — running `seed.ts` programmatically from another script needs to set `argv` carefully or call helpers directly.
-- **Contentful seed depends on live API access.** It'll silently no-op if creds are missing; check the logs if your local DB is missing CMS-derived rows.
 - **CSV files in `data/` are large** and committed to git — don't regenerate them casually. They're authoritative reference data, not derived.
 - `hashPasswordSync` is used in seed for speed; production code uses the async variant. Don't copy the sync version into `src/`.

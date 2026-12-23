@@ -264,9 +264,6 @@ export const ENV_VAR_CONTRACT: Record<string, EnvVarSpec> = {
   SQS_QUEUE: { tier: 'optional' },
   SQS_QUEUE_BASE_URL: { tier: 'optional' },
 
-  CONTENTFUL_SPACE_ID: { tier: 'optional' },
-  CONTENTFUL_ACCESS_TOKEN: { tier: 'optional' },
-
   HUBSPOT_TOKEN: { tier: 'optional' },
   HUBSPOT_OFFICE_HOLDER_SYNC_ENABLED: { tier: 'optional' },
   HUBSPOT_OFFICE_HOLDER_OBJECT_TYPE_ID: { tier: 'optional' },

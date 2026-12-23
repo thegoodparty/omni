@@ -1047,7 +1047,6 @@ jwIDAQAB
       // Non-secret configuration, moved out of GP_API_DEV / GP_API_PROD so
       // the secrets hold credentials only. Everything here is visible in the
       // task definition: IDs, channel names, hosts, URLs and flags.
-      CONTENTFUL_SPACE_ID: 'g08ybc4r0f4b',
       DATABRICKS_CLIENT_ID: '6b18e653-11cc-4bce-be1a-b3aa2ab7929c',
       DATABRICKS_HTTP_PATH: '/sql/1.0/warehouses/fe28f5b2b54c17f8',
       DATABRICKS_SERVER_HOSTNAME: 'dbc-3d8ca484-79f3.cloud.databricks.com',

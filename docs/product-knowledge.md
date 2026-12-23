@@ -53,14 +53,14 @@ route, so the two never answer the same question differently.
 All of it lives in
 `packages/gp-api/src/chats/general/product-knowledge/`.
 
-### Why in code rather than Contentful
+### Why in code
 
 The map is versioned with the feature it describes, reviewed in the PR that
-ships that feature, unit tested, and enforceable. A Contentful entry would be
-editable without a deploy, but nothing could hold it to the product: it would
-drift silently, and "add context when we ship" would be a request rather than
-a step. The audit asked for a maintained document; what makes it maintained is
-that shipping without it fails.
+ships that feature, unit tested, and enforceable. An editable store outside
+the repo could not hold it to the product: it would drift silently, and "add
+context when we ship" would be a request rather than a step. The audit asked
+for a maintained document; what makes it maintained is that shipping without
+it fails.
 
 ## The process — three layers
 

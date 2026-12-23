@@ -1,7 +1,5 @@
 import { CampaignTaskTemplate, CampaignTaskType } from '../campaignTasks.types'
 
-// id mapping to content: https://gp-api.goodparty.org/v1/content/type/aiContentCategories
-
 export const generalDefaultTasks: CampaignTaskTemplate[] = [
   {
     title: 'Introduction Text',
