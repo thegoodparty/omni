@@ -119,7 +119,17 @@ case, not a production report size estimate.
 
 ### Triage a gp-api advisory
 
-`scripts/pr-ready-wait.sh` reads the current HEAD's gp-api artifacts directly.
+`scripts/pr-ready-wait.sh` reads the current HEAD's gp-api artifacts directly
+and prints the advisory after its readiness line. If the watcher omitted the
+advisory or its run link and `Validate (gp-api)` has completed, use the same
+reader once before handoff. Set `pr` to the PR number and `sha` to the full HEAD
+SHA being handed off:
+
+```sh
+gh pr view "$pr" -R thegoodparty/omni --json statusCheckRollup \
+  | python3 scripts/pr-gp-api-advisory.py watch thegoodparty/omni --head "$sha"
+```
+
 The separate **gp-api event-loop advisory** workflow runs from `main` and
 posts a single updateable PR comment for a flag or unavailable data. If it
 already posted a comment, it refreshes it on clean or intentionally skipped
