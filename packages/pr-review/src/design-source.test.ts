@@ -50,3 +50,49 @@ it('refuses answer keys, host paths and traversal, then stops at the call budget
   expect(usage()).toEqual({ calls: 10, bytes: 0 })
   expect(excerpts).toEqual([])
 })
+
+it.each([
+  'packages/pr-review/evals',
+  '/etc/passwd',
+  'packages/gp-webapp/../../.git',
+  'packages/gp-webapp/node_modules/react',
+])('refuses to search %s', async (path) => {
+  const { tools, excerpts } = designSource(refs)
+  const result = await tools.search_source.execute!(
+    { side: 'head', path, text: 'import' },
+    options,
+  )
+  expect(result).toHaveProperty('error')
+  expect(excerpts).toEqual([])
+})
+
+it('filters test files and docs before applying the search result limits', async () => {
+  const { tools, excerpts } = designSource(refs)
+  const result = await tools.search_source.execute!(
+    { side: 'head', path: directory, text: 'import' },
+    options,
+  )
+  if (!('source' in result) || result.source === undefined)
+    throw new Error('Expected bounded source matches')
+
+  const lines = result.source.split('\n')
+  expect(lines).toHaveLength(12)
+  expect(result.source).not.toMatch(/\.test\.tsx:|\/AGENTS\.md:/)
+  const paths = lines.map((line) => line.split(':')[0])
+  for (const path of new Set(paths)) {
+    expect(paths.filter((match) => match === path).length).toBeLessThanOrEqual(
+      3,
+    )
+  }
+  expect(excerpts[0].source).toBe(result.source)
+})
+
+it('returns an empty result when there are no source matches', async () => {
+  const { tools, excerpts } = designSource(refs)
+  const result = await tools.search_source.execute!(
+    { side: 'head', path: directory, text: 'NoSuchDesignSourceFixtureSymbol' },
+    options,
+  )
+  expect(result).toEqual({ source: '' })
+  expect(excerpts).toEqual([])
+})
