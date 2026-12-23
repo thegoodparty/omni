@@ -62,7 +62,7 @@ export const designReviewInstructions = (
 - raw_value: A raw value or breakpoint that conflicts with the rulebook.
 - restyled_component: Flag overrides of a shared component's visual treatment via className, a class constant, or style. Outside layout is fine.
 - hand_rolled_ui: New hand-built UI where the policy requires a shipped component. If multiple messages use the same markup, cite the line that identifies the failure.
-- rule_break: Flag a new control that omits something an explicit rule requires, or uses a different prop from the one an explicit rule names for that job. Cite the identifying prop on the control when a required piece is missing, or the prop with the wrong value when present.
+- rule_break: New UI that violates an explicit rule for a particular job or state, such as a missing affordance, incorrect prop, or inappropriate shipped component. Cite the line that establishes the violation.
 
 When an arbitrary value overrides a shared component's own styling, classify it as restyled_component. Cite the actual override or hand-built element, not an import or a comment.
 

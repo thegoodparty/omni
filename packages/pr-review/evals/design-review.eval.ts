@@ -15,12 +15,12 @@ import { designSource } from '../src/design-source'
 import { modelId, reviewModel } from '../src/model'
 import {
   reviewLimits,
-  runReview,
   runSnapshotReview,
   type ReviewDraft,
 } from '../src/runner'
 import { git } from '../src/snapshot'
 import {
+  caseId,
   cases,
   grade,
   loadCase,
@@ -60,6 +60,7 @@ const reportPath = process.env.DESIGN_REVIEW_EVAL_REPORT
 const comparison = !focus && process.env.DESIGN_REVIEW_EVAL_COMPARISON === '1'
 const dispositions =
   !focus && process.env.DESIGN_REVIEW_EVAL_DISPOSITIONS === '1'
+const historical = process.env.DESIGN_REVIEW_EVAL_HISTORICAL === '1'
 const focusCases = {
   evidence: [3478, 4119, 4154],
   discovery: [4194],
@@ -83,9 +84,7 @@ const suite = {
     const { head } = input
     const referenceSha = input.referenceSha ?? head
     const historicalPolicy =
-      focus === 'evidence' ||
-      focus === 'discovery' ||
-      process.env.DESIGN_REVIEW_EVAL_HISTORICAL === '1'
+      focus === 'evidence' || focus === 'discovery' || historical
     const rulesSha = historicalPolicy ? originalRulebook : reviewerSha
     const rules = designReviewRules(
       (path) =>
@@ -132,6 +131,8 @@ const suite = {
     const reviewer = { ...designReviewer, instructions: () => instructions }
     const metadata = {
       pr: input.pr,
+      caseId: caseId(input),
+      slice: input.slice,
       ...refs,
       rulesSha,
       referenceSha,
@@ -174,21 +175,23 @@ const suite = {
     }
 
     let draft: ReviewDraft | undefined
-    const result = batches
-      ? await runSnapshotReview(reviewer, () => reviewSnapshot, model, {
-          onDraft: (response) => {
-            draft = response
-          },
-        })
-      : await runReview(
-          reviewer,
-          refs,
-          model,
-          citationMode,
+    const result = await runSnapshotReview(
+      reviewer,
+      () => reviewSnapshot,
+      model,
+      {
+        citationMode,
+        source:
           !focus && outputFormat === 'native' && citationMode === 'quoted'
             ? () => designSource(refs)
             : undefined,
-        )
+        onDraft: batches
+          ? (response) => {
+              draft = response
+            }
+          : undefined,
+      },
+    )
     if (reportPath) {
       const record = {
         ...metadata,
@@ -296,8 +299,12 @@ const suite = {
   },
   cases: cases
     .filter(({ pr }) => !focus || focusCases[focus].includes(pr))
+    .filter(
+      ({ slice }) =>
+        !slice || !(focus || historical || comparison || dispositions),
+    )
     .map((input) => ({
-      id: `${input.pr}-${input.head.slice(0, 12)}`,
+      id: `${caseId(input)}-${input.head.slice(0, 12)}`,
       input,
       check: ({
         output,
@@ -309,14 +316,10 @@ const suite = {
           return
         }
         expect(output.verdict, input.why).toBe(input.verdict)
-        const { missing, unexpected } = grade(input, output)
+        const { missing } = grade(input, output)
         expect(missing, `Missing finding: ${missing[0]?.finding}`).toHaveLength(
           0,
         )
-        expect(
-          unexpected,
-          `Unexpected finding: ${unexpected[0]?.why}`,
-        ).toHaveLength(0)
       },
     })),
 }

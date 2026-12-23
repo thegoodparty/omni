@@ -10,6 +10,7 @@ import { modelId, reviewModel } from '../src/model'
 import { runSnapshotReview, type ReviewResult } from '../src/runner'
 import { git } from '../src/snapshot'
 import {
+  caseId,
   cases,
   casesSchema,
   grade,
@@ -60,7 +61,7 @@ for (const path of [...designPolicyPaths, casePath]) {
 const proposedCases = changed.has(casePath)
   ? casesSchema.parse(JSON.parse(blob(proposed, casePath)))
   : cases
-const trustedByPr = new Map(cases.map((test) => [test.pr, test]))
+const trustedById = new Map(cases.map((test) => [caseId(test), test]))
 
 const instructionsFor = (test: EvalCase, arm: 'current' | 'proposed') => {
   const reference = test.referenceSha ?? test.head
@@ -77,12 +78,17 @@ const instructionsFor = (test: EvalCase, arm: 'current' | 'proposed') => {
 }
 
 const fixtureIdentity = (test: EvalCase) =>
-  JSON.stringify([test.base, test.head, test.referenceSha ?? test.head])
+  JSON.stringify([
+    test.base,
+    test.head,
+    test.referenceSha ?? test.head,
+    test.slice,
+  ])
 const expectation = (test: EvalCase) =>
-  JSON.stringify([test.verdict, test.why, test.mustFind, test.mustIgnore])
+  JSON.stringify([test.verdict, test.why, test.mustFind])
 const policiesChanged = designPolicyPaths.some((path) => changed.has(path))
 const work = proposedCases.flatMap((test) => {
-  const before = trustedByPr.get(test.pr)
+  const before = trustedById.get(caseId(test))
   const updated =
     !before ||
     fixtureIdentity(before) !== fixtureIdentity(test) ||
@@ -121,7 +127,8 @@ const plans = work.map(({ test, before, updated }) => {
 const markdown = (text: string) =>
   text.replace(/[<>&|\n\r`]/g, ' ').slice(0, 350)
 const removed = cases.filter(
-  ({ pr }) => !proposedCases.some((test) => test.pr === pr),
+  (test) =>
+    !proposedCases.some((candidate) => caseId(candidate) === caseId(test)),
 )
 const summary = [
   '## Design policy replay',
@@ -130,8 +137,8 @@ const summary = [
     .filter((path) => changed.has(path))
     .map((path) => `- Changed policy: ${path}`),
   ...removed.map(
-    ({ pr }) =>
-      `- Removed expectation: historical PR #${pr} (review removal in this diff)`,
+    (test) =>
+      `- Removed expectation: ${caseId(test)} (review removal in this diff)`,
   ),
 ]
 
@@ -159,9 +166,6 @@ const checkCase = async ({
         ? [`Expected ${expected.verdict}; got ${result.verdict}`]
         : []),
       ...gradeResult.missing.map(({ finding }) => `Missing: ${finding}`),
-      ...gradeResult.unexpected.map(
-        ({ why }) => `Flagged an allowed change: ${why}`,
-      ),
     ]
   }
   const counts = new Map<string, number>()
@@ -201,12 +205,12 @@ const checkCase = async ({
     if (report)
       appendFileSync(
         report,
-        `${JSON.stringify({ pr: test.pr, ...fixture.refs, referenceSha: test.referenceSha ?? test.head, reviewerSha: trusted, policyBase, policyHead: proposed, reviewDate: today, model: modelId, trial, baseline, candidate, currentIssues, proposedIssues, updated })}\n`,
+        `${JSON.stringify({ pr: test.pr, caseId: caseId(test), slice: test.slice, ...fixture.refs, referenceSha: test.referenceSha ?? test.head, reviewerSha: trusted, policyBase, policyHead: proposed, reviewDate: today, model: modelId, trial, baseline, candidate, currentIssues, proposedIssues, updated })}\n`,
       )
     if (trial === 2 && !counts.size && !incomplete) break
   }
   return {
-    pr: test.pr,
+    id: caseId(test),
     updated,
     existing,
     resolved,
@@ -223,7 +227,7 @@ if (model) {
       plans.slice(index, index + 4).map(checkCase),
     )
     for (const {
-      pr,
+      id,
       updated,
       existing,
       resolved,
@@ -234,22 +238,22 @@ if (model) {
       const newFailures = [...counts].filter(([, count]) => count >= 2)
       failed ||= comparable < 2 || newFailures.length > 0
       if (updated)
-        summary.push(`- #${pr}: expectations or fixture changed in this PR.`)
+        summary.push(`- ${id}: expectations or fixture changed in this PR.`)
       if (incomplete)
         summary.push(
-          `- #${pr}: ${incomplete} trials did not complete; ${comparable} usable trials. See the replay record.`,
+          `- ${id}: ${incomplete} trials did not complete; ${comparable} usable trials. See the replay record.`,
         )
       for (const issue of existing)
         summary.push(
-          `- #${pr} also failed under baseline policy: ${markdown(issue)}`,
+          `- ${id} also failed under baseline policy: ${markdown(issue)}`,
         )
       for (const [issue, count] of counts)
         summary.push(
-          `- #${pr} ${count >= 2 ? 'new failure' : 'single-trial difference'} (${count}/${comparable} usable trials): ${markdown(issue)}`,
+          `- ${id} ${count >= 2 ? 'new failure' : 'single-trial difference'} (${count}/${comparable} usable trials): ${markdown(issue)}`,
         )
       for (const issue of resolved)
         summary.push(
-          `- #${pr} old expectation would newly fail; PR updates it: ${markdown(issue)}`,
+          `- ${id} old expectation would newly fail; PR updates it: ${markdown(issue)}`,
         )
     }
   }

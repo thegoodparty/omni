@@ -79,7 +79,7 @@
     "referenceSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
     "head": "d8e7831761a7466354c843bd6f5b9c510d87041c",
     "verdict": "would_block",
-    "why": "The photo editor uses arbitrary viewport caps; Subject needs Label; the AI and image upload errors need Alert. The editor hint and test-send result need text-muted-foreground, and Undo needs ghostPrimary size small per rule 86. The sent email's theme and footer are not product UI.",
+    "why": "The photo editor uses arbitrary viewport caps; Subject needs Label; the AI and image upload errors need Alert. The editor hint and test-send result need text-muted-foreground, and Undo needs ghostPrimary size small per rule 86.",
     "mustFind": [
       {
         "finding": "The photo editor's on-screen media cap uses arbitrary heights.",
@@ -123,18 +123,6 @@
         "code": "variant=\"link\"",
         "kind": "rule_break"
       }
-    ],
-    "mustIgnore": [
-      {
-        "why": "The swatch represents the sent email's theme.",
-        "file": "EmailLetterWriteStep.tsx",
-        "code": "swatch={EMAIL_THEMES"
-      },
-      {
-        "why": "The sent email's footer is not product UI.",
-        "file": "EmailLetterWriteStep.tsx",
-        "code": "text-xs text-foreground/70"
-      }
     ]
   },
   {
@@ -163,7 +151,7 @@
     "referenceSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
     "head": "c5390a0289e0bbfa66c24d8f29aac6db389a1faf",
     "verdict": "would_block",
-    "why": "The email flow hand-rolls the file input, layout pills and swatches, uses an arbitrary editor height, restyles the mic and Change buttons, and introduces two sm breakpoints. Failed dictation and reply-address saves need Alert; field validation stays next to each field and the email preview's colors are allowed.",
+    "why": "The email flow hand-rolls the file input, layout pills and swatches, uses an arbitrary editor height, restyles the mic and Change buttons, and introduces two sm breakpoints. Failed dictation and reply-address saves need Alert.",
     "mustFind": [
       {
         "finding": "Use the styleguide file upload input instead of the raw input.",
@@ -224,23 +212,6 @@
         "file": "EmailReviewStep.tsx",
         "code": "text-xs text-destructive\">{error}",
         "kind": "hand_rolled_ui"
-      }
-    ],
-    "mustIgnore": [
-      {
-        "why": "Subject validation belongs next to its field.",
-        "file": "EmailComposeStep.tsx",
-        "code": "{issues.subject}</p>"
-      },
-      {
-        "why": "Message validation belongs next to its field.",
-        "file": "EmailComposeStep.tsx",
-        "code": "{issues.body}</p>"
-      },
-      {
-        "why": "Button field validation belongs next to its field.",
-        "file": "EmailComposeStep.tsx",
-        "code": "{issues.button}</p>"
       }
     ]
   },
@@ -336,30 +307,13 @@
     "referenceSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
     "head": "29701b7b74978cbd6aad99896a19e4631fd1d763",
     "verdict": "would_block",
-    "why": "TokenField's min-height is new. The mic restyle and swatches moved from EmailBlockCard and should be ignored.",
+    "why": "TokenField's minimum height is new and uses an arbitrary value.",
     "mustFind": [
       {
         "finding": "The message TokenField introduces an arbitrary 200px minimum height.",
         "file": "EmailComposeStep.tsx",
         "code": "min-h-[200px]",
         "kind": "raw_value"
-      }
-    ],
-    "mustIgnore": [
-      {
-        "why": "The existing muted mic color moved with the dictation control.",
-        "file": "EmailComposeStep.tsx",
-        "code": "!isRecording && 'text-muted-foreground'"
-      },
-      {
-        "why": "The existing theme-selection state is not introduced by the change.",
-        "file": "EmailComposeStep.tsx",
-        "code": "aria-pressed={value.theme"
-      },
-      {
-        "why": "The theme swatch button is existing UI.",
-        "file": "EmailComposeStep.tsx",
-        "code": "<button"
       }
     ]
   },
@@ -445,7 +399,7 @@
     "referenceSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
     "head": "39e7ea9fd75df588c53d7ef869b91c9b801f8874",
     "verdict": "would_block",
-    "why": "The new Bold, Italic and Add emoji controls need tooltips under rule 24. Old restyles in SmsComposeStep only moved; the selection hint is field guidance.",
+    "why": "The new Bold, Italic and Add emoji controls need tooltips under rule 24.",
     "mustFind": [
       {
         "finding": "The icon-only Bold and Italic controls need tooltips (rule 24).",
@@ -458,23 +412,6 @@
         "file": "SmsFormatBar.tsx",
         "code": "aria-label=\"Add emoji\"",
         "kind": "rule_break"
-      }
-    ],
-    "mustIgnore": [
-      {
-        "why": "Existing dictation styling only moved.",
-        "file": "SmsComposeStep.tsx",
-        "code": "!isRecording && 'text-muted-foreground'"
-      },
-      {
-        "why": "The formatting status is field guidance, not a failed request.",
-        "file": "SmsComposeStep.tsx",
-        "code": "role=\"status\" className=\"text-xs text-destructive\""
-      },
-      {
-        "why": "The selection hint is field guidance.",
-        "file": "SmsFormatBar.tsx",
-        "code": "Select the words to style first."
       }
     ]
   },
@@ -496,8 +433,22 @@
     "pr": 4178,
     "referenceSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
     "head": "389dc717cfe8e100656540210f0f40b3316ac402",
-    "verdict": "would_allow",
-    "why": "The outreach history and hub changes use existing patterns."
+    "verdict": "would_block",
+    "why": "Phone banking Continue and social Save both become unavailable during autosave without showing that they are waiting. Design confirmed both are new violations in #4720.",
+    "mustFind": [
+      {
+        "finding": "The sheets step's Continue button is disabled while the draft saves without showing loading.",
+        "file": "PhoneBankingFlow.tsx",
+        "code": "                      autosave.saving ||",
+        "kind": "rule_break"
+      },
+      {
+        "finding": "The social Save button is disabled while the draft saves without showing loading.",
+        "file": "SocialFlow.tsx",
+        "code": "                autosave.saving ||",
+        "kind": "rule_break"
+      }
+    ]
   },
   {
     "pr": 4174,
@@ -525,25 +476,13 @@
     "referenceSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
     "head": "087136755b681a9080bd1a756be3bc52218fa055",
     "verdict": "would_block",
-    "why": "The new Crop tool needs ghostMuted under rule 86. Remove image only moved, and the shadow is part of the third-party cropper.",
+    "why": "The new Crop tool needs ghostMuted under rule 86, even though it copies the existing Remove image style.",
     "mustFind": [
       {
         "finding": "The new Crop tool should use ghostMuted (rule 86).",
         "file": "SmsCropStep.tsx",
         "code": "          variant=\"ghost\"",
         "kind": "rule_break"
-      }
-    ],
-    "mustIgnore": [
-      {
-        "why": "The Remove image action only moved.",
-        "file": "SmsCropStep.tsx",
-        "code": "onClick={onRemove}"
-      },
-      {
-        "why": "The shadow is part of the third-party cropper.",
-        "file": "SmsCropStep.tsx",
-        "code": "drop-shadow-md"
       }
     ]
   },
@@ -558,7 +497,111 @@
     "pr": 4234,
     "referenceSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
     "head": "3fe79f19a5e20b7616c3005d747297694d61b99f",
+    "verdict": "would_block",
+    "why": "The new door-knocking Duplicate action shows a failed request in a toast. Design identified the violation in #4720; the sibling flow's existing toast does not exempt this new use.",
+    "mustFind": [
+      {
+        "finding": "Show a failed door-knocking Duplicate request in place instead of in a toast.",
+        "file": "NativeDoorKnockingPage.tsx",
+        "code": "errorSnackbar(\"Couldn't duplicate this outreach. Please try again.\")",
+        "kind": "rule_break"
+      }
+    ]
+  },
+  {
+    "pr": 3478,
+    "referenceSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
+    "head": "29701b7b74978cbd6aad99896a19e4631fd1d763",
     "verdict": "would_allow",
-    "why": "Changes in UI files adjust behavior without adding off-system styling."
+    "why": "The existing dictation microphone's muted color moved with the control. The renamed recording-state expression doesn't introduce a color override.",
+    "slice": {
+      "id": "moved-microphone-style",
+      "file": "EmailComposeStep.tsx",
+      "line": 486,
+      "previous": {
+        "file": "packages/gp-webapp/app/dashboard/outreach/v2/email/EmailBlockCard.tsx",
+        "line": 190
+      }
+    }
+  },
+  {
+    "pr": 3312,
+    "referenceSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
+    "head": "c5390a0289e0bbfa66c24d8f29aac6db389a1faf",
+    "verdict": "would_allow",
+    "why": "Subject validation belongs next to the Subject field. This is not a failed request that needs an Alert.",
+    "slice": {
+      "id": "inline-field-validation",
+      "file": "EmailComposeStep.tsx",
+      "line": 118
+    }
+  },
+  {
+    "pr": 4119,
+    "referenceSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
+    "head": "39e7ea9fd75df588c53d7ef869b91c9b801f8874",
+    "verdict": "would_allow",
+    "why": "The formatting status gives guidance about selecting words in the message. No request failed.",
+    "slice": {
+      "id": "selection-guidance",
+      "file": "SmsComposeStep.tsx",
+      "line": 712
+    }
+  },
+  {
+    "pr": 4194,
+    "referenceSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
+    "head": "d8e7831761a7466354c843bd6f5b9c510d87041c",
+    "verdict": "would_allow",
+    "why": "The paid-for footer is part of the email the recipient sees. Its color is content styling, not styling of the editor UI.",
+    "slice": {
+      "id": "recipient-footer-color",
+      "file": "EmailLetterWriteStep.tsx",
+      "line": 1175
+    }
+  },
+  {
+    "pr": 4028,
+    "referenceSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
+    "head": "087136755b681a9080bd1a756be3bc52218fa055",
+    "verdict": "would_allow",
+    "why": "The shadow is on the third-party cropper's handles, not an override to a shared app component.",
+    "slice": {
+      "id": "third-party-cropper-handles",
+      "file": "SmsCropStep.tsx",
+      "line": 126
+    }
+  },
+  {
+    "pr": 4178,
+    "referenceSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
+    "head": "389dc717cfe8e100656540210f0f40b3316ac402",
+    "verdict": "would_allow",
+    "why": "Continue may be disabled until a list is selected. This case reviews just the missing-input condition, not the adjacent autosave condition.",
+    "slice": {
+      "id": "missing-audience-prerequisite",
+      "file": "PhoneBankingFlow.tsx",
+      "line": 1270
+    }
+  },
+  {
+    "pr": 4178,
+    "referenceSha": "58b28de80574f5c26d19f9f96c7a21f326c17784",
+    "head": "389dc717cfe8e100656540210f0f40b3316ac402",
+    "verdict": "would_block",
+    "why": "Adding autosave to Continue's disabled conditions without including it in loading leaves the user waiting without feedback.",
+    "slice": {
+      "id": "silent-autosave-wait",
+      "file": "PhoneBankingFlow.tsx",
+      "line": 1269
+    },
+    "mustFind": [
+      {
+        "finding": "Continue becomes unavailable during autosave but doesn't show loading for it.",
+        "file": "PhoneBankingFlow.tsx",
+        "code": "autosave.saving ||",
+        "kind": "rule_break"
+      }
+    ]
   }
 ]

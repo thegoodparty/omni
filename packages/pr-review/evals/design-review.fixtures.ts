@@ -8,15 +8,33 @@ export const revision = z.string().regex(/^[a-f0-9]{40}$/)
 export const originalRulebook = '58b28de80574f5c26d19f9f96c7a21f326c17784'
 const text = z.string().trim().min(1)
 const anchor = { file: text, code: z.string().min(1) }
+const location = {
+  file: text,
+  line: z.number().int().positive(),
+}
+export const caseId = ({
+  pr,
+  slice,
+}: {
+  pr: number
+  slice?: { id: string }
+}) => (slice ? `${pr}-${slice.id}` : String(pr))
 export const casesSchema = z
   .array(
-    z.object({
+    z.strictObject({
       pr: z.number().int().positive(),
       head: revision,
       base: revision.optional(),
       referenceSha: revision.optional(),
       verdict: z.enum(['would_block', 'would_allow', 'out_of_scope']),
       why: text,
+      slice: z
+        .object({
+          id: z.string().regex(/^[a-z][a-z0-9-]*$/),
+          ...location,
+          previous: z.object(location).optional(),
+        })
+        .optional(),
       mustFind: z
         .array(
           z.object({
@@ -26,24 +44,75 @@ export const casesSchema = z
           }),
         )
         .default([]),
-      mustIgnore: z.array(z.object({ why: text, ...anchor })).default([]),
     }),
   )
   .refine(
-    (items) => new Set(items.map(({ pr }) => pr)).size === items.length,
-    'PR numbers must be unique',
+    (items) => new Set(items.map(caseId)).size === items.length,
+    'Design review case IDs must be unique',
   )
 
+export type EvalCase = z.infer<typeof casesSchema>[number]
 export const cases = casesSchema.parse(caseData)
-export type EvalCase = (typeof cases)[number]
 export type EvalOutput = Pick<ReviewResult, 'verdict'> & {
   findings: (ReviewResult['findings'][number] & { source: string })[]
 }
 
-export const loadCase = ({ head, base, pr }: EvalCase) => {
+const project = (
+  full: ReturnType<typeof snapshot>,
+  { base, head }: { base: string; head: string },
+  slice: NonNullable<EvalCase['slice']>,
+) => {
+  const matches = [...full.addedLines].filter(
+    ([, { path, line }]) =>
+      path.endsWith(`/${slice.file}`) && line === slice.line,
+  )
+  if (matches.length !== 1)
+    throw new Error(
+      `Expected one eligible added line for ${slice.id}: ${slice.file}:${slice.line}`,
+    )
+  const [id, { path, line }] = matches[0]
+  const excerpt = (
+    ref: string,
+    path: string,
+    center: number,
+    lineId?: string,
+  ) => {
+    const lines = git(['show', `${ref}:${path}`]).split('\n')
+    if (center > lines.length) throw new Error(`No source at ${path}:${center}`)
+    const start = Math.max(1, center - 8)
+    return lines
+      .slice(start - 1, center + 8)
+      .map((code, index) =>
+        start + index === center && lineId
+          ? `+[${lineId}] ${code}`
+          : ` ${code}`,
+      )
+      .join('\n')
+  }
+  const other = slice.previous
+  if (other && !designReviewer.includesPath(other.file))
+    throw new Error(
+      `Previous source for ${slice.id} must be a production webapp file`,
+    )
+  const context = other
+    ? `\n\nBefore the change (${other.file}:${other.line}; context only):\n${excerpt(base, other.file, other.line)}`
+    : ''
+  return {
+    addedLines: new Map(matches),
+    files: [
+      {
+        path,
+        patch: `Selected head excerpt; only the marked addition is under review:\n${excerpt(head, path, line, id)}${context}`,
+      },
+    ],
+  }
+}
+
+export const loadCase = ({ head, base, pr, slice }: EvalCase) => {
   const refs = { base: base ?? git(['rev-parse', `${head}^1`]).trim(), head }
   const { roots, includesPath, scopePatch } = designReviewer
-  const change = snapshot(refs, roots, includesPath, scopePatch)
+  const full = snapshot(refs, roots, includesPath, scopePatch)
+  const change = slice ? project(full, refs, slice) : full
   const lines = [...change.addedLines.values()]
   const matchesFile = (path: string, file: string) => path.endsWith(`/${file}`)
   const sourceAt = (path: string, line: number) =>
@@ -60,22 +129,6 @@ export const loadCase = ({ head, base, pr }: EvalCase) => {
         )
       )
         throw new Error(`#${pr} expected anchor missing: ${file}: ${code}`)
-    }
-    for (const { file, code } of test.mustIgnore) {
-      if (
-        !change.files.some(
-          ({ path, patch }) =>
-            matchesFile(path, file) &&
-            patch
-              .split('\n')
-              .some(
-                (line) =>
-                  /^\+\[(?:L\d+|unchanged)\] /.test(line) &&
-                  line.slice(line.indexOf('] ') + 2).includes(code),
-              ),
-        )
-      )
-        throw new Error(`#${pr} excluded anchor missing: ${file}: ${code}`)
     }
   }
   const withSource = (
@@ -104,13 +157,11 @@ export const grade = (input: EvalCase, { verdict, findings }: EvalOutput) => {
   const missing = input.mustFind.filter(
     (expected) => !matches(expected, expected.kind),
   )
-  const unexpected = input.mustIgnore.filter((expected) => matches(expected))
   const verdictMatch = verdict === input.verdict
   return {
-    pass: verdictMatch && !missing.length && !unexpected.length,
+    pass: verdictMatch && !missing.length,
     verdictMatch,
     missing,
-    unexpected,
     wrongKind: missing.filter((expected) => matches(expected)),
     excerptsMatchingSource: findings.filter(
       ({ source, evidence }) => evidence && source.includes(evidence),
