@@ -32,11 +32,9 @@ const SHARED = [
 // A) and says what joining asks for before anything is asked.
 export default function JoinPanel({
   officeSlug,
-  officeName,
   office,
 }: {
   officeSlug: string
-  officeName: string
   office: ResidentFrameOffice
 }): React.JSX.Element {
   const router = useRouter()
@@ -44,30 +42,40 @@ export default function JoinPanel({
   const [phase, setPhase] = useState<'idle' | 'form' | 'joining'>('idle')
   const [error, setError] = useState<string | null>(null)
   const ranRef = useRef(false)
+  // The consent the form passed in, kept so Try again joins with it too.
+  const consentRef = useRef<string | undefined>(undefined)
 
-  const join = useCallback(async () => {
-    setError(null)
-    setPhase('joining')
-    try {
-      const { data } = await clientRequest('POST /v1/resident-join', {
-        officeSlug,
-      })
-      // An owner or a team member already has a product account and the POST
-      // left their role alone, so they go where their own access lives. A new
-      // resident owes the onboarding step next, and that page forwards anyone
-      // who already answered straight on to the shell.
-      router.replace(
-        data.role === 'resident'
-          ? residentSetupPath(officeSlug)
-          : data.role === 'volunteer'
-            ? '/volunteer'
-            : '/dashboard',
-      )
-    } catch {
-      setError('We could not sign you up. Please try again.')
-      setPhase('idle')
-    }
-  }, [officeSlug, router])
+  // Joining from the form carries the consent the resident ticked there. The
+  // Google return and an already signed-in Join carry none, and the address
+  // step asks for it instead.
+  const join = useCallback(
+    async (consentVersion = consentRef.current) => {
+      consentRef.current = consentVersion
+      setError(null)
+      setPhase('joining')
+      try {
+        const { data } = await clientRequest('POST /v1/resident-join', {
+          officeSlug,
+          ...(consentVersion && { consentVersion }),
+        })
+        // An owner or a team member already has a product account and the POST
+        // left their role alone, so they go where their own access lives. A new
+        // resident owes the onboarding step next, and that page forwards anyone
+        // who already answered straight on to the shell.
+        router.replace(
+          data.role === 'resident'
+            ? residentSetupPath(officeSlug)
+            : data.role === 'volunteer'
+              ? '/volunteer'
+              : '/dashboard',
+        )
+      } catch {
+        setError('We could not sign you up. Please try again.')
+        setPhase('idle')
+      }
+    },
+    [officeSlug, router],
+  )
 
   useEffect(() => {
     // A session first: the marker is only meaningful once Clerk has one, and
@@ -115,13 +123,12 @@ export default function JoinPanel({
 
   if (phase === 'form') {
     return (
-      <ResidentFrame office={office} onBack={() => setPhase('idle')}>
-        <JoinForm
-          officeSlug={officeSlug}
-          officeName={officeName}
-          onSignedIn={() => void join()}
-        />
-      </ResidentFrame>
+      <JoinForm
+        officeSlug={officeSlug}
+        office={office}
+        onBack={() => setPhase('idle')}
+        onSignedIn={(consentVersion) => void join(consentVersion)}
+      />
     )
   }
 

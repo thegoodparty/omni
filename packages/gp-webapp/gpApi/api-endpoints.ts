@@ -86,6 +86,7 @@ import type {
   ResidentVoicesResponse,
   ResidentJoinLookupResponse,
   ResidentJoinRequest,
+  ResidentJoinCreateRequest,
   ResidentJoinResponse,
   ResidentPanelsResponse,
   ResidentProfileLookupResponse,
@@ -1112,7 +1113,7 @@ export type APIEndpoints = {
   // volunteer gets that role back and no org row is touched; only a caller with
   // no membership gets a new civic panel seat.
   'POST /v1/resident-join': {
-    Request: ResidentJoinRequest
+    Request: ResidentJoinCreateRequest
     Response: ResidentJoinResponse
   }
 

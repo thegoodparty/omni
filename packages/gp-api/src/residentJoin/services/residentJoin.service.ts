@@ -11,6 +11,7 @@ import {
   type ResidentJoinOffice,
   type ResidentJoinLookupResponse,
   type ResidentJoinResponse,
+  type ResidentJoinCreateRequest,
   type ResidentPanelsResponse,
   type ResidentPhoneSyncResponse,
   type ResidentProfileLookupResponse,
@@ -109,7 +110,10 @@ export class ResidentJoinService extends createPrismaBase(
   // role gets their own role back and no panel seat is touched, so joining a
   // panel twice can never overwrite a manager or a volunteer. There is no path
   // here that writes an organization membership or a team role at all.
-  async join(officeSlug: string, user: User): Promise<ResidentJoinResponse> {
+  async join(
+    { officeSlug, consentVersion }: ResidentJoinCreateRequest,
+    user: User,
+  ): Promise<ResidentJoinResponse> {
     // Deliberately the uncached read: this one authorises a real membership
     // row, so it must see a panel the moment it closes rather than up to a
     // minute later.
@@ -148,19 +152,36 @@ export class ResidentJoinService extends createPrismaBase(
       }
     }
 
+    // The consent ticked on the join form, stamped here rather than taken from
+    // the caller, like the address step's. A seat that already holds consent
+    // keeps it: joining again agrees to nothing new.
+    const consent = consentVersion
+      ? { consentVersion, consentAcceptedAt: new Date() }
+      : null
+
     const existingSeat = await this.model.findUnique({
       where: {
         civicPanelId_userId: { civicPanelId: panelId, userId: user.id },
       },
-      select: { userId: true },
+      select: { userId: true, consentAcceptedAt: true },
     })
     if (existingSeat) {
+      if (consent && !existingSeat.consentAcceptedAt) {
+        await this.model.updateMany({
+          where: {
+            civicPanelId: panelId,
+            userId: user.id,
+            consentAcceptedAt: null,
+          },
+          data: consent,
+        })
+      }
       return { office, role: OrganizationRole.resident, alreadyMember: true }
     }
 
     try {
       await this.model.create({
-        data: { civicPanelId: panelId, userId: user.id },
+        data: { civicPanelId: panelId, userId: user.id, ...consent },
       })
       return { office, role: OrganizationRole.resident, alreadyMember: false }
     } catch (err) {
@@ -218,14 +239,16 @@ export class ResidentJoinService extends createPrismaBase(
       phoneRow?.phoneVerifiedAt && phoneRow.phone
         ? { number: phoneRow.phone, verifiedAt: phoneRow.phoneVerifiedAt }
         : null
-    if (!profile) return { profile: null, phone }
+    const consentAcceptedAt = seat?.consentAcceptedAt ?? null
+    if (!profile) return { profile: null, phone, consentAcceptedAt }
     return {
       profile: {
         ...profile,
         consentVersion: seat?.consentVersion ?? null,
-        consentAcceptedAt: seat?.consentAcceptedAt ?? null,
+        consentAcceptedAt,
       },
       phone,
+      consentAcceptedAt,
     }
   }
 
@@ -254,7 +277,21 @@ export class ResidentJoinService extends createPrismaBase(
       zip: input.zip,
       googlePlaceId: input.googlePlaceId,
     }
-    const consentAcceptedAt = new Date()
+    const seatKey = {
+      civicPanelId_userId: { civicPanelId: panelId, userId: user.id },
+    }
+    // No version in the body means the join form already took this office's
+    // consent. A seat without one has agreed to nothing, so its address is not
+    // saved: the step must ask.
+    if (!input.consentVersion) {
+      const existing = await this.model.findUnique({
+        where: seatKey,
+        select: { consentAcceptedAt: true },
+      })
+      if (!existing?.consentAcceptedAt) {
+        throw new BadRequestException('Consent is required')
+      }
+    }
     const [profile, seat] = await this.client.$transaction([
       this.client.residentProfile.upsert({
         where: { userId: user.id },
@@ -262,13 +299,19 @@ export class ResidentJoinService extends createPrismaBase(
         update: address,
         select: RESIDENT_PROFILE_SELECT,
       }),
-      this.model.update({
-        where: {
-          civicPanelId_userId: { civicPanelId: panelId, userId: user.id },
-        },
-        data: { consentVersion: input.consentVersion, consentAcceptedAt },
-        select: { consentVersion: true, consentAcceptedAt: true },
-      }),
+      input.consentVersion
+        ? this.model.update({
+            where: seatKey,
+            data: {
+              consentVersion: input.consentVersion,
+              consentAcceptedAt: new Date(),
+            },
+            select: { consentVersion: true, consentAcceptedAt: true },
+          })
+        : this.model.findUniqueOrThrow({
+            where: seatKey,
+            select: { consentVersion: true, consentAcceptedAt: true },
+          }),
     ])
     return {
       profile: {

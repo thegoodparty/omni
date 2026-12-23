@@ -54,7 +54,7 @@ const PANEL_INVITE_MESSAGE =
 // The consent version the address step posts. Mirrors
 // `app/resident/setup/consentCopy.ts`'s RESIDENT_CONSENT_VERSION, which the e2e
 // workspace cannot import (its tsconfig has no Next runtime or `app/` alias).
-export const RESIDENT_CONSENT_VERSION = 'placeholder-v1'
+export const RESIDENT_CONSENT_VERSION = 'placeholder-v2'
 
 export type PanelOfficial = {
   user: TestUser['user']

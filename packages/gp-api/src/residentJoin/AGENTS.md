@@ -6,7 +6,7 @@ answers their onboarding steps. Two resources, one module:
 | Route                           | Auth    | Writes                                                                                             |
 | ------------------------------- | ------- | -------------------------------------------------------------------------------------------------- |
 | `GET /v1/resident-join`         | public  | nothing                                                                                            |
-| `POST /v1/resident-join`        | session | a `CivicPanelMembership` on the office's `ManagedCivicPanel`                                       |
+| `POST /v1/resident-join`        | session | a `CivicPanelMembership` on the office's `ManagedCivicPanel`, with consent when the form sent one  |
 | `GET /v1/resident-join/panels`  | session | nothing (every panel seat the caller holds)                                                        |
 | `GET /v1/resident-join/profile` | session | nothing                                                                                            |
 | `PUT /v1/resident-join/profile` | session | the caller's one `ResidentProfile` row, and this panel's seat consent                              |
@@ -86,10 +86,19 @@ source: 'resident_signup' })` for the minted person id, called from
   agreement with one office, not with the panel programme. Both columns are
   nullable and null is "this panel has no consent yet"; a second office gets
   its own, and re-saving the address never touches another panel's stamp. The
-  setup page's gate is this office's `consentAcceptedAt`, not "does a profile
-  exist".
-- **`PUT profile` upserts** the address on `User`, stamped `consentAcceptedAt:
-new Date()` server-side, on the caller's panel seat for that office. A
+  setup page's gate is an address AND this office's `consentAcceptedAt`.
+- **Consent is usually given on the join form** (ADR
+  `2026-12-23-resident-consent-on-the-join-form.md`). `POST` takes an optional
+  `consentVersion` and stamps it, with a server-side time, on the new seat, or
+  on an existing seat that has none; a seat that already holds consent keeps
+  it. A Google sign-up or an already signed-in Join sends none, and the address
+  step asks instead. `GET profile` returns this office's `consentAcceptedAt`
+  at the top level too, so the page knows consent is given before any address
+  is saved.
+- **`PUT profile` upserts** the address on `User`. With a `consentVersion` it
+  stamps `consentAcceptedAt: new Date()` server-side on the caller's panel seat
+  for that office; without one it keeps the seat's consent and refuses (400) a
+  seat that has none, so no address is saved that nobody agreed to share. A
   client-supplied timestamp is not evidence of consent, and the request schema
   has no field for one. `addressLine2` and `googlePlaceId` store as `null` when
   empty, so "no unit line" has one representation.
@@ -225,6 +234,10 @@ landing page; the onboarding is one page with a `SETUP_STEPS` stepper —
 phone-verification, then address-and-consent, then the match — and the shell
 is under `app/resident/`); the product map entry is gp-api's
 `product-knowledge/productMap.ts`.
+
+The join form asks for name, email and consent, then emails a code on a screen
+of its own. Residents never see a password: the sign-up sends Clerk a long
+random one, because the instance requires one for candidates.
 
 Every resident page renders inside `ResidentFrame` (`app/join/ResidentFrame.tsx`):
 the official's photo, name and office in the header, and a bottom bar with the

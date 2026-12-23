@@ -94,6 +94,7 @@ const renderSetup = (initialStep: 1 | 2 | 3 = 1) =>
       officeName="City Council"
       office={FRAME}
       initialAddress={null}
+      needsConsent
       initialStep={initialStep}
     />,
   )
@@ -176,6 +177,7 @@ describe('ResidentSetup', () => {
           consentVersion: null,
           consentAcceptedAt: null,
         }}
+        needsConsent
         initialStep={2}
       />,
     )

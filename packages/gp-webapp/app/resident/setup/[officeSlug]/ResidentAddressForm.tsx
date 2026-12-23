@@ -18,10 +18,8 @@ import { clientRequest } from 'gpApi/typed-request'
 import { flatStates, isStateAbbreviation } from 'helpers/statesHelper'
 import AddressAutocomplete from '@shared/AddressAutocomplete'
 import { extractPostalAddress } from 'app/dashboard/profile/texting-compliance/util/mapFormData.util'
-import {
-  RESIDENT_CONSENT_LABEL,
-  RESIDENT_CONSENT_VERSION,
-} from '../consentCopy'
+import { RESIDENT_CONSENT_VERSION } from '../consentCopy'
+import ResidentConsentLabel from '../ResidentConsentLabel'
 import { residentPath } from 'app/join/paths'
 
 type AddressFields = {
@@ -54,23 +52,26 @@ const Field = ({
 // types their address instead gets the same fields.
 //
 // The address is a fact about the person, so a resident who joined a second
-// office arrives with theirs already filled in; the consent is an agreement
-// with THIS office, so it always starts unchecked. The save re-writes the same
-// address (harmlessly: it is unchanged) and stamps consent on this office's
-// membership. A successful save calls `onSaved`, which advances the page's own
-// stepper: the match step that follows reads the address that was just written.
-//
-// The consent line is a single placeholder constant with a version beside it,
-// so product can replace the words and bump the version in one place and every
-// stored row keeps the words its owner agreed to.
+// office arrives with theirs already filled in. Consent is an agreement with
+// THIS office, and is usually given on the join form already; the box shows
+// here only when it was not (a Google sign-up, or an account that was already
+// signed in when they pressed Join), and then it starts unchecked. A save with
+// the box sends the version and stamps consent on this office's seat; a save
+// without it sends none and keeps the join form's. A successful save calls
+// `onSaved`, which advances the page's own stepper: the match step that
+// follows reads the address that was just written.
 export default function ResidentAddressForm({
   officeSlug,
   officeName,
+  officialName,
+  needsConsent,
   initialAddress,
   onSaved,
 }: {
   officeSlug: string
   officeName: string
+  officialName: string
+  needsConsent: boolean
   initialAddress: ResidentProfile | null
   onSaved: () => void
 }): React.JSX.Element {
@@ -105,7 +106,7 @@ export default function ResidentAddressForm({
 
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
-    if (submitting || !complete || !agreed) return
+    if (submitting || !complete || (needsConsent && !agreed)) return
     setError(null)
     setSubmitting(true)
     try {
@@ -117,7 +118,7 @@ export default function ResidentAddressForm({
         state: address.state,
         zip: address.zip,
         googlePlaceId: placeId,
-        consentVersion: RESIDENT_CONSENT_VERSION,
+        ...(needsConsent && { consentVersion: RESIDENT_CONSENT_VERSION }),
       })
       // The match step is next on this same page, and it reads the address
       // this write just stored, so the page advances rather than navigating.
@@ -238,22 +239,24 @@ export default function ResidentAddressForm({
           </Field>
         </div>
 
-        <div className="flex w-full items-start gap-2">
-          <Checkbox
-            id="resident-consent"
-            checked={agreed}
-            onCheckedChange={(checked) => setAgreed(checked === true)}
-            className="mt-1"
-            data-testid="resident-consent"
-          />
-          <Label
-            htmlFor="resident-consent"
-            variant="secondary"
-            className="cursor-pointer"
-          >
-            {RESIDENT_CONSENT_LABEL}
-          </Label>
-        </div>
+        {needsConsent && (
+          <div className="flex w-full items-start gap-2">
+            <Checkbox
+              id="resident-consent"
+              checked={agreed}
+              onCheckedChange={(checked) => setAgreed(checked === true)}
+              className="mt-1"
+              data-testid="resident-consent"
+            />
+            <Label
+              htmlFor="resident-consent"
+              variant="secondary"
+              className="cursor-pointer"
+            >
+              <ResidentConsentLabel officialName={officialName} />
+            </Label>
+          </div>
+        )}
 
         {error && (
           <p role="alert" className="text-sm text-destructive">
@@ -265,7 +268,7 @@ export default function ResidentAddressForm({
           type="submit"
           className="w-full"
           loading={submitting}
-          disabled={!complete || !agreed}
+          disabled={!complete || (needsConsent && !agreed)}
           data-testid="resident-address-submit"
         >
           Save my address

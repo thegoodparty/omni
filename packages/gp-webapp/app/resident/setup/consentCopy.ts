@@ -1,9 +1,11 @@
-// PLACEHOLDER COPY, pending product's own words and legal review. Both the
-// label and the version are placeholders: the version is what gets stored on
-// the resident's membership of the office they agreed to, so replacing this
-// copy HAS to bump the version, or a later reader cannot tell which words a
-// resident actually agreed to.
-export const RESIDENT_CONSENT_VERSION = 'placeholder-v1'
+// PLACEHOLDER COPY, pending legal review. The version is what gets stored on the
+// resident's seat with the office they agreed to, so replacing this copy HAS to
+// bump the version, or a later reader cannot tell which words a resident
+// actually agreed to. The join form and the address step show the same words.
+export const RESIDENT_CONSENT_VERSION = 'placeholder-v2'
 
-export const RESIDENT_CONSENT_LABEL =
-  'I agree to share my address with the office I joined, and to hear from them by email and text. I can leave at any time.'
+export const residentConsentCopy = (officialName: string) => ({
+  before: `I agree to get texts from ${officialName} and to the `,
+  terms: 'Terms and Conditions',
+  after: '. Msg and data rates may apply. Reply STOP to opt out.',
+})
