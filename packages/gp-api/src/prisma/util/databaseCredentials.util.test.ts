@@ -1,21 +1,11 @@
+import {
+  GetSecretValueCommand,
+  SecretsManagerClient,
+} from '@aws-sdk/client-secrets-manager'
 import { Prisma } from '@/generated/prisma'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const { send } = vi.hoisted(() => ({ send: vi.fn() }))
-
-vi.mock('@aws-sdk/client-secrets-manager', () => ({
-  SecretsManagerClient: class {
-    send(command: { input: { SecretId: string } }) {
-      return send(command.input)
-    }
-  },
-  GetSecretValueCommand: class {
-    input: { SecretId: string }
-    constructor(input: { SecretId: string }) {
-      this.input = input
-    }
-  },
-}))
 
 import {
   CredentialLogger,
@@ -36,6 +26,10 @@ describe('database credentials', () => {
   beforeEach(() => {
     resetDatabaseCredentialStateForTest()
     send.mockReset()
+    vi.spyOn(SecretsManagerClient.prototype, 'send').mockImplementation(
+      (command) =>
+        send((command as GetSecretValueCommand).input) as Promise<never>,
+    )
     vi.stubEnv('DATABASE_URL', DATABASE_URL)
     vi.stubEnv('ELECTION_DATABASE_URL', ELECTION_URL)
     vi.stubEnv('DATABASE_SECRET_ARN', 'arn:aws:secretsmanager:gp-api')
@@ -43,6 +37,7 @@ describe('database credentials', () => {
   })
 
   afterEach(() => {
+    vi.restoreAllMocks()
     resetDatabaseCredentialStateForTest()
     vi.unstubAllEnvs()
   })
@@ -93,6 +88,42 @@ describe('database credentials', () => {
     ).resolves.toBe(true)
     expect(send).toHaveBeenCalledTimes(2)
     expect(getDatabasePassword()).toBe('rotated-pass')
+  })
+
+  it('backs off forced refreshes when the fetched credential has not changed', async () => {
+    send.mockResolvedValue({
+      SecretString: JSON.stringify({ DB_PASSWORD: 'oldpass' }),
+    })
+
+    await expect(refreshDatabaseCredentials()).resolves.toBe(true)
+    await expect(
+      refreshDatabaseCredentials(undefined, { force: true }),
+    ).resolves.toBe(true)
+    expect(send).toHaveBeenCalledTimes(2)
+
+    await expect(
+      refreshDatabaseCredentials(undefined, { force: true }),
+    ).resolves.toBe(false)
+    expect(send).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps percent characters in passwords intact', async () => {
+    vi.stubEnv('DB_PASSWORD', 'a%41')
+    vi.stubEnv(
+      'DATABASE_URL',
+      'postgresql://gpuser:a%41@db.internal:5432/gpdb?connection_limit=20',
+    )
+    expect(getDatabasePassword()).toBe('a%41')
+    expect(databaseConnectionOptions().password()).toBe('a%41')
+    expect(() => databaseConnectionOptions()).not.toThrow()
+
+    send.mockResolvedValue({
+      SecretString: JSON.stringify({ DB_PASSWORD: '50%x' }),
+    })
+    await expect(refreshDatabaseCredentials()).resolves.toBe(true)
+    expect(getDatabasePassword()).toBe('50%x')
+    const rotatedUrl = new URL(process.env.DATABASE_URL ?? '')
+    expect(decodeURIComponent(rotatedUrl.password)).toBe('50%x')
   })
 
   it('shares one fetch between concurrent auth failures', async () => {

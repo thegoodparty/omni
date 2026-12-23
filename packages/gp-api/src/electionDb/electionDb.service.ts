@@ -333,6 +333,7 @@ export class ElectionDbService implements OnModuleInit, OnModuleDestroy {
         err instanceof Error &&
         isDatabaseAuthError(err)
       ) {
+        await Promise.resolve(client.$disconnect()).catch(() => undefined)
         throw err
       }
       // Two different failures wear the same catch, and storing the client is

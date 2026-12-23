@@ -1,3 +1,7 @@
+import {
+  GetSecretValueCommand,
+  SecretsManagerClient,
+} from '@aws-sdk/client-secrets-manager'
 import { createMockLogger } from 'src/shared/test-utils/mockLogger.util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -17,9 +21,11 @@ type ExtensionFactory = (client: {
 }) => ExtensionArgs
 
 type ClientState = {
+  index: number
   datasourceUrl?: string
   failAuth: boolean
   calls: string[]
+  disconnectCalls: number
 }
 
 type QueryHandler = (event: {
@@ -28,28 +34,15 @@ type QueryHandler = (event: {
   duration: number
 }) => void
 
-const { send, clients, queryHandlers } = vi.hoisted(() => {
+const { send, clients, queryHandlers, config } = vi.hoisted(() => {
   process.env.ENABLE_QUERY_LOGGING = 'true'
   return {
     send: vi.fn(),
     clients: [] as ClientState[],
     queryHandlers: [] as QueryHandler[],
+    config: { failConnectClientIndex: -1 },
   }
 })
-
-vi.mock('@aws-sdk/client-secrets-manager', () => ({
-  SecretsManagerClient: class {
-    send(command: { input: { SecretId: string } }) {
-      return send(command.input)
-    }
-  },
-  GetSecretValueCommand: class {
-    input: { SecretId: string }
-    constructor(input: { SecretId: string }) {
-      this.input = input
-    }
-  },
-}))
 
 vi.mock('../generated/prisma', async () => {
   const actual = await vi.importActual<typeof import('../generated/prisma')>(
@@ -83,10 +76,13 @@ vi.mock('../generated/prisma', async () => {
     }
 
     constructor(options: { datasourceUrl?: string }) {
+      const index = clients.length
       this.state = {
+        index,
         datasourceUrl: options.datasourceUrl,
-        failAuth: clients.length === 0,
+        failAuth: index === 0,
         calls: [],
+        disconnectCalls: 0,
       }
       clients.push(this.state)
     }
@@ -95,8 +91,14 @@ vi.mock('../generated/prisma', async () => {
       if (eventType === 'query') queryHandlers.push(callback)
       return this
     }
-    $connect = () => Promise.resolve()
-    $disconnect = () => Promise.resolve()
+    $connect = () =>
+      config.failConnectClientIndex === this.state.index
+        ? Promise.reject(new Error('connect failed'))
+        : Promise.resolve()
+    $disconnect = () => {
+      this.state.disconnectCalls += 1
+      return Promise.resolve()
+    }
 
     $extends(extension: ExtensionArgs | ExtensionFactory) {
       const resolved =
@@ -111,6 +113,11 @@ vi.mock('../generated/prisma', async () => {
         },
         $connect: () => this.$connect(),
         $disconnect: () => this.$disconnect(),
+        $transaction: async (): Promise<object> => {
+          this.state.calls.push('$transaction')
+          if (this.state.failAuth) throw authError()
+          return [{ datasourceUrl: this.state.datasourceUrl }]
+        },
         campaign: {
           findMany: (args: object) => {
             const run = async (): Promise<object> => {
@@ -137,6 +144,7 @@ vi.mock('../generated/prisma', async () => {
 })
 
 import { PrismaService } from './prisma.service'
+import { createPrismaBase } from './util/prisma.util'
 import {
   refreshDatabaseCredentials,
   resetDatabaseCredentialStateForTest,
@@ -146,7 +154,12 @@ describe('PrismaService credential refresh', () => {
   beforeEach(() => {
     clients.length = 0
     queryHandlers.length = 0
+    config.failConnectClientIndex = -1
     send.mockReset()
+    vi.spyOn(SecretsManagerClient.prototype, 'send').mockImplementation(
+      (command) =>
+        send((command as GetSecretValueCommand).input) as Promise<never>,
+    )
     resetDatabaseCredentialStateForTest()
     vi.stubEnv(
       'DATABASE_URL',
@@ -156,6 +169,7 @@ describe('PrismaService credential refresh', () => {
   })
 
   afterEach(() => {
+    vi.restoreAllMocks()
     resetDatabaseCredentialStateForTest()
     vi.unstubAllEnvs()
   })
@@ -227,6 +241,83 @@ describe('PrismaService credential refresh', () => {
     expect(clients).toHaveLength(2)
     expect(clients[0]?.datasourceUrl).toContain('oldpass')
     expect(clients[1]?.datasourceUrl).toContain('newpass')
+    await service.onModuleDestroy()
+  })
+
+  it('rebuilds the client and retries a transaction after P1000', async () => {
+    send.mockResolvedValue({
+      SecretString: JSON.stringify({ DB_PASSWORD: 'newpass' }),
+    })
+    const service = new PrismaService(createMockLogger())
+    await service.onModuleInit()
+
+    const result = await (
+      service as unknown as {
+        $transaction: (args: never[]) => Promise<object>
+      }
+    ).$transaction([])
+    expect(result).toEqual([
+      { datasourceUrl: 'postgresql://gpuser:newpass@db.internal:5432/gpdb' },
+    ])
+    expect(clients).toHaveLength(2)
+    await service.onModuleDestroy()
+  })
+
+  it('disconnects the candidate client when a credential rebuild cannot connect', async () => {
+    send.mockResolvedValue({
+      SecretString: JSON.stringify({ DB_PASSWORD: 'newpass' }),
+    })
+    config.failConnectClientIndex = 1
+    const service = new PrismaService(createMockLogger())
+    await service.onModuleInit()
+
+    await expect(service.campaign.findMany({})).rejects.toThrow()
+    expect(clients).toHaveLength(2)
+    expect(clients[1]?.disconnectCalls).toBe(1)
+    await service.onModuleDestroy()
+  })
+
+  it('resolves BasePrismaService passthrough reads on the rebuilt client', async () => {
+    send.mockResolvedValue({
+      SecretString: JSON.stringify({ DB_PASSWORD: 'newpass' }),
+    })
+    const prismaService = new PrismaService(createMockLogger())
+    await prismaService.onModuleInit()
+    class CampaignService extends createPrismaBase('Campaign') {}
+    const campaignService = new CampaignService()
+    Object.defineProperty(campaignService, '_prisma', {
+      value: prismaService,
+    })
+    Object.defineProperty(campaignService, 'logger', {
+      value: createMockLogger(),
+    })
+    campaignService.onModuleInit()
+
+    expect(await campaignService.findMany({})).toEqual([
+      { datasourceUrl: 'postgresql://gpuser:newpass@db.internal:5432/gpdb' },
+    ])
+    const oldClientCalls = clients[0]?.calls.length ?? 0
+    expect(await campaignService.findMany({})).toEqual([
+      { datasourceUrl: 'postgresql://gpuser:newpass@db.internal:5432/gpdb' },
+    ])
+    expect(clients[0]?.calls).toHaveLength(oldClientCalls)
+    await prismaService.onModuleDestroy()
+  })
+
+  it('keeps $transaction spyable on the service proxy', async () => {
+    const service = new PrismaService(createMockLogger())
+    await service.onModuleInit()
+    const spy = vi.spyOn(service, '$transaction')
+    spy.mockResolvedValue(['stubbed'] as never)
+
+    const result = await (
+      service as unknown as {
+        $transaction: (args: never[]) => Promise<object>
+      }
+    ).$transaction([])
+    expect(result).toEqual(['stubbed'])
+    expect(spy).toHaveBeenCalled()
+    spy.mockRestore()
     await service.onModuleDestroy()
   })
 })

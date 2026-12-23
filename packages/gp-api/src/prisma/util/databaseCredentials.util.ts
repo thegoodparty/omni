@@ -44,6 +44,8 @@ export type CredentialLogger = Pick<PinoLogger, 'info' | 'warn' | 'error'>
 let secretsClient: SecretsManagerClient | null = null
 let lastRefreshAt = 0
 let lastRefreshSucceeded = false
+let lastRefreshWasForced = false
+let lastForcedRefreshChanged = false
 let refreshInFlight: Promise<boolean> | null = null
 let refreshInFlightForced = false
 let refreshTimer: NodeJS.Timeout | null = null
@@ -60,15 +62,23 @@ const getSecretsClient = (): SecretsManagerClient => {
   return secretsClient
 }
 
+const safeDecode = (value: string): string => {
+  try {
+    return decodeURIComponent(value)
+  } catch {
+    return value
+  }
+}
+
 const parseDatabaseUrl = (raw: string) => {
   try {
     const url = new URL(raw)
     return {
       host: url.hostname,
       port: url.port ? Number(url.port) : 5432,
-      database: decodeURIComponent(url.pathname.replace(/^\//, '')),
-      user: decodeURIComponent(url.username),
-      password: decodeURIComponent(url.password),
+      database: safeDecode(url.pathname.replace(/^\//, '')),
+      user: safeDecode(url.username),
+      password: safeDecode(url.password),
     }
   } catch {
     const match =
@@ -78,14 +88,18 @@ const parseDatabaseUrl = (raw: string) => {
     return {
       host: match?.[3] ?? '',
       port: match?.[4] ? Number(match[4]) : 5432,
-      database: decodeURIComponent(match?.[5] ?? ''),
-      user: decodeURIComponent(match?.[1] ?? ''),
-      password: decodeURIComponent(match?.[2] ?? ''),
+      database: safeDecode(match?.[5] ?? ''),
+      user: safeDecode(match?.[1] ?? ''),
+      password: safeDecode(match?.[2] ?? ''),
     }
   }
 }
 
 export const getDatabasePassword = (): string => {
+  // The entrypoint and applySecret both keep DB_PASSWORD raw. Reading it first
+  // avoids mis-decoding literal percent sequences from DATABASE_URL.
+  const envPassword = process.env.DB_PASSWORD
+  if (envPassword) return envPassword
   if (refreshedPassword !== null) return refreshedPassword
   const url = process.env.DATABASE_URL
   if (url) {
@@ -124,7 +138,7 @@ const applySecret = (secret: DatabaseSecret): void => {
   const currentUrl = process.env.DATABASE_URL
   if (currentUrl) {
     const url = new URL(currentUrl)
-    url.password = password
+    url.password = encodeURIComponent(password)
     process.env.DATABASE_URL = url.toString()
   }
 }
@@ -132,7 +146,7 @@ const applySecret = (secret: DatabaseSecret): void => {
 const fetchAndApplySecret = async (
   arn: string,
   logger?: CredentialLogger,
-): Promise<boolean> => {
+): Promise<{ succeeded: boolean; changed: boolean }> => {
   try {
     const result = await getSecretsClient().send(
       new GetSecretValueCommand({ SecretId: arn }),
@@ -144,12 +158,19 @@ const fetchAndApplySecret = async (
     if (!parsed.success) {
       throw new Error('Database secret lacks a valid DB_PASSWORD')
     }
-    applySecret(parsed.data)
+    const secret = parsed.data
+    const nextElectionUrl = secret.ELECTION_DATABASE_URL
+    const changed =
+      secret.DB_PASSWORD !==
+        (refreshedPassword ?? process.env.DB_PASSWORD ?? null) ||
+      (nextElectionUrl !== undefined &&
+        nextElectionUrl !== process.env.ELECTION_DATABASE_URL)
+    applySecret(secret)
     logger?.info('Refreshed database credentials from Secrets Manager')
-    return true
+    return { succeeded: true, changed }
   } catch (err) {
     logger?.error({ err }, 'Failed to refresh database credentials')
-    return false
+    return { succeeded: false, changed: false }
   }
 }
 
@@ -169,14 +190,20 @@ export const refreshDatabaseCredentials = async (
     }
 
     const now = Date.now()
-    if (!force && now - lastRefreshAt < REFRESH_MIN_INTERVAL_MS) {
-      return lastRefreshSucceeded
+    if (now - lastRefreshAt < REFRESH_MIN_INTERVAL_MS) {
+      if (!force) return lastRefreshSucceeded
+      // A forced refresh may bypass the periodic cooldown once, but back off
+      // when the last forced fetch returned the same credential that just
+      // failed so an outage cannot rebuild a client per request.
+      if (lastRefreshWasForced && !lastForcedRefreshChanged) return false
     }
     lastRefreshAt = now
+    lastRefreshWasForced = force
     refreshInFlightForced = force
     refreshInFlight = fetchAndApplySecret(arn, logger)
-      .then((succeeded) => {
+      .then(({ succeeded, changed }) => {
         lastRefreshSucceeded = succeeded
+        lastForcedRefreshChanged = force ? changed : false
         return succeeded
       })
       .finally(() => {
@@ -208,6 +235,8 @@ export const resetDatabaseCredentialStateForTest = (): void => {
   secretsClient = null
   lastRefreshAt = 0
   lastRefreshSucceeded = false
+  lastRefreshWasForced = false
+  lastForcedRefreshChanged = false
   refreshInFlight = null
   refreshInFlightForced = false
   refreshedPassword = null

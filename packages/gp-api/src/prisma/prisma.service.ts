@@ -81,11 +81,15 @@ export class PrismaService implements OnModuleInit, OnModuleDestroy {
     this.client = built.client
 
     return new Proxy(this, {
+      has: (target, prop) => prop in target || prop in target.client,
       get: (target, prop) => {
         if (prop in target) return bindProperty(target, prop)
         if (typeof prop === 'string' && RAW_QUERY_METHODS.has(prop)) {
+          return (...args: never[]) => target.runWithCredentialRetry(prop, args)
+        }
+        if (prop === '$transaction') {
           return (...args: never[]) =>
-            target.runRawWithCredentialRetry(prop, args)
+            target.runWithCredentialRetry('$transaction', args)
         }
         return bindProperty(target.client, prop)
       },
@@ -166,7 +170,7 @@ export class PrismaService implements OnModuleInit, OnModuleDestroy {
     return await method.call(delegate, args)
   }
 
-  private async runRawWithCredentialRetry(
+  private async runWithCredentialRetry(
     method: string,
     args: never[],
   ): Promise<object> {
@@ -204,11 +208,14 @@ export class PrismaService implements OnModuleInit, OnModuleDestroy {
     const url = process.env.DATABASE_URL
     if (!url) return false
 
+    let candidate: PrismaClient | undefined
     let next: BuiltClient
     try {
       next = this.buildClient(url, this.generation + 1)
+      candidate = next.base
       await next.base.$connect()
     } catch (err) {
+      await Promise.resolve(candidate?.$disconnect()).catch(() => undefined)
       this.logger.warn(
         { err },
         'Prisma client rebuild after credential refresh failed',
