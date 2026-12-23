@@ -93,6 +93,37 @@ it('emits edited HTML, then emits it with the blur flag', async () => {
   expect(onChangeCallback).toHaveBeenLastCalledWith('<p><em>Edited</em></p>', 1)
 })
 
+it('reports user edits to the latest callbacks', async () => {
+  const originalChange = vi.fn()
+  const originalLength = vi.fn()
+  const onChangeCallback = vi.fn()
+  const onTextLengthChange = vi.fn()
+  const { rerender } = render(
+    <RichEditor
+      initialText="<p>Original</p>"
+      onChangeCallback={originalChange}
+      onTextLengthChange={originalLength}
+    />,
+  )
+  const field = await getField()
+  originalLength.mockClear()
+  rerender(
+    <RichEditor
+      initialText="<p>Original</p>"
+      onChangeCallback={onChangeCallback}
+      onTextLengthChange={onTextLengthChange}
+    />,
+  )
+  const { editor } = field as HTMLElement & { editor: Editor }
+  act(() => {
+    editor.commands.setContent('<p>Edited</p>')
+  })
+  expect(onChangeCallback).toHaveBeenLastCalledWith('<p>Edited</p>')
+  expect(onTextLengthChange).toHaveBeenLastCalledWith(6)
+  expect(originalChange).not.toHaveBeenCalled()
+  expect(originalLength).not.toHaveBeenCalled()
+})
+
 it('formats selected text using the floating toolbar', async () => {
   const onChangeCallback = vi.fn()
   render(
@@ -109,21 +140,29 @@ it('formats selected text using the floating toolbar', async () => {
   )
 })
 
-it('adds a link to the selected text after editing the URL', async () => {
-  render(<RichEditor initialText="<p>Selected</p>" />)
-  const field = await getField()
-  selectText(field, 1, 9)
-  fireEvent.click(await screen.findByRole('button', { name: 'Link' }))
-  const input = screen.getByRole('textbox', { name: 'Link URL' })
-  fireEvent.change(input, { target: { value: 'example.org' } })
-  fireEvent.keyDown(input, { key: 'Enter' })
+it.each([
+  ['example.org', 'https://example.org'],
+  ['example.org:8443/events', 'https://example.org:8443/events'],
+  ['/events', '/events'],
+  ['../events', '../events'],
+  ['#events', '#events'],
+  ['//example.org/events', '//example.org/events'],
+  ['mailto:hello@example.org', 'mailto:hello@example.org'],
+])(
+  'sets the link URL %s to %s without changing the selected text',
+  async (url, href) => {
+    render(<RichEditor initialText="<p>Selected</p>" />)
+    const field = await getField()
+    selectText(field, 1, 9)
+    fireEvent.click(await screen.findByRole('button', { name: 'Link' }))
+    const input = screen.getByRole('textbox', { name: 'Link URL' })
+    fireEvent.change(input, { target: { value: url } })
+    fireEvent.keyDown(input, { key: 'Enter' })
 
-  expect(field.querySelector('a')).toHaveAttribute(
-    'href',
-    'https://example.org',
-  )
-  expect(field.querySelector('a')).toHaveTextContent('Selected')
-})
+    expect(field.querySelector('a')).toHaveAttribute('href', href)
+    expect(field.querySelector('a')).toHaveTextContent('Selected')
+  },
+)
 
 it('keeps legacy bullet and numbered lists distinct', async () => {
   render(

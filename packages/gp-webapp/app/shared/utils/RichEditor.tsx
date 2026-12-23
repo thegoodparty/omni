@@ -189,9 +189,13 @@ const RichEditor = ({
     if (!value) {
       chain.unsetLink().run()
     } else {
-      const href = /^[a-z][a-z\d+.-]*:/i.test(value)
-        ? value
-        : `https://${value}`
+      const hasPort = /^(?:[a-z\d.-]+|\[[a-f\d:]+\]):\d+(?:[/?#]|$)/i.test(
+        value,
+      )
+      const isRelative = /^(?:[/?#]|\.{1,2}\/)/.test(value)
+      const hasScheme = /^[a-z][a-z\d+.-]*:/i.test(value)
+      const href =
+        isRelative || (hasScheme && !hasPort) ? value : `https://${value}`
       if (!chain.setLink({ href }).run()) return
     }
     setLinkDraft(null)
