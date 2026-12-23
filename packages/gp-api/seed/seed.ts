@@ -10,7 +10,6 @@ import seedWebsiteData from './websiteData'
 import seedMtfcc from './mtfcc'
 import seedOffices from './offices'
 import { resyncSeededSequences } from './util/resyncSequences.util'
-import seedContentful from './contentful'
 
 const SKIP_MTFCC_SEED = ['true', '1', 'yes'].includes(
   process.env.SKIP_MTFCC_SEED?.toLowerCase() || '',
@@ -44,7 +43,6 @@ async function main() {
     await seedTopIssues(prisma, campaignIds)
     await seedWebsiteData(prisma)
     await seedOffices(SERVE_USER.email, prisma)
-    await seedContentful(prisma)
 
     // The factory seeds above insert campaign plan versions, campaign
     // positions and campaign update history with explicit random ids, which

@@ -177,34 +177,5 @@ case "$CLERK_SECRET_KEY" in
     ;;
 esac
 
-# For preview environments, start app in background, sync content, then wait
-if [ "$IS_PREVIEW" = "true" ]; then
-  echo "Starting application in background for content sync..."
-  node -r ./dist/otel.js dist/main &
-  APP_PID=$!
-  
-  echo "Waiting for app to be healthy..."
-  for i in $(seq 1 30); do
-    if curl -s http://localhost:${PORT:-80}/v1/health > /dev/null 2>&1; then
-      echo "App is healthy. Running content sync..."
-      # Runs in its own process against the Nest application context rather
-      # than over HTTP, so the sync is not something the running service has
-      # to expose a route for.
-      if node dist/content/syncContent.cli.js; then
-        echo "Content sync completed."
-      else
-        echo "WARNING: Content sync failed. Continuing..."
-      fi
-      break
-    fi
-    echo "Waiting for app... ($i/30)"
-    sleep 2
-  done
-  
-  echo "Waiting on application process..."
-  wait $APP_PID
-else
-  # For non-preview environments, start normally
-  exec node -r ./dist/otel.js dist/main
-fi
+exec node -r ./dist/otel.js dist/main
 

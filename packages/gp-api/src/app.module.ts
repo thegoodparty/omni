@@ -20,7 +20,6 @@ import { OutreachCreditsModule } from './outreachCredits/outreachCredits.module'
 import { ContactNoteModule } from '@/contactNote/contactNote.module'
 import { ConstituentFeedbackModule } from '@/constituentFeedback/constituentFeedback.module'
 import { ContactsModule } from '@/contacts/contacts.module'
-import { ContentModule } from '@/content/content.module'
 import { CrmModule } from '@/crm/crmModule'
 import { ElectedOfficeModule } from '@/electedOffice/electedOffice.module'
 import { ElectionsModule } from '@/elections/elections.module'
@@ -56,7 +55,6 @@ import { SubscribeModule } from '@/subscribe/subscribe.module'
 import { TopIssuesModule } from '@/topIssues/topIssues.module'
 import { SessionsService } from '@/users/services/sessions.service'
 import { UsersModule } from '@/users/users.module'
-import { ContentfulModule } from '@/vendors/contentful/contentful.module'
 import { CampaignStrategyModule } from '@/campaignStrategy/campaignStrategy.module'
 import { RaceOpponentModule } from '@/raceOpponent/raceOpponent.module'
 import { OrdinancesModule } from '@/ordinances/ordinances.module'
@@ -109,11 +107,9 @@ import { CaseScoutModule } from '@/caseScout/caseScout.module'
     UsersModule,
     FeaturesModule,
     AuthenticationModule,
-    ContentModule,
     HealthModule,
     PrismaModule,
     ElectionDbModule,
-    ContentfulModule,
     CampaignsModule,
     ElectionsModule,
     TopIssuesModule,

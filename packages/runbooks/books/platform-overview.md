@@ -144,7 +144,6 @@ Guard detail and decorators: `gp-api/src/authentication/CLAUDE.md`.
 | Payments                | `/payments`, `/payments/purchase`                                                                                                          | Stripe processing, pro upgrade                                                                                                                                                    |
 | Voters                  | `/voters`, voter file routes                                                                                                               | Voter file management, download access                                                                                                                                            |
 | CRM                     | `/crm`                                                                                                                                     | HubSpot sync (users + campaigns)                                                                                                                                                  |
-| Content                 | `/content`                                                                                                                                 | Contentful CMS content                                                                                                                                                            |
 | Compliance              | `/campaigns/tcr-compliance`                                                                                                                | 10DLC TCR compliance verification (Peerly)                                                                                                                                        |
 | P2P                     | `/p2p`                                                                                                                                     | Peerly SMS/calling — identity, phone lists, media, P2P jobs                                                                                                                       |
 | Annotations / Artifacts | `/annotations`, `/artifact-feedback`, `/artifact-review`, `/speech`                                                                        | Newer modules backing admin/agent workflows                                                                                                                                       |
@@ -154,7 +153,7 @@ Guard detail and decorators: `gp-api/src/authentication/CLAUDE.md`.
 
 **Services**: Prisma-backed services extend `createPrismaBase(MODELS.ModelName)`.
 
-**Vendor services** in `src/vendors/`: aws (S3, SQS), contentful, forwardEmail, google, peerly (5 sub-services), segment, slack, stripe, vercel
+**Vendor services** in `src/vendors/`: aws (S3, SQS), forwardEmail, google, peerly (5 sub-services), segment, slack, stripe, vercel
 
 **Observability**: emits OpenTelemetry (OTLP) to Grafana Cloud. Dashboards + alert rules defined as code in `gp-api/deploy/components/grafana.ts` and `components/alerting/`.
 
@@ -607,7 +606,7 @@ Tests load `.env.test`.
 
 ### Key Env Vars by Service (names only)
 
-**gp-api**: DATABASE*URL, ELECTION_DATABASE_URL, PEOPLE_DATABRICKS_WAREHOUSE_ID, PEOPLE_DATABRICKS_CLIENT_ID, PEOPLE_DATABRICKS_CLIENT_SECRET, AUTH_SECRET, CONTENTFUL_SPACE_ID, CONTENTFUL_ACCESS_TOKEN, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, SQS_QUEUE, HUBSPOT_TOKEN, MAILGUN_API_KEY, STRIPE_SECRET_KEY, BALLOT_READY_KEY, SLACK_BOT*_*TOKEN, VERCEL_TOKEN, VERCEL_PROJECT_ID, VERCEL_TEAM_ID, PEERLY*_, CLERK_SECRET_KEY, GP_API_MACHINE_SECRET
+**gp-api**: DATABASE*URL, ELECTION_DATABASE_URL, PEOPLE_DATABRICKS_WAREHOUSE_ID, PEOPLE_DATABRICKS_CLIENT_ID, PEOPLE_DATABRICKS_CLIENT_SECRET, AUTH_SECRET, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, SQS_QUEUE, HUBSPOT_TOKEN, MAILGUN_API_KEY, STRIPE_SECRET_KEY, BALLOT_READY_KEY, SLACK_BOT*_*TOKEN, VERCEL_TOKEN, VERCEL_PROJECT_ID, VERCEL_TEAM_ID, PEERLY*_, CLERK_SECRET_KEY, GP_API_MACHINE_SECRET
 
 **gp-ai-projects**: GEMINI_API_KEY, GOODPARTY_API_TOKEN, ANTHROPIC_API_KEY, CLICKUP_API_KEY
 
@@ -752,7 +751,6 @@ aws ec2 describe-security-groups --filters "Name=vpc-id,Values=<vpc-id>" --query
 | --------------- | ------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------- |
 | HubSpot         | gp-api (CRM sync), gp-data-platform (Airbyte source)                                             | `HUBSPOT_TOKEN` in gp-api .env and Secrets Manager                         |
 | Stripe          | gp-api (payments, pro upgrade)                                                                   | `STRIPE_SECRET_KEY` in gp-api .env                                         |
-| Contentful      | gp-api (CMS), gp-webapp (rich text rendering)                                                    | `CONTENTFUL_SPACE_ID`, `CONTENTFUL_ACCESS_TOKEN` in gp-api .env            |
 | BallotReady     | gp-data-platform (primary election data source via Airbyte + dbt) → election DB                  | `BALLOT_READY_KEY` in gp-api .env; GraphQL API                             |
 | DDHQ            | gp-data-platform (Airbyte source)                                                                | Via Databricks tables                                                      |
 | L2 (voter data) | gp-data-platform → Databricks `mart_gp_api` (200M+ voter records)                                | SFTP → S3 → Databricks                                                     |
