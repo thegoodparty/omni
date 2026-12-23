@@ -3,7 +3,7 @@ title: gp-api drops the Contentful integration and the content table
 status: active
 decided_by: [swain]
 date: 2026-12-23
-code: ['#TBD']
+code: ['#4731']
 scope:
   - packages/gp-api/src/content/**
   - packages/gp-api/src/vendors/contentful/**
