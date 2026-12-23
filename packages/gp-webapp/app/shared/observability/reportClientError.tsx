@@ -34,10 +34,11 @@ export const reportClientError = (
 
 /**
  * A failure the browser raised about something we asked it for, which no change
- * of ours can prevent: a dropped connection, or a payment the customer's bank
- * declined, not a defect in our code. It goes to Faro as a log line, never as
- * an exception, because the exception stream is what the front-end error alerts
- * page on and neither is an error anyone here can fix (ENG-11724, ENG-11776).
+ * of ours can prevent: a dropped connection, or a payment Stripe refused for a
+ * reason it told the buyer (a declined card, a mistyped field), not a defect in
+ * our code. It goes to Faro as a log line, never as an exception, because the
+ * exception stream is what the front-end error alerts page on and neither is an
+ * error anyone here can fix (ENG-11724, ENG-11776).
  *
  * A guard that had to engage also belongs here rather than on that stream: it
  * is doing its job, and what a reader needs is the numbers it saw. The walk's
@@ -53,4 +54,26 @@ export const reportClientInterruption = (
     level: LogLevel.WARN,
     context: faroContext(customAttributes),
   })
+}
+
+/**
+ * Counts something we deliberately kept out of the exception stream, as a Faro
+ * measurement.
+ *
+ * `reportClientInterruption` writes a Faro log line, and the gp-webapp prod
+ * stream stores only `event`, `exception` and `measurement` lines — no `log`
+ * kind at all. A filtered failure therefore leaves nothing to read or chart, so
+ * stopping it from paging would also stop it being counted (ENG-11836). A
+ * measurement is stored, so the rate stays visible.
+ */
+export const reportClientMeasurement = (
+  type: string,
+  customAttributes?: Partial<Record<string, unknown>>,
+) => {
+  // `context` belongs in the options: pushMeasurement overwrites the payload's
+  // own context with it, so passing it on the payload drops it.
+  faro.api?.pushMeasurement(
+    { type, values: { count: 1 } },
+    { context: faroContext(customAttributes) },
+  )
 }

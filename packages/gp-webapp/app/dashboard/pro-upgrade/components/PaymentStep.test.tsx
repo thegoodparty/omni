@@ -73,6 +73,8 @@ vi.mock('@shared/utils/Snackbar', () => ({
 
 vi.mock('@shared/observability/reportClientError', () => ({
   reportClientError: vi.fn(),
+  reportClientInterruption: vi.fn(),
+  reportClientMeasurement: vi.fn(),
 }))
 
 vi.mock('app/dashboard/shared/smsCutoff/useSmsCompliance', () => ({
