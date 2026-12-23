@@ -1,9 +1,10 @@
 'use client'
 
-import { type FormEvent, type ReactNode, useState } from 'react'
+import { type FormEvent, type ReactNode, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useSignUp } from '@clerk/nextjs/legacy'
 import {
+  Alert,
   Button,
   Checkbox,
   Input,
@@ -13,106 +14,183 @@ import {
   Label,
 } from '@styleguide'
 import { GoogleIcon } from 'app/sign-up/GoogleIcon'
+import { RESIDENT_CONSENT_VERSION } from 'app/resident/setup/consentCopy'
+import ResidentConsentLabel from 'app/resident/setup/ResidentConsentLabel'
 import { markPendingJoin } from '../pendingJoin'
 import { joinPath } from '../paths'
+import ResidentFrame, { type ResidentFrameOffice } from '../ResidentFrame'
 
-// The classic Clerk hook throws a `ClerkAPIResponseError` whose `errors[]`
-// carry `longMessage`/`message`; surface the friendliest available text.
-const messageFrom = (error: unknown): string => {
-  const e = error as {
-    errors?: { longMessage?: string; message?: string; code?: string }[]
-    longMessage?: string
-    message?: string
+const RESEND_SECONDS = 30
+const FORM_ID = 'join-form'
+const CODE_FORM_ID = 'join-code-form'
+
+type ClerkError = {
+  errors?: { longMessage?: string; message?: string; code?: string }[]
+}
+
+const codeOf = (error: unknown): string | undefined =>
+  (error as ClerkError)?.errors?.[0]?.code
+
+// Clerk's own words for an email code read like a system message ("Incorrect
+// code", "verification_expired"), so the codes a resident can fix get ours.
+const codeErrorMessage = (error: unknown): string => {
+  switch (codeOf(error)) {
+    case 'form_code_incorrect':
+      return 'That code isn’t right. Check the email and try again.'
+    case 'verification_expired':
+      return 'That code has expired. Send a new one.'
+    case 'verification_failed':
+    case 'too_many_requests':
+      return 'Too many tries. Send a new code and try again.'
+    default:
+      return 'We couldn’t check that code. Try again.'
   }
-  return (
-    e?.errors?.[0]?.longMessage ||
-    e?.errors?.[0]?.message ||
-    e?.longMessage ||
-    e?.message ||
-    'Something went wrong. Please try again.'
-  )
 }
 
-const hasAccount = (error: unknown): boolean => {
-  const e = error as { errors?: { code?: string }[] }
-  return (
-    e?.errors?.some((err) => err.code === 'form_identifier_exists') ?? false
-  )
+const formErrorMessage = (error: unknown): string => {
+  switch (codeOf(error)) {
+    case 'form_identifier_exists':
+      return 'That email already has an account.'
+    case 'form_param_format_invalid':
+    case 'form_param_nil':
+      return 'Enter a valid email.'
+    default:
+      return 'We couldn’t send a code. Try again.'
+  }
 }
 
-const Field = ({ label, children }: { label: string; children: ReactNode }) => (
-  <div className="flex min-w-0 flex-1 flex-col gap-1">
-    <Label>{label}</Label>
+// Residents never see or choose a password: they sign in with a code. Clerk's
+// instance still requires one, because candidates sign in with theirs, so the
+// sign-up sends a long random one nobody will ever type.
+const hiddenPassword = () => `${crypto.randomUUID()}Aa1!`
+
+const isEmail = (value: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)
+
+type FieldErrors = Partial<
+  Record<'firstName' | 'lastName' | 'email' | 'consent', string>
+>
+
+const Field = ({
+  id,
+  label,
+  error,
+  children,
+}: {
+  id: string
+  label: string
+  error?: string
+  children: ReactNode
+}) => (
+  <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+    <Label htmlFor={id}>{label}</Label>
     {children}
+    {error && (
+      <p id={`${id}-error`} className="text-sm text-destructive">
+        {error}
+      </p>
+    )}
   </div>
 )
 
-// A resident's sign-up for one office, rendered by that office's landing page
-// once the visitor presses Join. The office slug arrives validated (the page
-// resolved the office before rendering this), and every way out of the form —
-// the email code, a Google sign-up, or the log-in link for an email that
-// already has an account — comes back to this same page under this same slug.
-// Nothing here reads a redirect out of the URL.
+// A resident's sign-up for one office: who they are and their consent, then
+// the code we email them, each on its own screen. The office slug arrives
+// validated (the page resolved the office before rendering this), and every
+// way out of the form — the email code, a Google sign-up, or the sign-in link
+// for an email that already has an account — comes back to this same page under
+// this same slug. Nothing here reads a redirect out of the URL.
 //
 // The form never navigates to a join URL of its own: an account that completes
-// reports `onSignedIn`, and the page that owns the join makes the one POST.
-// Google is the exception, because Clerk navigates away and returns; the page
-// marks the join pending before handing off and picks it up on the way back.
+// reports `onSignedIn` with the consent version the resident agreed to, and the
+// page that owns the join makes the one POST. Google is the exception, because
+// Clerk navigates away and returns; the page marks the join pending before
+// handing off and picks it up on the way back, with no consent, so the address
+// step asks for it.
+//
+// Back is hidden while a request is in flight: a sign-up that finishes after
+// the resident left the form would still join them.
 export default function JoinForm({
   officeSlug,
-  officeName,
+  office,
+  onBack,
   onSignedIn,
 }: {
   officeSlug: string
-  officeName: string
-  onSignedIn: () => void
+  office: ResidentFrameOffice
+  onBack: () => void
+  onSignedIn: (consentVersion: string) => void
 }): React.JSX.Element {
   const clerk = useSignUp()
+  const officialName = office.officialName ?? 'your elected official'
 
   const [firstName, setFirstName] = useState('')
   const [lastName, setLastName] = useState('')
   const [email, setEmail] = useState('')
-  const [password, setPassword] = useState('')
   const [agreed, setAgreed] = useState(false)
-  const [verifying, setVerifying] = useState(false)
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
+  const [screen, setScreen] = useState<'form' | 'code'>('form')
   const [code, setCode] = useState('')
+  const [resendIn, setResendIn] = useState(0)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   // Whether the failure was "this email already has an account", the one case
   // where the fix is a link instead of a retry.
-  const [needsLogin, setNeedsLogin] = useState(false)
+  const [needsSignIn, setNeedsSignIn] = useState(false)
 
-  const backHref = joinPath(officeSlug)
-  const loginHref = `/login?redirect_url=${encodeURIComponent(backHref)}`
+  const signInHref = `/login?redirect_url=${encodeURIComponent(
+    joinPath(officeSlug),
+  )}`
+
+  useEffect(() => {
+    window.scrollTo(0, 0)
+  }, [screen])
+
+  useEffect(() => {
+    if (resendIn <= 0) return
+    const timer = setTimeout(() => setResendIn((s) => s - 1), 1000)
+    return () => clearTimeout(timer)
+  }, [resendIn])
+
+  const sendCode = async () => {
+    if (!clerk.isLoaded) return
+    await clerk.signUp.prepareEmailAddressVerification({
+      strategy: 'email_code',
+    })
+    setResendIn(RESEND_SECONDS)
+  }
 
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
     if (!clerk.isLoaded || submitting) return
+    const errors: FieldErrors = {}
+    if (!firstName.trim()) errors.firstName = 'Enter your first name.'
+    if (!lastName.trim()) errors.lastName = 'Enter your last name.'
+    if (!isEmail(email.trim())) errors.email = 'Enter a valid email.'
+    if (!agreed) errors.consent = 'Check the box to join.'
+    setFieldErrors(errors)
+    if (Object.keys(errors).length > 0) return
+
     setError(null)
-    setNeedsLogin(false)
+    setNeedsSignIn(false)
     setSubmitting(true)
     try {
       const attempt = await clerk.signUp.create({
-        emailAddress: email,
-        password,
+        emailAddress: email.trim(),
+        password: hiddenPassword(),
         firstName: firstName.trim(),
         lastName: lastName.trim(),
-        legalAccepted: agreed,
+        legalAccepted: true,
       })
-
       if (attempt.status === 'complete') {
         await clerk.setActive({ session: attempt.createdSessionId })
-        onSignedIn()
+        onSignedIn(RESIDENT_CONSENT_VERSION)
         return
       }
-
-      await clerk.signUp.prepareEmailAddressVerification({
-        strategy: 'email_code',
-      })
-      setVerifying(true)
+      await sendCode()
+      setCode('')
+      setScreen('code')
     } catch (err) {
-      setNeedsLogin(hasAccount(err))
-      setError(messageFrom(err))
+      setNeedsSignIn(codeOf(err) === 'form_identifier_exists')
+      setError(formErrorMessage(err))
     } finally {
       setSubmitting(false)
     }
@@ -120,7 +198,7 @@ export default function JoinForm({
 
   const handleVerify = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
-    if (!clerk.isLoaded || submitting) return
+    if (!clerk.isLoaded || submitting || code.length < 6) return
     setError(null)
     setSubmitting(true)
     try {
@@ -129,14 +207,24 @@ export default function JoinForm({
       })
       if (attempt.status === 'complete') {
         await clerk.setActive({ session: attempt.createdSessionId })
-        onSignedIn()
+        onSignedIn(RESIDENT_CONSENT_VERSION)
         return
       }
-      setError('We could not finish creating your account. Please try again.')
+      setError('We couldn’t finish signing you up. Try again.')
     } catch (err) {
-      setError(messageFrom(err))
+      setError(codeErrorMessage(err))
     } finally {
       setSubmitting(false)
+    }
+  }
+
+  const handleResend = async () => {
+    if (submitting || resendIn > 0) return
+    setError(null)
+    try {
+      await sendCode()
+    } catch {
+      setError('We couldn’t send a new code. Try again.')
     }
   }
 
@@ -152,21 +240,58 @@ export default function JoinForm({
       await clerk.signUp.authenticateWithRedirect({
         strategy: 'oauth_google',
         redirectUrl: `/join/${officeSlug}/sso-callback`,
-        redirectUrlComplete: backHref,
+        redirectUrlComplete: joinPath(officeSlug),
       })
-    } catch (err) {
-      setError(messageFrom(err))
+    } catch {
+      setError('We couldn’t reach Google. Try again.')
     }
   }
 
-  if (verifying) {
+  if (screen === 'code') {
     return (
-      <div className="flex flex-col gap-4" data-testid="join-verify">
-        <p className="text-sm leading-5 text-muted-foreground">
-          Enter the 6-digit code we sent to{' '}
-          <span className="font-medium">{email}</span>.
-        </p>
-        <form onSubmit={handleVerify} className="flex flex-col gap-4">
+      <ResidentFrame
+        office={office}
+        onBack={
+          submitting
+            ? undefined
+            : () => {
+                setScreen('form')
+                setError(null)
+              }
+        }
+        actions={
+          <Button
+            type="submit"
+            form={CODE_FORM_ID}
+            size="large"
+            className="w-full"
+            loading={submitting}
+            disabled={code.length < 6}
+            data-testid="join-verify-submit"
+          >
+            Verify
+          </Button>
+        }
+      >
+        <form
+          id={CODE_FORM_ID}
+          onSubmit={handleVerify}
+          className="flex flex-col gap-6"
+          data-testid="join-verify"
+        >
+          <div className="flex flex-col gap-2">
+            <h1 className="text-2xl font-semibold text-foreground">
+              What code did we email you?
+            </h1>
+            <p className="text-sm text-muted-foreground">
+              We sent a 6-digit code to{' '}
+              <span className="font-medium text-foreground">
+                {email.trim()}
+              </span>
+              .
+            </p>
+          </div>
+
           <InputOTP
             maxLength={6}
             value={code}
@@ -181,165 +306,192 @@ export default function JoinForm({
             </InputOTPGroup>
           </InputOTP>
 
-          {error && (
-            <p role="alert" className="text-sm text-destructive">
-              {error}
-            </p>
-          )}
+          {error && <Alert variant="destructive">{error}</Alert>}
 
-          <Button
-            type="submit"
-            className="w-full"
-            loading={submitting}
-            disabled={code.length < 6}
-            data-testid="join-verify-submit"
-          >
-            Verify
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            onClick={() => {
-              setVerifying(false)
-              setCode('')
-              setError(null)
-            }}
-          >
-            Back to sign up
-          </Button>
+          <div className="flex items-center justify-between gap-4">
+            {resendIn > 0 ? (
+              <p
+                className="text-sm text-muted-foreground"
+                data-testid="join-resend-wait"
+              >
+                Resend code in 0:{String(resendIn).padStart(2, '0')}
+              </p>
+            ) : (
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => void handleResend()}
+                data-testid="join-resend"
+              >
+                Resend code
+              </Button>
+            )}
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={submitting}
+              onClick={() => {
+                setScreen('form')
+                setError(null)
+              }}
+              data-testid="join-change-email"
+            >
+              Change email
+            </Button>
+          </div>
         </form>
-      </div>
+      </ResidentFrame>
     )
   }
 
   return (
-    <form
-      onSubmit={handleSubmit}
-      className="flex flex-col gap-4"
-      data-testid="join-form"
+    <ResidentFrame
+      office={office}
+      onBack={submitting ? undefined : onBack}
+      actions={
+        <Button
+          type="submit"
+          form={FORM_ID}
+          size="large"
+          className="w-full"
+          loading={submitting}
+          disabled={!clerk.isLoaded}
+          data-testid="join-submit"
+        >
+          Send code
+        </Button>
+      }
     >
-      <Button
-        type="button"
-        variant="outline"
-        onClick={handleGoogle}
-        disabled={!clerk.isLoaded}
-        icon={<GoogleIcon />}
-        className="w-full"
-        data-testid="join-google"
+      <form
+        id={FORM_ID}
+        onSubmit={handleSubmit}
+        noValidate
+        className="flex flex-col gap-4"
+        data-testid="join-form"
       >
-        Continue with Google
-      </Button>
+        <div className="flex flex-col gap-2">
+          <h1 className="text-2xl font-semibold text-foreground">
+            How can I reach you?
+          </h1>
+          <p className="text-sm text-muted-foreground">
+            I send a short update about once a month.
+          </p>
+        </div>
 
-      <div className="flex w-full gap-4">
-        <Field label="First Name">
+        <Button
+          type="button"
+          variant="outline"
+          onClick={() => void handleGoogle()}
+          disabled={!clerk.isLoaded || submitting}
+          icon={<GoogleIcon />}
+          className="w-full"
+          data-testid="join-google"
+        >
+          Continue with Google
+        </Button>
+
+        <p className="text-center text-sm text-muted-foreground">or</p>
+
+        <div className="flex w-full gap-4">
+          <Field
+            id="join-first-name"
+            label="First name"
+            error={fieldErrors.firstName}
+          >
+            <Input
+              id="join-first-name"
+              name="firstName"
+              autoComplete="given-name"
+              value={firstName}
+              aria-invalid={fieldErrors.firstName ? true : undefined}
+              aria-describedby={
+                fieldErrors.firstName ? 'join-first-name-error' : undefined
+              }
+              onChange={(e) => setFirstName(e.target.value)}
+            />
+          </Field>
+          <Field
+            id="join-last-name"
+            label="Last name"
+            error={fieldErrors.lastName}
+          >
+            <Input
+              id="join-last-name"
+              name="lastName"
+              autoComplete="family-name"
+              value={lastName}
+              aria-invalid={fieldErrors.lastName ? true : undefined}
+              aria-describedby={
+                fieldErrors.lastName ? 'join-last-name-error' : undefined
+              }
+              onChange={(e) => setLastName(e.target.value)}
+            />
+          </Field>
+        </div>
+
+        <Field id="join-email" label="Email" error={fieldErrors.email}>
           <Input
-            name="firstName"
-            autoComplete="given-name"
-            placeholder="First Name"
-            value={firstName}
-            onChange={(e) => setFirstName(e.target.value)}
-            required
+            id="join-email"
+            name="emailAddress"
+            type="email"
+            autoComplete="email"
+            value={email}
+            aria-invalid={fieldErrors.email ? true : undefined}
+            aria-describedby={
+              fieldErrors.email ? 'join-email-error' : undefined
+            }
+            onChange={(e) => setEmail(e.target.value)}
           />
         </Field>
-        <Field label="Last Name">
-          <Input
-            name="lastName"
-            autoComplete="family-name"
-            placeholder="Last Name"
-            value={lastName}
-            onChange={(e) => setLastName(e.target.value)}
-            required
-          />
-        </Field>
-      </div>
 
-      <Field label="Email">
-        <Input
-          name="emailAddress"
-          type="email"
-          autoComplete="email"
-          placeholder="Email"
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
-          required
-        />
-      </Field>
-
-      <Field label="Password">
-        <Input
-          name="password"
-          type="password"
-          autoComplete="new-password"
-          placeholder="Create Password"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          minLength={8}
-          required
-        />
-        <p className="text-xs leading-4 text-muted-foreground">
-          Minimum 8 characters.
-        </p>
-      </Field>
-
-      <div className="flex w-full items-start gap-2">
-        <Checkbox
-          id="join-terms"
-          checked={agreed}
-          onCheckedChange={(checked) => setAgreed(checked === true)}
-          className="mt-1"
-          data-testid="join-terms"
-        />
-        <Label htmlFor="join-terms">
-          <span>
-            I agree to the{' '}
-            <Link
-              href="/terms-of-service"
-              target="_blank"
-              className="underline"
-            >
-              Terms &amp; Conditions
-            </Link>
-          </span>
-        </Label>
-      </div>
-
-      {error && (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-          {needsLogin && (
-            <>
-              {' '}
-              <Link href={loginHref} className="underline">
-                Log in instead
-              </Link>
-            </>
+        <div className="flex flex-col gap-1.5">
+          <div className="flex w-full items-start gap-2">
+            <Checkbox
+              id="join-consent"
+              checked={agreed}
+              onCheckedChange={(checked) => setAgreed(checked === true)}
+              aria-invalid={fieldErrors.consent ? true : undefined}
+              aria-describedby={
+                fieldErrors.consent ? 'join-consent-error' : undefined
+              }
+              className="mt-1"
+              data-testid="join-terms"
+            />
+            <Label htmlFor="join-consent" variant="secondary">
+              <ResidentConsentLabel officialName={officialName} />
+            </Label>
+          </div>
+          {fieldErrors.consent && (
+            <p id="join-consent-error" className="text-sm text-destructive">
+              {fieldErrors.consent}
+            </p>
           )}
+        </div>
+
+        {error && (
+          <Alert variant="destructive">
+            {error}
+            {needsSignIn && (
+              <>
+                {' '}
+                <Link href={signInHref} className="underline">
+                  Sign in instead
+                </Link>
+              </>
+            )}
+          </Alert>
+        )}
+
+        {/* Clerk Smart CAPTCHA / bot-protection mounts here for the custom flow. */}
+        <div id="clerk-captcha" />
+
+        <p className="text-center text-sm text-muted-foreground">
+          Already joined?{' '}
+          <Link href={signInHref} className="text-primary underline">
+            Sign in
+          </Link>
         </p>
-      )}
-
-      {/* Clerk Smart CAPTCHA / bot-protection mounts here for the custom flow. */}
-      <div id="clerk-captcha" />
-
-      <Button
-        type="submit"
-        className="w-full"
-        loading={submitting}
-        disabled={!agreed || !clerk.isLoaded}
-        data-testid="join-submit"
-      >
-        Sign up
-      </Button>
-
-      <p className="text-center text-sm text-muted-foreground">
-        Already have an account?{' '}
-        <Link href={loginHref} className="text-primary underline">
-          Log in
-        </Link>
-      </p>
-
-      <p className="text-center text-xs leading-4 text-muted-foreground">
-        Signing up for {officeName}.
-      </p>
-    </form>
+      </form>
+    </ResidentFrame>
   )
 }

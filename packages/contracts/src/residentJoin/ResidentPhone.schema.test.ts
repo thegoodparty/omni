@@ -39,6 +39,7 @@ describe('ResidentProfileLookupResponseSchema phone', () => {
     expect(
       ResidentProfileLookupResponseSchema.parse({
         profile: null,
+        consentAcceptedAt: null,
         phone: null,
       }).phone,
     ).toBeNull()
@@ -47,6 +48,7 @@ describe('ResidentProfileLookupResponseSchema phone', () => {
   it('carries the verified phone alongside the profile', () => {
     const parsed = ResidentProfileLookupResponseSchema.parse({
       profile: null,
+      consentAcceptedAt: null,
       phone: {
         number: '+15551234567',
         verifiedAt: '2026-12-18T00:00:00.000Z',

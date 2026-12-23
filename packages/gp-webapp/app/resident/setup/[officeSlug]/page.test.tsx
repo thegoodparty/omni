@@ -112,7 +112,7 @@ beforeEach(() => {
   getCurrentUserResidentPanels.mockResolvedValue([office])
   serverRequest.mockResolvedValue({
     ok: true,
-    data: { profile: null, phone: null },
+    data: { profile: null, phone: null, consentAcceptedAt: null },
   })
 })
 
@@ -177,7 +177,11 @@ describe('ResidentSetupPage', () => {
   it('starts a resident who consented for this office at the match step', async () => {
     serverRequest.mockResolvedValue({
       ok: true,
-      data: { profile: ANSWERS, phone: VERIFIED_PHONE },
+      data: {
+        profile: ANSWERS,
+        phone: VERIFIED_PHONE,
+        consentAcceptedAt: ANSWERS.consentAcceptedAt,
+      },
     })
 
     expect(await renderPage()).toBeNull()
@@ -200,6 +204,7 @@ describe('ResidentSetupPage', () => {
           consentAcceptedAt: null,
         },
         phone: VERIFIED_PHONE,
+        consentAcceptedAt: null,
       },
     })
 
@@ -212,6 +217,23 @@ describe('ResidentSetupPage', () => {
     expect(screen.queryByTestId('resident-match-step')).toBeNull()
   })
 
+  // The join form usually takes consent, so a new resident owes only the
+  // address: the step shows without a consent box.
+  it('sends a resident who consented on the join form to the address step, with no consent box', async () => {
+    serverRequest.mockResolvedValue({
+      ok: true,
+      data: {
+        profile: null,
+        phone: VERIFIED_PHONE,
+        consentAcceptedAt: new Date(),
+      },
+    })
+
+    expect(await renderPage()).toBeNull()
+    expect(screen.getByTestId('resident-address-form')).toBeVisible()
+    expect(screen.queryByTestId('resident-consent')).toBeNull()
+  })
+
   // The phone is the first gate: nothing below it can be corroborated without
   // a number the resident does not simply type into gp-api. A verified number
   // is the only one that counts.
@@ -221,6 +243,7 @@ describe('ResidentSetupPage', () => {
       data: {
         profile: { ...ANSWERS, consentAcceptedAt: null },
         phone: VERIFIED_PHONE,
+        consentAcceptedAt: null,
       },
     })
 
@@ -235,6 +258,7 @@ describe('ResidentSetupPage', () => {
       data: {
         profile: { ...ANSWERS, consentAcceptedAt: null },
         phone: null,
+        consentAcceptedAt: null,
       },
     })
 
@@ -252,6 +276,7 @@ describe('ResidentSetupPage', () => {
       data: {
         profile: ANSWERS,
         phone: { number: '+15551234567', verifiedAt: null },
+        consentAcceptedAt: ANSWERS.consentAcceptedAt,
       },
     })
 
@@ -267,7 +292,11 @@ describe('ResidentSetupPage', () => {
   it('is never the shell: finishing the flow is the match step forwarding on', async () => {
     serverRequest.mockResolvedValue({
       ok: true,
-      data: { profile: ANSWERS, phone: VERIFIED_PHONE },
+      data: {
+        profile: ANSWERS,
+        phone: VERIFIED_PHONE,
+        consentAcceptedAt: ANSWERS.consentAcceptedAt,
+      },
     })
 
     const destination = await renderPage()

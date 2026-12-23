@@ -221,7 +221,6 @@ test('a resident signs up through the office’s link, and the office holds thei
     await residentPage.locator('input[name=firstName]').fill(form.firstName)
     await residentPage.locator('input[name=lastName]').fill(form.lastName)
     await residentPage.locator('input[name=emailAddress]').fill(form.email)
-    await residentPage.locator('input[name=password]').fill(form.password)
     await residentPage.getByTestId('join-terms').click()
     await residentPage.getByTestId('join-submit').click()
 
@@ -330,7 +329,9 @@ test('a resident signs up through the office’s link, and the office holds thei
       .getByRole('option', { name: voter.address.state, exact: true })
       .click()
     await residentPage.locator('#resident-zip').fill(voter.address.zip)
-    await residentPage.getByTestId('resident-consent').click()
+    // Consent was ticked on the join form, so this step asks only for the
+    // address.
+    await expect(residentPage.getByTestId('resident-consent')).toHaveCount(0)
     await residentPage.getByTestId('resident-address-submit').click()
 
     // --- the match step ---------------------------------------------------
@@ -597,7 +598,6 @@ test('a warehouse read of the office’s people returns the resident as a new co
     await residentPage.locator('input[name=firstName]').fill(form.firstName)
     await residentPage.locator('input[name=lastName]').fill(form.lastName)
     await residentPage.locator('input[name=emailAddress]').fill(form.email)
-    await residentPage.locator('input[name=password]').fill(form.password)
     await residentPage.getByTestId('join-terms').click()
     await residentPage.getByTestId('join-submit').click()
 
@@ -871,7 +871,6 @@ test('a resident who confirms their match is bound to the real voter, and the of
     await residentPage.locator('input[name=firstName]').fill(form.firstName)
     await residentPage.locator('input[name=lastName]').fill(form.lastName)
     await residentPage.locator('input[name=emailAddress]').fill(form.email)
-    await residentPage.locator('input[name=password]').fill(form.password)
     await residentPage.getByTestId('join-terms').click()
     await residentPage.getByTestId('join-submit').click()
 
@@ -1073,7 +1072,6 @@ test('a resident the voter file cannot match still gets a person, and is on the 
     await residentPage.locator('input[name=firstName]').fill(form.firstName)
     await residentPage.locator('input[name=lastName]').fill(form.lastName)
     await residentPage.locator('input[name=emailAddress]').fill(form.email)
-    await residentPage.locator('input[name=password]').fill(form.password)
     await residentPage.getByTestId('join-terms').click()
     await residentPage.getByTestId('join-submit').click()
 

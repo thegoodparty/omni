@@ -7,6 +7,7 @@ import {
   OrganizationRole,
 } from '../../generated/prisma'
 import { FeaturesService } from '@/features/services/features.service'
+import { ResidentJoinService } from '../services/residentJoin.service'
 import { SERVE_CIVIC_PANEL_SIGN_UP_FLAG } from '@goodparty_org/contracts'
 
 const service = useTestService()
@@ -328,6 +329,100 @@ describe('POST /v1/resident-join', () => {
     },
   )
 
+  it('stamps the consent ticked on the join form onto the new seat', async () => {
+    pinFlag(true)
+    const { slug } = await seedOffice()
+    const before = new Date()
+
+    const res = await service.client.post('/v1/resident-join', {
+      officeSlug: slug,
+      consentVersion: 'join-v1',
+      consentAcceptedAt: '2020-01-01T00:00:00.000Z',
+    })
+
+    expect(res.status).toBe(200)
+    const [seat] = await seatsFor(slug)
+    expect(seat?.consentVersion).toBe('join-v1')
+    expect(seat?.consentAcceptedAt?.getTime()).toBeGreaterThanOrEqual(
+      before.getTime(),
+    )
+  })
+
+  it('leaves consent empty when the join carries none', async () => {
+    pinFlag(true)
+    const { slug } = await seedOffice()
+
+    await residentJoin(slug)
+
+    const [seat] = await seatsFor(slug)
+    expect(seat?.consentVersion).toBeNull()
+    expect(seat?.consentAcceptedAt).toBeNull()
+  })
+
+  it('fills in consent on a seat that has none, and never replaces one', async () => {
+    pinFlag(true)
+    const office = await seedOffice()
+    await addSeat(office, service.user.id)
+
+    await service.client.post('/v1/resident-join', {
+      officeSlug: office.slug,
+      consentVersion: 'join-v1',
+    })
+    const [first] = await seatsFor(office.slug)
+    await service.client.post('/v1/resident-join', {
+      officeSlug: office.slug,
+      consentVersion: 'join-v2',
+    })
+    const [second] = await seatsFor(office.slug)
+
+    expect(first?.consentVersion).toBe('join-v1')
+    expect(second?.consentVersion).toBe('join-v1')
+    expect(second?.consentAcceptedAt).toEqual(first?.consentAcceptedAt)
+  })
+
+  it('keeps the form consent when a join without it wins the insert race', async () => {
+    pinFlag(true)
+    const { slug } = await seedOffice()
+    const seats = service.app.get(ResidentJoinService).model
+    const findUnique = seats.findUnique.bind(seats)
+    const create = seats.create.bind(seats)
+
+    // Both joins read "no seat" before either inserts, and the one without
+    // consent inserts first, so the consent-carrying join is the loser.
+    let arrived = 0
+    let bothRead = (): void => undefined
+    const reads = new Promise<void>((resolve) => (bothRead = resolve))
+    vi.spyOn(seats, 'findUnique').mockImplementation((args) => {
+      arrived += 1
+      if (arrived === 2) bothRead()
+      return reads.then(() => findUnique(args)) as ReturnType<typeof findUnique>
+    })
+    let plainInserted = (): void => undefined
+    const plainInsert = new Promise<void>(
+      (resolve) => (plainInserted = resolve),
+    )
+    vi.spyOn(seats, 'create').mockImplementation((args) => {
+      const insert = args.data.consentVersion
+        ? plainInsert.then(() => create(args))
+        : create(args).finally(plainInserted)
+      return insert as ReturnType<typeof create>
+    })
+
+    const [withConsent, without] = await Promise.all([
+      service.client.post('/v1/resident-join', {
+        officeSlug: slug,
+        consentVersion: 'join-v1',
+      }),
+      service.client.post('/v1/resident-join', { officeSlug: slug }),
+    ])
+
+    expect(withConsent.status).toBe(200)
+    expect(without.status).toBe(200)
+    const rows = await seatsFor(slug)
+    expect(rows).toHaveLength(1)
+    expect(rows[0]?.consentVersion).toBe('join-v1')
+  })
+
   // Transitional: an old task can write a legacy `resident` row during the
   // roll-out drain. Joining again heals it into a panel seat instead of
   // returning the legacy row as an org membership. Dropped with the enum value.
@@ -620,6 +715,22 @@ describe('GET /v1/resident-join/profile', () => {
     expect(res.status).toBe(200)
     expect(res.data.profile).toBeNull()
     expect(res.data.phone).toBeNull()
+    expect(res.data.consentAcceptedAt).toBeNull()
+  })
+
+  it('reads back consent given on the join form before any address', async () => {
+    pinFlag(true)
+    const { slug } = await seedOffice()
+    await service.client.post('/v1/resident-join', {
+      officeSlug: slug,
+      consentVersion: 'join-v1',
+    })
+
+    const res = await readProfile(slug)
+
+    expect(res.status).toBe(200)
+    expect(res.data.profile).toBeNull()
+    expect(res.data.consentAcceptedAt).toEqual(expect.any(String))
   })
 
   it('reads back exactly what the write stored', async () => {
@@ -906,12 +1017,43 @@ describe('PUT /v1/resident-join/profile', () => {
     expect(res.status).toBe(400)
   })
 
-  it('rejects a missing consent version', async () => {
+  it('rejects an empty consent version', async () => {
     const { slug } = await asResident()
 
     const res = await writeProfile(slug, { consentVersion: '' })
 
     expect(res.status).toBe(400)
+  })
+
+  it('refuses an address with no consent version on a seat that has none', async () => {
+    const { slug } = await asResident()
+
+    const res = await writeProfile(slug, { consentVersion: undefined })
+
+    expect(res.status).toBe(400)
+    expect(
+      await service.prisma.residentProfile.count({
+        where: { userId: service.user.id },
+      }),
+    ).toBe(0)
+  })
+
+  it('saves the address and keeps the join form consent when no version is sent', async () => {
+    pinFlag(true)
+    const { slug } = await seedOffice()
+    await service.client.post('/v1/resident-join', {
+      officeSlug: slug,
+      consentVersion: 'join-v1',
+    })
+    const [before] = await seatsFor(slug)
+
+    const res = await writeProfile(slug, { consentVersion: undefined })
+
+    expect(res.status).toBe(200)
+    expect(res.data.profile.addressLine1).toBe('12 Elm St')
+    expect(res.data.profile.consentVersion).toBe('join-v1')
+    const [after] = await seatsFor(slug)
+    expect(after?.consentAcceptedAt).toEqual(before?.consentAcceptedAt)
   })
 
   // The timestamp is gp-api's evidence, not the client's claim, so there is no

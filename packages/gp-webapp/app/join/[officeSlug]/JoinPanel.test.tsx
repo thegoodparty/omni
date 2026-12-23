@@ -25,8 +25,16 @@ vi.mock('../pendingJoin', () => ({ consumePendingJoin }))
 // The form's own Clerk behaviour is covered by JoinForm.test.tsx; here the
 // panel's job is which of its three states shows and when it posts.
 vi.mock('./JoinForm', () => ({
-  default: ({ onSignedIn }: { onSignedIn: () => void }) => (
-    <button type="button" onClick={onSignedIn} data-testid="stub-signed-in">
+  default: ({
+    onSignedIn,
+  }: {
+    onSignedIn: (consentVersion: string) => void
+  }) => (
+    <button
+      type="button"
+      onClick={() => onSignedIn('consent-v9')}
+      data-testid="stub-signed-in"
+    >
       stub form
     </button>
   ),
@@ -61,9 +69,7 @@ beforeEach(() => {
 })
 
 const renderPanel = () =>
-  render(
-    <JoinPanel officeSlug={OFFICE} officeName="City Council" office={FRAME} />,
-  )
+  render(<JoinPanel officeSlug={OFFICE} office={FRAME} />)
 
 describe('JoinPanel', () => {
   // Opening the page joins nobody: the POST is not made until Join is pressed
@@ -104,7 +110,12 @@ describe('JoinPanel', () => {
 
   // The email and Google paths end with a session and no navigation of their
   // own: the form says so, and the panel makes the one POST from here.
-  it('joins once the form reports a session', async () => {
+  it('joins once the form reports a session, with the consent ticked there', async () => {
+    const writes: unknown[] = []
+    api.mock('POST /v1/resident-join', ({ body }) => {
+      writes.push(body)
+      return joinResponse('resident')
+    })
     const user = userEvent.setup()
     renderPanel()
 
@@ -114,6 +125,26 @@ describe('JoinPanel', () => {
     await waitFor(() =>
       expect(replace).toHaveBeenCalledWith('/resident/setup/eo-city-council'),
     )
+    expect(writes).toEqual([
+      { officeSlug: OFFICE, consentVersion: 'consent-v9' },
+    ])
+  })
+
+  // A signed-in visitor never saw the consent box, so the join carries none
+  // and the address step asks for it.
+  it('joins a signed-in visitor with no consent', async () => {
+    signedIn = true
+    const writes: unknown[] = []
+    api.mock('POST /v1/resident-join', ({ body }) => {
+      writes.push(body)
+      return joinResponse('resident')
+    })
+    const user = userEvent.setup()
+    renderPanel()
+
+    await user.click(screen.getByTestId('join-start'))
+
+    await waitFor(() => expect(writes).toEqual([{ officeSlug: OFFICE }]))
   })
 
   // Back from Clerk's Google handshake, the marker this tab wrote before it
@@ -135,13 +166,7 @@ describe('JoinPanel', () => {
   // return that wrote it would land on an idle page.
   it('leaves the marker alone until there is a session', async () => {
     consumePendingJoin.mockReturnValue(true)
-    render(
-      <JoinPanel
-        officeSlug={OFFICE}
-        officeName="City Council"
-        office={FRAME}
-      />,
-    )
+    render(<JoinPanel officeSlug={OFFICE} office={FRAME} />)
 
     expect(consumePendingJoin).not.toHaveBeenCalled()
     expect(replace).not.toHaveBeenCalled()

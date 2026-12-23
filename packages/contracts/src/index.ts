@@ -1798,6 +1798,8 @@ export {
   type ResidentJoinLookupResponse,
   ResidentJoinRequestSchema,
   type ResidentJoinRequest,
+  ResidentJoinCreateRequestSchema,
+  type ResidentJoinCreateRequest,
   ResidentJoinResponseSchema,
   type ResidentJoinResponse,
   ResidentPanelSchema,

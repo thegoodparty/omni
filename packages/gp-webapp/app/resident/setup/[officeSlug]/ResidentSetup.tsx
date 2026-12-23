@@ -33,12 +33,17 @@ export default function ResidentSetup({
   officeName,
   office,
   initialAddress,
+  needsConsent,
   initialStep,
 }: {
   officeSlug: string
   officeName: string
   office: ResidentFrameOffice
   initialAddress: ResidentProfile | null
+  // Whether this office still lacks the resident's consent. The join form
+  // usually took it; a Google sign-up or an already signed-in account did not,
+  // and the address step asks instead.
+  needsConsent: boolean
   // Which step this office still owes. Consent for THIS office gates the
   // address, and a verified phone gates the address: a resident who agreed to
   // another office has an address to pre-fill and still owes this office's
@@ -73,6 +78,8 @@ export default function ResidentSetup({
           <ResidentAddressForm
             officeSlug={officeSlug}
             officeName={officeName}
+            officialName={office.officialName ?? officeName}
+            needsConsent={needsConsent}
             initialAddress={initialAddress}
             onSaved={() => setCurrentStep(3)}
           />

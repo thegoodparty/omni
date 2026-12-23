@@ -38,15 +38,16 @@ export const dynamic = 'force-dynamic'
 // proved they hold. `phone.verifiedAt` non-null is the read: gp-api only records
 // a stamped row for a number Clerk answered `verified` for.
 //
-// The gate after that is consent for THIS office, not "does a profile exist".
-// The address is a fact about the person and is stored once, but consent is an
-// agreement with one office: a resident who joined a second office has a
-// profile already, and must still be asked to agree to the second one. The form
-// is pre-filled with the address they already gave, so the only new answer is
-// the consent.
+// The gate after that is an address AND consent for THIS office. Consent is
+// usually given on the join form, so a new resident owes only the address. The
+// address is a fact about the person and is stored once, but consent is an
+// agreement with one office: a resident who joined a second office without the
+// join form has a profile already, and must still be asked to agree to the
+// second one. The form is pre-filled with the address they already gave, so the
+// only new answer is the consent.
 //
-// A resident who has verified their phone AND given consent for this office
-// starts at the match step instead, which is the answer to the question consent
+// A resident who has verified their phone, saved an address AND given consent
+// for this office starts at the match step instead, which is the answer to the question consent
 // unlocks. That step asks the match endpoint, which replies `settled` to a
 // resident who already answered anywhere and forwards them on to their shell,
 // so this page never has to read `residentPersonId` to know whether a question
@@ -108,7 +109,8 @@ export default async function ResidentSetupPage({
   }
   const profile = existing.data.profile
   const phoneVerified = existing.data.phone?.verifiedAt != null
-  const initialStep = !phoneVerified ? 1 : profile?.consentAcceptedAt ? 3 : 2
+  const needsConsent = existing.data.consentAcceptedAt == null
+  const initialStep = !phoneVerified ? 1 : !profile || needsConsent ? 2 : 3
 
   return (
     <ResidentSetup
@@ -116,6 +118,7 @@ export default async function ResidentSetupPage({
       officeName={office.officeName ?? 'your elected official'}
       office={frameOffice}
       initialAddress={profile}
+      needsConsent={needsConsent}
       initialStep={initialStep}
     />
   )

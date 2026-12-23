@@ -40,11 +40,13 @@ export type ResidentProfileAddress = z.infer<
 // version come from the client: `consentAcceptedAt` is stamped server-side,
 // because a client-supplied timestamp is not evidence of consent. It is not a
 // field here at all, so a body that carries one has it stripped before the
-// service ever sees it.
+// service ever sees it. `consentVersion` is absent when this office already
+// holds the resident's consent from the join form; the server then refuses a
+// seat that has none rather than saving an address nobody agreed to share.
 export const ResidentProfileWriteRequestSchema =
   ResidentProfileAddressSchema.extend({
     officeSlug: z.string().min(1).max(100),
-    consentVersion: z.string().trim().min(1).max(100),
+    consentVersion: z.string().trim().min(1).max(100).optional(),
   })
 export type ResidentProfileWriteRequest = z.infer<
   typeof ResidentProfileWriteRequestSchema
@@ -76,9 +78,14 @@ export type ResidentProfile = z.infer<typeof ResidentProfileSchema>
 // one. It is a fact about the person — one per account, not per office — so a
 // second office reads back the same number; a number typed at sign-up has no
 // verification and reads as null here.
+//
+// `consentAcceptedAt` is THIS office's consent whether or not an address is
+// saved yet: a resident who agreed on the join form has consent and no
+// profile, and the address step must not ask them again.
 export const ResidentProfileLookupResponseSchema = z.object({
   profile: ResidentProfileSchema.nullable(),
   phone: ResidentPhoneSchema.nullable(),
+  consentAcceptedAt: zCoerceDate().nullable(),
 })
 export type ResidentProfileLookupResponse = z.infer<
   typeof ResidentProfileLookupResponseSchema

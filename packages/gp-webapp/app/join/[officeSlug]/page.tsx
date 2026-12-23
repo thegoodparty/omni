@@ -67,12 +67,9 @@ export default async function JoinLandingPage({
     }
   }
 
-  const officeLabel = office.officeName ?? 'your elected official'
-
   return (
     <JoinPanel
       officeSlug={officeSlug}
-      officeName={officeLabel}
       office={{
         officialName: office.officialName,
         officeName: office.officeName,

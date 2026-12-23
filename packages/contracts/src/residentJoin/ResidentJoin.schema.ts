@@ -27,6 +27,19 @@ export const ResidentJoinRequestSchema = z.object({
 })
 export type ResidentJoinRequest = z.infer<typeof ResidentJoinRequestSchema>
 
+// The join itself. `consentVersion` is the consent the resident ticked on the
+// join form, stamped on their new seat with a server-side time. It is absent
+// when they joined without that form (a Google sign-up, or an account that was
+// already signed in), and the address step asks for consent instead.
+export const ResidentJoinCreateRequestSchema = ResidentJoinRequestSchema.extend(
+  {
+    consentVersion: z.string().trim().min(1).max(100).optional(),
+  },
+)
+export type ResidentJoinCreateRequest = z.infer<
+  typeof ResidentJoinCreateRequestSchema
+>
+
 // The public lookup. `office` is null when the office is not open to sign-up
 // (unknown, not a Serve office, no approved panel, panel stopped, or the flag
 // is off), and the page then shows its closed state. Nothing about any caller

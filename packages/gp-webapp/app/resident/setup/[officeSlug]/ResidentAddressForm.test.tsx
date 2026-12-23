@@ -95,11 +95,16 @@ beforeEach(() => {
   })
 })
 
-const renderForm = (initialAddress: ResidentProfile | null = null) =>
+const renderForm = (
+  initialAddress: ResidentProfile | null = null,
+  needsConsent = true,
+) =>
   render(
     <ResidentAddressForm
       officeSlug="eo-city-council"
       officeName="City Council"
+      officialName="Dana Okafor"
+      needsConsent={needsConsent}
       initialAddress={initialAddress}
       onSaved={onSaved}
     />,
@@ -129,6 +134,35 @@ describe('ResidentAddressForm', () => {
         zip: '28801',
         googlePlaceId: null,
         consentVersion: RESIDENT_CONSENT_VERSION,
+      },
+    ])
+    expect(onSaved).toHaveBeenCalledTimes(1)
+  })
+
+  // The join form took consent already, so the step asks only for the address
+  // and sends no version: the server keeps the consent the join stamped.
+  it('asks only for the address when consent was given on the join form', async () => {
+    const user = userEvent.setup()
+    const writes: unknown[] = []
+    api.mock('PUT /v1/resident-join/profile', ({ body }) => {
+      writes.push(body)
+      return { status: 200, data: { profile: {} as never } }
+    })
+    renderForm(null, false)
+
+    expect(screen.queryByTestId('resident-consent')).toBeNull()
+    await fillAddress(user)
+    await user.click(screen.getByTestId('resident-address-submit'))
+
+    expect(writes).toEqual([
+      {
+        officeSlug: 'eo-city-council',
+        addressLine1: '12 Elm St',
+        addressLine2: null,
+        city: 'Asheville',
+        state: 'NC',
+        zip: '28801',
+        googlePlaceId: null,
       },
     ])
     expect(onSaved).toHaveBeenCalledTimes(1)

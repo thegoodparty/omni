@@ -15,6 +15,7 @@ import { ZodValidationPipe } from 'nestjs-zod'
 import {
   ResidentJoinLookupResponseSchema,
   ResidentJoinRequestSchema,
+  ResidentJoinCreateRequestSchema,
   ResidentJoinResponseSchema,
   ResidentMatchRequestSchema,
   ResidentMatchResponseSchema,
@@ -25,6 +26,7 @@ import {
   ResidentProfileWriteRequestSchema,
   type ResidentJoinLookupResponse,
   type ResidentJoinRequest,
+  type ResidentJoinCreateRequest,
   type ResidentJoinResponse,
   type ResidentMatchRequest,
   type ResidentMatchResponse,
@@ -80,11 +82,11 @@ export class ResidentJoinController {
   @HttpCode(HttpStatus.OK)
   @ResponseSchema(ResidentJoinResponseSchema)
   async joinOffice(
-    @Body(new ZodValidationPipe(ResidentJoinRequestSchema))
-    body: ResidentJoinRequest,
+    @Body(new ZodValidationPipe(ResidentJoinCreateRequestSchema))
+    body: ResidentJoinCreateRequest,
     @ReqUser() user: User,
   ): Promise<ResidentJoinResponse> {
-    return this.residentJoin.join(body.officeSlug, user)
+    return this.residentJoin.join(body, user)
   }
 
   // Every civic panel the caller holds a seat on. A resident holds no
