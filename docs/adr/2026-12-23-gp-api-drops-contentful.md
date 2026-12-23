@@ -19,8 +19,8 @@ superseded_by:
 The Contentful vendor module, the content module and its routes, the
 preview-only sync and the `CONTENTFUL_ACCESS_TOKEN` credential are deleted in
 this PR. The `Content` model, the `ContentType` enum and the `content` table
-stay for one more release: the model and the table are dropped in a follow-up
-PR once this release is live in prod.
+stay for one more release: the model and the table are dropped in the
+follow-up PR (#4734) once this release is live in prod.
 
 ## Context
 
