@@ -497,11 +497,18 @@ Behavior:
 
 - **Nothing is persisted at recommendation time.** The `VoterFileFilter` row is
   created on submit, through the existing audience-step name flow.
-- **Counts fan out concurrently.** One request is several Databricks
-  aggregates: one count per variant, and for door knocking a precinct ranking
-  instead. Run them in parallel and show a loading state. The vote goal
-  resolves alongside the district lookup in the hop before them, since the
-  size floor gates on it. No caching in v1.
+- **Every count shares a scan.** One request sizes its variants from a single
+  `COUNT_IF` statement that scans the district once, with one column per
+  variant. When an org's inlined id sets would push that statement past the
+  byte budget, the variants split across a few under-budget statements rather
+  than one oversized statement failing every card. A statement that fails is
+  retried per variant, so a slow or oversized variant still costs only its own
+  card. Door knocking is the exception, where each variant needs its own
+  precinct ranking instead.
+  Show a loading state. The vote goal resolves alongside the district lookup in
+  the hop before the counts, since the size floor gates on them. No caching in
+  v1, which is why the scan matters: a page view recomputes every size it
+  shows.
 - **Refuse `eo-` organizations.**
 - **Variants under the floor are omitted**, per the rules above.
 
