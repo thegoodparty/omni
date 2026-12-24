@@ -1006,6 +1006,24 @@ def test_prepend_log_creates_missing_file(tmp_path):
     assert p.read_text() == "## 2026-07-13\n\nfirst digest\n"
 
 
+def test_prepend_log_keeps_only_the_newest_runs(tmp_path):
+    p = tmp_path / "log.md"
+    p.write_text(HEADER + "\n## 2026-07-06\n\nb\n\n## 2026-07-06\n\na rerun\n\n## 2026-06-29\n\noldest\n")
+    eh.prepend_log(p, "## 2026-07-13\n\nnewest\n", keep_runs=3)
+    assert p.read_text() == (
+        HEADER + "\n## 2026-07-13\n\nnewest\n\n## 2026-07-06\n\nb\n\n## 2026-07-06\n\na rerun\n"
+    )
+
+
+def test_prepend_log_default_bound(tmp_path):
+    p = tmp_path / "log.md"
+    p.write_text(HEADER + "".join(f"\n## 2026-01-{d:02d}\n\nrun\n" for d in range(20, 0, -1)))
+    eh.prepend_log(p, "## 2026-02-01\n\nnewest\n")
+    dated = [ln for ln in p.read_text().splitlines() if ln.startswith("## 2026-")]
+    assert len(dated) == eh.LOG_KEEP_RUNS
+    assert dated[0] == "## 2026-02-01"
+
+
 # --- metadata coverage -------------------------------------------------------
 
 

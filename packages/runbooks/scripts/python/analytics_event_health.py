@@ -64,6 +64,8 @@ CODE_CSV = DATA_DIR / "amplitude_event_provenance.csv"
 WATCHLIST = HERE / "monitored_events.yaml"
 DEFAULT_STATE = DATA_DIR / "analytics_event_health_state.json"
 DEFAULT_LOG = DATA_DIR / "analytics-event-health-log.md"
+# Older runs stay in git history; the committed log is a recent window, not an archive (DATA-2292).
+LOG_KEEP_RUNS = 8
 
 # --- thresholds (SOP recommended defaults; tunable, pending Eng) --------------
 
@@ -1566,15 +1568,19 @@ def _json_default(obj: Any) -> str:
     raise TypeError(f"not serializable: {type(obj)}")
 
 
-def prepend_log(log_path: Path, section: str) -> None:
+def prepend_log(log_path: Path, section: str, keep_runs: int = LOG_KEEP_RUNS) -> None:
     """Insert the dated digest section above prior runs (newest first), below the header."""
     log_path.parent.mkdir(parents=True, exist_ok=True)
     existing = log_path.read_text() if log_path.exists() else ""
     match = re.search(r"^## \d{4}-\d{2}-\d{2}$", existing, re.MULTILINE)
     if match:
-        log_path.write_text(existing[: match.start()] + section + "\n" + existing[match.start() :])
+        text = existing[: match.start()] + section + "\n" + existing[match.start() :]
     else:
-        log_path.write_text(existing + ("\n" if existing else "") + section)
+        text = existing + ("\n" if existing else "") + section
+    runs = list(re.finditer(r"^## \d{4}-\d{2}-\d{2}$", text, re.MULTILINE))
+    if len(runs) > keep_runs:
+        text = text[: runs[keep_runs].start()].rstrip("\n") + "\n"
+    log_path.write_text(text)
 
 
 def build_slack_triage(
