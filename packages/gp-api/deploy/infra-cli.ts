@@ -5,6 +5,7 @@ import { SSM } from '@aws-sdk/client-ssm'
 import { SecretsManager } from '@aws-sdk/client-secrets-manager'
 import { userInfo } from 'node:os'
 import { GP_API_SECRET_KEYS } from './gp-api-secret-keys'
+import { checkMarketingRevalidateSecret } from './marketing-revalidation'
 
 const ECR_REGISTRY = '333022194791.dkr.ecr.us-west-2.amazonaws.com'
 
@@ -46,10 +47,9 @@ const checkSecretKeys = async (env: 'dev' | 'prod') => {
   }).getSecretValue({ SecretId: secretId })
 
   // JSON.parse returns any — AWS secret is always a string-keyed object
-  const actual = Object.keys(
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
-    JSON.parse(SecretString || '{}') as Record<string, string>,
-  )
+  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+  const values = JSON.parse(SecretString || '{}') as Record<string, string>
+  const actual = Object.keys(values)
   const declared = GP_API_SECRET_KEYS[env]
   const missing = declared.filter((key) => !actual.includes(key))
   const extra = actual.filter((key) => !declared.includes(key))
@@ -70,6 +70,42 @@ const checkSecretKeys = async (env: 'dev' | 'prod') => {
     )
     process.exit(1)
   }
+
+  return values
+}
+
+const MARKETING_REVALIDATE_BYPASS = 'SKIP_MARKETING_REVALIDATE_CHECK'
+
+const verifyMarketingRevalidateSecret = async (
+  env: 'dev' | 'prod',
+  secretValues: Record<string, string>,
+) => {
+  // Break-glass escape hatch: an incident in gp-marketing or an edge 503 must
+  // not strand gp-api deploys with no way to ship.
+  if (process.env[MARKETING_REVALIDATE_BYPASS] === 'true') {
+    console.warn(
+      `Warning: ${MARKETING_REVALIDATE_BYPASS}=true, skipping the ` +
+        `${env} MARKETING_REVALIDATE_SECRET probe.`,
+    )
+    return
+  }
+  const result = await checkMarketingRevalidateSecret(
+    env,
+    secretValues.MARKETING_REVALIDATE_SECRET,
+  )
+  if (result.ok) {
+    console.log(`✅ MARKETING_REVALIDATE_SECRET matches gp-marketing (${env})`)
+    return
+  }
+  if (result.kind === 'unverified') {
+    console.warn(`Warning: ${result.message}`)
+    return
+  }
+  console.error(
+    `Error: ${result.message} To ship anyway, set ` +
+      `${MARKETING_REVALIDATE_BYPASS}=true.`,
+  )
+  process.exit(1)
 }
 
 type RunOptions = ExecSyncOptions & {
@@ -279,7 +315,8 @@ yargs(hideBin(process.argv))
     async (argv) => {
       await setupStack(argv.environment)
       if (argv.environment !== 'preview') {
-        await checkSecretKeys(argv.environment)
+        const secretValues = await checkSecretKeys(argv.environment)
+        await verifyMarketingRevalidateSecret(argv.environment, secretValues)
       }
       if (process.env.CI) {
         // Preview stacks still skip planning, but v7 must refresh existing
