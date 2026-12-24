@@ -37,6 +37,11 @@ Claude on Bedrock using the ECS task role, so its secret allowlist does not
 inject the direct Anthropic key. Local and separate eval callers still manage
 their own keys.
 
+CI E2E jobs read `CLERK_SECRET_KEY` from `GP_API_DEV` through their GitHub
+Actions AWS role, so a Clerk rotation needs no GitHub secret update there.
+Workflows with no AWS role (`setup-smoke.yml`, `judge-guard.yml`,
+`judge-eval.yml`) still read the repository secret.
+
 A key in `GP_API_DEV` or `GP_API_PROD` is a credential. Everything else (hosts,
 URLs, bucket names, vendor ids, Slack channel ids, publishable keys, flags) is
 a task definition env var in `packages/gp-api/deploy/index.ts`
