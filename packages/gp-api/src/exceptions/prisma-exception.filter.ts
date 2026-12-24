@@ -87,8 +87,23 @@ const CLIENT_FAULTS: Record<string, { status: HttpStatus; message: string }> = {
  * retry, and contrastRouting.service.ts already does exactly that. So the
  * codebase was treating this as transient in one place while this filter called
  * it a bad request in another.
+ *
+ * P1001 is "the database is not there": Prisma could not open a connection, or
+ * a query found the connection refused. On 2026-12-11 the prod Aurora writer
+ * restarted and spent about two minutes in startup recovery, and because this
+ * code was absent every database-backed route answered 500 — "we have a bug" —
+ * for a database that was coming back on its own and answered the identical
+ * request once it had (ENG-11891, 38 failed requests in 1m57s). A restart is
+ * the ordinary shape of this code, so it belongs here rather than in a route.
+ *
+ * The reply carries NO `Retry-After` header, deliberately, and one must not be
+ * added. Route alerting excludes any 5xx that carries that header
+ * (`notARetryLater` in deploy/components/alerting/route-alerts.ts) because a
+ * deliberate "come back later" is not a fault. A database outage IS a fault
+ * and has to page; the header would silence the next real one.
  */
 const TRANSIENT_FAULTS = new Set([
+  'P1001', // Can't reach the database server: it is down, restarting, or unreachable.
   'P1008', // Operations timed out.
   'P1017', // Server has closed the connection.
   'P2024', // Timed out fetching a connection from the pool — pool exhaustion.
@@ -171,8 +186,25 @@ export class PrismaExceptionFilter implements ExceptionFilter {
       statusCode = HttpStatus.INTERNAL_SERVER_ERROR
       message = 'An unknown error occured while processing the request.'
     } else if (isPrismaError(exception, 'PrismaClientInitializationError')) {
-      statusCode = HttpStatus.INTERNAL_SERVER_ERROR
-      message = 'A database error occurred. Please try again later.'
+      // Prisma raises THIS class, not PrismaClientKnownRequestError, when it
+      // cannot open a connection at all — a database that is down or still
+      // starting up is exactly that case — and carries the same code in
+      // `errorCode`. Reading only the known-request branch left the most
+      // common shape of a database restart answering 500, which is what
+      // ENG-11891 is about (the repo's own
+      // electionDb/shared/util/retryUnreachable.util.ts documents both shapes).
+      const initializationCode = (exception as { errorCode?: unknown })
+        .errorCode
+      if (
+        typeof initializationCode === 'string' &&
+        TRANSIENT_FAULTS.has(initializationCode)
+      ) {
+        statusCode = HttpStatus.SERVICE_UNAVAILABLE
+        message = 'The database was briefly unavailable. Please try again.'
+      } else {
+        statusCode = HttpStatus.INTERNAL_SERVER_ERROR
+        message = 'A database error occurred. Please try again later.'
+      }
     }
 
     if (!statusCode || !message) {
