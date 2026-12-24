@@ -39,6 +39,7 @@ import {
 import { createSitemapsBucket } from './components/sitemaps-bucket'
 import { createVpc } from './components/vpc'
 import { GP_API_SECRET_KEYS } from './gp-api-secret-keys'
+import { MARKETING_REVALIDATE_URL } from './marketing-revalidation'
 import type { BedrockModelId } from '../src/llm/modelCatalog'
 import { createBedrockModelAgreements } from './components/bedrock-model-agreements'
 
@@ -939,11 +940,7 @@ jwIDAQAB
       // makes the service fall back to WEBAPP_ROOT + /api/revalidate-person. In
       // non-prod WEBAPP_ROOT_URL is the Clerk-protected product webapp, so dev
       // must point revalidation explicitly at the marketing deployment.
-      MARKETING_REVALIDATE_URL: select({
-        preview: '',
-        dev: 'https://gp-marketing-git-develop-good-party.vercel.app/api/revalidate-person',
-        prod: '',
-      }),
+      MARKETING_REVALIDATE_URL: select(MARKETING_REVALIDATE_URL),
       AI_MODELS: 'bedrock.anthropic.claude-sonnet-4-6' satisfies BedrockModelId,
       SQS_QUEUE: queueName,
       // Where the per-send button in a fulfilment Slack message points. Not
