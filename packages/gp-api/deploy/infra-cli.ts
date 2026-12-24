@@ -74,10 +74,21 @@ const checkSecretKeys = async (env: 'dev' | 'prod') => {
   return values
 }
 
+const MARKETING_REVALIDATE_BYPASS = 'SKIP_MARKETING_REVALIDATE_CHECK'
+
 const verifyMarketingRevalidateSecret = async (
   env: 'dev' | 'prod',
   secretValues: Record<string, string>,
 ) => {
+  // Break-glass escape hatch: an incident in gp-marketing or an edge 503 must
+  // not strand gp-api deploys with no way to ship.
+  if (process.env[MARKETING_REVALIDATE_BYPASS] === 'true') {
+    console.warn(
+      `Warning: ${MARKETING_REVALIDATE_BYPASS}=true, skipping the ` +
+        `${env} MARKETING_REVALIDATE_SECRET probe.`,
+    )
+    return
+  }
   const result = await checkMarketingRevalidateSecret(
     env,
     secretValues.MARKETING_REVALIDATE_SECRET,
@@ -90,7 +101,10 @@ const verifyMarketingRevalidateSecret = async (
     console.warn(`Warning: ${result.message}`)
     return
   }
-  console.error(`Error: ${result.message}`)
+  console.error(
+    `Error: ${result.message} To ship anyway, set ` +
+      `${MARKETING_REVALIDATE_BYPASS}=true.`,
+  )
   process.exit(1)
 }
 

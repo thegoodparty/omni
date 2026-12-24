@@ -10,7 +10,7 @@ const fetchReturning = (
   status: number,
   calls: FetchCall[] = [],
 ): typeof fetch =>
-  (async (input: RequestInfo | URL, init?: RequestInit) => {
+  (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
     calls.push({ url: String(input), init })
     return new Response(null, { status })
   }) as typeof fetch

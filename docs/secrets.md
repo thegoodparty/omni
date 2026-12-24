@@ -99,7 +99,9 @@ adding one needs a code change:
   the live secret against that list (`infra-cli.ts`) and stops on a declared
   key the secret lacks. It also probes gp-marketing's revalidation endpoint
   with `MARKETING_REVALIDATE_SECRET` and fails on a 401 or 503, catching a
-  drifted copy shared with gp-marketing's Vercel environment. The ECS agent reads
+  drifted copy shared with gp-marketing's Vercel environment. Set
+  `SKIP_MARKETING_REVALIDATE_CHECK=true` to skip the probe for a break-glass
+  deploy; the release train sets it on `force` runs. The ECS agent reads
   those values through the execution role, which may read only the secrets the
   task definition names (`executionRoleSecretArns` in
   `packages/gp-api/deploy/components/service.ts`, derived from the
