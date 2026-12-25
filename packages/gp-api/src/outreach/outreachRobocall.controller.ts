@@ -6,6 +6,7 @@ import {
   Param,
   ParseIntPipe,
   Post,
+  ServiceUnavailableException,
   UseInterceptors,
 } from '@nestjs/common'
 import {
@@ -50,6 +51,11 @@ import { CampaignsService } from '@/campaigns/services/campaigns.service'
 import { OrganizationsService } from '@/organizations/services/organizations.service'
 import { AreaCodeFromZipService } from '@/ai/util/areaCodeFromZip.util'
 import { CallhubNumbersService } from '@/vendors/callhub/services/callhubNumbers.service'
+import {
+  CallhubPermanentError,
+  isLowCreditDetail,
+} from '@/vendors/callhub/services/callhubErrorHandling.service'
+import { CallhubRentedNumber } from '@/vendors/callhub/schemas/callhubNumber.schema'
 import { StripeService } from '@/vendors/stripe/services/stripe.service'
 import { S3Service } from '@/vendors/aws/services/s3.service'
 import { Campaign, Organization, User } from '../generated/prisma'
@@ -61,12 +67,16 @@ import { OutreachRobocallReturnToDraftService } from './services/outreachRobocal
 import { RobocallComplianceService } from './services/robocallCompliance.service'
 import { RobocallComplianceResultService } from './services/robocallComplianceResult.service'
 import { OutreachComposeContextService } from './services/outreachComposeContext.service'
+import { OutreachNotificationService } from './services/outreachNotification.service'
 import {
   areaCodeFromE164UsNumber,
   resolveRobocallAreaCode,
 } from './util/robocallAreaCode.util'
 import { ownerCandidateName } from '@/campaigns/util/ownerCandidateName.util'
 import { CampaignWith } from '@/campaigns/campaigns.types'
+
+const ROBOCALL_NUMBER_UNAVAILABLE_MESSAGE =
+  "We couldn't get a callback number right now. Try again in a few minutes."
 
 // Robocall endpoints. The compose surface (script draft, number rental,
 // compliance) is stateless — nothing persists there. `POST robocall` is the
@@ -93,6 +103,7 @@ export class OutreachRobocallController {
     private readonly areaCodeFromZipService: AreaCodeFromZipService,
     private readonly stripe: StripeService,
     private readonly s3: S3Service,
+    private readonly notification: OutreachNotificationService,
     private readonly logger: PinoLogger,
   ) {
     this.logger.setContext(OutreachRobocallController.name)
@@ -155,10 +166,24 @@ export class OutreachRobocallController {
       logger: this.logger,
     })
 
-    const rented = await this.callhubNumbers.rentNumber({
-      countryIso: 'US',
-      areaCodePrefix,
-    })
+    let rented: CallhubRentedNumber
+    try {
+      rented = await this.callhubNumbers.rentNumber({
+        countryIso: 'US',
+        areaCodePrefix,
+      })
+    } catch (err) {
+      if (
+        err instanceof CallhubPermanentError &&
+        isLowCreditDetail(err.callhubDetail)
+      ) {
+        await this.notification.notifyRobocallLowCredit(campaign.slug)
+        throw new ServiceUnavailableException(
+          ROBOCALL_NUMBER_UNAVAILABLE_MESSAGE,
+        )
+      }
+      throw err
+    }
 
     // CallHub 400s for an unserved prefix, so CallhubNumbersService retries
     // without the prefix to get a national number (see callhubNumber.schema.ts).

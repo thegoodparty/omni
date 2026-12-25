@@ -7,7 +7,11 @@ import {
 } from 'axios'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMockLogger } from '@/shared/test-utils/mockLogger.util'
-import { CallhubErrorHandlingService } from './callhubErrorHandling.service'
+import {
+  CallhubErrorHandlingService,
+  CallhubPermanentError,
+  CALLHUB_LOW_CREDIT_DETAIL,
+} from './callhubErrorHandling.service'
 import { CallhubHttpService } from './callhubHttp.service'
 import { CallhubNumbersService } from './callhubNumbers.service'
 
@@ -158,6 +162,34 @@ describe('CallhubNumbersService', () => {
       await expect(
         service.rentNumber({ countryIso: 'US', areaCodePrefix: '212' }),
       ).rejects.toBeInstanceOf(BadGatewayException)
+      expect(http.post).toHaveBeenCalledTimes(1)
+    })
+
+    // 2026-12-25, ENG-12020: CallHub refused the rental for lack of account
+    // credit. It is a permanent low_credit failure and must not be retried,
+    // because a second rent could be a second recurring charge.
+    it('classifies a low-credit rental refusal without retrying', async () => {
+      http.post.mockRejectedValue(
+        createAxiosError(
+          {
+            data: {
+              error:
+                'Error: You do not have enough credits to buy this number.',
+            },
+          },
+          400,
+        ),
+      )
+
+      const attempt = service.rentNumber({
+        countryIso: 'US',
+        areaCodePrefix: '512',
+      })
+
+      await expect(attempt).rejects.toBeInstanceOf(CallhubPermanentError)
+      await expect(attempt).rejects.toMatchObject({
+        callhubDetail: CALLHUB_LOW_CREDIT_DETAIL,
+      })
       expect(http.post).toHaveBeenCalledTimes(1)
     })
 
