@@ -6,7 +6,7 @@ answers their onboarding steps. Two resources, one module:
 | Route                           | Auth    | Writes                                                                                             |
 | ------------------------------- | ------- | -------------------------------------------------------------------------------------------------- |
 | `GET /v1/resident-join`         | public  | nothing                                                                                            |
-| `POST /v1/resident-join`        | session | a `CivicPanelMembership` on the office's `ManagedCivicPanel`, with consent when the form sent one  |
+| `POST /v1/resident-join`        | session | a `CivicPanelMembership` on the office's `ManagedCivicPanel`, with consent and source when sent    |
 | `GET /v1/resident-join/panels`  | session | nothing (every panel seat the caller holds)                                                        |
 | `GET /v1/resident-join/profile` | session | nothing                                                                                            |
 | `PUT /v1/resident-join/profile` | session | the caller's one `ResidentProfile` row, and this panel's seat consent                              |
@@ -95,6 +95,20 @@ source: 'resident_signup' })` for the minted person id, called from
   step asks instead. `GET profile` returns this office's `consentAcceptedAt`
   at the top level too, so the page knows consent is given before any address
   is saved.
+- **A join from a shared link is recorded on the seat.** `POST` takes an
+  optional `source: 'share'` (the thank-you screen's link is
+  `/join/<slug>?src=share`) and writes it to `CivicPanelMembership.joinSource`
+  on a NEW seat only; null is the official's own link. ADR
+  `2026-12-25-resident-share-source-on-the-seat.md`.
+- **`PUT profile` refuses a P.O. box and an address in another state.** The
+  contract rejects a P.O. box line (`isPoBoxLine`). The service reads the
+  office's state (the org's `overrideDistrictId` district, else its position)
+  and answers 400 with `RESIDENT_ADDRESS_OUTSIDE_AREA` when the address's
+  state differs, saving nothing. A state it cannot read, or one that is not a
+  2-letter code, is "cannot tell" and the address saves: a failed election
+  read never holds a resident. Only the state is checked; a city or county
+  line needs a geocode this module does not run. ADR
+  `2026-12-25-resident-address-outside-the-office.md`.
 - **`PUT profile` upserts** the address on `User`. With a `consentVersion` it
   stamps `consentAcceptedAt: new Date()` server-side on the caller's panel seat
   for that office; without one it keeps the seat's consent and refuses (400) a
@@ -231,9 +245,19 @@ xxx-xxxx`) because the statement compares `VoterTelephones_CellPhoneFormatted`
 
 The page and its copy live in gp-webapp (`app/join/` is the one public
 landing page; the onboarding is one page with a `SETUP_STEPS` stepper —
-phone-verification, then address-and-consent, then the match — and the shell
-is under `app/resident/`); the product map entry is gp-api's
+phone-verification, then address-and-consent, then the match — followed by a
+thank-you screen with a summary and "Share with neighbors", and the shell is
+under `app/resident/`); the product map entry is gp-api's
 `product-knowledge/productMap.ts`.
+
+The match step shows any candidate the read offers, with "Yes, that’s me" and
+"That’s not me". A "yes" on a candidate that is not `confirmable` writes
+nothing (`matchAnswer: 'unconfirmed'`): the resident's word alone is not
+evidence, and the write-once id could not be corrected if it were wrong. Nobody
+to show, or a read that did not finish, moves straight to the thank-you
+screen. The steps fire
+`Civic Panel - Sign-up Step Viewed` / `Step Completed` (`step`, `officeSlug`,
+`matchAnswer` on the match) and `Civic Panel - Sign-up Link Shared`.
 
 The join form asks for name, email and consent, then emails a code on a screen
 of its own. Residents never see a password: the sign-up sends Clerk a long

@@ -1,3 +1,5 @@
+import type { ResidentJoinSource } from '@goodparty_org/contracts'
+
 /**
  * The one sign-in path that leaves this page: Clerk's Google handshake, which
  * navigates away and comes back to the office's landing page. `sessionStorage`
@@ -7,9 +9,24 @@
  * never pressed anything.
  */
 const PENDING_JOIN_KEY = 'resident-join-pending'
+// The shared-link source rides along, because the handshake comes back to the
+// landing page without the `?src=share` it left with.
+const PENDING_SOURCE_KEY = 'resident-join-pending-source'
 
-export const markPendingJoin = (officeSlug: string): void => {
+export const markPendingJoin = (
+  officeSlug: string,
+  source?: ResidentJoinSource,
+): void => {
   window.sessionStorage.setItem(PENDING_JOIN_KEY, officeSlug)
+  if (source) window.sessionStorage.setItem(PENDING_SOURCE_KEY, source)
+  else window.sessionStorage.removeItem(PENDING_SOURCE_KEY)
+}
+
+/** Reads and clears the source a pending join left with. */
+export const consumePendingJoinSource = (): ResidentJoinSource | undefined => {
+  const source = window.sessionStorage.getItem(PENDING_SOURCE_KEY)
+  window.sessionStorage.removeItem(PENDING_SOURCE_KEY)
+  return source === 'share' ? 'share' : undefined
 }
 
 /** Reads and clears the pending marker, so a reload cannot join twice. */
