@@ -1013,6 +1013,14 @@ export const EVENTS = {
     MemoQueuedOffline: 'Issue Capture - Memo Queued Offline',
     MemoUploaded: 'Issue Capture - Memo Uploaded',
   },
+  // A resident's own sign-up for an official's updates, after the join form:
+  // `step` is phone, address, match or done. Residents never see "Civic
+  // Panel"; it is the internal name for the program.
+  CivicPanelSignUp: {
+    StepViewed: 'Civic Panel - Sign-up Step Viewed',
+    StepCompleted: 'Civic Panel - Sign-up Step Completed',
+    LinkShared: 'Civic Panel - Sign-up Link Shared',
+  },
 } as const
 
 export const getStoredSessionId = (): number => {

@@ -4,6 +4,7 @@ import { type FormEvent, useState } from 'react'
 import { useReverification, useUser } from '@clerk/nextjs'
 import { AsYouType } from 'libphonenumber-js'
 import {
+  Alert,
   Button,
   Input,
   InputOTP,
@@ -11,6 +12,7 @@ import {
   InputOTPSlot,
   Label,
 } from '@styleguide'
+import Link from 'next/link'
 import { clientRequest } from 'gpApi/typed-request'
 import { isValidPhone } from '@shared/inputs/PhoneInput'
 import { nextPhoneDigits } from 'app/sign-up/phoneUtils'
@@ -23,22 +25,35 @@ type PendingPhone = {
   destroy: () => Promise<void>
 }
 
-// Clerk throws a `ClerkAPIResponseError` whose `errors[]` carry
-// `longMessage`/`message`; surface the friendliest available text, and fall
-// back to what this step says when it cannot.
-const messageFrom = (error: unknown, fallback: string): string => {
-  const e = error as {
-    errors?: { longMessage?: string; message?: string }[]
-    longMessage?: string
-    message?: string
+type ClerkError = {
+  errors?: { code?: string }[]
+}
+
+const codeOf = (error: unknown): string | undefined =>
+  (error as ClerkError)?.errors?.[0]?.code
+
+const INVALID_PHONE = 'Enter a 10-digit mobile number, like (555) 555-0100.'
+
+// Clerk's own words read like a system message, so the cases a resident can
+// fix get ours. A number already on another account has its own screen state
+// (`inUse`) because it carries a Sign in link.
+const sendErrorMessage = (error: unknown): string =>
+  codeOf(error) === 'form_param_format_invalid'
+    ? INVALID_PHONE
+    : 'Couldn’t send the code. Check your connection and try again.'
+
+const codeErrorMessage = (error: unknown): string => {
+  switch (codeOf(error)) {
+    case 'form_code_incorrect':
+      return 'That code isn’t right. Check the text and try again.'
+    case 'verification_expired':
+      return 'That code has expired. Send a new one.'
+    case 'verification_failed':
+    case 'too_many_requests':
+      return 'Too many tries. Send a new code and try again.'
+    default:
+      return 'We couldn’t check that code. Try again.'
   }
-  return (
-    e?.errors?.[0]?.longMessage ||
-    e?.errors?.[0]?.message ||
-    e?.longMessage ||
-    e?.message ||
-    fallback
-  )
 }
 
 // The phone step a resident owes before the address. The number is verified by
@@ -69,6 +84,8 @@ export default function ResidentPhoneForm({
   const [verifying, setVerifying] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [sendFailed, setSendFailed] = useState(false)
+  const [inUse, setInUse] = useState(false)
 
   const phoneReady = isValidPhone(phone)
   const formatted = new AsYouType('US').input(phone)
@@ -95,10 +112,15 @@ export default function ResidentPhoneForm({
     await user?.update({ primaryPhoneNumberId: id })
   })
 
-  const handleSend = async (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault()
-    if (submitting || !user || !phoneReady) return
+  const send = async () => {
+    if (submitting || !user) return
+    if (!phoneReady) {
+      setError(INVALID_PHONE)
+      return
+    }
     setError(null)
+    setSendFailed(false)
+    setInUse(false)
     setSubmitting(true)
     try {
       const digits = phone.replace(/\D/g, '')
@@ -109,12 +131,18 @@ export default function ResidentPhoneForm({
       setPendingPhone(created as PendingPhone)
       setVerifying(true)
     } catch (err) {
-      setError(
-        messageFrom(err, 'We could not send that code. Please try again.'),
-      )
+      if (codeOf(err) === 'form_identifier_exists') setInUse(true)
+      else if (codeOf(err) === 'form_param_format_invalid')
+        setError(sendErrorMessage(err))
+      else setSendFailed(true)
     } finally {
       setSubmitting(false)
     }
+  }
+
+  const handleSend = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    void send()
   }
 
   const handleVerify = async (e: FormEvent<HTMLFormElement>) => {
@@ -132,26 +160,22 @@ export default function ResidentPhoneForm({
         verified = attempt.id
         setVerifiedId(attempt.id)
       } catch (err) {
-        setError(
-          messageFrom(err, 'We could not verify that code. Please try again.'),
-        )
+        setError(codeErrorMessage(err))
         setSubmitting(false)
         return
       }
     }
     try {
       await setPrimaryPhone(verified)
-    } catch (err) {
-      setError(
-        messageFrom(err, 'We could not save your number. Please try again.'),
-      )
+    } catch {
+      setError('We couldn’t save your number. Try again.')
       setSubmitting(false)
       return
     }
     try {
       await clientRequest('POST /v1/resident-join/phone', { officeSlug })
     } catch {
-      setError('We could not save your number. Please try again.')
+      setError('We couldn’t save your number. Try again.')
       setSubmitting(false)
       return
     }
@@ -183,10 +207,10 @@ export default function ResidentPhoneForm({
           tabIndex={-1}
           className="text-[32px] leading-[44px] font-bold text-base-foreground outline-none font-outfit"
         >
-          Where can we reach you?
+          What’s your mobile number?
         </h1>
         <p className="text-sm leading-5 text-muted-foreground">
-          We text you only about this office. Reply STOP to opt out.
+          We’ll text you a code to confirm it’s yours.
         </p>
       </div>
 
@@ -247,33 +271,78 @@ export default function ResidentPhoneForm({
           data-testid="resident-phone-form"
         >
           <div className="flex w-full flex-col gap-1.5">
-            <Label htmlFor="resident-phone">Phone number</Label>
+            <Label htmlFor="resident-phone">Mobile phone</Label>
             <Input
               id="resident-phone"
               name="phone"
               type="tel"
               autoComplete="tel"
-              placeholder="(555) 123-4567"
+              placeholder="(555) 555-0100"
               value={formatted}
               onChange={(e) => {
                 setPhone(nextPhoneDigits(phone, e.target.value))
                 setError(null)
+                setInUse(false)
               }}
-              aria-invalid={phone.length > 0 && !phoneReady}
+              aria-invalid={error === INVALID_PHONE || inUse}
+              aria-describedby={
+                error || inUse ? 'resident-phone-error' : undefined
+              }
             />
           </div>
 
           {error && (
-            <p role="alert" className="text-sm text-destructive">
+            <p
+              id="resident-phone-error"
+              role="alert"
+              className="text-sm text-destructive"
+            >
               {error}
             </p>
+          )}
+
+          {inUse && (
+            <p
+              id="resident-phone-error"
+              role="alert"
+              className="text-sm text-destructive"
+              data-testid="resident-phone-in-use"
+            >
+              This number is on another GoodParty account.{' '}
+              <Link href="/login" className="underline">
+                Sign in
+              </Link>{' '}
+              or use a different number.
+            </p>
+          )}
+
+          {sendFailed && (
+            <Alert
+              variant="destructive"
+              data-testid="resident-phone-send-failed"
+            >
+              <div className="flex flex-col gap-2">
+                <span>
+                  Couldn’t send the code. Check your connection and try again.
+                </span>
+                <Button
+                  type="button"
+                  variant="alertOutline"
+                  size="small"
+                  disabled={submitting}
+                  onClick={() => void send()}
+                >
+                  Try again
+                </Button>
+              </div>
+            </Alert>
           )}
 
           <Button
             type="submit"
             className="w-full"
             loading={submitting}
-            disabled={!phoneReady}
+            disabled={phone.length === 0}
             data-testid="resident-phone-send"
           >
             Send code

@@ -2,8 +2,14 @@
 
 import { type FormEvent, useState } from 'react'
 import Link from 'next/link'
-import type { ResidentProfile } from '@goodparty_org/contracts'
+import { FetchError } from 'ofetch'
 import {
+  isPoBoxLine,
+  RESIDENT_ADDRESS_OUTSIDE_AREA_ERROR_CODE,
+  type ResidentProfile,
+} from '@goodparty_org/contracts'
+import {
+  Alert,
   Button,
   Checkbox,
   Input,
@@ -15,12 +21,15 @@ import {
   SelectValue,
 } from '@styleguide'
 import { clientRequest } from 'gpApi/typed-request'
+import { extractApiErrorInfo } from 'helpers/extractApiErrorInfo'
 import { flatStates, isStateAbbreviation } from 'helpers/statesHelper'
 import AddressAutocomplete from '@shared/AddressAutocomplete'
 import { extractPostalAddress } from 'app/dashboard/profile/texting-compliance/util/mapFormData.util'
 import { RESIDENT_CONSENT_VERSION } from '../consentCopy'
 import ResidentConsentLabel from '../ResidentConsentLabel'
-import { residentPath } from 'app/join/paths'
+import { joinPath } from 'app/join/paths'
+
+const PO_BOX_ERROR = 'Enter the street address where you live, not a P.O. box.'
 
 type AddressFields = {
   addressLine1: string
@@ -55,7 +64,12 @@ const Field = ({
 // office arrives with theirs already filled in. Consent is an agreement with
 // THIS office, and is usually given on the join form already; the box shows
 // here only when it was not (a Google sign-up, or an account that was already
-// signed in when they pressed Join), and then it starts unchecked. A save with
+// signed in when they pressed Join), and then it starts unchecked.
+//
+// The address is required and must be a street address: there is no skip, and
+// a P.O. box is refused here and by gp-api. An address gp-api can tell is
+// outside the office (another state) gets the outside-the-area alert, which
+// keeps the fields so a mistyped address can be fixed. A save with
 // the box sends the version and stamps consent on this office's seat; a save
 // without it sends none and keeps the join form's. A successful save calls
 // `onSaved`, which advances the page's own stepper: the match step that
@@ -73,7 +87,7 @@ export default function ResidentAddressForm({
   officialName: string
   needsConsent: boolean
   initialAddress: ResidentProfile | null
-  onSaved: () => void
+  onSaved: (profile: ResidentProfile) => void
 }): React.JSX.Element {
   const [address, setAddress] = useState<AddressFields>({
     addressLine1: initialAddress?.addressLine1 ?? '',
@@ -88,6 +102,7 @@ export default function ResidentAddressForm({
   const [agreed, setAgreed] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [outsideArea, setOutsideArea] = useState(false)
 
   // Any hand edit drops the selected place: the place id is provenance for the
   // answer, and keeping it on an edited address would claim a suggestion the
@@ -96,7 +111,10 @@ export default function ResidentAddressForm({
     setAddress((current) => ({ ...current, ...patch }))
     setPlaceId(null)
     setError(null)
+    setOutsideArea(false)
   }
+
+  const poBox = isPoBoxLine(address.addressLine1)
 
   const complete =
     address.addressLine1.trim() !== '' &&
@@ -107,10 +125,15 @@ export default function ResidentAddressForm({
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
     if (submitting || !complete || (needsConsent && !agreed)) return
+    if (poBox) {
+      setError(PO_BOX_ERROR)
+      return
+    }
     setError(null)
+    setOutsideArea(false)
     setSubmitting(true)
     try {
-      await clientRequest('PUT /v1/resident-join/profile', {
+      const { data } = await clientRequest('PUT /v1/resident-join/profile', {
         officeSlug,
         addressLine1: address.addressLine1,
         addressLine2: address.addressLine2 || null,
@@ -122,9 +145,17 @@ export default function ResidentAddressForm({
       })
       // The match step is next on this same page, and it reads the address
       // this write just stored, so the page advances rather than navigating.
-      onSaved()
-    } catch {
-      setError('We could not save your address. Please try again.')
+      onSaved(data.profile)
+    } catch (err) {
+      if (
+        err instanceof FetchError &&
+        extractApiErrorInfo(err.data).errorCode ===
+          RESIDENT_ADDRESS_OUTSIDE_AREA_ERROR_CODE
+      ) {
+        setOutsideArea(true)
+      } else {
+        setError('We couldn’t save your address. Try again.')
+      }
       setSubmitting(false)
     }
   }
@@ -140,7 +171,7 @@ export default function ResidentAddressForm({
           Where do you live?
         </h1>
         <p className="text-sm leading-5 text-muted-foreground">
-          {`This tells ${officeName} which part of the district you're in.`}
+          {`This helps ${officeName} confirm you live in the area.`}
         </p>
       </div>
 
@@ -149,7 +180,7 @@ export default function ResidentAddressForm({
         className="flex flex-col gap-4"
         data-testid="resident-address-form"
       >
-        <Field id="resident-address-line1" label="Street address">
+        <Field id="resident-address-line1" label="Home address">
           <AddressAutocomplete
             id="resident-address-line1"
             value={address.addressLine1}
@@ -186,7 +217,10 @@ export default function ResidentAddressForm({
           />
         </Field>
 
-        <Field id="resident-address-line2" label="Apt, suite, unit (optional)">
+        <Field
+          id="resident-address-line2"
+          label="Apt, suite or unit (optional)"
+        >
           <Input
             id="resident-address-line2"
             name="addressLine2"
@@ -264,6 +298,16 @@ export default function ResidentAddressForm({
           </p>
         )}
 
+        {outsideArea && (
+          <Alert variant="destructive" data-testid="resident-address-outside">
+            {`${officialName}’s updates are for people who live in the area. Check your address, or `}
+            <Link href={joinPath(officeSlug)} className="underline">
+              {`go back to ${officialName}’s page`}
+            </Link>
+            .
+          </Alert>
+        )}
+
         <Button
           type="submit"
           className="w-full"
@@ -271,14 +315,8 @@ export default function ResidentAddressForm({
           disabled={!complete || (needsConsent && !agreed)}
           data-testid="resident-address-submit"
         >
-          Save my address
+          Continue
         </Button>
-
-        <p className="text-center text-sm text-muted-foreground">
-          <Link href={residentPath(officeSlug)} className="underline">
-            Skip for now
-          </Link>
-        </p>
       </form>
     </div>
   )

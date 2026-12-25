@@ -32,8 +32,13 @@ export const dynamic = 'force-dynamic'
 // path.
 export default async function JoinLandingPage({
   params,
+  searchParams,
 }: PageProps<'/join/[officeSlug]'>): Promise<React.JSX.Element> {
   const { officeSlug } = await params
+  // A link another resident shared from their thank-you screen. Recorded on
+  // the seat; it changes nothing about what this page shows or does.
+  const { src } = await searchParams
+  const source = src === 'share' ? 'share' : undefined
 
   const lookup = await unAuthFetch<ResidentJoinLookupResponse>(
     '/resident-join',
@@ -70,6 +75,7 @@ export default async function JoinLandingPage({
   return (
     <JoinPanel
       officeSlug={officeSlug}
+      source={source}
       office={{
         officialName: office.officialName,
         officeName: office.officeName,

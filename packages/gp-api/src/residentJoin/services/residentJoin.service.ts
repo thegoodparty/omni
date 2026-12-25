@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common'
 import { ClerkClient } from '@clerk/backend'
 import {
+  RESIDENT_ADDRESS_OUTSIDE_AREA_ERROR_CODE,
   SERVE_CIVIC_PANEL_SIGN_UP_FLAG,
   type ResidentJoinOffice,
   type ResidentJoinLookupResponse,
@@ -30,6 +31,7 @@ import {
 import { ContactStatusService } from '@/contactInteraction/services/contactStatus.service'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
 import { isUniqueConstraintError } from '@/prisma/util/prismaErrors.util'
+import { ElectionsService } from '@/elections/services/elections.service'
 import { FeaturesService } from '@/features/services/features.service'
 import { OrganizationsService } from '@/organizations/services/organizations.service'
 import { getUserFullName } from '@/users/util/users.util'
@@ -70,6 +72,7 @@ export class ResidentJoinService extends createPrismaBase(
     private readonly features: FeaturesService,
     private readonly organizations: OrganizationsService,
     private readonly contactStatus: ContactStatusService,
+    private readonly elections: ElectionsService,
     @Inject(CLERK_CLIENT_PROVIDER_TOKEN)
     private readonly clerkClient: ClerkClient,
   ) {
@@ -111,7 +114,7 @@ export class ResidentJoinService extends createPrismaBase(
   // panel twice can never overwrite a manager or a volunteer. There is no path
   // here that writes an organization membership or a team role at all.
   async join(
-    { officeSlug, consentVersion }: ResidentJoinCreateRequest,
+    { officeSlug, consentVersion, source }: ResidentJoinCreateRequest,
     user: User,
   ): Promise<ResidentJoinResponse> {
     // Deliberately the uncached read: this one authorises a real membership
@@ -181,7 +184,12 @@ export class ResidentJoinService extends createPrismaBase(
 
     try {
       await this.model.create({
-        data: { civicPanelId: panelId, userId: user.id, ...consent },
+        data: {
+          civicPanelId: panelId,
+          userId: user.id,
+          joinSource: source ?? null,
+          ...consent,
+        },
       })
       return { office, role: OrganizationRole.resident, alreadyMember: false }
     } catch (err) {
@@ -277,9 +285,24 @@ export class ResidentJoinService extends createPrismaBase(
   ): Promise<ResidentProfileUpsertResponse> {
     // The uncached resolution, for the same reason joining uses it: this
     // writes a real row and must see a panel the moment it closes.
-    const { panelId } = await this.assertResident(input.officeSlug, user, {
-      cached: false,
-    })
+    const { panelId, organization } = await this.assertResident(
+      input.officeSlug,
+      user,
+      { cached: false },
+    )
+    const officeState = await this.officeState(organization)
+    // Compared only when it is a 2-letter code like the address's, so a
+    // differently spelled state is "cannot tell", never a false block.
+    if (
+      officeState &&
+      /^[A-Z]{2}$/.test(officeState) &&
+      officeState !== input.state
+    ) {
+      throw new BadRequestException({
+        message: 'This address is outside the office',
+        errorCode: RESIDENT_ADDRESS_OUTSIDE_AREA_ERROR_CODE,
+      })
+    }
 
     const address = {
       addressLine1: input.addressLine1,
@@ -390,6 +413,42 @@ export class ResidentJoinService extends createPrismaBase(
   // Public so a later match route gates on exactly the same predicate rather
   // than restating it; it returns the resolved office because that step needs
   // the org to resolve a district.
+  // The state the office serves, from the district the org's contacts read
+  // (an override first, as `resolveDistrictInfoFromOrg` does) or else its
+  // position. Only the state: it is the one boundary a typed address and the
+  // district agree on spelling, so a mismatch is certain. A city or county
+  // office's own line needs a geocode we do not run (ADR
+  // `2026-12-25-resident-address-outside-the-office`).
+  //
+  // Null when it cannot be told, and the resident continues: a failed
+  // election read must not hold anyone on the address step. The warn is the
+  // record of the skipped check; the same stale-row case is already alerted
+  // on by the organization reads.
+  private async officeState(
+    organization: Organization,
+  ): Promise<string | null> {
+    try {
+      if (organization.overrideDistrictId) {
+        const district = await this.elections.getDistrict(
+          organization.overrideDistrictId,
+        )
+        return district?.state.toUpperCase() ?? null
+      }
+      if (!organization.positionId) return null
+      const position = await this.elections.getPositionById(
+        organization.positionId,
+      )
+      return position?.state.toUpperCase() ?? null
+    } catch (err) {
+      this.logger.warn({
+        err,
+        organizationSlug: organization.slug,
+        msg: 'Resident address area check skipped; office state did not resolve',
+      })
+      return null
+    }
+  }
+
   async assertResident(
     officeSlug: string,
     user: User,

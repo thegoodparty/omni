@@ -6,10 +6,13 @@ import { api } from 'helpers/test-utils/api-mocking'
 import type { ResidentJoinResponse } from '@goodparty_org/contracts'
 import JoinPanel from './JoinPanel'
 
-const { replace, consumePendingJoin } = vi.hoisted(() => ({
-  replace: vi.fn(),
-  consumePendingJoin: vi.fn(),
-}))
+const { replace, consumePendingJoin, consumePendingJoinSource } = vi.hoisted(
+  () => ({
+    consumePendingJoinSource: vi.fn(),
+    replace: vi.fn(),
+    consumePendingJoin: vi.fn(),
+  }),
+)
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ replace }),
@@ -20,7 +23,10 @@ vi.mock('@clerk/nextjs', () => ({
   useUser: () => ({ isLoaded: true, isSignedIn: signedIn }),
 }))
 
-vi.mock('../pendingJoin', () => ({ consumePendingJoin }))
+vi.mock('../pendingJoin', () => ({
+  consumePendingJoin,
+  consumePendingJoinSource,
+}))
 
 // The form's own Clerk behaviour is covered by JoinForm.test.tsx; here the
 // panel's job is which of its three states shows and when it posts.
@@ -64,6 +70,7 @@ const joinResponse = (role: ResidentJoinResponse['role']) => ({
 beforeEach(() => {
   replace.mockReset()
   consumePendingJoin.mockReset().mockReturnValue(false)
+  consumePendingJoinSource.mockReset().mockReturnValue(undefined)
   signedIn = false
   api.mock('POST /v1/resident-join', joinResponse('resident'))
 })
@@ -159,6 +166,25 @@ describe('JoinPanel', () => {
       expect(replace).toHaveBeenCalledWith('/resident/setup/eo-city-council'),
     )
     expect(consumePendingJoin).toHaveBeenCalledWith(OFFICE)
+  })
+
+  // The handshake comes back without `?src=share`, so the source the tab left
+  // with is read back from the marker.
+  it('joins with the shared-link source the tab left with', async () => {
+    signedIn = true
+    consumePendingJoin.mockReturnValue(true)
+    consumePendingJoinSource.mockReturnValue('share')
+    const writes: unknown[] = []
+    api.mock('POST /v1/resident-join', ({ body }) => {
+      writes.push(body)
+      return joinResponse('resident')
+    })
+
+    renderPanel()
+
+    await waitFor(() =>
+      expect(writes).toEqual([{ officeSlug: OFFICE, source: 'share' }]),
+    )
   })
 
   // The marker must survive until Clerk reports a session. Consuming it while

@@ -4,8 +4,9 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useUser } from '@clerk/nextjs'
 import { Alert, Button, CheckIcon, Spinner } from '@styleguide'
+import type { ResidentJoinSource } from '@goodparty_org/contracts'
 import { clientRequest } from 'gpApi/typed-request'
-import { consumePendingJoin } from '../pendingJoin'
+import { consumePendingJoin, consumePendingJoinSource } from '../pendingJoin'
 import { residentSetupPath } from '../paths'
 import JoinForm from './JoinForm'
 import ResidentFrame, { type ResidentFrameOffice } from '../ResidentFrame'
@@ -32,9 +33,11 @@ const SHARED = [
 // A) and says what joining asks for before anything is asked.
 export default function JoinPanel({
   officeSlug,
+  source,
   office,
 }: {
   officeSlug: string
+  source?: ResidentJoinSource
   office: ResidentFrameOffice
 }): React.JSX.Element {
   const router = useRouter()
@@ -48,15 +51,18 @@ export default function JoinPanel({
   // Joining from the form carries the consent the resident ticked there. The
   // Google return and an already signed-in Join carry none, and the address
   // step asks for it instead.
+  const sourceRef = useRef(source)
   const join = useCallback(
     async (consentVersion = consentRef.current) => {
       consentRef.current = consentVersion
+      const joinSource = sourceRef.current
       setError(null)
       setPhase('joining')
       try {
         const { data } = await clientRequest('POST /v1/resident-join', {
           officeSlug,
           ...(consentVersion && { consentVersion }),
+          ...(joinSource && { source: joinSource }),
         })
         // An owner or a team member already has a product account and the POST
         // left their role alone, so they go where their own access lives. A new
@@ -84,6 +90,7 @@ export default function JoinPanel({
     // Back from Clerk's Google handshake in this tab, which is the only thing
     // that can have written this marker.
     if (!consumePendingJoin(officeSlug)) return
+    sourceRef.current = consumePendingJoinSource() ?? sourceRef.current
     ranRef.current = true
     void join()
   }, [isLoaded, isSignedIn, officeSlug, join])
@@ -125,6 +132,7 @@ export default function JoinPanel({
     return (
       <JoinForm
         officeSlug={officeSlug}
+        source={source}
         office={office}
         onBack={() => setPhase('idle')}
         onSignedIn={(consentVersion) => void join(consentVersion)}
