@@ -3,7 +3,7 @@ title: The resident address step refuses an address in another state, and nothin
 status: active
 decided_by: [agent]
 date: 2026-12-25
-code: ['#TBD']
+code: ['#4747']
 scope:
   - packages/gp-api/src/residentJoin/**
   - packages/contracts/src/residentJoin/**

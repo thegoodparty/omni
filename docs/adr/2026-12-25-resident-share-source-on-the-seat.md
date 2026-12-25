@@ -3,7 +3,7 @@ title: A resident's sign-up from a shared link is recorded on their panel seat
 status: active
 decided_by: [agent]
 date: 2026-12-25
-code: ['#TBD']
+code: ['#4747']
 scope:
   - packages/gp-api/src/residentJoin/**
   - packages/gp-api/prisma/schema/civicPanelMembership.prisma
