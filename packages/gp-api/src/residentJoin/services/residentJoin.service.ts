@@ -32,11 +32,22 @@ import { ContactStatusService } from '@/contactInteraction/services/contactStatu
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
 import { isUniqueConstraintError } from '@/prisma/util/prismaErrors.util'
 import { ElectionsService } from '@/elections/services/elections.service'
+import { EmailService } from '@/email/email.service'
+import { JobsService } from '@/jobs/jobs.service'
+import type { JobRun } from '@/jobs/jobs.registry'
 import { FeaturesService } from '@/features/services/features.service'
 import { OrganizationsService } from '@/organizations/services/organizations.service'
 import { getUserFullName } from '@/users/util/users.util'
 import { CLERK_CLIENT_PROVIDER_TOKEN } from '@/vendors/clerk/providers/clerk-client.provider'
 import { clerkCall } from '@/vendors/clerk/util/clerkCall.util'
+import { APP_ROOT } from '@/shared/util/appEnvironment.util'
+import { parsePhoneNumberFromString } from 'libphonenumber-js'
+import {
+  residentWelcomeEmailFrom,
+  residentWelcomeEmailHtml,
+  residentWelcomeEmailSubject,
+  residentWelcomeEmailText,
+} from '../util/residentWelcomeEmail.util'
 
 type ResidentJoinableOffice = {
   organization: Organization
@@ -47,6 +58,12 @@ type ResidentJoinableOffice = {
 // The address half of a resident's onboarding answers. Spelled out rather than
 // returned whole so the row's id, user id and timestamps never cross. Consent
 // is NOT here: it is per panel, and comes off the caller's panel membership.
+const SEAT_SELECT = {
+  consentVersion: true,
+  consentAcceptedAt: true,
+  welcomeEmailSentAt: true,
+} as const
+
 const RESIDENT_PROFILE_SELECT = {
   addressLine1: true,
   addressLine2: true,
@@ -73,6 +90,8 @@ export class ResidentJoinService extends createPrismaBase(
     private readonly organizations: OrganizationsService,
     private readonly contactStatus: ContactStatusService,
     private readonly elections: ElectionsService,
+    private readonly email: EmailService,
+    private readonly jobs: JobsService,
     @Inject(CLERK_CLIENT_PROVIDER_TOKEN)
     private readonly clerkClient: ClerkClient,
   ) {
@@ -341,13 +360,28 @@ export class ResidentJoinService extends createPrismaBase(
               consentVersion: input.consentVersion,
               consentAcceptedAt: new Date(),
             },
-            select: { consentVersion: true, consentAcceptedAt: true },
+            select: SEAT_SELECT,
           })
         : this.model.findUniqueOrThrow({
             where: seatKey,
-            select: { consentVersion: true, consentAcceptedAt: true },
+            select: SEAT_SELECT,
           }),
     ])
+    // The address is the last step a resident must answer, so a seat with
+    // consent, a verified phone and an address has finished setup. The key
+    // keeps a re-save from queueing a second email while one is queued, and
+    // the worker's stamp keeps it from sending twice after that.
+    if (
+      seat.consentAcceptedAt &&
+      user.phoneVerifiedAt &&
+      !seat.welcomeEmailSentAt
+    ) {
+      await this.jobs.send(
+        'residentWelcomeEmail',
+        { civicPanelId: panelId, userId: user.id },
+        { key: `${panelId}:${user.id}` },
+      )
+    }
     return {
       profile: {
         ...profile,
@@ -355,6 +389,62 @@ export class ResidentJoinService extends createPrismaBase(
         consentAcceptedAt: seat.consentAcceptedAt,
       },
     }
+  }
+
+  // The thank-you email, from the `residentWelcomeEmail` job. Sent once per
+  // seat: a seat already stamped sends nothing. The stamp lands after the send,
+  // so an attempt that dies between the two sends one more copy on retry,
+  // which is better than a resident who never hears back. A seat that is gone,
+  // or an office no longer open to sign-up, sends nothing.
+  async sendWelcomeEmail({
+    data: { civicPanelId, userId },
+  }: JobRun<{ civicPanelId: string; userId: number }>): Promise<void> {
+    const seat = await this.model.findUnique({
+      where: { civicPanelId_userId: { civicPanelId, userId } },
+      include: {
+        user: true,
+        civicPanel: {
+          include: { organization: { include: { owner: true } } },
+        },
+      },
+    })
+    if (!seat || seat.welcomeEmailSentAt) return
+    const { user } = seat
+    const { organization } = seat.civicPanel
+    const resolved = await this.resolveJoinableOffice(organization.slug)
+    if (!resolved) return
+    const officialName = getUserFullName(organization.owner)
+    if (!officialName || !user.email) return
+    const district = await this.organizations.getDistrictForOrgSlug(
+      organization.slug,
+    )
+    const place = district?.l2Name
+      ? OrganizationsService.extractCityFromDistrictName(district.l2Name)
+      : null
+    const input = {
+      residentFirstName: user.firstName || null,
+      officialName,
+      officialFirstName: organization.owner.firstName || officialName,
+      officeName: resolved.office.officeName,
+      place,
+      officialAvatarUrl: organization.owner.avatar ?? null,
+      phone: user.phone
+        ? (parsePhoneNumberFromString(user.phone, 'US')?.formatNational() ??
+          null)
+        : null,
+      shareUrl: `${APP_ROOT}/join/${organization.slug}?src=share`,
+    }
+    await this.email.sendEmail({
+      to: user.email,
+      from: residentWelcomeEmailFrom(officialName),
+      subject: residentWelcomeEmailSubject(input.residentFirstName),
+      message: residentWelcomeEmailText(input),
+      html: residentWelcomeEmailHtml(input),
+    })
+    await this.model.update({
+      where: { civicPanelId_userId: { civicPanelId, userId } },
+      data: { welcomeEmailSentAt: new Date() },
+    })
   }
 
   // Copies a phone the resident verified in Clerk onto their account. Clerk
