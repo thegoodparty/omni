@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import userEvent from '@testing-library/user-event'
 import { screen } from '@testing-library/react'
 import type { ResidentProfile } from '@goodparty_org/contracts'
+import type { ResidentFrameOffice } from 'app/join/ResidentFrame'
 import { render } from 'helpers/test-utils/render'
 import { api } from 'helpers/test-utils/api-mocking'
 import ResidentAddressForm from './ResidentAddressForm'
@@ -70,8 +71,8 @@ vi.mock('@shared/AddressAutocomplete', () => ({
 
 const fillAddress = async (user: ReturnType<typeof userEvent.setup>) => {
   await user.type(screen.getByLabelText('Street address'), '12 Elm St')
-  await user.type(screen.getByPlaceholderText('Asheville'), 'Asheville')
-  await user.type(screen.getByPlaceholderText('28801'), '28801')
+  await user.type(screen.getByLabelText('City'), 'Asheville')
+  await user.type(screen.getByLabelText('ZIP'), '28801')
   await user.click(screen.getByRole('combobox'))
   await user.click(screen.getByRole('option', { name: 'NC' }))
 }
@@ -95,14 +96,23 @@ beforeEach(() => {
   })
 })
 
+const OFFICE = {
+  officialName: 'Dana Okafor',
+  officeName: 'City Council',
+  officialAvatarUrl: null,
+  place: 'Asheville',
+}
+
 const renderForm = (
   initialAddress: ResidentProfile | null = null,
   needsConsent = true,
+  office: ResidentFrameOffice = OFFICE,
 ) =>
   render(
     <ResidentAddressForm
       officeSlug="eo-city-council"
-      officeName="City Council"
+      office={office}
+      step={3}
       officialName="Dana Okafor"
       needsConsent={needsConsent}
       initialAddress={initialAddress}
@@ -111,6 +121,24 @@ const renderForm = (
   )
 
 describe('ResidentAddressForm', () => {
+  it('asks where the resident lives, naming the town, as step 3 of 4', () => {
+    renderForm()
+
+    expect(
+      screen.getByRole('heading', { name: 'Where do you live?' }),
+    ).toBeVisible()
+    expect(
+      screen.getByText('We’ll use it to make sure you live in Asheville.'),
+    ).toBeVisible()
+    expect(screen.getByLabelText('Apt or unit (optional)')).toBeVisible()
+    expect(
+      screen.getByRole('progressbar', { name: 'Progress' }),
+    ).toHaveAttribute('aria-valuetext', 'Step 3 of 4')
+    expect(screen.getByTestId('resident-bottom-bar')).toContainElement(
+      screen.getByTestId('resident-address-submit'),
+    )
+  })
+
   it('writes the address and the consent version, then advances to the match step', async () => {
     const user = userEvent.setup()
     const writes: unknown[] = []
@@ -168,17 +196,31 @@ describe('ResidentAddressForm', () => {
     expect(onSaved).toHaveBeenCalledTimes(1)
   })
 
-  it('keeps the submit disabled until the address and the consent are both there', async () => {
+  it('keeps the submit disabled until the address is complete', async () => {
     const user = userEvent.setup()
     renderForm()
 
     expect(screen.getByTestId('resident-address-submit')).toBeDisabled()
 
     await fillAddress(user)
-    expect(screen.getByTestId('resident-address-submit')).toBeDisabled()
-
-    await user.click(screen.getByTestId('resident-consent'))
     expect(screen.getByTestId('resident-address-submit')).toBeEnabled()
+  })
+
+  it('asks for the consent box on submit and saves nothing without it', async () => {
+    const user = userEvent.setup()
+    const writes: unknown[] = []
+    api.mock('PUT /v1/resident-join/profile', ({ body }) => {
+      writes.push(body)
+      return { status: 200, data: { profile: {} as never } }
+    })
+    renderForm()
+
+    await fillAddress(user)
+    await user.click(screen.getByTestId('resident-address-submit'))
+
+    expect(screen.getByText('Check the box to join.')).toBeVisible()
+    expect(writes).toEqual([])
+    expect(onSaved).not.toHaveBeenCalled()
   })
 
   it('says so and stays put when the save fails', async () => {
@@ -214,8 +256,8 @@ describe('ResidentAddressForm', () => {
     renderForm()
 
     await user.type(screen.getByLabelText('Street address'), 'PO Box 12')
-    await user.type(screen.getByPlaceholderText('Asheville'), 'Asheville')
-    await user.type(screen.getByPlaceholderText('28801'), '28801')
+    await user.type(screen.getByLabelText('City'), 'Asheville')
+    await user.type(screen.getByLabelText('ZIP'), '28801')
     await user.click(screen.getByRole('combobox'))
     await user.click(screen.getByRole('option', { name: 'NC' }))
     await user.click(screen.getByTestId('resident-consent'))
@@ -229,7 +271,7 @@ describe('ResidentAddressForm', () => {
 
   // gp-api answers an address it can tell is outside the office with its own
   // error code; the fields stay so a mistyped address can be fixed.
-  it('says the address is outside the area, with the way back', async () => {
+  it('says under the ZIP that the address is outside the town', async () => {
     api.mock('PUT /v1/resident-join/profile', {
       status: 400,
       data: {
@@ -247,13 +289,38 @@ describe('ResidentAddressForm', () => {
     expect(
       await screen.findByTestId('resident-address-outside'),
     ).toHaveTextContent(
-      'Dana Okafor’s updates are for people who live in the area. Check your address, or go back to Dana Okafor’s page.',
+      'Dana Okafor’s updates are for Asheville residents. Check your ZIP code.',
     )
-    expect(
-      screen.getByRole('link', { name: 'go back to Dana Okafor’s page' }),
-    ).toHaveAttribute('href', '/join/eo-city-council')
+    expect(screen.getByLabelText('ZIP')).toHaveAttribute(
+      'aria-describedby',
+      'resident-address-outside',
+    )
     expect(screen.getByLabelText('Street address')).toHaveValue('12 Elm St')
     expect(onSaved).not.toHaveBeenCalled()
+  })
+
+  it('falls back to plain words when the office names no town', async () => {
+    api.mock('PUT /v1/resident-join/profile', {
+      status: 400,
+      data: {
+        message: 'This address is outside the office',
+        errorCode: 'RESIDENT_ADDRESS_OUTSIDE_AREA',
+      } as never,
+    })
+    const user = userEvent.setup()
+    renderForm(null, false, { ...OFFICE, place: null })
+
+    expect(
+      screen.getByText('We’ll use it to make sure you live in the area.'),
+    ).toBeVisible()
+    await fillAddress(user)
+    await user.click(screen.getByTestId('resident-address-submit'))
+
+    expect(
+      await screen.findByTestId('resident-address-outside'),
+    ).toHaveTextContent(
+      'Dana Okafor’s updates are for people who live in the area. Check your ZIP code.',
+    )
   })
 
   // A resident who joined a second office already gave their address to the
@@ -279,9 +346,8 @@ describe('ResidentAddressForm', () => {
     })
 
     expect(screen.getByLabelText('Street address')).toHaveValue('12 Elm St')
-    expect(screen.getByPlaceholderText('Asheville')).toHaveValue('Asheville')
+    expect(screen.getByLabelText('City')).toHaveValue('Asheville')
     expect(screen.getByTestId('resident-consent')).not.toBeChecked()
-    expect(screen.getByTestId('resident-address-submit')).toBeDisabled()
 
     await user.click(screen.getByTestId('resident-consent'))
     await user.click(screen.getByTestId('resident-address-submit'))
@@ -329,5 +395,39 @@ describe('ResidentAddressForm, from a Places suggestion', () => {
         googlePlaceId: 'place-1',
       }),
     ])
+  })
+
+  it('locks the city and ZIP after a pick, and opens them with the state to fix', async () => {
+    const user = userEvent.setup()
+    renderForm()
+
+    expect(screen.getByRole('combobox')).toBeVisible()
+    await user.click(screen.getByTestId('pick-place'))
+
+    expect(screen.getByLabelText('City')).toBeDisabled()
+    expect(screen.getByLabelText('City')).toHaveValue('Asheville')
+    expect(screen.getByLabelText('ZIP')).toBeDisabled()
+    expect(screen.getByLabelText('ZIP')).toHaveValue('28801')
+    expect(screen.queryByRole('combobox')).toBeNull()
+
+    await user.click(screen.getByTestId('resident-address-unlock'))
+
+    expect(screen.getByLabelText('City')).toBeEnabled()
+    expect(screen.getByLabelText('ZIP')).toBeEnabled()
+    expect(screen.getByRole('combobox')).toBeVisible()
+    expect(screen.queryByTestId('resident-address-unlock')).toBeNull()
+  })
+
+  it('opens the city and ZIP again when the street is retyped after a pick', async () => {
+    const user = userEvent.setup()
+    renderForm()
+
+    await user.click(screen.getByTestId('pick-place'))
+    expect(screen.getByLabelText('ZIP')).toBeDisabled()
+
+    await user.type(screen.getByLabelText('Street address'), 'x')
+
+    expect(screen.getByLabelText('City')).toBeEnabled()
+    expect(screen.getByLabelText('ZIP')).toBeEnabled()
   })
 })

@@ -103,10 +103,15 @@ describe('the resident thank-you email', () => {
     )
     expect(email.subject).toBe('Thanks for joining, Tom')
     expect(email.message).toContain('Hi Tom,')
-    expect(email.message).toContain('I’ll text (555) 555-0100')
+    expect(email.message).toContain(
+      'About once a month, I’ll ask for your input on what matters to you',
+    )
     expect(email.message).toContain('To leave, reply STOP to any text.')
     expect(email.message).toContain(`/join/${slug}?src=share`)
-    expect(email.html).toContain('Share with neighbors')
+    expect(email.html).toContain('Share with a neighbor')
+    expect(email.html).toContain(
+      'Help me hear from more voices in our community',
+    )
     expect(email.html).toContain('https://assets.goodparty.org/test/carla.jpg')
     expect((await seatOf(panelId)).welcomeEmailSentAt).not.toBeNull()
   })
@@ -134,7 +139,9 @@ describe('the resident thank-you email', () => {
     expect((await seatOf(panelId)).welcomeEmailSentAt).toBeNull()
   })
 
-  it('goes out without the town when the district read fails', async () => {
+  // The town only flavours the sign-up copy, so a failed district read must
+  // not close the office or hold the email.
+  it('goes out when the district read fails', async () => {
     const send = spyEmail()
     const district = vi
       .spyOn(service.app.get(OrganizationsService), 'getDistrictForOrgSlug')
@@ -146,9 +153,7 @@ describe('the resident thank-you email', () => {
     await service.jobs.settle()
 
     expect(send).toHaveBeenCalledTimes(1)
-    expect(send.mock.calls[0]![0].message).toContain(
-      'I want to hear what matters to you.',
-    )
+    expect(send.mock.calls[0]![0].message).toContain('Hi Tom,')
     expect((await seatOf(panelId)).welcomeEmailSentAt).not.toBeNull()
   })
 

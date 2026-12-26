@@ -1,6 +1,6 @@
 ---
 title: The resident address step refuses an address in another state, and nothing finer
-status: active
+status: superseded
 decided_by: [agent]
 date: 2026-12-25
 code: ['#4747']
@@ -9,7 +9,7 @@ scope:
   - packages/contracts/src/residentJoin/**
   - packages/gp-webapp/app/resident/setup/**
 supersedes: []
-superseded_by:
+superseded_by: 2026-12-25-resident-address-outside-the-office-by-zip
 ---
 
 # The resident address step refuses an address in another state, and nothing finer

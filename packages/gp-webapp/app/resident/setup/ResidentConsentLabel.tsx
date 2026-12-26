@@ -1,8 +1,9 @@
 import Link from 'next/link'
+import { getMarketingUrl } from 'helpers/linkhelper'
 import { residentConsentCopy } from './consentCopy'
 
-// The consent words, with the Terms link inside them. The join form and the
-// address step both render this, so a resident agrees to the same words
+// The consent words, with the Terms and Privacy links inside them. Every step
+// that asks for consent renders this, so a resident agrees to the same words
 // whichever step asks.
 export default function ResidentConsentLabel({
   officialName,
@@ -15,6 +16,14 @@ export default function ResidentConsentLabel({
       {copy.before}
       <Link href="/terms-of-service" target="_blank" className="underline">
         {copy.terms}
+      </Link>
+      {copy.and}
+      <Link
+        href={getMarketingUrl('/privacy')}
+        target="_blank"
+        className="underline"
+      >
+        {copy.privacy}
       </Link>
       {copy.after}
     </span>

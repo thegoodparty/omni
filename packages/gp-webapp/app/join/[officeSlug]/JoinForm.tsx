@@ -1,12 +1,9 @@
 'use client'
 
 import { type FormEvent, type ReactNode, useEffect, useState } from 'react'
-import Link from 'next/link'
 import { useSignUp } from '@clerk/nextjs/legacy'
 import {
-  Alert,
   Button,
-  Checkbox,
   Input,
   InputOTP,
   InputOTPGroup,
@@ -15,10 +12,11 @@ import {
 } from '@styleguide'
 import { GoogleIcon } from 'app/sign-up/GoogleIcon'
 import { RESIDENT_CONSENT_VERSION } from 'app/resident/setup/consentCopy'
-import ResidentConsentLabel from 'app/resident/setup/ResidentConsentLabel'
+import ResidentConsentBox from 'app/resident/setup/ResidentConsentBox'
 import type { ResidentJoinSource } from '@goodparty_org/contracts'
 import { markPendingJoin } from '../pendingJoin'
 import { joinPath } from '../paths'
+import { RESIDENT_SETUP_TOTAL_STEPS } from '../residentSteps'
 import ResidentFrame, { type ResidentFrameOffice } from '../ResidentFrame'
 
 const RESEND_SECONDS = 30
@@ -37,9 +35,9 @@ const codeOf = (error: unknown): string | undefined =>
 const codeErrorMessage = (error: unknown): string => {
   switch (codeOf(error)) {
     case 'form_code_incorrect':
-      return 'That code isn’t right. Check the email and try again.'
+      return 'That code didn’t work. Check it or send a new one.'
     case 'verification_expired':
-      return 'That code has expired. Send a new one.'
+      return 'That code expired. Send a new one.'
     case 'verification_failed':
     case 'too_many_requests':
       return 'Too many tries. Send a new code and try again.'
@@ -51,10 +49,10 @@ const codeErrorMessage = (error: unknown): string => {
 const formErrorMessage = (error: unknown): string => {
   switch (codeOf(error)) {
     case 'form_identifier_exists':
-      return 'That email already has an account.'
+      return 'This email is already signed up.'
     case 'form_param_format_invalid':
     case 'form_param_nil':
-      return 'Enter a valid email.'
+      return INVALID_EMAIL
     default:
       return 'We couldn’t send a code. Try again.'
   }
@@ -64,6 +62,9 @@ const formErrorMessage = (error: unknown): string => {
 // instance still requires one, because candidates sign in with theirs, so the
 // sign-up sends a long random one nobody will ever type.
 const hiddenPassword = () => `${crypto.randomUUID()}Aa1!`
+
+const INVALID_EMAIL =
+  'That email doesn’t look right. Use one like name@example.com.'
 
 const isEmail = (value: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)
 
@@ -95,10 +96,11 @@ const Field = ({
 
 // A resident's sign-up for one office: who they are and their consent, then
 // the code we email them, each on its own screen. The office slug arrives
-// validated (the page resolved the office before rendering this), and every
-// way out of the form — the email code, a Google sign-up, or the sign-in link
-// for an email that already has an account — comes back to this same page under
-// this same slug. Nothing here reads a redirect out of the URL.
+// validated (the page resolved the office before rendering this), and both
+// ways out of the form — the email code or a Google sign-up — come back to
+// this same page under this same slug. Nothing here reads a redirect out of
+// the URL. There is no sign-in: a resident hears from the office by text and
+// leaves by replying STOP, so nobody needs to come back.
 //
 // The form never navigates to a join URL of its own: an account that completes
 // reports `onSignedIn` with the consent version the resident agreed to, and the
@@ -119,7 +121,7 @@ export default function JoinForm({
   officeSlug: string
   source?: ResidentJoinSource
   office: ResidentFrameOffice
-  onBack: () => void
+  onBack?: () => void
   onSignedIn: (consentVersion: string) => void
 }): React.JSX.Element {
   const clerk = useSignUp()
@@ -135,13 +137,7 @@ export default function JoinForm({
   const [resendIn, setResendIn] = useState(0)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  // Whether the failure was "this email already has an account", the one case
-  // where the fix is a link instead of a retry.
-  const [needsSignIn, setNeedsSignIn] = useState(false)
-
-  const signInHref = `/login?redirect_url=${encodeURIComponent(
-    joinPath(officeSlug),
-  )}`
+  const place = office.place ?? 'our community'
 
   useEffect(() => {
     window.scrollTo(0, 0)
@@ -167,13 +163,12 @@ export default function JoinForm({
     const errors: FieldErrors = {}
     if (!firstName.trim()) errors.firstName = 'Enter your first name.'
     if (!lastName.trim()) errors.lastName = 'Enter your last name.'
-    if (!isEmail(email.trim())) errors.email = 'Enter a valid email.'
+    if (!isEmail(email.trim())) errors.email = INVALID_EMAIL
     if (!agreed) errors.consent = 'Check the box to join.'
     setFieldErrors(errors)
     if (Object.keys(errors).length > 0) return
 
     setError(null)
-    setNeedsSignIn(false)
     setSubmitting(true)
     try {
       const attempt = await clerk.signUp.create({
@@ -192,21 +187,21 @@ export default function JoinForm({
       setCode('')
       setScreen('code')
     } catch (err) {
-      setNeedsSignIn(codeOf(err) === 'form_identifier_exists')
-      setError(formErrorMessage(err))
+      const message = formErrorMessage(err)
+      if (message === INVALID_EMAIL) setFieldErrors({ email: message })
+      else setError(message)
     } finally {
       setSubmitting(false)
     }
   }
 
-  const handleVerify = async (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault()
-    if (!clerk.isLoaded || submitting || code.length < 6) return
+  const verify = async (value: string) => {
+    if (!clerk.isLoaded || submitting || value.length < 6) return
     setError(null)
     setSubmitting(true)
     try {
       const attempt = await clerk.signUp.attemptEmailAddressVerification({
-        code,
+        code: value,
       })
       if (attempt.status === 'complete') {
         await clerk.setActive({ session: attempt.createdSessionId })
@@ -219,6 +214,11 @@ export default function JoinForm({
     } finally {
       setSubmitting(false)
     }
+  }
+
+  const handleVerify = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    void verify(code)
   }
 
   const handleResend = async () => {
@@ -254,6 +254,8 @@ export default function JoinForm({
     return (
       <ResidentFrame
         office={office}
+        header="slim"
+        step={{ current: 1, total: RESIDENT_SETUP_TOTAL_STEPS }}
         onBack={
           submitting
             ? undefined
@@ -284,7 +286,7 @@ export default function JoinForm({
         >
           <div className="flex flex-col gap-2">
             <h1 className="text-2xl font-semibold text-foreground">
-              What code did we email you?
+              What&rsquo;s the code we emailed you?
             </h1>
             <p className="text-sm text-muted-foreground">
               We sent a 6-digit code to{' '}
@@ -295,21 +297,35 @@ export default function JoinForm({
             </p>
           </div>
 
-          <InputOTP
-            maxLength={6}
-            value={code}
-            onChange={setCode}
-            containerClassName="justify-center"
-            data-testid="join-otp-input"
-          >
-            <InputOTPGroup className="gap-2">
-              {[0, 1, 2, 3, 4, 5].map((i) => (
-                <InputOTPSlot key={i} index={i} />
-              ))}
-            </InputOTPGroup>
-          </InputOTP>
-
-          {error && <Alert variant="destructive">{error}</Alert>}
+          <div className="flex flex-col gap-2">
+            <InputOTP
+              maxLength={6}
+              value={code}
+              onChange={(value) => {
+                setCode(value)
+                setError(null)
+                // The sixth digit checks the code: nobody has to find Verify.
+                if (value.length === 6) void verify(value)
+              }}
+              containerClassName="justify-center"
+              aria-invalid={error ? true : undefined}
+              data-testid="join-otp-input"
+            >
+              <InputOTPGroup className="gap-2">
+                {[0, 1, 2, 3, 4, 5].map((i) => (
+                  <InputOTPSlot key={i} index={i} />
+                ))}
+              </InputOTPGroup>
+            </InputOTP>
+            {error && (
+              <p
+                className="text-center text-sm text-destructive"
+                data-testid="join-code-error"
+              >
+                {error}
+              </p>
+            )}
+          </div>
 
           <div className="flex items-center justify-between gap-4">
             {resendIn > 0 ? (
@@ -374,10 +390,11 @@ export default function JoinForm({
       >
         <div className="flex flex-col gap-2">
           <h1 className="text-2xl font-semibold text-foreground">
-            How can I reach you?
+            Will you help me make {place} better?
           </h1>
           <p className="text-sm text-muted-foreground">
-            I send a short update about once a month.
+            About once a month, I&rsquo;ll ask for your input so your views
+            shape what I work on.
           </p>
         </div>
 
@@ -447,53 +464,23 @@ export default function JoinForm({
           />
         </Field>
 
-        <div className="flex flex-col gap-1.5">
-          <div className="flex w-full items-start gap-2">
-            <Checkbox
-              id="join-consent"
-              checked={agreed}
-              onCheckedChange={(checked) => setAgreed(checked === true)}
-              aria-invalid={fieldErrors.consent ? true : undefined}
-              aria-describedby={
-                fieldErrors.consent ? 'join-consent-error' : undefined
-              }
-              className="mt-1"
-              data-testid="join-terms"
-            />
-            <Label htmlFor="join-consent" variant="secondary">
-              <ResidentConsentLabel officialName={officialName} />
-            </Label>
-          </div>
-          {fieldErrors.consent && (
-            <p id="join-consent-error" className="text-sm text-destructive">
-              {fieldErrors.consent}
-            </p>
-          )}
-        </div>
+        <ResidentConsentBox
+          id="join-consent"
+          officialName={officialName}
+          checked={agreed}
+          onCheckedChange={setAgreed}
+          error={fieldErrors.consent}
+          testId="join-terms"
+        />
 
         {error && (
-          <Alert variant="destructive">
+          <p className="text-sm text-destructive" data-testid="join-error">
             {error}
-            {needsSignIn && (
-              <>
-                {' '}
-                <Link href={signInHref} className="underline">
-                  Sign in instead
-                </Link>
-              </>
-            )}
-          </Alert>
+          </p>
         )}
 
         {/* Clerk Smart CAPTCHA / bot-protection mounts here for the custom flow. */}
         <div id="clerk-captcha" />
-
-        <p className="text-center text-sm text-muted-foreground">
-          Already joined?{' '}
-          <Link href={signInHref} className="text-primary underline">
-            Sign in
-          </Link>
-        </p>
       </form>
     </ResidentFrame>
   )

@@ -54,7 +54,7 @@ const PANEL_INVITE_MESSAGE =
 // The consent version the address step posts. Mirrors
 // `app/resident/setup/consentCopy.ts`'s RESIDENT_CONSENT_VERSION, which the e2e
 // workspace cannot import (its tsconfig has no Next runtime or `app/` alias).
-export const RESIDENT_CONSENT_VERSION = 'placeholder-v2'
+export const RESIDENT_CONSENT_VERSION = 'placeholder-v3'
 
 export type PanelOfficial = {
   user: TestUser['user']
@@ -257,8 +257,8 @@ export const verifyResidentPhone = async (
     await expect(prompt).toBeHidden({ timeout: 30_000 })
     await expect(codeInput).toBeVisible({ timeout: 30_000 })
   }
+  // The sixth digit checks the code on its own; there is no Verify to press.
   await codeInput.fill(CLERK_TEST_PHONE_OTP_CODE)
-  await page.getByTestId('resident-phone-verify').click()
   return phone
 }
 

@@ -227,4 +227,19 @@ export class VoterQueryService {
         ),
     })
   }
+
+  async hasZipInDistrict(
+    districtId: string,
+    dataset: PeopleDataset,
+    zip: string,
+    options: { signal?: AbortSignal } = {},
+  ): Promise<boolean> {
+    return this.readLog.measure({
+      op: 'zip-in-district',
+      districtId,
+      dataset,
+      read: () =>
+        this.databricks.hasZipInDistrict(districtId, dataset, zip, options),
+    })
+  }
 }

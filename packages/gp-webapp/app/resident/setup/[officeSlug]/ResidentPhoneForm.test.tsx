@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { screen, waitFor } from '@testing-library/react'
 import { render } from 'helpers/test-utils/render'
 import { api } from 'helpers/test-utils/api-mocking'
+import { RESIDENT_CONSENT_VERSION } from '../consentCopy'
 import ResidentPhoneForm from './ResidentPhoneForm'
 
 const {
@@ -85,14 +86,38 @@ beforeEach(() => {
   })
 })
 
-const renderForm = () =>
+const OFFICE = {
+  officialName: 'Dana Okafor',
+  officeName: 'City Council',
+  officialAvatarUrl: null,
+  place: 'Fayetteville',
+}
+
+const renderForm = (needsConsent = false) =>
   render(
     <ResidentPhoneForm
       officeSlug="eo-city-council"
-      officeName="City Council"
+      office={OFFICE}
+      step={2}
+      needsConsent={needsConsent}
       onVerified={onVerified}
     />,
   )
+
+const joinResponse = {
+  status: 200 as const,
+  data: {
+    office: {
+      officeSlug: 'eo-city-council',
+      officeName: 'City Council',
+      officialName: 'Dana Okafor',
+      officialAvatarUrl: null,
+      place: 'Fayetteville',
+    },
+    role: 'resident' as const,
+    alreadyMember: true,
+  },
+}
 
 const sendCode = async (user: ReturnType<typeof userEvent.setup>) => {
   await user.type(screen.getByPlaceholderText('(555) 555-0100'), '5551234567')
@@ -138,7 +163,7 @@ describe('ResidentPhoneForm', () => {
     expect(
       await screen.findByTestId('resident-phone-send-failed'),
     ).toHaveTextContent(
-      'Couldn’t send the code. Check your connection and try again.',
+      'We couldn’t send the code. Check your connection and try again.',
     )
     expect(screen.queryByTestId('resident-phone-otp-input')).toBeNull()
 
@@ -151,9 +176,9 @@ describe('ResidentPhoneForm', () => {
     )
   })
 
-  // Clerk's own words would name a column; a resident can fix this by signing
-  // in to the account that has the number, or by using another one.
-  it('says the number is on another account, with a way to sign in', async () => {
+  // Clerk's own words would name a column; a resident can fix this by using
+  // another number. There is no resident sign-in to send them to.
+  it('says the number is already signed up, with no sign-in link', async () => {
     const user = userEvent.setup()
     createPhoneNumber.mockRejectedValue({
       errors: [{ code: 'form_identifier_exists' }],
@@ -165,12 +190,9 @@ describe('ResidentPhoneForm', () => {
 
     const message = await screen.findByTestId('resident-phone-in-use')
     expect(message).toHaveTextContent(
-      'This number is on another GoodParty account. Sign in or use a different number.',
+      'This number is already signed up. Try a different number.',
     )
-    expect(screen.getByRole('link', { name: 'Sign in' })).toHaveAttribute(
-      'href',
-      '/login',
-    )
+    expect(screen.queryByRole('link', { name: /sign in/i })).toBeNull()
   })
 
   it('asks the question and sends the code in E.164', async () => {
@@ -181,10 +203,22 @@ describe('ResidentPhoneForm', () => {
       screen.getByRole('heading', { name: 'What’s your mobile number?' }),
     ).toBeInTheDocument()
     expect(
-      screen.getByText('We’ll text you a code to confirm it’s yours.'),
+      screen.getByText('We’ll text you a code to make sure it’s yours.'),
     ).toBeInTheDocument()
+    expect(
+      screen.getByRole('progressbar', { name: 'Progress' }),
+    ).toHaveAttribute('aria-valuetext', 'Step 2 of 4')
+    expect(screen.getByTestId('resident-bottom-bar')).toContainElement(
+      screen.getByTestId('resident-phone-send'),
+    )
 
     await sendCode(user)
+
+    expect(
+      screen.getByRole('heading', { name: 'What’s the code we texted you?' }),
+    ).toBeInTheDocument()
+    expect(screen.getByText('(555) 123-4567')).toBeInTheDocument()
+    expect(screen.getByText('Resend code in 0:30')).toBeInTheDocument()
 
     expect(createPhoneNumber).toHaveBeenCalledWith({
       phoneNumber: '+15551234567',
@@ -195,8 +229,6 @@ describe('ResidentPhoneForm', () => {
   it('asks for a full number instead of sending a short one', async () => {
     const user = userEvent.setup()
     renderForm()
-
-    expect(screen.getByTestId('resident-phone-send')).toBeDisabled()
 
     await user.type(screen.getByPlaceholderText('(555) 555-0100'), '555123')
     await user.click(screen.getByTestId('resident-phone-send'))
@@ -226,11 +258,12 @@ describe('ResidentPhoneForm', () => {
     await sendCode(user)
 
     expect(screen.getByTestId('resident-phone-verify')).toBeDisabled()
+    // The sixth digit checks the code on its own: no Verify press.
     await user.type(screen.getByTestId('resident-phone-otp-input'), '123456')
-    expect(screen.getByTestId('resident-phone-verify')).toBeEnabled()
-    await user.click(screen.getByTestId('resident-phone-verify'))
 
-    await waitFor(() => expect(onVerified).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(onVerified).toHaveBeenCalledWith(false))
+    expect(onVerified).toHaveBeenCalledTimes(1)
+    expect(attemptVerification).toHaveBeenCalledTimes(1)
     expect(attemptVerification).toHaveBeenCalledWith({ code: '123456' })
     expect(update).toHaveBeenCalledWith({ primaryPhoneNumberId: 'phone_1' })
     expect(bodies).toEqual([{ officeSlug: 'eo-city-council' }])
@@ -258,10 +291,9 @@ describe('ResidentPhoneForm', () => {
     await sendCode(user)
 
     await user.type(screen.getByTestId('resident-phone-otp-input'), '123456')
-    await user.click(screen.getByTestId('resident-phone-verify'))
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'That code isn’t right. Check the text and try again.',
+      'That code didn’t work. Check it or send a new one.',
     )
     expect(update).not.toHaveBeenCalled()
     expect(onVerified).not.toHaveBeenCalled()
@@ -274,7 +306,6 @@ describe('ResidentPhoneForm', () => {
     await sendCode(user)
 
     await user.type(screen.getByTestId('resident-phone-otp-input'), '123456')
-    await user.click(screen.getByTestId('resident-phone-verify'))
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'We couldn’t check that code. Try again.',
@@ -289,7 +320,6 @@ describe('ResidentPhoneForm', () => {
     await sendCode(user)
 
     await user.type(screen.getByTestId('resident-phone-otp-input'), '123456')
-    await user.click(screen.getByTestId('resident-phone-verify'))
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'We couldn’t save your number. Try again.',
@@ -306,7 +336,6 @@ describe('ResidentPhoneForm', () => {
     await sendCode(user)
 
     await user.type(screen.getByTestId('resident-phone-otp-input'), '123456')
-    await user.click(screen.getByTestId('resident-phone-verify'))
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'We couldn’t save your number. Try again.',
     )
@@ -334,5 +363,48 @@ describe('ResidentPhoneForm', () => {
       expect(screen.getByTestId('resident-phone-form')).toBeInTheDocument(),
     )
     expect(destroy).toHaveBeenCalledTimes(1)
+  })
+
+  // A resident who came in through Google never saw the consent box on the
+  // join form, so this step asks for it and stamps it once the number is
+  // verified.
+  it('asks for consent when it is owed, and sends nothing without it', async () => {
+    const user = userEvent.setup()
+    renderForm(true)
+
+    expect(screen.getByTestId('resident-consent')).toBeInTheDocument()
+    await user.type(screen.getByPlaceholderText('(555) 555-0100'), '5551234567')
+    await user.click(screen.getByTestId('resident-phone-send'))
+
+    expect(await screen.findByText('Check the box to join.')).toBeVisible()
+    expect(createPhoneNumber).not.toHaveBeenCalled()
+  })
+
+  it('stamps the consent on the seat once the number verifies', async () => {
+    const user = userEvent.setup()
+    const joins: unknown[] = []
+    api.mock('POST /v1/resident-join', ({ body }) => {
+      joins.push(body)
+      return joinResponse
+    })
+    renderForm(true)
+
+    await user.click(screen.getByTestId('resident-consent'))
+    await sendCode(user)
+    await user.type(screen.getByTestId('resident-phone-otp-input'), '123456')
+
+    await waitFor(() => expect(onVerified).toHaveBeenCalledWith(true))
+    expect(joins).toEqual([
+      {
+        officeSlug: 'eo-city-council',
+        consentVersion: RESIDENT_CONSENT_VERSION,
+      },
+    ])
+  })
+
+  it('shows no consent box when consent was already given', () => {
+    renderForm()
+
+    expect(screen.queryByTestId('resident-consent')).toBeNull()
   })
 })

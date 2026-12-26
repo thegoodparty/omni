@@ -30,6 +30,8 @@ import {
   User,
 } from '../../generated/prisma'
 import { ContactStatusService } from '@/contactInteraction/services/contactStatus.service'
+import { ContactsService } from '@/contacts/services/contacts.service'
+import { VoterQueryService } from '@/peopleDb/services/voterQuery.service'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
 import { isUniqueConstraintError } from '@/prisma/util/prismaErrors.util'
 import { ElectionsService } from '@/elections/services/elections.service'
@@ -42,13 +44,16 @@ import { getUserFullName } from '@/users/util/users.util'
 import { CLERK_CLIENT_PROVIDER_TOKEN } from '@/vendors/clerk/providers/clerk-client.provider'
 import { clerkCall } from '@/vendors/clerk/util/clerkCall.util'
 import { APP_ROOT } from '@/shared/util/appEnvironment.util'
-import { parsePhoneNumberFromString } from 'libphonenumber-js'
 import {
   residentWelcomeEmailFrom,
   residentWelcomeEmailHtml,
   residentWelcomeEmailSubject,
   residentWelcomeEmailText,
 } from '../util/residentWelcomeEmail.util'
+
+// The resident is waiting on the address step, and the match read that follows
+// has its own budget, so the ZIP check gets less than the match does.
+const ZIP_CHECK_BUDGET_MS = 10_000
 
 type ResidentJoinableOffice = {
   organization: Organization
@@ -93,6 +98,8 @@ export class ResidentJoinService extends createPrismaBase(
     private readonly elections: ElectionsService,
     private readonly email: EmailService,
     private readonly jobs: JobsService,
+    private readonly contacts: ContactsService,
+    private readonly voterQuery: VoterQueryService,
     @Inject(CLERK_CLIENT_PROVIDER_TOKEN)
     private readonly clerkClient: ClerkClient,
   ) {
@@ -292,6 +299,42 @@ export class ResidentJoinService extends createPrismaBase(
     }
   }
 
+  // Whether anyone in the office's district lives in this ZIP. `null` is
+  // "cannot tell" (no district yet, a failed or slow read), and the address
+  // saves: a system error never holds a resident out.
+  private async zipInDistrict(
+    organization: Organization,
+    zip: string,
+  ): Promise<boolean | null> {
+    const abort = new AbortController()
+    let timer: NodeJS.Timeout | undefined
+    const outOfTime = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), ZIP_CHECK_BUDGET_MS)
+    })
+    const read = this.contacts
+      .resolveEligibleDistrict(organization)
+      .then(({ districtId, dataset }) =>
+        this.voterQuery.hasZipInDistrict(districtId, dataset, zip.slice(0, 5), {
+          signal: abort.signal,
+        }),
+      )
+      .catch((err: Error) => {
+        if (!abort.signal.aborted) {
+          this.logger.warn(
+            { err, organizationSlug: organization.slug },
+            'resident ZIP check failed; the address saves unchecked',
+          )
+        }
+        return null
+      })
+    const result = await Promise.race([read, outOfTime])
+    clearTimeout(timer)
+    if (result === null && !abort.signal.aborted) {
+      abort.abort()
+    }
+    return result
+  }
+
   // Upsert, so the address step can be revisited without a second row, and
   // every write re-checks the gate: an office that closed since the resident
   // joined stops accepting new answers. The address is written once per
@@ -318,6 +361,12 @@ export class ResidentJoinService extends createPrismaBase(
       /^[A-Z]{2}$/.test(officeState) &&
       officeState !== input.state
     ) {
+      throw new BadRequestException({
+        message: 'This address is outside the office',
+        errorCode: RESIDENT_ADDRESS_OUTSIDE_AREA_ERROR_CODE,
+      })
+    }
+    if ((await this.zipInDistrict(organization, input.zip)) === false) {
       throw new BadRequestException({
         message: 'This address is outside the office',
         errorCode: RESIDENT_ADDRESS_OUTSIDE_AREA_ERROR_CODE,
@@ -416,35 +465,12 @@ export class ResidentJoinService extends createPrismaBase(
     if (!resolved) return
     const officialName = getUserFullName(organization.owner)
     if (!officialName || !user.email) return
-    let place: string | null = null
-    try {
-      const district = await this.organizations.getDistrictForOrgSlug(
-        organization.slug,
-      )
-      const city = district?.l2Name
-        ? OrganizationsService.extractCityFromDistrictName(district.l2Name)
-        : null
-      place = city ? cityNameCase(city) : null
-    } catch (err) {
-      // The place only flavours the copy; a failed district read must not
-      // hold the email back or spend its attempts.
-      this.logger.warn({
-        err,
-        organizationSlug: organization.slug,
-        msg: 'Resident welcome email place did not resolve; sending without it',
-      })
-    }
     const input = {
       residentFirstName: user.firstName || null,
       officialName,
       officialFirstName: organization.owner.firstName || officialName,
       officeName: resolved.office.officeName,
-      place,
       officialAvatarUrl: organization.owner.avatar ?? null,
-      phone: user.phone
-        ? (parsePhoneNumberFromString(user.phone, 'US')?.formatNational() ??
-          null)
-        : null,
       shareUrl: `${APP_ROOT}/join/${organization.slug}?src=share`,
     }
     await this.email.sendEmail({
@@ -761,7 +787,32 @@ export class ResidentJoinService extends createPrismaBase(
         officeName,
         officialName: getUserFullName(organization.owner) || null,
         officialAvatarUrl: organization.owner.avatar ?? null,
+        place: await this.resolvePlace(organization),
       },
+    }
+  }
+
+  // The town the office serves, for copy like "make Maplewood better". It
+  // only flavours the copy, so a failed district read is no town rather than
+  // a closed office or a held email.
+  private async resolvePlace(
+    organization: Organization,
+  ): Promise<string | null> {
+    try {
+      const district = await this.organizations.getDistrictForOrgSlug(
+        organization.slug,
+      )
+      const city = district?.l2Name
+        ? OrganizationsService.extractCityFromDistrictName(district.l2Name)
+        : null
+      return city ? cityNameCase(city) : null
+    } catch (err) {
+      this.logger.warn({
+        err,
+        organizationSlug: organization.slug,
+        msg: 'Resident sign-up place did not resolve; copy goes without it',
+      })
+      return null
     }
   }
 }

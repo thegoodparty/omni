@@ -115,6 +115,7 @@ import {
 } from './districtCensusSql.util'
 import {
   buildContactUploadMatchSql,
+  buildZipInDistrictSql,
   mapContactUploadMatchRows,
   type ContactUploadMatchCandidateRow,
   type ContactUploadMatchInputRow,
@@ -1023,6 +1024,20 @@ export class DatabricksVoterService {
       options,
     )
     return mapContactUploadMatchRows(result)
+  }
+
+  async hasZipInDistrict(
+    districtId: string,
+    dataset: PeopleDataset,
+    zip: string,
+    options: { signal?: AbortSignal } = {},
+  ): Promise<boolean> {
+    const district = await this.resolveDistrict(districtId, dataset)
+    const { rows } = await this.run(
+      buildZipInDistrictSql({ district, zip }),
+      options,
+    )
+    return rows.length > 0
   }
 
   private async run(

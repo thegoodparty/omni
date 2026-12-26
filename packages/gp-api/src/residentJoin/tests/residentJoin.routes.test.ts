@@ -8,6 +8,8 @@ import {
 } from '../../generated/prisma'
 import { ElectionsService } from '@/elections/services/elections.service'
 import { FeaturesService } from '@/features/services/features.service'
+import { ContactsService } from '@/contacts/services/contacts.service'
+import { VoterQueryService } from '@/peopleDb/services/voterQuery.service'
 import { ResidentJoinService } from '../services/residentJoin.service'
 import {
   RESIDENT_ADDRESS_OUTSIDE_AREA_ERROR_CODE,
@@ -151,6 +153,7 @@ describe('GET /v1/resident-join', () => {
       officeName: 'City Council',
       officialName: 'Dana Okafor',
       officialAvatarUrl: 'https://assets.goodparty.org/test/dana.jpg',
+      place: null,
     })
     expect(flag).toHaveBeenCalledWith({
       user: ownerId,
@@ -899,14 +902,16 @@ describe('PUT /v1/resident-join/profile', () => {
       where: { slug: seeded.slug },
       data: { overrideDistrictId: randomUUID() },
     })
-    // Once, so the test service's own stub answers every later read.
+    // The office's town reads the same district, so every read in the test
+    // answers this, and the test service's own stub is back after it.
     const getDistrict = vi.spyOn(
       service.app.get(ElectionsService),
       'getDistrict',
     )
-    if (state instanceof Error) getDistrict.mockRejectedValueOnce(state)
+    onTestFinished(() => getDistrict.mockRestore())
+    if (state instanceof Error) getDistrict.mockRejectedValue(state)
     else
-      getDistrict.mockResolvedValueOnce({
+      getDistrict.mockResolvedValue({
         id: randomUUID(),
         state,
         L2DistrictType: 'City',
@@ -941,6 +946,64 @@ describe('PUT /v1/resident-join/profile', () => {
   // the address step by a system error.
   it('saves the address when the office state cannot be read', async () => {
     const { slug } = await inState(new Error('election db down'))
+
+    const res = await writeProfile(slug)
+
+    expect(res.status).toBe(200)
+  })
+
+  // The ZIP check reads the warehouse, so these pin the district and what the
+  // read answers for it.
+  const zipAnswers = (answer: boolean | Error) => {
+    vi.spyOn(
+      service.app.get(ContactsService),
+      'resolveEligibleDistrict',
+    ).mockResolvedValue({
+      districtId: 'district-1',
+      dataset: { base: 'voters' },
+    })
+    const read = vi.spyOn(
+      service.app.get(VoterQueryService),
+      'hasZipInDistrict',
+    )
+    if (answer instanceof Error) read.mockRejectedValue(answer)
+    else read.mockResolvedValue(answer)
+    return read
+  }
+
+  it('refuses a ZIP nobody in the district lives in', async () => {
+    const { slug } = await asResident()
+    const read = zipAnswers(false)
+
+    const res = await writeProfile(slug, { zip: '28801-1234' })
+
+    expect(res.status).toBe(400)
+    expect(res.data.errorCode).toBe(RESIDENT_ADDRESS_OUTSIDE_AREA_ERROR_CODE)
+    expect(read).toHaveBeenCalledWith(
+      'district-1',
+      { base: 'voters' },
+      '28801',
+      expect.anything(),
+    )
+    expect(
+      await service.prisma.residentProfile.findUnique({
+        where: { userId: service.user.id },
+      }),
+    ).toBeNull()
+  })
+
+  it('saves an address whose ZIP is in the district', async () => {
+    const { slug } = await asResident()
+    zipAnswers(true)
+
+    const res = await writeProfile(slug)
+
+    expect(res.status).toBe(200)
+  })
+
+  it('saves the address when the ZIP check fails', async () => {
+    const { slug } = await asResident()
+    zipAnswers(new Error('warehouse down'))
 
     const res = await writeProfile(slug)
 

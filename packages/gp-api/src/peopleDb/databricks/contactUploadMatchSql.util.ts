@@ -174,6 +174,25 @@ export const buildContactUploadMatchSql = (args: {
   return { sql, params: bag.params }
 }
 
+// Whether anyone in the district's L2 people lives in this ZIP: the resident
+// sign-up's outside-the-area check. Reads the plain people table for the same
+// reason the match does, and returns at most one row.
+export const buildZipInDistrictSql = (args: {
+  district: DbxDistrict
+  zip: string
+}): DbxStatement => {
+  const bag = createBag()
+  const scope = buildScopeSql(bag, {
+    district: args.district,
+    filters: EMPTY_FILTERS,
+  })
+  const sql =
+    `SELECT 1 FROM ${peopleTable(args.district.dataset)} v ${scope}` +
+    ` AND left(${col('Residence_Addresses_Zip')}, 5) = ${bag.bind(args.zip)}` +
+    ` LIMIT 1`
+  return { sql, params: bag.params }
+}
+
 export const mapContactUploadMatchRows = (
   rows: Array<Array<string | null>>,
 ): ContactUploadMatchCandidateRow[] =>
