@@ -4,6 +4,7 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { ManagedCivicPanelStatus } from '../../generated/prisma'
 import { EmailService } from '@/email/email.service'
 import { FeaturesService } from '@/features/services/features.service'
+import { OrganizationsService } from '@/organizations/services/organizations.service'
 
 const service = useTestService({ jobs: true })
 
@@ -131,6 +132,24 @@ describe('the resident thank-you email', () => {
 
     expect(send).not.toHaveBeenCalled()
     expect((await seatOf(panelId)).welcomeEmailSentAt).toBeNull()
+  })
+
+  it('goes out without the town when the district read fails', async () => {
+    const send = spyEmail()
+    const district = vi
+      .spyOn(service.app.get(OrganizationsService), 'getDistrictForOrgSlug')
+      .mockRejectedValue(new Error('District not found'))
+    onTestFinished(() => district.mockRestore())
+    const { slug, panelId } = await seedResident()
+
+    expect((await saveAddress(slug)).status).toBe(200)
+    await service.jobs.settle()
+
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(send.mock.calls[0]![0].message).toContain(
+      'I want to hear what matters to you.',
+    )
+    expect((await seatOf(panelId)).welcomeEmailSentAt).not.toBeNull()
   })
 
   // A failed send never holds the resident: the address is saved, and the

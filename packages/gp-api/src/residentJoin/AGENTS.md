@@ -116,6 +116,8 @@ source: 'resident_signup' })` for the minted person id, called from
   `CivicPanelMembership.welcomeEmailSentAt`; a stamped seat sends nothing. The
   stamp lands after the send, so a crash between them can send one more copy.
   A failed send retries and dead-letters; it never fails the address save.
+  The town in the copy is optional: a district read that fails sends the
+  email without it rather than retrying.
   Copy: `util/residentWelcomeEmail.util.ts`. ADR
   `2026-12-25-resident-thank-you-email-from-a-job.md`.
 - **`PUT profile` upserts** the address on `User`. With a `consentVersion` it

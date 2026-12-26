@@ -18,6 +18,7 @@ import {
   type ResidentProfileLookupResponse,
   type ResidentProfileUpsertResponse,
   type ResidentProfileWriteRequest,
+  cityNameCase,
 } from '@goodparty_org/contracts'
 import {
   CivicPanelStatus,
@@ -415,12 +416,24 @@ export class ResidentJoinService extends createPrismaBase(
     if (!resolved) return
     const officialName = getUserFullName(organization.owner)
     if (!officialName || !user.email) return
-    const district = await this.organizations.getDistrictForOrgSlug(
-      organization.slug,
-    )
-    const place = district?.l2Name
-      ? OrganizationsService.extractCityFromDistrictName(district.l2Name)
-      : null
+    let place: string | null = null
+    try {
+      const district = await this.organizations.getDistrictForOrgSlug(
+        organization.slug,
+      )
+      const city = district?.l2Name
+        ? OrganizationsService.extractCityFromDistrictName(district.l2Name)
+        : null
+      place = city ? cityNameCase(city) : null
+    } catch (err) {
+      // The place only flavours the copy; a failed district read must not
+      // hold the email back or spend its attempts.
+      this.logger.warn({
+        err,
+        organizationSlug: organization.slug,
+        msg: 'Resident welcome email place did not resolve; sending without it',
+      })
+    }
     const input = {
       residentFirstName: user.firstName || null,
       officialName,
