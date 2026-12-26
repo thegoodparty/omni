@@ -20,18 +20,14 @@ export type ResidentWelcomeEmailInput = {
   officialName: string
   officialFirstName: string
   officeName: string | null
-  // The office's place ("Maplewood"), when its district names one.
-  place: string | null
   officialAvatarUrl: string | null
-  // National format, e.g. (555) 555-0100.
-  phone: string | null
   shareUrl: string
 }
 
-const thanksLine = (place: string | null): string =>
-  place
-    ? `Thanks for joining my updates. I want to hear what matters to you and how we can make ${place} better.`
-    : 'Thanks for joining my updates. I want to hear what matters to you.'
+const THANKS_LINE =
+  'Thanks for joining. About once a month, I’ll ask for your input on what matters to you, so your views shape what I work on.'
+
+const SHARE_LABEL = 'Share with a neighbor'
 
 export const residentWelcomeEmailFrom = (officialName: string): string =>
   `"${displayName(officialName)} via GoodParty.org" <noreply@goodparty.org>`
@@ -53,9 +49,6 @@ export const residentWelcomeEmailHtml = (
   const greeting = input.residentFirstName
     ? `Hi ${escapeHtml(input.residentFirstName)},`
     : 'Hi,'
-  const cadence = input.phone
-    ? `About once a month, I’ll text ${escapeHtml(input.phone)} with a short question. Your answers help me decide what to work on.`
-    : 'About once a month, I’ll text you a short question. Your answers help me decide what to work on.'
   const avatar = input.officialAvatarUrl
     ? `<img src="${escapeHtml(input.officialAvatarUrl)}" alt="${official}" width="48" height="48" style="width: 48px; height: 48px; border-radius: 24px; display: block;" />`
     : ''
@@ -80,15 +73,14 @@ export const residentWelcomeEmailHtml = (
     <tr>
       <td>
         ${paragraph(greeting)}
-        ${paragraph(escapeHtml(thanksLine(input.place)))}
-        ${paragraph(cadence)}
+        ${paragraph(THANKS_LINE)}
         ${paragraph('To leave, reply STOP to any text.')}
         ${paragraph(escapeHtml(input.officialFirstName))}
       </td>
     </tr>
     <tr>
       <td style="padding: 8px 0 24px;">
-        <a href="${escapeHtml(input.shareUrl)}" style="display: inline-block; padding: 12px 24px; background: #1e63ec; color: #ffffff; font-size: 16px; font-family: Arial, sans-serif; border-radius: 999px; text-decoration: none;">Share with neighbors</a>
+        <a href="${escapeHtml(input.shareUrl)}" style="display: inline-block; padding: 12px 24px; background: #1e63ec; color: #ffffff; font-size: 16px; font-family: Arial, sans-serif; border-radius: 999px; text-decoration: none;">${SHARE_LABEL}</a>
       </td>
     </tr>
     <tr>
@@ -105,12 +97,9 @@ export const residentWelcomeEmailText = (
 ): string =>
   [
     input.residentFirstName ? `Hi ${input.residentFirstName},` : 'Hi,',
-    thanksLine(input.place),
-    input.phone
-      ? `About once a month, I’ll text ${input.phone} with a short question. Your answers help me decide what to work on.`
-      : 'About once a month, I’ll text you a short question. Your answers help me decide what to work on.',
+    THANKS_LINE,
     'To leave, reply STOP to any text.',
     input.officialFirstName,
-    `Share with neighbors: ${input.shareUrl}`,
+    `${SHARE_LABEL}: ${input.shareUrl}`,
     `Sent by GoodParty.org for ${input.officialName}. You got this because you joined ${input.officialName}’s updates.`,
   ].join('\n\n')
