@@ -95,7 +95,7 @@ export default function ResidentDone({
 
       <Card className="gap-2 p-6" data-testid="resident-done-note">
         <p className="text-base leading-6 text-base-foreground">
-          {`Thanks for joining${user?.firstName ? `, ${user.firstName}` : ''}. I want to hear what matters on your block.`}
+          {`Thanks for joining${user?.firstName ? `, ${user.firstName}` : ''}. I want to hear what matters to you.`}
         </p>
         <p className="text-sm leading-5 font-medium text-base-foreground">
           {officialName}

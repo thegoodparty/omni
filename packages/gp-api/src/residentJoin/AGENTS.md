@@ -109,6 +109,17 @@ source: 'resident_signup' })` for the minted person id, called from
   read never holds a resident. Only the state is checked; a city or county
   line needs a geocode this module does not run. ADR
   `2026-12-25-resident-address-outside-the-office.md`.
+- **Finishing setup sends one thank-you email per seat.** When `PUT profile`
+  saves an address on a seat with consent, for a caller with a verified phone,
+  it queues the `residentWelcomeEmail` job (keyed by seat).
+  `sendWelcomeEmail` sends it in the official's name and stamps
+  `CivicPanelMembership.welcomeEmailSentAt`; a stamped seat sends nothing. The
+  stamp lands after the send, so a crash between them can send one more copy.
+  A failed send retries and dead-letters; it never fails the address save.
+  The town in the copy is optional: a district read that fails sends the
+  email without it rather than retrying.
+  Copy: `util/residentWelcomeEmail.util.ts`. ADR
+  `2026-12-25-resident-thank-you-email-from-a-job.md`.
 - **`PUT profile` upserts** the address on `User`. With a `consentVersion` it
   stamps `consentAcceptedAt: new Date()` server-side on the caller's panel seat
   for that office; without one it keeps the seat's consent and refuses (400) a

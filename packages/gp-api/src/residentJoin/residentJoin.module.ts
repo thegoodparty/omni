@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common'
 import { ContactInteractionModule } from '@/contactInteraction/contactInteraction.module'
 import { ContactsModule } from '@/contacts/contacts.module'
 import { ElectionsModule } from '@/elections/elections.module'
+import { EmailModule } from '@/email/email.module'
 import { FeaturesModule } from '@/features/features.module'
 import { OrganizationsModule } from '@/organizations/organizations.module'
 import { PeopleQueryModule } from '@/peopleDb/peopleQuery.module'
@@ -29,6 +30,8 @@ import { ResidentMatchService } from './services/residentMatch.service'
     // The address step reads the office's state to refuse an address in
     // another one.
     ElectionsModule,
+    // The thank-you email once setup is done.
+    EmailModule,
   ],
   controllers: [ResidentJoinController],
   providers: [
