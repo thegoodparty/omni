@@ -1,3 +1,4 @@
+// Preview-deployment smoke check: no-op comment change to exercise the preview stack and E2E.
 import './configrc'
 import { HttpAdapterHost, NestFactory } from '@nestjs/core'
 import {
