@@ -91,8 +91,9 @@ source: 'resident_signup' })` for the minted person id, called from
   `2026-12-23-resident-consent-on-the-join-form.md`). `POST` takes an optional
   `consentVersion` and stamps it, with a server-side time, on the new seat, or
   on an existing seat that has none; a seat that already holds consent keeps
-  it. A Google sign-up or an already signed-in Join sends none, and the address
-  step asks instead. `GET profile` returns this office's `consentAcceptedAt`
+  it. A Google sign-up sends none, so the phone step asks and posts `POST`
+  again with the version once the number is verified; the address step asks
+  only if consent is still missing. `GET profile` returns this office's `consentAcceptedAt`
   at the top level too, so the page knows consent is given before any address
   is saved.
 - **A join from a shared link is recorded on the seat.** `POST` takes an
@@ -100,15 +101,17 @@ source: 'resident_signup' })` for the minted person id, called from
   `/join/<slug>?src=share`) and writes it to `CivicPanelMembership.joinSource`
   on a NEW seat only; null is the official's own link. ADR
   `2026-12-25-resident-share-source-on-the-seat.md`.
-- **`PUT profile` refuses a P.O. box and an address in another state.** The
-  contract rejects a P.O. box line (`isPoBoxLine`). The service reads the
-  office's state (the org's `overrideDistrictId` district, else its position)
-  and answers 400 with `RESIDENT_ADDRESS_OUTSIDE_AREA` when the address's
-  state differs, saving nothing. A state it cannot read, or one that is not a
-  2-letter code, is "cannot tell" and the address saves: a failed election
-  read never holds a resident. Only the state is checked; a city or county
-  line needs a geocode this module does not run. ADR
-  `2026-12-25-resident-address-outside-the-office.md`.
+- **`PUT profile` refuses a P.O. box and an address outside the office.**
+  The contract rejects a P.O. box line (`isPoBoxLine`). The service answers
+  400 with `RESIDENT_ADDRESS_OUTSIDE_AREA` and saves nothing when the
+  address's state differs from the office's (the org's `overrideDistrictId`
+  district, else its position), or when nobody in the office's district
+  lives in the address's ZIP (`VoterQueryService.hasZipInDistrict`, one
+  warehouse read with a 10s budget). A state it cannot read, a state that is
+  not a 2-letter code, a district it cannot resolve, or a ZIP read that fails
+  or runs out of time is "cannot tell" and the address saves: a system error
+  never holds a resident. ADR
+  `2026-12-25-resident-address-outside-the-office-by-zip.md`.
 - **Finishing setup sends one thank-you email per seat.** When `PUT profile`
   saves an address on a seat with consent, for a caller with a verified phone,
   it queues the `residentWelcomeEmail` job (keyed by seat).
@@ -116,8 +119,8 @@ source: 'resident_signup' })` for the minted person id, called from
   `CivicPanelMembership.welcomeEmailSentAt`; a stamped seat sends nothing. The
   stamp lands after the send, so a crash between them can send one more copy.
   A failed send retries and dead-letters; it never fails the address save.
-  The town in the copy is optional: a district read that fails sends the
-  email without it rather than retrying.
+  The email names no town or number, so a failed district read never holds
+  it.
   Copy: `util/residentWelcomeEmail.util.ts`. ADR
   `2026-12-25-resident-thank-you-email-from-a-job.md`.
 - **`PUT profile` upserts** the address on `User`. With a `consentVersion` it
@@ -255,11 +258,16 @@ xxx-xxxx`) because the statement compares `VoterTelephones_CellPhoneFormatted`
   exemption (`residentOnlyOfficeSlug`).
 
 The page and its copy live in gp-webapp (`app/join/` is the one public
-landing page; the onboarding is one page with a `SETUP_STEPS` stepper —
-phone-verification, then address-and-consent, then the match — followed by a
-thank-you screen with a summary and "Share with neighbors", and the shell is
-under `app/resident/`); the product map entry is gp-api's
-`product-knowledge/productMap.ts`.
+landing page, which is the sign-up form itself; its email code is step 1 of a
+four-step bar, and the onboarding page holds steps 2 to 4 — the phone, then
+the address, then the match — followed by a thank-you screen with confetti
+and "Share with a neighbor"; the shell is under `app/resident/`); the product
+map entry is gp-api's `product-knowledge/productMap.ts`.
+
+The office response carries `place`, the town the office serves (from its
+district's L2 name, as the email used to read it), for copy like "Will you
+help me make Maplewood better?". A district read that fails is `null`, never
+a closed office.
 
 The match step shows any candidate the read offers, with "Yes, that’s me" and
 "That’s not me". A "yes" on a candidate that is not `confirmable` writes
@@ -272,11 +280,15 @@ screen. The steps fire
 
 The join form asks for name, email and consent, then emails a code on a screen
 of its own. Residents never see a password: the sign-up sends Clerk a long
-random one, because the instance requires one for candidates.
+random one, because the instance requires one for candidates. There is no
+resident sign-in: residents hear from the office by text and leave by
+replying STOP, so nobody needs to come back.
 
 Every resident page renders inside `ResidentFrame` (`app/join/ResidentFrame.tsx`):
-the official's photo, name and office in the header, and a bottom bar with the
-step's actions and "Powered by GoodParty.org". `officialAvatarUrl` on the office
+the official's photo (with a GoodParty heart), name and office in a gradient
+band (full on the first screen, slim on the steps, none on the thank-you
+screen), and a bottom bar with the step's actions and "Powered by
+GoodParty.org". `officialAvatarUrl` on the office
 and panel responses is the owner's `User.avatar`, or null for initials.
 `/join/*` and `/resident/*` load no third-party scripts (ADR
 `2026-12-22-resident-pages-load-no-marketing-trackers.md`).

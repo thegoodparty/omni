@@ -109,6 +109,9 @@ describe('the resident thank-you email', () => {
     expect(email.message).toContain('To leave, reply STOP to any text.')
     expect(email.message).toContain(`/join/${slug}?src=share`)
     expect(email.html).toContain('Share with a neighbor')
+    expect(email.html).toContain(
+      'Help me hear from more voices in our community',
+    )
     expect(email.html).toContain('https://assets.goodparty.org/test/carla.jpg')
     expect((await seatOf(panelId)).welcomeEmailSentAt).not.toBeNull()
   })

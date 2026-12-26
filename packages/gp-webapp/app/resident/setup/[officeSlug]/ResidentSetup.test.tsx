@@ -25,17 +25,44 @@ vi.mock('@clerk/nextjs', () => ({
 }))
 
 // The phone step drives Clerk's phone resources; the flow under test is the
-// step model, so the step is stubbed to its one callback.
+// step model, so the step is stubbed to the props the page hands it and its
+// one callback.
 vi.mock('./ResidentPhoneForm', () => ({
-  default: ({ onVerified }: { onVerified: () => void }) => (
-    <button
-      type="button"
-      data-testid="stub-phone-verified"
-      onClick={onVerified}
-    >
-      stub phone
-    </button>
+  default: ({
+    step,
+    needsConsent,
+    onVerified,
+  }: {
+    step: number
+    needsConsent: boolean
+    onVerified: (consentGiven: boolean) => void
+  }) => (
+    <div>
+      <p data-testid="stub-phone-props">
+        step {step}, consent {needsConsent ? 'owed' : 'given'}
+      </p>
+      <button
+        type="button"
+        data-testid="stub-phone-verified"
+        onClick={() => onVerified(false)}
+      >
+        stub phone
+      </button>
+      <button
+        type="button"
+        data-testid="stub-phone-verified-with-consent"
+        onClick={() => onVerified(true)}
+      >
+        stub phone with consent
+      </button>
+    </div>
   ),
+}))
+
+// The thank-you screen pours confetti through matter-js, which jsdom cannot
+// draw; under reduced motion it pours none.
+vi.mock('app/serve/onboarding/warmWelcome/Reveal', () => ({
+  prefersReducedMotion: () => true,
 }))
 
 // The stepper scrolls the window back to the top on every step change, which
@@ -98,8 +125,8 @@ beforeEach(() => {
 
 const fillAddress = async (user: ReturnType<typeof userEvent.setup>) => {
   await user.type(screen.getByLabelText('Street address'), '12 Elm St')
-  await user.type(screen.getByPlaceholderText('Asheville'), 'Asheville')
-  await user.type(screen.getByPlaceholderText('28801'), '28801')
+  await user.type(screen.getByLabelText('City'), 'Asheville')
+  await user.type(screen.getByLabelText('ZIP'), '28801')
   await user.click(screen.getByRole('combobox'))
   await user.click(screen.getByRole('option', { name: 'NC' }))
 }
@@ -108,6 +135,7 @@ const FRAME = {
   officialName: 'Dana Okafor',
   officeName: 'City Council',
   officialAvatarUrl: null,
+  place: 'Asheville',
 }
 
 const renderSetup = (initialStep: 1 | 2 | 3 = 1) =>
@@ -136,29 +164,30 @@ describe('ResidentSetup', () => {
     })
     renderSetup()
 
-    expect(screen.getByRole('progressbar')).toHaveAttribute(
-      'aria-valuenow',
-      '1',
-    )
-    expect(screen.getByRole('progressbar')).toHaveAttribute(
-      'aria-valuetext',
-      'Step 1 of 3',
+    // The join page's email code was step 1, so the phone is step 2 of 4.
+    expect(screen.getByTestId('stub-phone-props')).toHaveTextContent(
+      'step 2, consent owed',
     )
     await user.click(screen.getByTestId('stub-phone-verified'))
 
-    // The address is step two of the same page, not a new URL.
+    // The address is the next step of the same page, not a new URL.
+    expect(screen.getByRole('progressbar')).toHaveAttribute(
+      'aria-valuetext',
+      'Step 3 of 4',
+    )
     await fillAddress(user)
     await user.click(screen.getByTestId('resident-consent'))
     await user.click(screen.getByTestId('resident-address-submit'))
 
-    // The match is step three of the same page, not a new URL.
+    // The match is the last step of the same page, not a new URL.
     expect(await screen.findByText('Jane Doe')).toBeInTheDocument()
+    expect(screen.getByText('12 Elm St, Asheville 28801')).toBeInTheDocument()
     expect(
       screen.getByRole('heading', { name: 'Is this you?' }),
     ).toBeInTheDocument()
     expect(screen.getByRole('progressbar')).toHaveAttribute(
-      'aria-valuenow',
-      '3',
+      'aria-valuetext',
+      'Step 4 of 4',
     )
     expect(writes).toEqual([
       expect.objectContaining({
@@ -183,17 +212,12 @@ describe('ResidentSetup', () => {
     })
     await user.click(screen.getByTestId('resident-match-confirm'))
 
-    // The thank-you screen asks nothing, so the step bar is gone, and it shows
-    // what the resident gave: Clerk's name, email and phone, and the address.
+    // The thank-you screen asks nothing, so the step bar and header are gone.
     expect(
-      await screen.findByRole('heading', { name: 'You’re signed up' }),
+      await screen.findByRole('heading', { name: 'Thanks for joining, Jane' }),
     ).toBeInTheDocument()
     expect(screen.queryByRole('progressbar')).toBeNull()
-    const summary = screen.getByTestId('resident-done-summary')
-    expect(summary).toHaveTextContent('Jane Doe')
-    expect(summary).toHaveTextContent('jane@example.com')
-    expect(summary).toHaveTextContent('(555) 555-0100')
-    expect(summary).toHaveTextContent('12 Elm St, Asheville, NC 28801')
+    expect(screen.queryByTestId('resident-official')).toBeNull()
 
     const viewed = trackEvent.mock.calls
       .filter(([name]) => name === 'Civic Panel - Sign-up Step Viewed')
@@ -283,8 +307,8 @@ describe('ResidentSetup', () => {
 
     expect(await screen.findByText('Jane Doe')).toBeInTheDocument()
     expect(screen.getByRole('progressbar')).toHaveAttribute(
-      'aria-valuenow',
-      '3',
+      'aria-valuetext',
+      'Step 4 of 4',
     )
     expect(screen.queryByTestId('resident-address-form')).toBeNull()
   })
@@ -303,7 +327,29 @@ describe('ResidentSetup', () => {
     expect(await screen.findByTestId('resident-address-form')).toBeVisible()
     expect(screen.getByRole('progressbar')).toHaveAttribute(
       'aria-valuetext',
-      'Step 2 of 3',
+      'Step 3 of 4',
     )
+    expect(screen.getByTestId('resident-consent')).toBeInTheDocument()
+  })
+
+  // Consent given on the phone step is not asked for again on the address.
+  it('skips the address step’s consent box once the phone step took consent', async () => {
+    const user = userEvent.setup()
+    renderSetup()
+
+    await user.click(screen.getByTestId('stub-phone-verified-with-consent'))
+
+    expect(await screen.findByTestId('resident-address-form')).toBeVisible()
+    expect(screen.queryByTestId('resident-consent')).toBeNull()
+  })
+
+  it('goes back from the match to the address', async () => {
+    const user = userEvent.setup()
+    renderSetup(3)
+    await screen.findByText('Jane Doe')
+
+    await user.click(screen.getByTestId('resident-back'))
+
+    expect(await screen.findByTestId('resident-address-form')).toBeVisible()
   })
 })

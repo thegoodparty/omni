@@ -299,13 +299,6 @@ export class ResidentJoinService extends createPrismaBase(
     }
   }
 
-  // Upsert, so the address step can be revisited without a second row, and
-  // every write re-checks the gate: an office that closed since the resident
-  // joined stops accepting new answers. The address is written once per
-  // resident, because it is a fact about the person. The consent is stamped on
-  // THIS panel's membership, because it is an agreement with this panel: the
-  // timestamp comes from here, never from the caller, and re-saving the address
-  // for one office never touches another panel's consent.
   // Whether anyone in the office's district lives in this ZIP. `null` is
   // "cannot tell" (no district yet, a failed or slow read), and the address
   // saves: a system error never holds a resident out.
@@ -342,6 +335,13 @@ export class ResidentJoinService extends createPrismaBase(
     return result
   }
 
+  // Upsert, so the address step can be revisited without a second row, and
+  // every write re-checks the gate: an office that closed since the resident
+  // joined stops accepting new answers. The address is written once per
+  // resident, because it is a fact about the person. The consent is stamped on
+  // THIS panel's membership, because it is an agreement with this panel: the
+  // timestamp comes from here, never from the caller, and re-saving the address
+  // for one office never touches another panel's consent.
   async saveProfile(
     input: ResidentProfileWriteRequest,
     user: User,

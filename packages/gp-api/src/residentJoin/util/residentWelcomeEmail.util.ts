@@ -27,6 +27,11 @@ export type ResidentWelcomeEmailInput = {
 const THANKS_LINE =
   'Thanks for joining. About once a month, I’ll ask for your input on what matters to you, so your views shape what I work on.'
 
+const SHARE_HEADING = 'Help me hear from more voices in our community'
+
+const SHARE_LINE =
+  'Know a neighbor who cares about our community? Send them this link so they can join too.'
+
 const SHARE_LABEL = 'Share with a neighbor'
 
 export const residentWelcomeEmailFrom = (officialName: string): string =>
@@ -79,7 +84,9 @@ export const residentWelcomeEmailHtml = (
       </td>
     </tr>
     <tr>
-      <td style="padding: 8px 0 24px;">
+      <td style="padding: 8px 0 24px; border-top: 1px solid #d1d8df;">
+        <div style="padding-top: 16px; font-size: 16px; line-height: 24px; font-family: Arial, sans-serif; font-weight: bold; color: #0a0a0a;">${SHARE_HEADING}</div>
+        <div style="margin-bottom: 16px; font-size: 14px; line-height: 20px; font-family: Arial, sans-serif; color: #70757a;">${SHARE_LINE}</div>
         <a href="${escapeHtml(input.shareUrl)}" style="display: inline-block; padding: 12px 24px; background: #1e63ec; color: #ffffff; font-size: 16px; font-family: Arial, sans-serif; border-radius: 999px; text-decoration: none;">${SHARE_LABEL}</a>
       </td>
     </tr>
@@ -100,6 +107,7 @@ export const residentWelcomeEmailText = (
     THANKS_LINE,
     'To leave, reply STOP to any text.',
     input.officialFirstName,
-    `${SHARE_LABEL}: ${input.shareUrl}`,
+    SHARE_HEADING,
+    `${SHARE_LINE} ${input.shareUrl}`,
     `Sent by GoodParty.org for ${input.officialName}. You got this because you joined ${input.officialName}’s updates.`,
   ].join('\n\n')
