@@ -3,7 +3,7 @@ title: The resident thank-you email is a pg-boss job, sent once per panel seat
 status: active
 decided_by: [agent]
 date: 2026-12-25
-code: ['#TBD']
+code: ['#4748']
 scope:
   - packages/gp-api/src/residentJoin/**
   - packages/gp-api/prisma/schema/civicPanelMembership.prisma
