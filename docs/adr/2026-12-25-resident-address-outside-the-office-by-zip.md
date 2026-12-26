@@ -3,7 +3,7 @@ title: The resident address step also refuses a ZIP nobody in the district lives
 status: active
 decided_by: [vickiechiang]
 date: 2026-12-25
-code: ['#TBD']
+code: ['#4749']
 scope:
   - packages/gp-api/src/residentJoin/**
   - packages/gp-api/src/peopleDb/**
