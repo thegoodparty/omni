@@ -35,6 +35,7 @@ import {
   sendTextDeliverySlackMessage,
 } from '../util/textDeliverySlack.util'
 import { OutreachTextDeliveryService } from './outreachTextDelivery.service'
+import { OutreachTextHandoffService } from './outreachTextHandoff.service'
 import { OutreachTextSendFundingService } from './outreachTextSendFunding.service'
 
 const service = useTestService()
@@ -1190,6 +1191,10 @@ describe('OutreachTextDeliveryService', () => {
         sendAt: approvedAt,
         recipientCsvKey: `Some/${outreach.id}-2.csv`,
       })
+      await service.app.get(OutreachTextHandoffService).markOverdue(approvedAt)
+      const [firstAfter, expansionAfter] = await handoffRows(outreach.id)
+      expect(firstAfter?.needsHumanAt).not.toBeNull()
+      expect(expansionAfter?.needsHumanAt).toBeNull()
     })
 
     it('keeps one row when the same job is delivered twice', async () => {

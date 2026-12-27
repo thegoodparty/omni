@@ -124,13 +124,14 @@ describe('OutreachTextHandoffService.markOverdue', () => {
     expect(slackMessage).not.toHaveBeenCalled()
   })
 
-  it('leaves an api row with no replies past the cut-off unflagged and uncounted', async () => {
+  it('leaves a sent api row unflagged and uncounted', async () => {
     const counter = vi.mocked(recordManagedPanelHandoffAlarm)
     const { row } = await handoff({
       handler: OutreachHandoffHandler.api,
       mode: 'shadow',
-      apiStep: OutreachHandoffApiStep.checked,
-      apiCampaignId: 'campaign-1',
+      apiStep: OutreachHandoffApiStep.sent,
+      apiCampaignId: 'campaign-sent',
+      sentAt: SEND_AT,
     })
 
     counter.mockClear()
@@ -140,7 +141,52 @@ describe('OutreachTextHandoffService.markOverdue', () => {
     expect(after.status).toBe(OutreachHandoffStatus.queued)
     expect(after.needsHumanAt).toBeNull()
     expect(after.needsHumanReason).toBeNull()
+    expect(after.apiStep).toBe(OutreachHandoffApiStep.sent)
+    expect(counter).toHaveBeenCalledWith('needs_human', 0)
+    expect(slackMessage).not.toHaveBeenCalled()
+  })
+
+  it('flags an api row still short of sent, the never-sent backstop', async () => {
+    const counter = vi.mocked(recordManagedPanelHandoffAlarm)
+    const { outreach, row } = await handoff({
+      handler: OutreachHandoffHandler.api,
+      mode: 'shadow',
+      apiStep: OutreachHandoffApiStep.checked,
+      apiCampaignId: 'campaign-1',
+    })
+    const now = minutesPastCutoff(30)
+
+    counter.mockClear()
+    expect(await handoffs().markOverdue(now)).toEqual([outreach.id])
+
+    const after = await reload(row.id)
+    expect(after.status).toBe(OutreachHandoffStatus.queued)
+    expect(after.needsHumanAt).toEqual(now)
+    expect(after.needsHumanReason).toBe('overdue')
     expect(after.apiStep).toBe(OutreachHandoffApiStep.checked)
+    expect(counter).toHaveBeenCalledWith('needs_human', 1)
+    expect(slackMessage).toHaveBeenCalledTimes(1)
+  })
+
+  it('clears a stale overdue flag on a sent api row instead of counting it', async () => {
+    const counter = vi.mocked(recordManagedPanelHandoffAlarm)
+    const flaggedAt = minutesPastCutoff(1)
+    const { row } = await handoff({
+      handler: OutreachHandoffHandler.api,
+      mode: 'shadow',
+      apiStep: OutreachHandoffApiStep.sent,
+      apiCampaignId: 'campaign-stale',
+      sentAt: SEND_AT,
+      needsHumanAt: flaggedAt,
+      needsHumanReason: 'overdue',
+    })
+
+    counter.mockClear()
+    expect(await handoffs().markOverdue(minutesPastCutoff(30))).toEqual([])
+
+    const after = await reload(row.id)
+    expect(after.needsHumanAt).toBeNull()
+    expect(after.needsHumanReason).toBeNull()
     expect(counter).toHaveBeenCalledWith('needs_human', 0)
     expect(slackMessage).not.toHaveBeenCalled()
   })

@@ -568,7 +568,8 @@ export class S2wPanelWaveSweepService extends createPrismaBase(
   // checked, ready or sending to sent: read the campaign until its initial
   // send begins. Only reads. A campaign still a draft, ready, scheduled by a
   // person in the UI, or evaluating a partial send is watched again next
-  // run; one never sent is flagged by the hand-off overdue sweep.
+  // run; one never sent (still short of `sent`) is flagged by the hand-off
+  // overdue sweep.
   watchSend: StepHandler = async (row) => {
     const campaign = await this.campaigns.get(requireCampaignId(row))
     if (SEND_BEGUN_STATUSES.has(campaign.status)) {
