@@ -15,9 +15,12 @@ import {
 import { recordManagedPanelHandoffAlarm } from '../observability/managedPanelHandoff.metrics'
 
 export const HANDOFF_OVERDUE_REASON = 'overdue'
-// gp-api never hears that a wave was scheduled, only that its replies landed.
-// So the only overdue signal is no replies by the end of the 48-hour reply
-// window plus a few hours for the swarm to export and upload them.
+// Agent hand-offs do not run through gp-api's Scale to Win sweep, so gp-api
+// never hears that a wave was scheduled, only that its replies landed. The
+// only overdue signal for them is no replies by the end of the 48-hour reply
+// window plus a few hours for the swarm to export and upload them. API rows
+// record their own build and send progress and flag real failures with their
+// own reason, so they never belong in this overdue sweep.
 const OVERDUE_AFTER_SEND_HOURS = 48 + 6
 const NON_PANEL_ALARM_DAYS = 7
 
@@ -49,16 +52,15 @@ export class OutreachTextHandoffService extends createPrismaBase(
   }
 
   /**
-   * Flags to a person every agent or api row with no replies well past its
-   * reply window, and counts the rows that need one. Returns the outreach ids
-   * flagged.
+   * Flags to a person every agent row with no replies well past its reply
+   * window, and counts the rows that need one. Returns the outreach ids
+   * flagged. API rows are excluded: they have no swarm export and gp-api
+   * tracks their progress itself.
    */
   async markOverdue(now: Date): Promise<number[]> {
     const due = await this.model.findMany({
       where: {
-        handler: {
-          in: [OutreachHandoffHandler.agent, OutreachHandoffHandler.api],
-        },
+        handler: OutreachHandoffHandler.agent,
         status: OutreachHandoffStatus.queued,
         needsHumanAt: null,
         sendAt: { lte: subHours(now, OVERDUE_AFTER_SEND_HOURS) },
