@@ -7,6 +7,12 @@ describe('cityFromDistrictName', () => {
     ['City of Kyle', 'Kyle'],
     ['Pocatello City (Est.)', 'Pocatello'],
     ['Dubuque City Ward 3', 'Dubuque'],
+    ['Flint City Ward 3 (Est.)', 'Flint'],
+    ['Alvin City Cncl D', 'Alvin'],
+    ['Phoenix City Cncl 8', 'Phoenix'],
+    ['New York City Cncl Dist 25 (Est.)', 'New York'],
+    ['Council Bluffs City', 'Council Bluffs'],
+    ['Council Bluffs City Council District 2', 'Council Bluffs'],
     ['Ward Town', 'Ward'],
     ['Council City (Est.)', 'Council'],
   ])('names the place in %s', (district, place) => {

@@ -2900,6 +2900,60 @@ describe('the meeting schedule as a product row', () => {
     expect(await load(orgSlug)).toBeNull()
   })
 
+  it('writes a found schedule for a district whose L2 name carries a qualifier', async () => {
+    const orgSlug = `sched-district-est-${Date.now()}`
+    await seedOrgAndCampaign(orgSlug, { positionId: 'br-pos-flint' })
+    const office = await service.prisma.electedOffice.create({
+      data: { organizationSlug: orgSlug, userId: service.user.id },
+    })
+    mockResolveServeContext({
+      state: 'MI',
+      positionName: 'Mayor',
+      l2DistrictType: 'City',
+      l2DistrictName: 'FLINT CITY WARD 3 (EST.)',
+      isServeIcp: true,
+    })
+    const run = await scheduleRun(orgSlug, new Date('2026-06-01T00:00:00.000Z'))
+
+    await completeScheduleRun(run, {
+      ...scheduleBody('Flint City Council'),
+      jurisdiction: 'Flint',
+    })
+
+    const row = await service.prisma.meetingSchedule.findUniqueOrThrow({
+      where: { electedOfficeId: office.id },
+    })
+    expect(row.artifact).toMatchObject({ jurisdiction: 'Flint' })
+  })
+
+  it('writes a found schedule for a school district whose L2 name is an acronym', async () => {
+    const orgSlug = `sched-district-lausd-${Date.now()}`
+    await seedOrgAndCampaign(orgSlug, { positionId: 'br-pos-lausd' })
+    const office = await service.prisma.electedOffice.create({
+      data: { organizationSlug: orgSlug, userId: service.user.id },
+    })
+    mockResolveServeContext({
+      state: 'CA',
+      positionName: 'School Board',
+      l2DistrictType: 'SchoolDistrict',
+      l2DistrictName: 'LAUSD',
+      isServeIcp: true,
+    })
+    const run = await scheduleRun(orgSlug, new Date('2026-06-01T00:00:00.000Z'))
+
+    await completeScheduleRun(run, {
+      ...scheduleBody('School Board'),
+      jurisdiction: 'Los Angeles Unified School District',
+    })
+
+    const row = await service.prisma.meetingSchedule.findUniqueOrThrow({
+      where: { electedOfficeId: office.id },
+    })
+    expect(row.artifact).toMatchObject({
+      jurisdiction: 'Los Angeles Unified School District',
+    })
+  })
+
   it('writes a found schedule matching the office district and projects its exceptions', async () => {
     const orgSlug = `sched-district-match-${Date.now()}`
     await seedOrgAndCampaign(orgSlug, { positionId: 'br-pos-wayzata-ok' })

@@ -195,6 +195,89 @@ describe('meeting_schedule on gp-api agents', () => {
     expect(hint?.description).toBe(FOUND.discovered_schedule_location)
   })
 
+  it('refuses a wrong-jurisdiction submit in the loop, then accepts the corrected one', async () => {
+    vi.mocked(
+      service.app.get(OrganizationsService).resolveServeContext,
+    ).mockResolvedValue({
+      state: 'MN',
+      positionName: 'Mayor',
+      l2DistrictType: 'City',
+      l2DistrictName: 'WAYZATA CITY',
+    })
+    const prompts: string[] = []
+    const model = new MockLanguageModelV3({
+      doStream: async (options) => {
+        prompts.push(JSON.stringify(options.prompt))
+        const step = options.prompt.filter(
+          (message) => message.role === 'assistant',
+        ).length
+        const reply =
+          step === 0
+            ? toolCall('fetchPage', { url: AGENDAS_URL })
+            : toolCall('submitOutput', {
+                output:
+                  step === 1
+                    ? { ...FOUND, jurisdiction: 'Minneapolis' }
+                    : { ...FOUND, jurisdiction: 'Wayzata' },
+              })
+        return {
+          stream: simulateReadableStream<LanguageModelV3StreamPart>({
+            chunks: [
+              { type: 'stream-start', warnings: [] },
+              reply,
+              {
+                type: 'finish',
+                finishReason: { unified: 'tool-calls', raw: 'tool_use' },
+                usage: {
+                  inputTokens: {
+                    total: 2000,
+                    noCache: 2000,
+                    cacheRead: 0,
+                    cacheWrite: 0,
+                  },
+                  outputTokens: {
+                    total: 200,
+                    text: 200,
+                    reasoning: undefined,
+                  },
+                },
+              },
+            ],
+          }),
+        }
+      },
+    })
+    spies.push(
+      vi.spyOn(agentModels, 'resolveAgentModel').mockReturnValue({
+        model,
+        modelId: 'bedrock.anthropic.claude-sonnet-4-6',
+        provider: 'anthropic',
+      }),
+    )
+
+    await dispatchSchedule()
+    await service.jobs.settle()
+
+    expect(
+      prompts.some((prompt) =>
+        prompt.includes("does not match the office's known district"),
+      ),
+    ).toBe(true)
+    expect(
+      prompts.some((prompt) =>
+        prompt.includes('The schedule jurisdiction \\"Minneapolis\\"'),
+      ),
+    ).toBe(true)
+    const run = await service.prisma.agentRun.findFirstOrThrow({
+      where: { organizationSlug: orgSlug, agentName: 'meeting_schedule' },
+    })
+    expect(run.status).toBe(AgentRunStatus.completed)
+    const row = await service.prisma.meetingSchedule.findUniqueOrThrow({
+      where: { electedOfficeId: electedOffice.id },
+    })
+    expect(row.artifact).toMatchObject({ jurisdiction: 'Wayzata' })
+  })
+
   // A hint can already point at a PMF Engine run, written before the switch
   // flipped. The gp-api run rewrites the description, and the stale pointer
   // would credit the schedule it replaced.
@@ -479,21 +562,81 @@ describe('the schedule the product serves', () => {
 describe('schedule jurisdiction matching', () => {
   it('rejects Minneapolis for Mayor in Wayzata', () => {
     expect(
-      jurisdictionMatchesDistrict('Minneapolis', 'WAYZATA CITY', 'MN'),
+      jurisdictionMatchesDistrict('Minneapolis', 'WAYZATA CITY', 'MN', 'City'),
     ).toBe(false)
   })
 
   it.each([
-    ['Wayzata', 'WAYZATA CITY'],
-    ['City of Wayzata', 'WAYZATA CITY'],
-    ['Wayzata, MN', 'WAYZATA CITY'],
-    ['Hennepin County', 'HENNEPIN COUNTY'],
-    ['Springfield', 'SPRINGFIELD CITY WARD 4'],
-  ])('matches %s with district %s', (jurisdiction, districtName) => {
-    expect(jurisdictionMatchesDistrict(jurisdiction, districtName, 'MN')).toBe(
-      true,
-    )
-  })
+    ['Wayzata', 'WAYZATA CITY', 'City'],
+    ['City of Wayzata', 'WAYZATA CITY', 'City'],
+    ['Wayzata, MN', 'WAYZATA CITY', 'City'],
+    ['Hennepin County', 'HENNEPIN COUNTY', 'County'],
+    ['Hennepin', 'HENNEPIN COUNTY', 'County'],
+    ['Springfield', 'SPRINGFIELD CITY WARD 4', 'City_Ward'],
+    ['Flint', 'FLINT CITY WARD 3 (EST.)', 'City_Ward'],
+    ['Alvin', 'ALVIN CITY CNCL D', 'City_Council_Commissioner_District'],
+    ['Phoenix', 'PHOENIX CITY CNCL 8', 'City_Council_Commissioner_District'],
+    [
+      'New York',
+      'NEW YORK CITY CNCL DIST 25 (EST.)',
+      'City_Council_Commissioner_District',
+    ],
+    [
+      'New York City',
+      'NEW YORK CITY CNCL DIST 25 (EST.)',
+      'City_Council_Commissioner_District',
+    ],
+    ['Saint Paul', 'ST PAUL CITY', 'City'],
+  ])(
+    'matches %s with %s district %s',
+    (jurisdiction, districtName, districtType) => {
+      expect(
+        jurisdictionMatchesDistrict(
+          jurisdiction,
+          districtName,
+          'MN',
+          districtType,
+        ),
+      ).toBe(true)
+    },
+  )
+
+  it.each([
+    ['Baltimore County', 'BALTIMORE CITY', 'City'],
+    ['Baltimore City', 'BALTIMORE COUNTY', 'County'],
+    ['Minneapolis', 'WAYZATA CITY', 'City'],
+  ])(
+    'rejects %s for district %s (%s)',
+    (jurisdiction, districtName, districtType) => {
+      expect(
+        jurisdictionMatchesDistrict(
+          jurisdiction,
+          districtName,
+          'MN',
+          districtType,
+        ),
+      ).toBe(false)
+    },
+  )
+
+  it.each([
+    ['Los Angeles Unified School District', 'LAUSD', 'SchoolDistrict'],
+    ['Los Angeles', 'LAUSD', 'SchoolDistrict'],
+    ['Michigan', 'MI STATE HOUSE DISTRICT 5', 'State_House_District'],
+    ['Something Else', 'District 5', 'City Council'],
+  ])(
+    'lets a non-place district %s / %s (%s) through',
+    (jurisdiction, districtName, districtType) => {
+      expect(
+        jurisdictionMatchesDistrict(
+          jurisdiction,
+          districtName,
+          'MN',
+          districtType,
+        ),
+      ).toBe(true)
+    },
+  )
 
   it('refuses a Minneapolis schedule for Wayzata at submit time', () => {
     const input = MeetingScheduleInputSchema.parse({
@@ -511,6 +654,22 @@ describe('schedule jurisdiction matching', () => {
     ).toContain('WAYZATA CITY')
     expect(
       validate?.({ ...FOUND, jurisdiction: 'Wayzata' }, input),
+    ).toBeUndefined()
+  })
+
+  it('accepts a schedule for a district L2 name with a qualifier and council suffix', () => {
+    const input = MeetingScheduleInputSchema.parse({
+      organizationSlug: 'eo-flint',
+      state: 'MI',
+      office: 'Mayor',
+      l2DistrictType: 'City_Ward',
+      l2DistrictName: 'FLINT CITY WARD 3 (EST.)',
+      today: '2026-12-28',
+    })
+    const validate = AGENTS.meeting_schedule?.validateOutput
+    expect(validate).toBeDefined()
+    expect(
+      validate?.({ ...FOUND, jurisdiction: 'Flint' }, input),
     ).toBeUndefined()
   })
 

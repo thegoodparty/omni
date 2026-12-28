@@ -1203,6 +1203,7 @@ export class MeetingBriefingsService extends createPrismaBase(
         schedule.jurisdiction,
         serveContext.l2DistrictName,
         serveContext.state,
+        serveContext.l2DistrictType,
       )
     ) {
       this.logger.error(

@@ -27,6 +27,7 @@ export const meetingScheduleAgent = defineAgent({
         artifact.jurisdiction,
         input.l2DistrictName,
         input.state,
+        input.l2DistrictType,
       )
     ) {
       return undefined

@@ -1,4 +1,5 @@
 import type { MeetingSchedule as MeetingScheduleContract } from '@/generated/agent-job-contracts'
+import { cityFromDistrictName } from '@goodparty_org/contracts'
 import { z } from 'zod'
 import {
   hasPotentialMeetingOccurrence,
@@ -140,39 +141,105 @@ export const toMeetingSchedule = (
   // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
 ): MeetingScheduleContract => output as unknown as MeetingScheduleContract
 
-const JURISDICTION_TYPE_WORDS = new Set([
+const PLACE_IGNORED_WORDS = new Set([
   'city',
   'town',
   'village',
   'borough',
-  'county',
+  'boro',
   'township',
   'parish',
+  'of',
   'ward',
   'district',
-  'of',
 ])
 
-const normalizeJurisdiction = (value: string, state?: string): string => {
-  const stateCode = state?.trim().toLowerCase()
-  const tokens = value
+const PLACE_TOKEN_ALIASES: Record<string, string> = {
+  st: 'saint',
+  ste: 'sainte',
+  mt: 'mount',
+  ft: 'fort',
+  twp: 'township',
+}
+
+const MUNICIPAL_TYPE_WORDS = new Set([
+  'city',
+  'town',
+  'village',
+  'borough',
+  'boro',
+  'township',
+  'parish',
+])
+
+type DistrictKind = 'municipal' | 'county'
+
+// The jurisdiction check compares a place name, so it only applies to district
+// types whose L2 name carries a place: municipal and county districts. School,
+// state legislative and commissioner-district names cannot be compared to a
+// city and would refuse every valid schedule.
+const districtKind = (districtType?: string): DistrictKind | null => {
+  const normalized = districtType
+    ?.trim()
+    .toLowerCase()
+    .replace(/[^a-z]+/g, ' ')
+    .trim()
+  if (!normalized) return null
+  if (normalized === 'county') return 'county'
+  const [firstWord] = normalized.split(' ')
+  return firstWord && MUNICIPAL_TYPE_WORDS.has(firstWord) ? 'municipal' : null
+}
+
+const placeKind = (value: string): DistrictKind | null => {
+  const words = value
     .normalize('NFKD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
-    .replace(/\b(?:ward|district|precinct|seat)\s+\d+\b/g, ' ')
+    .replace(/[^a-z]+/g, ' ')
+    .split(' ')
+    .filter(Boolean)
+  if (words.includes('county')) return 'county'
+  if (words.some((word) => MUNICIPAL_TYPE_WORDS.has(word))) {
+    return 'municipal'
+  }
+  return null
+}
+
+const normalizedPlaceTokens = (value: string, state?: string): string[] => {
+  const stateCode = state?.trim().toLowerCase()
+  const tokens = (cityFromDistrictName(value) ?? value)
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\b(?:ward|district|precinct|seat)\s+[\w-]+\b/g, ' ')
     .replace(/[^a-z0-9]+/g, ' ')
     .split(' ')
-    .filter((token) => token.length > 0 && !JURISDICTION_TYPE_WORDS.has(token))
+    .filter((token) => token.length > 0)
+    .map((token) => PLACE_TOKEN_ALIASES[token] ?? token)
+    .filter((token) => !PLACE_IGNORED_WORDS.has(token))
   if (stateCode && tokens.at(-1) === stateCode) tokens.pop()
-  return tokens.join(' ')
+  return tokens
 }
+
+const withoutCounty = (tokens: string[]): string[] =>
+  tokens.at(-1) === 'county' ? tokens.slice(0, -1) : tokens
 
 export const jurisdictionMatchesDistrict = (
   jurisdiction: string,
   districtName: string,
   state?: string,
+  districtType?: string,
 ): boolean => {
-  const expected = normalizeJurisdiction(districtName, state)
-  if (!expected) return true
-  return normalizeJurisdiction(jurisdiction, state) === expected
+  const expectedKind = districtKind(districtType)
+  if (!expectedKind) return true
+  const expectedTokens = normalizedPlaceTokens(districtName, state)
+  const expected =
+    expectedKind === 'county' ? withoutCounty(expectedTokens) : expectedTokens
+  if (expected.length === 0) return true
+  const actualKind = placeKind(jurisdiction)
+  if (actualKind && actualKind !== expectedKind) return false
+  const actualTokens = normalizedPlaceTokens(jurisdiction, state)
+  const actual =
+    expectedKind === 'county' ? withoutCounty(actualTokens) : actualTokens
+  return actual.join(' ') === expected.join(' ')
 }
