@@ -15,8 +15,11 @@ import { ImageIcon, XMarkIcon } from '@styleguide/components/ui/icons'
 import { apiRoutes } from 'gpApi/routes'
 import { clientFetch } from 'gpApi/clientFetch'
 import { trackEvent, EVENTS } from 'helpers/analyticsHelper'
-
-const MAX_FILE_SIZE = 5 * 1000 * 1000 // 5MB
+import {
+  IMAGE_TOO_LARGE_MESSAGE,
+  isImageTooLargeError,
+  prepareImageForUpload,
+} from '@shared/utils/imageUpload'
 
 interface UploadAvatarResponse {
   avatar?: string
@@ -50,16 +53,19 @@ export default function UploadAvatarDialog({
     }
   }, [open, currentImage])
 
-  const handleSelect = (f: File): void => {
-    if (f.size > MAX_FILE_SIZE) {
-      setError(`Max file size allowed: ${MAX_FILE_SIZE / 1000 / 1000}MB`)
+  const handleSelect = async (f: File): Promise<void> => {
+    setError(null)
+    const prepared = await prepareImageForUpload(f)
+    if (!prepared.ok) {
+      setFile(null)
+      setPreview(null)
+      setError(prepared.message)
       return
     }
-    setError(null)
-    setFile(f)
+    setFile(prepared.file)
     const reader = new FileReader()
     reader.onload = (ev) => setPreview(ev.target?.result as string)
-    reader.readAsDataURL(f)
+    reader.readAsDataURL(prepared.file)
   }
 
   const removeImage = (): void => {
@@ -83,14 +89,20 @@ export default function UploadAvatarDialog({
         formData,
         { revalidate: 3600 },
       )
-      if (resp.data?.avatar) {
+      if (resp.status === 413) {
+        setError(IMAGE_TOO_LARGE_MESSAGE)
+      } else if (resp.data?.avatar) {
         onSave(resp.data.avatar)
         onOpenChange(false)
       } else {
         setError('Upload failed. Please try again.')
       }
-    } catch {
-      setError('Upload failed. Please try again.')
+    } catch (err) {
+      setError(
+        isImageTooLargeError(err)
+          ? IMAGE_TOO_LARGE_MESSAGE
+          : 'Upload failed. Please try again.',
+      )
     }
     setSaving(false)
   }
@@ -143,8 +155,8 @@ export default function UploadAvatarDialog({
           )}
           <HiddenFileUploadInput
             ref={fileRef}
-            accept="image/*"
-            onChange={handleSelect}
+            accept="image/png,image/jpeg,image/gif"
+            onChange={(f) => void handleSelect(f)}
           />
         </div>
 

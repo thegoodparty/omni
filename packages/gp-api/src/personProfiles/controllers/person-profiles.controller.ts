@@ -66,7 +66,10 @@ import { recordProfileMutation } from '../observability/person-profiles.metrics'
 
 // Upper bound for an avatar/cover upload. The interceptor buffers the file in
 // memory, so this cap protects the pod from an oversized (or malicious) body.
-const MAX_PROFILE_IMAGE_BYTES = 8_000_000
+// Matches the webapp's 4 MB upload cap, which stays under the Vercel /api
+// proxy's 4.5 MB body limit so the browser path never has a larger limit than
+// it can reach.
+const MAX_PROFILE_IMAGE_BYTES = 4_000_000
 
 // Authenticated, owner-scoped management of the caller's own public profile.
 // Every route is keyed on req.user (never a path param), so there is no way to
