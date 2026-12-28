@@ -622,6 +622,7 @@ describe('schedule jurisdiction matching', () => {
   it.each([
     ['Los Angeles Unified School District', 'LAUSD', 'SchoolDistrict'],
     ['Los Angeles', 'LAUSD', 'SchoolDistrict'],
+    ['Atlanta', 'ATLANTA CITY SCHOOL DISTRICT', 'City_School_District'],
     ['Michigan', 'MI STATE HOUSE DISTRICT 5', 'State_House_District'],
     ['Something Else', 'District 5', 'City Council'],
   ])(

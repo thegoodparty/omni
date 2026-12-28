@@ -186,7 +186,9 @@ const districtKind = (districtType?: string): DistrictKind | null => {
     .trim()
   if (!normalized) return null
   if (normalized === 'county') return 'county'
-  const [firstWord] = normalized.split(' ')
+  const words = normalized.split(' ')
+  if (words.includes('school') || words.includes('schools')) return null
+  const [firstWord] = words
   return firstWord && MUNICIPAL_TYPE_WORDS.has(firstWord) ? 'municipal' : null
 }
 
