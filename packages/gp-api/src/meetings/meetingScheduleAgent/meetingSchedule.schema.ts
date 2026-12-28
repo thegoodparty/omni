@@ -15,6 +15,8 @@ export const MeetingScheduleInputSchema = z.object({
   organizationSlug: z.string().min(1),
   state: z.string().regex(/^[A-Z]{2}$/),
   office: z.string().min(1).max(200),
+  l2DistrictType: z.string().min(1).max(100).optional(),
+  l2DistrictName: z.string().min(1).max(200).optional(),
   knownScheduleLocation: z.string().min(1).max(2000).optional(),
   today: z.iso.date(),
 })
@@ -32,9 +34,12 @@ const SourceSchema = z.strictObject({
 // (src/generated/agent-job-contracts.ts). `generated_at` is a plain string
 // rather than a datetime because nothing reads it; the prompt has the model
 // write the run's `today` into it.
+const MeetingExceptionDatesSchema = z.array(z.iso.date()).max(100)
+
 const MeetingScheduleFoundSchema = z.strictObject({
   generated_at: z.string().min(1),
   status: z.literal('found'),
+  jurisdiction: z.string().min(1).max(200),
   meeting_name: z.string().min(1).max(200),
   location: z.string().min(1).max(300),
   rrule: z
@@ -42,6 +47,8 @@ const MeetingScheduleFoundSchema = z.strictObject({
     .min(1)
     .max(MEETING_RRULE_MAX_LENGTH)
     .regex(MEETING_RRULE_FREQUENCY),
+  exdates: MeetingExceptionDatesSchema,
+  rdates: MeetingExceptionDatesSchema,
   human: z.string().min(1).max(500),
   time: z.string().regex(MEETING_TIME),
   timezone: z
@@ -56,9 +63,12 @@ const MeetingScheduleFoundSchema = z.strictObject({
 const MeetingScheduleNotFoundSchema = z.strictObject({
   generated_at: z.string().min(1),
   status: z.literal('not_found'),
+  jurisdiction: z.literal(''),
   meeting_name: z.literal(''),
   location: z.literal(''),
   rrule: z.literal(''),
+  exdates: z.array(z.iso.date()).max(0),
+  rdates: z.array(z.iso.date()).max(0),
   human: z.literal(''),
   time: z.literal(''),
   timezone: z.literal(''),
@@ -87,6 +97,8 @@ export const isUsableFoundSchedule = (schedule: {
   rrule: string
   time: string
   timezone: string
+  exdates?: readonly string[]
+  rdates?: readonly string[]
 }): boolean => {
   if (!MEETING_RRULE_FREQUENCY.test(schedule.rrule)) return false
 
@@ -102,9 +114,12 @@ export const StoredMeetingScheduleSchema = z
   .object({
     status: z.enum(['found', 'not_found']),
     generated_at: z.string().catch(''),
+    jurisdiction: z.string().catch(''),
     meeting_name: z.string().catch(''),
     location: z.string().catch(''),
     rrule: z.string().catch(''),
+    exdates: z.array(z.string()).catch([]),
+    rdates: z.array(z.string()).catch([]),
     human: z.string().catch(''),
     time: z.string().catch(''),
     timezone: z.string().catch(''),
@@ -124,3 +139,40 @@ export const toMeetingSchedule = (
   output: StoredMeetingSchedule,
   // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
 ): MeetingScheduleContract => output as unknown as MeetingScheduleContract
+
+const JURISDICTION_TYPE_WORDS = new Set([
+  'city',
+  'town',
+  'village',
+  'borough',
+  'county',
+  'township',
+  'parish',
+  'ward',
+  'district',
+  'of',
+])
+
+const normalizeJurisdiction = (value: string, state?: string): string => {
+  const stateCode = state?.trim().toLowerCase()
+  const tokens = value
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\b(?:ward|district|precinct|seat)\s+\d+\b/g, ' ')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .split(' ')
+    .filter((token) => token.length > 0 && !JURISDICTION_TYPE_WORDS.has(token))
+  if (stateCode && tokens.at(-1) === stateCode) tokens.pop()
+  return tokens.join(' ')
+}
+
+export const jurisdictionMatchesDistrict = (
+  jurisdiction: string,
+  districtName: string,
+  state?: string,
+): boolean => {
+  const expected = normalizeJurisdiction(districtName, state)
+  if (!expected) return true
+  return normalizeJurisdiction(jurisdiction, state) === expected
+}

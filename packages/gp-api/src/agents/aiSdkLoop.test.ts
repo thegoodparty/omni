@@ -64,6 +64,7 @@ const loopArgs = (
     },
   },
   output: OutputSchema,
+  input: { organizationSlug: 'org' },
   toolContext: {
     runId: 'run-1',
     organizationSlug: 'org',

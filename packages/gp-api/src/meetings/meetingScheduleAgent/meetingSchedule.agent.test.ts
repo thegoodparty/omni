@@ -22,7 +22,9 @@ import { useTestService } from '@/test-service'
 import { MeetingBriefingsService } from '../services/meetingBriefings.service'
 import {
   isUsableFoundSchedule,
+  jurisdictionMatchesDistrict,
   MeetingScheduleInputSchema,
+  MeetingScheduleOutputSchema,
   StoredMeetingScheduleSchema,
 } from './meetingSchedule.schema'
 
@@ -41,9 +43,12 @@ const AGENDAS_URL = 'https://www.burnsvillemn.gov/agendas'
 const FOUND = {
   generated_at: '2026-11-23T00:00:00Z',
   status: 'found',
+  jurisdiction: 'Burnsville',
   meeting_name: 'City Council',
   location: 'City Hall Council Chambers, 200 Main St',
   rrule: 'FREQ=MONTHLY;BYDAY=2MO,4MO',
+  exdates: [],
+  rdates: [],
   human: 'Second and fourth Monday of every month',
   time: '23:59',
   timezone: 'America/Chicago',
@@ -355,9 +360,12 @@ describe('meeting_schedule on gp-api agents', () => {
     scriptedModel({
       generated_at: '2026-11-23T00:00:00Z',
       status: 'not_found',
+      jurisdiction: '',
       meeting_name: '',
       location: '',
       rrule: '',
+      exdates: [],
+      rdates: [],
       human: '',
       time: '',
       timezone: '',
@@ -465,5 +473,73 @@ describe('the schedule the product serves', () => {
     await seedScheduleRow()
 
     expect(await load()).toEqual(FOUND)
+  })
+})
+
+describe('schedule jurisdiction matching', () => {
+  it('rejects Minneapolis for Mayor in Wayzata', () => {
+    expect(
+      jurisdictionMatchesDistrict('Minneapolis', 'WAYZATA CITY', 'MN'),
+    ).toBe(false)
+  })
+
+  it.each([
+    ['Wayzata', 'WAYZATA CITY'],
+    ['City of Wayzata', 'WAYZATA CITY'],
+    ['Wayzata, MN', 'WAYZATA CITY'],
+    ['Hennepin County', 'HENNEPIN COUNTY'],
+    ['Springfield', 'SPRINGFIELD CITY WARD 4'],
+  ])('matches %s with district %s', (jurisdiction, districtName) => {
+    expect(jurisdictionMatchesDistrict(jurisdiction, districtName, 'MN')).toBe(
+      true,
+    )
+  })
+
+  it('refuses a Minneapolis schedule for Wayzata at submit time', () => {
+    const input = MeetingScheduleInputSchema.parse({
+      organizationSlug: 'eo-wayzata',
+      state: 'MN',
+      office: 'Mayor',
+      l2DistrictType: 'City',
+      l2DistrictName: 'WAYZATA CITY',
+      today: '2026-12-28',
+    })
+    const validate = AGENTS.meeting_schedule?.validateOutput
+    expect(validate).toBeDefined()
+    expect(
+      validate?.({ ...FOUND, jurisdiction: 'Minneapolis' }, input),
+    ).toContain('WAYZATA CITY')
+    expect(
+      validate?.({ ...FOUND, jurisdiction: 'Wayzata' }, input),
+    ).toBeUndefined()
+  })
+
+  it('accepts exception dates in a found artifact and requires them on not_found', () => {
+    const wayzata = {
+      ...FOUND,
+      jurisdiction: 'Wayzata',
+      rrule: 'FREQ=MONTHLY;BYDAY=1TU,3TU',
+      exdates: ['2027-07-06', '2027-08-03'],
+      rdates: ['2027-08-04'],
+    }
+    expect(MeetingScheduleOutputSchema.parse(wayzata)).toMatchObject(wayzata)
+    expect(() =>
+      MeetingScheduleOutputSchema.parse({
+        ...wayzata,
+        status: 'not_found',
+        jurisdiction: '',
+        rrule: '',
+        exdates: [],
+        rdates: [],
+        meeting_name: '',
+        location: '',
+        human: '',
+        time: '',
+        timezone: '',
+        duration_minutes: 0,
+        sources: [],
+        discovered_schedule_location: null,
+      }),
+    ).not.toThrow()
   })
 })

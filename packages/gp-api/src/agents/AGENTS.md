@@ -68,6 +68,11 @@ await agentsService.run('myAgent', { organizationSlug, topic })
   is inferred from `input`, and its second argument is the `ToolContext`.
 - `output` is enforced when the model calls `submitOutput`. A miss returns
   Zod's list of what is wrong, not the whole input, and the model retries.
+- `validateOutput` runs after schema validation and before `submitOutput`
+  accepts the artifact. It receives the parsed output and the run's parsed
+  input; returning a message refuses the submission so the model can fix it.
+  `meeting_schedule` uses it to reject a found schedule whose jurisdiction
+  does not match the office's known district.
 - **Modeled claims require a successful modeled data read.** A tool marked
   `readsWarehouse: true` makes `submitOutput` refuse while no such tool has
   returned `ok`. For shared people tools only `get_district_issue_signals` is

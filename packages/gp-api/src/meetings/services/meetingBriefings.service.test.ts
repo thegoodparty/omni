@@ -87,7 +87,10 @@ const seedScheduleForOrg = async (
   orgSlug: string,
   schedule: Partial<{
     status: 'found' | 'not_found'
+    jurisdiction: string
     rrule: string
+    exdates: string[]
+    rdates: string[]
     time: string
     timezone: string
     duration_minutes: number
@@ -98,7 +101,10 @@ const seedScheduleForOrg = async (
   const artifactKey = `schedule-${orgSlug}.json`
   const body: MeetingScheduleOutput = {
     status: schedule.status ?? 'found',
+    jurisdiction: schedule.jurisdiction ?? 'Test City',
     rrule: schedule.rrule ?? 'FREQ=DAILY',
+    exdates: schedule.exdates ?? [],
+    rdates: schedule.rdates ?? [],
     time: schedule.time ?? '23:59',
     timezone: schedule.timezone ?? 'America/Chicago',
     duration_minutes: schedule.duration_minutes ?? 120,
@@ -2620,7 +2626,10 @@ describe('the meeting schedule as a product row', () => {
   const scheduleBody = (meetingName: string) =>
     ({
       status: 'found',
+      jurisdiction: 'Test City',
       rrule: 'FREQ=DAILY',
+      exdates: [],
+      rdates: [],
       time: '19:00',
       timezone: 'America/Chicago',
       duration_minutes: 120,
@@ -2630,7 +2639,7 @@ describe('the meeting schedule as a product row', () => {
       generated_at: new Date().toISOString(),
       human: 'Daily',
       discovered_schedule_location: null,
-    }) as MeetingScheduleOutput
+    }) as Extract<MeetingScheduleOutput, { status: 'found' }>
 
   const load = (orgSlug: string) =>
     service.app.get(MeetingBriefingsService).loadLatestScheduleForOrg(orgSlug)
@@ -2861,6 +2870,91 @@ describe('the meeting schedule as a product row', () => {
 
     expect(schedule?.meeting_name).toBe('City Council')
   })
+
+  it('refuses a found schedule for another city than the office district', async () => {
+    const orgSlug = `sched-district-mismatch-${Date.now()}`
+    await seedOrgAndCampaign(orgSlug, { positionId: 'br-pos-wayzata' })
+    const office = await service.prisma.electedOffice.create({
+      data: { organizationSlug: orgSlug, userId: service.user.id },
+    })
+    mockResolveServeContext({
+      state: 'MN',
+      positionName: 'Mayor',
+      l2DistrictType: 'City',
+      l2DistrictName: 'WAYZATA CITY',
+      isServeIcp: true,
+    })
+    const run = await scheduleRun(orgSlug, new Date('2026-06-01T00:00:00.000Z'))
+
+    await completeScheduleRun(run, {
+      ...scheduleBody('City Council'),
+      jurisdiction: 'Minneapolis',
+      location: 'Council Chamber, Room 380, 350 S. Fifth St., Minneapolis, MN',
+    })
+
+    expect(
+      await service.prisma.meetingSchedule.findUnique({
+        where: { electedOfficeId: office.id },
+      }),
+    ).toBeNull()
+    expect(await load(orgSlug)).toBeNull()
+  })
+
+  it('writes a found schedule matching the office district and projects its exceptions', async () => {
+    const orgSlug = `sched-district-match-${Date.now()}`
+    await seedOrgAndCampaign(orgSlug, { positionId: 'br-pos-wayzata-ok' })
+    const office = await service.prisma.electedOffice.create({
+      data: { organizationSlug: orgSlug, userId: service.user.id },
+    })
+    mockResolveServeContext({
+      state: 'MN',
+      positionName: 'Mayor',
+      l2DistrictType: 'City',
+      l2DistrictName: 'WAYZATA CITY',
+      isServeIcp: true,
+    })
+    const run = await scheduleRun(orgSlug, new Date('2026-06-01T00:00:00.000Z'))
+
+    const wayzataSchedule: Extract<MeetingScheduleOutput, { status: 'found' }> =
+      {
+        ...scheduleBody('Wayzata City Council'),
+        jurisdiction: 'Wayzata',
+        rrule: 'FREQ=MONTHLY;BYDAY=1TU,3TU',
+        exdates: ['2027-07-06', '2027-08-03'],
+        rdates: ['2027-08-04'],
+        time: '19:00',
+        timezone: 'America/Chicago',
+      }
+    await completeScheduleRun(run, wayzataSchedule)
+
+    const row = await service.prisma.meetingSchedule.findUniqueOrThrow({
+      where: { electedOfficeId: office.id },
+    })
+    expect(row.artifact).toMatchObject({
+      jurisdiction: 'Wayzata',
+      exdates: ['2027-07-06', '2027-08-03'],
+      rdates: ['2027-08-04'],
+    })
+    expect(
+      service.app.get(MeetingBriefingsService).projectMeetingDates({
+        schedule: {
+          ...wayzataSchedule,
+          meeting_name: 'Wayzata City Council',
+          location: 'Council Chambers',
+          human: 'First and third Tuesday, with July and August exceptions',
+          duration_minutes: 120,
+          sources: [
+            {
+              url: 'https://www.wayzata.org/Calendar.aspx?CID=33',
+              note: 'Official Wayzata 2027 calendar',
+            },
+          ] as [{ url: string; note: string }],
+        },
+        from: new Date('2027-01-01T00:00:00Z'),
+        to: new Date('2027-12-31T23:59:59Z'),
+      }),
+    ).toHaveLength(23)
+  })
 })
 
 describe('MeetingBriefingsService location hints', () => {
@@ -2931,6 +3025,38 @@ describe('MeetingBriefingsService location hints', () => {
     expect(input).not.toHaveProperty('knownScheduleLocation')
   })
 
+  it('passes the office district into the schedule dispatch', async () => {
+    const orgSlug = `loc-sched-district-${Date.now()}`
+    await seedOrgAndCampaign(orgSlug, { positionId: 'br-pos-sched-district' })
+    const eo = await service.prisma.electedOffice.create({
+      data: { organizationSlug: orgSlug, userId: service.user.id },
+    })
+    mockResolveServeContext({
+      state: 'MN',
+      positionName: 'Mayor',
+      l2DistrictType: 'City',
+      l2DistrictName: 'WAYZATA CITY',
+      isServeIcp: true,
+    })
+    const dispatchSpy = vi
+      .spyOn(service.app.get(AgentsService), 'run')
+      .mockResolvedValue({ runId: 'agent-run' })
+
+    await service.app
+      .get(MeetingBriefingsService)
+      .dispatchManual(eo.id, 'schedule')
+
+    expect(dispatchSpy).toHaveBeenCalledWith(
+      'meeting_schedule',
+      expect.objectContaining({
+        office: 'Mayor',
+        state: 'MN',
+        l2DistrictType: 'City',
+        l2DistrictName: 'WAYZATA CITY',
+      }),
+    )
+  })
+
   it('passes knownAgendaLocation and electedOfficeId into the briefing dispatch when a row exists', async () => {
     const orgSlug = `loc-agenda-hint-${Date.now()}`
     await seedOrgAndCampaign(orgSlug, { positionId: 'br-pos-agenda-hint' })
@@ -2985,7 +3111,10 @@ describe('MeetingBriefingsService location hints', () => {
 
     await completeScheduleRun(scheduleRun, {
       status: 'found',
+      jurisdiction: 'Test City',
       rrule: 'FREQ=DAILY',
+      exdates: [],
+      rdates: [],
       time: '19:00',
       timezone: 'America/Chicago',
       duration_minutes: 120,

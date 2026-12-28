@@ -288,6 +288,60 @@ describe('recurrenceDays', () => {
     },
   )
 
+  it('projects the 23 Wayzata 2027 Council dates with exdates and rdates', () => {
+    const dates = recurrenceDays(
+      {
+        rrule: 'FREQ=MONTHLY;BYDAY=1TU,3TU',
+        time: '19:00',
+        exdates: ['2027-07-06', '2027-08-03'],
+        rdates: ['2027-08-04'],
+      },
+      '2027-01-01',
+      '2027-12-31',
+    )
+
+    expect(dates).toEqual([
+      '2027-01-05',
+      '2027-01-19',
+      '2027-02-02',
+      '2027-02-16',
+      '2027-03-02',
+      '2027-03-16',
+      '2027-04-06',
+      '2027-04-20',
+      '2027-05-04',
+      '2027-05-18',
+      '2027-06-01',
+      '2027-06-15',
+      '2027-07-20',
+      '2027-08-04',
+      '2027-08-17',
+      '2027-09-07',
+      '2027-09-21',
+      '2027-10-05',
+      '2027-10-19',
+      '2027-11-02',
+      '2027-11-16',
+      '2027-12-07',
+      '2027-12-21',
+    ])
+    expect(dates).toHaveLength(23)
+    expect(dates).not.toContain('2027-07-06')
+    expect(dates).not.toContain('2027-08-03')
+    expect(dates).toContain('2027-08-04')
+  })
+
+  it('rejects an impossible exception date in a stored schedule', () => {
+    expect(
+      isUsableFoundSchedule({
+        rrule: 'FREQ=MONTHLY;BYDAY=1TU,3TU',
+        time: '19:00',
+        timezone: EASTERN,
+        exdates: ['2027-02-30'],
+      }),
+    ).toBe(false)
+  })
+
   it('supports a date exception after a bare legacy rule', () => {
     expect(
       recurrenceDays(

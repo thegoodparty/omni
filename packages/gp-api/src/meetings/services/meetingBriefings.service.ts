@@ -45,6 +45,7 @@ import {
   type MeetingScheduleOutput,
   type StoredMeetingSchedule,
   isUsableFoundSchedule,
+  jurisdictionMatchesDistrict,
   StoredMeetingScheduleSchema,
   toMeetingSchedule,
 } from '../meetingScheduleAgent/meetingSchedule.schema'
@@ -525,6 +526,8 @@ export class MeetingBriefingsService extends createPrismaBase(
       organizationSlug: ctx.organizationSlug,
       state: ctx.state,
       office: ctx.positionName,
+      ...(ctx.l2DistrictType ? { l2DistrictType: ctx.l2DistrictType } : {}),
+      ...(ctx.l2DistrictName ? { l2DistrictName: ctx.l2DistrictName } : {}),
       ...(hint ? { knownScheduleLocation: hint } : {}),
       today: formatInTimeZone(new Date(), 'UTC', 'yyyy-MM-dd'),
     })
@@ -1184,6 +1187,31 @@ export class MeetingBriefingsService extends createPrismaBase(
       this.logger.error(
         { runId: run.runId },
         'meeting_schedule artifact arrived for a run that does not exist',
+      )
+      return
+    }
+    const organization = await this.client.organization.findUnique({
+      where: { slug: run.organizationSlug },
+    })
+    const serveContext = organization
+      ? await this.organizations.resolveServeContext(organization)
+      : null
+    if (
+      schedule.status === 'found' &&
+      serveContext?.l2DistrictName &&
+      !jurisdictionMatchesDistrict(
+        schedule.jurisdiction,
+        serveContext.l2DistrictName,
+        serveContext.state,
+      )
+    ) {
+      this.logger.error(
+        {
+          runId: run.runId,
+          jurisdiction: schedule.jurisdiction,
+          districtName: serveContext.l2DistrictName,
+        },
+        'meeting_schedule jurisdiction does not match the office district; not writing',
       )
       return
     }
