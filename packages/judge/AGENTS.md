@@ -37,19 +37,21 @@ judge call for the case. Any arm run that produces no usable output, or a
 judge call that still fails after its retries, fails the case loudly: the test
 throws, naming the case, the failed side(s) and the error.
 
-| File                     | What                                                                            |
-| ------------------------ | ------------------------------------------------------------------------------- |
-| `src/general-grader.ts`  | The grader: comparison schema, prompt, judgment call and retries, web search,   |
-|                          | the hardcoded judge model (`expectedResult.ts` uses it too)                     |
-| `src/pairwise.ts`        | The pairwise eval: suite definition, arm runs and verdict tallying              |
-| `src/arm.ts`             | Arm reaching: test-user context, API-root probe, commit read, preview context   |
-| `src/chatTurns.ts`       | The agent driver (`runAgentThroughRoutes`) and the chat turn helpers            |
-| `src/reporter.ts`        | The verdict tables, results file and `PairwiseReporter`                         |
-| `src/expectedResult.ts`  | The expected-result runner                                                      |
-| `src/guard/`             | The PR guard's picker, code map and verdict mapping                             |
-| `src/guard/reach.ts`     | What a changed path can reach: the preview's build inputs, the code map's bound |
-| `src/guard/diffFiles.ts` | The picker's diff, per file, within a byte budget                               |
-| `src/guard/baseDrift.ts` | Whether a base change reaches a suite: the skew skip and the VOID rule          |
+| File                          | What                                                                            |
+| ----------------------------- | ------------------------------------------------------------------------------- |
+| `src/general-grader.ts`       | The grader: comparison schema, prompt, judgment call and retries, web search,   |
+|                               | the hardcoded judge model (`expectedResult.ts` uses it too)                     |
+| `src/generalGrader.eval.ts`   | The grader's own expected-result suite over private labeled pairs               |
+| `scripts/buildGraderCases.ts` | Builds that suite's cases JSONL from a corpus and labeler files                 |
+| `src/pairwise.ts`             | The pairwise eval: suite definition, arm runs and verdict tallying              |
+| `src/arm.ts`                  | Arm reaching: test-user context, API-root probe, commit read, preview context   |
+| `src/chatTurns.ts`            | The agent driver (`runAgentThroughRoutes`) and the chat turn helpers            |
+| `src/reporter.ts`             | The verdict tables, results file and `PairwiseReporter`                         |
+| `src/expectedResult.ts`       | The expected-result runner                                                      |
+| `src/guard/`                  | The PR guard's picker, code map and verdict mapping                             |
+| `src/guard/reach.ts`          | What a changed path can reach: the preview's build inputs, the code map's bound |
+| `src/guard/diffFiles.ts`      | The picker's diff, per file, within a byte budget                               |
+| `src/guard/baseDrift.ts`      | Whether a base change reaches a suite: the skew skip and the VOID rule          |
 
 ## The general grader
 
@@ -105,6 +107,39 @@ The runner reads the candidate's commit at suite start and suite end. A
 candidate that serves a new commit mid-run voids the suite, which is **VOID**
 whatever its pairs say. Base commits are only recorded; the guard decides with
 git whether a base change reached the suite.
+
+## Grading the grader
+
+The general grader's own expected-result suite lives beside it at
+`src/generalGrader.eval.ts` (`defineExpectedResultEvalSuite('general_grader', …)`).
+Its cases are real base/candidate pairs with human labels: each row is
+`{ id, agent, task, base, candidate, expectedVerdict: 'base' | 'candidate' | 'tie',
+reasoning }`. `run` calls `compareOutputs` once with each arm as one output and
+web search on, annotates the grader's reason, and `check` maps the grader's
+preference (`A` → `base`, `B` → `candidate`, `same` → `tie`) against
+`expectedVerdict`, failing with both reasons.
+
+**The cases are private prod data and are never committed.** The suite reads
+them from `JUDGE_GRADER_CASES`, a path outside this public repo. Unset, missing
+or empty, the suite registers with `skip: true` and logs one line, so CI and
+`npm test` never need the file. Build the file from a corpus JSONL
+(`{ id, agent, task, baseArtifact, candidateArtifact }`) and one or more labeler
+JSON files (`{ labeler, labels: [{ id, expectedVerdict, reasoning }] }`) with
+`scripts/buildGraderCases.ts`, which refuses to write inside the repo. A pair
+whose labelers disagree is dropped with a warning; the first labeler's label
+wins when they agree.
+
+```sh
+npx tsx scripts/buildGraderCases.ts --corpus /tmp/grader-corpus/corpus.jsonl \
+  --labels ~/Downloads/grader-labels.json --out /tmp/grader/cases.jsonl
+JUDGE_GRADER_CASES=/tmp/grader/cases.jsonl npm run eval:grader -w packages/judge
+```
+
+The suite runs under its own config (`vitest.grader.config.ts`, globals on,
+one worker, 180 s timeout) and needs `ANTHROPIC_API_KEY` for the grader model
+and its web search; `npm test` only picks up `src/**/*.test.ts` and ignores
+`*.eval.ts`. Its unit tests in `src/generalGrader.test.ts` drive the suite
+through a fake `generateTextFn` and never call the model.
 
 ## A missing arm output or grader failure fails the case
 
@@ -239,3 +274,8 @@ for the provider and the two arms; nothing here touches a network.
 `src/expectedResult.test.ts` drives the expected-result helper through fake
 Vitest globals and a fake model to cover registration, parallel attempts,
 per-attempt evidence, and failures without a live provider.
+
+`src/generalGrader.test.ts` drives the grader's own eval suite (`generalGrader.eval.ts`)
+through a fake `generateTextFn`: skipped with no `JUDGE_GRADER_CASES`, the
+JSONL loader, the `A`/`B`/`same` → `base`/`candidate`/`tie` mapping, a matching
+reading passing and a mismatching one failing with both reasons.

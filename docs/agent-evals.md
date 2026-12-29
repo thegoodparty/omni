@@ -101,6 +101,38 @@ structured evidence, such as checking a quoted span, use
 Only cases that use either model helper need `ANTHROPIC_API_KEY`; the judge
 model is hardcoded to `claude-sonnet-5-5` on the direct Anthropic API.
 
+## Grading the grader
+
+The general grader has its own expected-result suite beside it in
+[`packages/judge/src/generalGrader.eval.ts`](../packages/judge/src/generalGrader.eval.ts)
+(`general_grader`). Its cases are real base/candidate pairs with human labels:
+`{ id, agent, task, base, candidate, expectedVerdict: 'base' | 'candidate' | 'tie',
+reasoning }`. `run` calls `compareOutputs` once with each arm as one output and
+web search on, and `check` maps the grader's preference (`A` → `base`, `B` →
+`candidate`, `same` → `tie`) against `expectedVerdict`, failing with the
+grader's reason and the human's.
+
+The cases are private prod data and are never committed. The suite reads them
+from `JUDGE_GRADER_CASES`, a path outside this public repo; unset or missing,
+the suite registers as skipped and logs one line, so CI and `npm test` never
+need it. Build the file from a corpus JSONL (`{ id, agent, task, baseArtifact,
+candidateArtifact }`) and one or more labeler JSON files (`{ labeler, labels:
+[{ id, expectedVerdict, reasoning }] }`) with
+[`packages/judge/scripts/buildGraderCases.ts`](../packages/judge/scripts/buildGraderCases.ts),
+which refuses to write inside the repo. Pairs whose labelers disagree are
+dropped with a warning; agreeing labelers keep the first labeler's reasoning.
+
+```sh
+npx tsx packages/judge/scripts/buildGraderCases.ts \
+  --corpus /tmp/grader-corpus/corpus.jsonl \
+  --labels ~/Downloads/grader-labels.json --out /tmp/grader/cases.jsonl
+JUDGE_GRADER_CASES=/tmp/grader/cases.jsonl npm run eval:grader -w packages/judge
+```
+
+It runs under `packages/judge/vitest.grader.config.ts` (globals on, one worker,
+180 s timeout) and needs `ANTHROPIC_API_KEY` for the grader model and its web
+search. `npm test` in `packages/judge` only picks up `src/**/*.test.ts`.
+
 ## Pairwise suites
 
 Pairwise suites are paused. Their helper registers every case as skipped,

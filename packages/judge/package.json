@@ -10,7 +10,8 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "test": "vitest run"
+    "test": "vitest run",
+    "eval:grader": "vitest run --config vitest.grader.config.ts"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^3.0.77",

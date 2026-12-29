@@ -72,6 +72,16 @@ describe('defineExpectedResultEvalSuite', () => {
     ).toThrow(/two cases with id 'a'/)
   })
 
+  it('allows a skipped suite with no cases', () => {
+    const suite = defineExpectedResultEvalSuite('skipped', {
+      skip: true,
+      run: async () => 'out',
+      cases: [],
+    })
+    expect(suite.skip).toBe(true)
+    expect(suite.cases).toEqual([])
+  })
+
   it('returns the case and infers its input and its check output from run', () => {
     expect(vitestGlobals()).toBeUndefined()
     type Input = { date: string }

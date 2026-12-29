@@ -130,7 +130,7 @@ export const defineExpectedResultEvalSuite = <Input, Output>(
   definition: ExpectedResultEvalSuiteDefinition<Input, Output>,
 ): ExpectedResultEvalSuite<Input, Output> => {
   if (!name) throw new Error('An eval suite needs a name')
-  if (definition.cases.length === 0) {
+  if (definition.cases.length === 0 && !definition.skip) {
     throw new Error(`Suite '${name}' has no cases`)
   }
   const ids = new Set<string>()
