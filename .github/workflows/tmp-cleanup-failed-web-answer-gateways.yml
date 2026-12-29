@@ -1,0 +1,36 @@
+name: tmp cleanup failed web answer gateways 2
+
+permissions:
+  contents: read
+  id-token: write
+
+on:
+  pull_request:
+    types: [opened, synchronize]
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5
+        with:
+          role-to-assume: arn:aws:iam::333022194791:role/github-actions-preview-deploy
+          aws-region: us-west-2
+
+      - name: Delete failed preview Web Answer gateways
+        run: |
+          set -euo pipefail
+          ids="$(aws bedrock-agentcore-control list-gateways --region us-east-1 \
+            --query "items[?status=='FAILED' && contains(name,'gp-api-web-answer-pr')].[name,gatewayId]" \
+            --output text)"
+          if [ -z "$ids" ]; then
+            echo "no FAILED preview Web Answer gateways"
+            exit 0
+          fi
+          printf '%s\n' "$ids"
+          while read -r name id; do
+            [ -n "${id:-}" ] || continue
+            echo "deleting $name ($id)"
+            aws bedrock-agentcore-control delete-gateway --region us-east-1 \
+              --gateway-identifier "$id"
+          done <<< "$ids"
