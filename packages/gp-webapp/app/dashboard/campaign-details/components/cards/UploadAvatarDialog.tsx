@@ -40,12 +40,18 @@ export default function UploadAvatarDialog({
   onSave,
 }: UploadAvatarDialogProps): React.JSX.Element {
   const fileRef = useRef<HTMLInputElement>(null)
+  // Each selection, removal, or dialog reset invalidates any redraw still in
+  // flight so a slow earlier result cannot replace the newer choice.
+  const selectionRef = useRef(0)
   const [preview, setPreview] = useState<string | null>(null)
   const [file, setFile] = useState<File | null>(null)
+  const [preparing, setPreparing] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
+    selectionRef.current += 1
+    setPreparing(false)
     if (open) {
       setPreview(currentImage ?? null)
       setFile(null)
@@ -54,8 +60,12 @@ export default function UploadAvatarDialog({
   }, [open, currentImage])
 
   const handleSelect = async (f: File): Promise<void> => {
+    const requestId = ++selectionRef.current
     setError(null)
+    setPreparing(true)
     const prepared = await prepareImageForUpload(f)
+    if (requestId !== selectionRef.current) return
+    setPreparing(false)
     if (!prepared.ok) {
       setFile(null)
       setPreview(null)
@@ -64,16 +74,22 @@ export default function UploadAvatarDialog({
     }
     setFile(prepared.file)
     const reader = new FileReader()
-    reader.onload = (ev) => setPreview(ev.target?.result as string)
+    reader.onload = (ev) => {
+      if (requestId !== selectionRef.current) return
+      setPreview(ev.target?.result as string)
+    }
     reader.readAsDataURL(prepared.file)
   }
 
   const removeImage = (): void => {
+    selectionRef.current += 1
+    setPreparing(false)
     setPreview(null)
     setFile(null)
   }
 
   const handleSave = async (): Promise<void> => {
+    if (preparing) return
     if (!file) {
       onOpenChange(false)
       return
@@ -170,7 +186,11 @@ export default function UploadAvatarDialog({
           >
             Cancel
           </Button>
-          <Button onClick={handleSave} loading={saving} disabled={saving}>
+          <Button
+            onClick={handleSave}
+            loading={saving || preparing}
+            disabled={saving || preparing}
+          >
             Save
           </Button>
         </div>
