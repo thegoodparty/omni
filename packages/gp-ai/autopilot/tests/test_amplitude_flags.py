@@ -18,9 +18,9 @@ from autopilot.agent.amplitude_flags import (
 ENV = {
     "AMPLITUDE_MANAGEMENT_API_KEY": "test-mgmt-key",
     "AMPLITUDE_DEV_PROJECT_ID": "703396",
-    "AMPLITUDE_DEV_DEPLOYMENT_IDS": "280288,239954",
+    "AMPLITUDE_DEV_DEPLOYMENT_IDS": "239954",
     "AMPLITUDE_PROD_PROJECT_ID": "694490",
-    "AMPLITUDE_PROD_DEPLOYMENT_IDS": "280287,239956",
+    "AMPLITUDE_PROD_DEPLOYMENT_IDS": "239956",
 }
 
 
@@ -34,6 +34,32 @@ def empty_list_response() -> MagicMock:
     response = MagicMock()
     response.status_code = 200
     response.json.return_value = {"flags": []}
+    return response
+
+
+def deployment_object(deployment_id: str, label: str, project_id: str, deleted: bool = False) -> dict:
+    return {"id": deployment_id, "label": label, "projectId": project_id, "deleted": deleted}
+
+
+DEFAULT_DEPLOYMENTS = [
+    deployment_object("api-dev", "gp-api", "703396"),
+    deployment_object("api-prod", "gp-api", "694490"),
+    deployment_object("900001", "gp-api-old", "703396"),
+    deployment_object("900002", "gp-api-old", "694490"),
+    deployment_object("239954", "gp-marketing", "703396"),
+    deployment_object("239956", "gp-marketing", "694490"),
+    deployment_object("dev-deleted", "gp-api", "703396", deleted=True),
+    deployment_object("old-deleted", "gp-api", "694490", deleted=True),
+]
+
+
+def deployments_response(deployments: list[dict] | None = None) -> MagicMock:
+    response = MagicMock()
+    response.status_code = 200
+    response.json.return_value = {
+        "deployments": DEFAULT_DEPLOYMENTS if deployments is None else deployments,
+        "nextCursor": None,
+    }
     return response
 
 
@@ -113,7 +139,7 @@ class TestConstruction:
 
 class TestCreateFreshFlag:
     def test_creates_and_enables_in_both_projects(self):
-        get_responses = [empty_list_response(), empty_list_response()]
+        get_responses = [empty_list_response(), empty_list_response(), deployments_response()]
         create_responses = [create_response("dev-flag-1"), create_response("prod-flag-1")]
 
         with (
@@ -142,9 +168,9 @@ class TestCreateFreshFlag:
         assert dev_body["key"] == "win-new-donation-flow"
         assert dev_body["name"] == "win-new-donation-flow"
         assert dev_body["projectId"] == "703396"
-        assert dev_body["deployments"] == ["280288", "239954"]
+        assert dev_body["deployments"] == ["api-dev", "239954"]
         assert prod_body["projectId"] == "694490"
-        assert prod_body["deployments"] == ["280287", "239956"]
+        assert prod_body["deployments"] == ["api-prod", "239956"]
 
         # Two patches (dev enabled+100, prod enabled+0).
         assert mock_patch.call_count == 2
@@ -153,8 +179,45 @@ class TestCreateFreshFlag:
         assert dev_patch_body == {"enabled": True, "rolloutPercentage": 100}
         assert prod_patch_body == {"enabled": True, "rolloutPercentage": 0}
 
+    def test_missing_gp_api_deployment_raises_before_create(self):
+        deployments = [
+            deployment_object("239954", "gp-marketing", "703396"),
+            deployment_object("239956", "gp-marketing", "694490"),
+        ]
+        with (
+            patch(
+                "autopilot.agent.amplitude_flags.httpx.get",
+                side_effect=[empty_list_response(), empty_list_response(), deployments_response(deployments)],
+            ),
+            patch("autopilot.agent.amplitude_flags.httpx.post") as mock_post,
+        ):
+            client = AmplitudeFlagClient()
+            with pytest.raises(AmplitudeFlagError, match="gp-api"):
+                client.create_feature_flag("win-flag", "desc")
+
+        mock_post.assert_not_called()
+
+    def test_duplicate_gp_api_deployments_raise_before_create(self):
+        deployments = [
+            deployment_object("api-dev", "gp-api", "703396"),
+            deployment_object("999999", "gp-api", "703396"),
+            deployment_object("api-prod", "gp-api", "694490"),
+        ]
+        with (
+            patch(
+                "autopilot.agent.amplitude_flags.httpx.get",
+                side_effect=[empty_list_response(), empty_list_response(), deployments_response(deployments)],
+            ),
+            patch("autopilot.agent.amplitude_flags.httpx.post") as mock_post,
+        ):
+            client = AmplitudeFlagClient()
+            with pytest.raises(AmplitudeFlagError, match="exactly one"):
+                client.create_feature_flag("win-flag", "desc")
+
+        mock_post.assert_not_called()
+
     def test_uses_bearer_auth_header(self):
-        get_responses = [empty_list_response(), empty_list_response()]
+        get_responses = [empty_list_response(), empty_list_response(), deployments_response()]
         with (
             patch("autopilot.agent.amplitude_flags.httpx.get", side_effect=get_responses),
             patch(
@@ -273,7 +336,7 @@ class TestErrorHandling:
         with (
             patch(
                 "autopilot.agent.amplitude_flags.httpx.get",
-                side_effect=[empty_list_response(), empty_list_response()],
+                side_effect=[empty_list_response(), empty_list_response(), deployments_response()],
             ),
             patch("autopilot.agent.amplitude_flags.httpx.post", return_value=error_response),
         ):
@@ -289,7 +352,7 @@ class TestErrorHandling:
         with (
             patch(
                 "autopilot.agent.amplitude_flags.httpx.get",
-                side_effect=[empty_list_response(), empty_list_response()],
+                side_effect=[empty_list_response(), empty_list_response(), deployments_response()],
             ),
             patch("autopilot.agent.amplitude_flags.httpx.post", return_value=create_response("dev-flag-1")),
             patch("autopilot.agent.amplitude_flags.httpx.patch", return_value=rate_limited),
@@ -306,7 +369,7 @@ class TestErrorHandling:
         with (
             patch(
                 "autopilot.agent.amplitude_flags.httpx.get",
-                side_effect=[empty_list_response(), empty_list_response()],
+                side_effect=[empty_list_response(), empty_list_response(), deployments_response()],
             ),
             patch("autopilot.agent.amplitude_flags.httpx.post", return_value=no_id_response),
         ):
@@ -334,7 +397,7 @@ class TestErrorHandling:
         with (
             patch(
                 "autopilot.agent.amplitude_flags.httpx.get",
-                side_effect=[empty_list_response(), empty_list_response()],
+                side_effect=[empty_list_response(), empty_list_response(), deployments_response()],
             ),
             patch("autopilot.agent.amplitude_flags.httpx.post", return_value=html_response),
         ):
@@ -386,7 +449,7 @@ class TestErrorHandling:
         with (
             patch(
                 "autopilot.agent.amplitude_flags.httpx.get",
-                side_effect=[empty_list_response(), empty_list_response()],
+                side_effect=[empty_list_response(), empty_list_response(), deployments_response()],
             ),
             patch("autopilot.agent.amplitude_flags.httpx.post", return_value=bad_response),
         ):

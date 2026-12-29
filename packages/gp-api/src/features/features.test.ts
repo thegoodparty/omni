@@ -31,8 +31,15 @@ const asOrganization = (o: Partial<Organization>): Organization =>
 // The module captures the key at import time, and .env.test carries the
 // placeholder — which short-circuits before any network call. Re-import
 // under a real key to exercise the fetch paths.
+const makeLogger = () => ({
+  setContext: vi.fn(),
+  info: vi.fn(),
+  warn: vi.fn(),
+})
+
 const loadRealKeyService = async (
   users: Partial<UsersService> = {},
+  logger = makeLogger(),
 ): Promise<FeaturesService> => {
   vi.stubEnv('AMPLITUDE_EXPERIMENT_DEPLOYMENT_KEY', 'real-prod-key')
   vi.resetModules()
@@ -41,11 +48,7 @@ const loadRealKeyService = async (
   vi.resetModules()
   return new FS(
     users as UsersService,
-    {
-      setContext: vi.fn(),
-      info: vi.fn(),
-      warn: vi.fn(),
-    } as Partial<PinoLogger> as PinoLogger,
+    logger as Partial<PinoLogger> as PinoLogger,
   )
 }
 
@@ -86,6 +89,32 @@ describe('FeaturesService.getAllVariants', () => {
     const result = await svc.getAllVariants(asUser({ id: 1, email: 'a@b.com' }))
 
     expect(result.flag).toEqual({ value: 'treatment', key: 'treatment' })
+  })
+
+  it('warns when the configured key returns an empty variant map', async () => {
+    mockFetchV2.mockResolvedValue({})
+    const logger = makeLogger()
+    const svc = await loadRealKeyService({}, logger)
+
+    const result = await svc.getAllVariants(asUser({ id: 1, email: 'a@b.com' }))
+
+    expect(result).toEqual({})
+    expect(logger.warn).toHaveBeenCalledWith({
+      userId: 1,
+      msg: 'Amplitude returned no variants; check flag deployment attachments',
+    })
+  })
+
+  it('does not warn when the configured key returns variants', async () => {
+    mockFetchV2.mockResolvedValue({
+      flag: { key: 'on', value: 'on' },
+    })
+    const logger = makeLogger()
+    const svc = await loadRealKeyService({}, logger)
+
+    await svc.getAllVariants(asUser({ id: 1, email: 'a@b.com' }))
+
+    expect(logger.warn).not.toHaveBeenCalled()
   })
 
   it('sends trimmed name and omits empty phone/zip', async () => {
@@ -293,6 +322,23 @@ describe('FeaturesService.isFeatureEnabled', () => {
     expect(mockFetchV2).not.toHaveBeenCalled()
   })
 
+  it('warns and returns false when the configured key returns an empty variant map', async () => {
+    mockFetchV2.mockResolvedValue({})
+    const logger = makeLogger()
+    const svc = await loadRealKeyService({}, logger)
+
+    const result = await svc.isFeatureEnabled({
+      user: asUser({ id: 1, email: 'a@b.com' }),
+      feature: 'flag',
+    })
+
+    expect(result).toBe(false)
+    expect(logger.warn).toHaveBeenCalledWith({
+      userId: 1,
+      msg: 'Amplitude returned no variants; check flag deployment attachments',
+    })
+  })
+
   // .env.test pins the placeholder key, so the prod fail-closed branch can't be
   // reached without re-importing the module under a real key.
   it('fails closed (returns false) when Amplitude fails with a real key', async () => {
@@ -366,6 +412,21 @@ describe('FeaturesService.getFeatureWithPayload', () => {
 
     expect(result).toEqual({ enabled: true, payload: undefined })
     expect(mockFetchV2).not.toHaveBeenCalled()
+  })
+
+  it('warns and reads off when the configured key returns an empty variant map', async () => {
+    mockFetchV2.mockResolvedValue({})
+    const logger = makeLogger()
+    const svc = await loadRealKeyService({}, logger)
+
+    expect(await svc.getFeatureWithPayload({ user, feature: 'flag' })).toEqual({
+      enabled: false,
+      payload: undefined,
+    })
+    expect(logger.warn).toHaveBeenCalledWith({
+      userId: 1,
+      msg: 'Amplitude returned no variants; check flag deployment attachments',
+    })
   })
 
   it('fails closed when Amplitude fails with a real key', async () => {
