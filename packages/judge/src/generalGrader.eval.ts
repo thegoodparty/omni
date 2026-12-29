@@ -1,4 +1,5 @@
-import { existsSync, readFileSync } from 'node:fs'
+// Every case in general_grader.cases.json is de-identified fiction. Omni is a
+// public repo: never commit a real sample.
 import { expect } from 'vitest'
 import { z } from 'zod'
 import type { Annotate } from './annotation'
@@ -9,8 +10,7 @@ import {
   type Comparison,
   type GenerateTextFn,
 } from './general-grader'
-
-export const GRADER_CASES_ENV = 'JUDGE_GRADER_CASES'
+import rawCases from './general_grader.cases.json'
 
 const GraderCaseSchema = z.object({
   id: z.string().min(1),
@@ -22,22 +22,15 @@ const GraderCaseSchema = z.object({
   reasoning: z.string().min(1),
 })
 
+const GraderCasesFileSchema = z.object({
+  fixture: z.string().min(1).optional(),
+  cases: z.array(GraderCaseSchema).min(1),
+})
+
 export type GraderCase = z.infer<typeof GraderCaseSchema>
 
-export const loadCases = (file: string): GraderCase[] =>
-  readFileSync(file, 'utf8')
-    .split(/\r?\n/)
-    .flatMap((line, index) => {
-      const trimmed = line.trim()
-      if (!trimmed) return []
-      try {
-        return [GraderCaseSchema.parse(JSON.parse(trimmed))]
-      } catch (error) {
-        throw new Error(
-          `${file}:${index + 1}: invalid grader case: ${error instanceof Error ? error.message : String(error)}`,
-        )
-      }
-    })
+export const loadCases = (input: unknown): GraderCase[] =>
+  GraderCasesFileSchema.parse(input).cases
 
 export const verdictFor = (preference: Comparison['preference']) =>
   preference === 'A' ? 'base' : preference === 'B' ? 'candidate' : 'tie'
@@ -70,32 +63,11 @@ export const runGraderCase = async (
   return output
 }
 
-const casesFile = process.env[GRADER_CASES_ENV]
-let cases: GraderCase[] = []
-let skip = true
-if (!casesFile) {
-  console.info(
-    `general_grader eval skipped: set ${GRADER_CASES_ENV} to a private cases JSONL file`,
-  )
-} else if (!existsSync(casesFile)) {
-  console.info(
-    `general_grader eval skipped: ${GRADER_CASES_ENV} does not point to an existing file`,
-  )
-} else {
-  cases = loadCases(casesFile)
-  if (cases.length === 0) {
-    console.info(
-      `general_grader eval skipped: ${GRADER_CASES_ENV} contains no cases`,
-    )
-  } else {
-    skip = false
-  }
-}
+const cases = loadCases(rawCases)
 
 export default defineExpectedResultEvalSuite<GraderCase, Comparison>(
   'general_grader',
   {
-    skip,
     run: (input, { annotate }) => runGraderCase(input, { annotate }),
     cases: cases.map((theCase) => ({
       id: theCase.id,

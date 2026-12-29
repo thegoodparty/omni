@@ -105,28 +105,24 @@ model is hardcoded to `claude-sonnet-5-5` on the direct Anthropic API.
 
 The general grader has its own expected-result suite beside it in
 [`packages/judge/src/generalGrader.eval.ts`](../packages/judge/src/generalGrader.eval.ts)
-(`general_grader`). Its cases are real base/candidate pairs with human labels:
-`{ id, agent, task, base, candidate, expectedVerdict: 'base' | 'candidate' | 'tie',
-reasoning }`. `run` calls `compareOutputs` once with each arm as one output and
-web search on, and `check` maps the grader's preference (`A` → `base`, `B` →
+(`general_grader`). Its cases are committed beside the suite in
+[`packages/judge/src/general_grader.cases.json`](../packages/judge/src/general_grader.cases.json):
+`{ fixture?, cases: [{ id, agent, task, base, candidate, expectedVerdict: 'base' |
+'candidate' | 'tie', reasoning }] }`, validated by a Zod schema in the eval
+file. `run` calls `compareOutputs` once with each arm as one output and web
+search on, and `check` maps the grader's preference (`A` → `base`, `B` →
 `candidate`, `same` → `tie`) against `expectedVerdict`, failing with the
 grader's reason and the human's.
 
-The cases are private prod data and are never committed. The suite reads them
-from `JUDGE_GRADER_CASES`, a path outside this public repo; unset or missing,
-the suite registers as skipped and logs one line, so CI and `npm test` never
-need it. Build the file from a corpus JSONL (`{ id, agent, task, baseArtifact,
-candidateArtifact }`) and one or more labeler JSON files (`{ labeler, labels:
-[{ id, expectedVerdict, reasoning }] }`) with
-[`packages/judge/scripts/buildGraderCases.ts`](../packages/judge/scripts/buildGraderCases.ts),
-which refuses to write inside the repo. Pairs whose labelers disagree are
-dropped with a warning; agreeing labelers keep the first labeler's reasoning.
+Every case is de-identified fiction: real people, officials, places, districts,
+organizations and URLs are replaced with invented ones, keeping the artifacts'
+structure and behavior. Never commit a real sample. To add a case, append it to
+`cases` in `general_grader.cases.json` with the human label's `expectedVerdict`
+and `reasoning`; `npm test` covers the schema and the mapping. Decision:
+[ADR](adr/2026-12-29-the-general-grader-eval-cases-are-de-identified-and-committed.md).
 
 ```sh
-npx tsx packages/judge/scripts/buildGraderCases.ts \
-  --corpus /tmp/grader-corpus/corpus.jsonl \
-  --labels ~/Downloads/grader-labels.json --out /tmp/grader/cases.jsonl
-JUDGE_GRADER_CASES=/tmp/grader/cases.jsonl npm run eval:grader -w packages/judge
+ANTHROPIC_API_KEY=... npm run eval:grader -w packages/judge
 ```
 
 It runs under `packages/judge/vitest.grader.config.ts` (globals on, one worker,
