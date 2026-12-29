@@ -33,8 +33,8 @@ own numeric id, in each project. Same `key` and `name` in both.
 
 | Env  | Project       | `projectId` | Deployments every flag gets                |
 | ---- | ------------- | ----------- | ------------------------------------------ |
-| dev  | GoodParty Dev | `703396`    | `239950` (gp-api), `239954` (gp-marketing) |
-| prod | GoodParty.org | `694490`    | `239951` (gp-api), `239956` (gp-marketing) |
+| dev  | GoodParty Dev | `703396`    | `280288` (gp-api), `239954` (gp-marketing) |
+| prod | GoodParty.org | `694490`    | `280287` (gp-api), `239956` (gp-marketing) |
 
 A flag with no deployment can't be evaluated, so **every new flag is attached to both of its
 project's deployments at create time**. The set is fixed. Don't look it up and don't add others.
@@ -91,25 +91,25 @@ rejects a key with "must be the numeric flag ID"). Look it up per project:
    only, stop and report it rather than creating the other half blind.
 4. Create in each project, then set Active and rollout on the returned id.
 
-**amp**, once per project (dev shown; for prod use `694490`, `239951,239956`, and rollout `0`):
+**amp**, once per project (dev shown; for prod use `694490`, `280287,239956`, and rollout `0`):
 
 ```bash
 amp flags create --project 703396 --key serve-new-donation-flow \
   --name 'New donation flow' --description '<one line>' \
   --evaluation-mode remote --variants '[{"key":"on"}]' --rollout-weights '{"on":1}' \
-  --deployment-ids 239950,239954 --json
+  --deployment-ids 280288,239954 --json
 # take .data.id from the output
 amp flags update --project 703396 --flag <id> --enabled true --rollout-percentage 0 --json
 ```
 
-**REST**, once per project (dev shown; for prod use `694490`, `["239951","239956"]`, and `0`):
+**REST**, once per project (dev shown; for prod use `694490`, `["280287","239956"]`, and `0`):
 
 ```bash
 curl -sS -X POST https://experiment.amplitude.com/api/1/flags \
   -H "Authorization: Bearer $AMPLITUDE_MANAGEMENT_API_KEY" -H 'Content-Type: application/json' \
   -d '{"projectId":"703396","key":"serve-new-donation-flow","name":"New donation flow",
        "description":"<one line>","variants":[{"key":"on"}],"rolloutWeights":{"on":1},
-       "deployments":["239950","239954"],"evaluationMode":"remote"}'
+       "deployments":["280288","239954"],"evaluationMode":"remote"}'
 # take .id from the response
 curl -sS -X PATCH https://experiment.amplitude.com/api/1/flags/<id> \
   -H "Authorization: Bearer $AMPLITUDE_MANAGEMENT_API_KEY" -H 'Content-Type: application/json' \
@@ -139,7 +139,7 @@ Only for a flag created before the four-deployment set, or one missing a deploym
 deployments first (amp: `.data.deployments` from `amp flags get`; REST: `GET /flags/<id>`), then
 add the missing ids from the table:
 
-- **REST**: `POST /flags/<id>/deployments` with `{"deployments":["239950","239954"]}`.
+- **REST**: `POST /flags/<id>/deployments` with `{"deployments":["280288","239954"]}`.
 - **amp** has no command for this. On the amp path, report the flag and the missing ids and hand
   the step to Delegate, which has the Management API key.
 
