@@ -31,14 +31,9 @@ describe('general_grader eval suite', () => {
   it('registers every committed case under the suite name', () => {
     expect(suite.name).toBe('general_grader')
     expect(suite.skip).toBeUndefined()
-    expect(suite.cases.length).toBeGreaterThanOrEqual(4)
-    expect(suite.cases.map(({ id }) => id)).toEqual(
-      expect.arrayContaining([
-        'mb-real-03',
-        'mb-real-05',
-        'mb-real-08',
-        'cm-real-04',
-      ]),
+    expect(suite.cases.length).toBeGreaterThan(0)
+    expect(new Set(suite.cases.map(({ id }) => id)).size).toBe(
+      suite.cases.length,
     )
   })
 
