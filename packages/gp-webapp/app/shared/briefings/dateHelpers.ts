@@ -1,10 +1,14 @@
 /**
  * Date helpers for the briefings UI.
  *
- * Server-side rendered so countdowns are stable per request and there is no
- * hydration mismatch with the client.
+ * Countdowns compare at UTC day boundaries so they are stable per request. The
+ * row dates cannot be: the viewer's zone is theirs alone, so those come in a
+ * stable/local pair that <ViewerLocalDate> renders. Formatting the viewer's
+ * zone into markup the server also renders is what threw React #418
+ * (ENG-11892).
  */
 import { format, parseISO } from 'date-fns'
+import type { DateTexts } from '@shared/ui/ViewerLocalDate'
 
 /**
  * Whole days between today and the target date, comparing at day boundaries
@@ -52,7 +56,7 @@ const isDateOnly = (iso: string): boolean => /^\d{4}-\d{2}-\d{2}$/.test(iso)
  * Short weekday + time for list rows, e.g. "Mon 6:00 PM". When no time is
  * known (date-only input) the weekday is returned alone, e.g. "Mon".
  */
-export function formatDayTime(targetIso: string): string {
+function dayTime(targetIso: string, timeZone?: string): string {
   if (isDateOnly(targetIso)) {
     return new Date(`${targetIso}T00:00:00Z`).toLocaleDateString('en-US', {
       weekday: 'short',
@@ -60,10 +64,12 @@ export function formatDayTime(targetIso: string): string {
     })
   }
   const d = new Date(targetIso)
-  const day = d.toLocaleDateString('en-US', { weekday: 'short' })
+  const zone = timeZone ? { timeZone } : {}
+  const day = d.toLocaleDateString('en-US', { weekday: 'short', ...zone })
   const time = d.toLocaleTimeString('en-US', {
     hour: 'numeric',
     minute: '2-digit',
+    ...zone,
   })
   return `${day} ${time}`
 }
@@ -71,7 +77,7 @@ export function formatDayTime(targetIso: string): string {
 /**
  * Short date for list rows, e.g. "Jun 1".
  */
-export function formatShortDate(targetIso: string): string {
+function shortDate(targetIso: string, timeZone?: string): string {
   if (isDateOnly(targetIso)) {
     return new Date(`${targetIso}T00:00:00Z`).toLocaleDateString('en-US', {
       month: 'short',
@@ -82,7 +88,26 @@ export function formatShortDate(targetIso: string): string {
   return new Date(targetIso).toLocaleDateString('en-US', {
     month: 'short',
     day: 'numeric',
+    ...(timeZone ? { timeZone } : {}),
   })
+}
+
+/**
+ * The two texts a briefing row's day-and-time renders as: `stable` pinned to
+ * UTC for the server and the browser's first pass, `local` in the viewer's
+ * zone. Render them through <ViewerLocalDate>; formatting the viewer's zone
+ * into markup the server also renders is what threw React #418 (ENG-11892).
+ */
+export function dayTimeTexts(targetIso: string): DateTexts {
+  return { stable: dayTime(targetIso, 'UTC'), local: dayTime(targetIso) }
+}
+
+/**
+ * The two texts a briefing row's short date renders as. Same contract as
+ * `dayTimeTexts`; a date-only value is timezone-proof, so both texts match.
+ */
+export function shortDateTexts(targetIso: string): DateTexts {
+  return { stable: shortDate(targetIso, 'UTC'), local: shortDate(targetIso) }
 }
 
 /**

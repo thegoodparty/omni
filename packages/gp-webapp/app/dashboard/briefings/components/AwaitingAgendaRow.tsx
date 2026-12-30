@@ -2,7 +2,8 @@
 
 import { useState } from 'react'
 import { ChevronRightIcon } from '@styleguide'
-import { formatDayTime, formatShortDate } from '@shared/briefings/dateHelpers'
+import { dayTimeTexts, shortDateTexts } from '@shared/briefings/dateHelpers'
+import ViewerLocalDate from '@shared/ui/ViewerLocalDate'
 import type { BriefingSummary } from '@shared/briefings/types'
 import AgendaStatusPill from './AgendaStatusPill'
 import UploadAgendaModal from './UploadAgendaModal'
@@ -15,8 +16,8 @@ export default function AwaitingAgendaRow({
   summary,
 }: Props): React.JSX.Element {
   const [open, setOpen] = useState(false)
-  const shortDate = formatShortDate(summary.scheduledAt)
-  const dayTime = formatDayTime(summary.scheduledAt)
+  const shortDate = shortDateTexts(summary.scheduledAt)
+  const dayTime = dayTimeTexts(summary.scheduledAt)
   // Off-list upload rows (a user-supplied agenda for a date the schedule no
   // longer projects) carry no meeting name; fall back so the row and modal
   // title are never blank.
@@ -53,9 +54,13 @@ export default function AwaitingAgendaRow({
         />
 
         <span className="shrink-0 text-xs font-medium text-muted-foreground">
-          <span className="inline-block w-16 md:hidden">{shortDate}</span>
+          <span className="inline-block w-16 md:hidden">
+            <ViewerLocalDate {...shortDate} />
+          </span>
           <span className="hidden w-52 md:inline-block">
-            {shortDate} · {dayTime}
+            <ViewerLocalDate {...shortDate} />
+            {' · '}
+            <ViewerLocalDate {...dayTime} />
           </span>
         </span>
 
