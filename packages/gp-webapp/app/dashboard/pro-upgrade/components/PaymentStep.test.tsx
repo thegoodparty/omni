@@ -4,6 +4,8 @@ import { render } from 'helpers/test-utils/render'
 import { api } from 'helpers/test-utils/api-mocking'
 import { EVENTS } from 'helpers/analyticsHelper'
 import { PRO_UPGRADE_STEP } from '../proUpgradeStep'
+import { loadStripe } from '@stripe/stripe-js/pure'
+import type { Stripe } from '@stripe/stripe-js'
 import PaymentStep from './PaymentStep'
 import { useProUpgradeWizard } from './ProUpgradeWizard'
 import { useSmsCompliance } from 'app/dashboard/shared/smsCutoff/useSmsCompliance'
@@ -52,7 +54,7 @@ vi.mock('helpers/analyticsHelper', async (importOriginal) => {
   return { ...actual, trackEvent: trackEventMock }
 })
 
-vi.mock('@stripe/stripe-js', () => ({
+vi.mock('@stripe/stripe-js/pure', () => ({
   loadStripe: vi.fn(() => Promise.resolve(null)),
 }))
 
@@ -116,6 +118,29 @@ describe('PaymentStep', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Back' }))
     expect(goToPreviousStep).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the upgrade layout and Back button while Stripe.js loads', async () => {
+    const deferred = Promise.withResolvers<Stripe | null>()
+    vi.mocked(loadStripe).mockReturnValueOnce(deferred.promise)
+    api.mock(CHECKOUT_SESSION_ROUTE, {
+      status: 200,
+      data: { clientSecret: 'cs_test_123' },
+    })
+
+    render(<PaymentStep />)
+
+    await waitFor(() =>
+      expect(screen.getByText('Pro subscription')).toBeInTheDocument(),
+    )
+    expect(screen.getByRole('button', { name: 'Back' })).toBeInTheDocument()
+    expect(screen.getByText('Complete your upgrade')).toBeInTheDocument()
+
+    deferred.resolve(null)
+
+    expect(
+      await screen.findByRole('button', { name: 'Complete upgrade' }),
+    ).toBeInTheDocument()
   })
 
   it('fetches the embedded subscription client secret and mounts the checkout with the order summary', async () => {

@@ -21,7 +21,7 @@ vi.mock('app/dashboard/shared/membership/deriveMembershipState', () => ({
   usePlan: () => ({ creditCents: credit.cents }),
 }))
 
-vi.mock('@stripe/stripe-js', () => ({
+vi.mock('@stripe/stripe-js/pure', () => ({
   loadStripe: vi.fn(() => Promise.resolve(null)),
 }))
 

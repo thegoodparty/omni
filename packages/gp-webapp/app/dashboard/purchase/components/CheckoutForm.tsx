@@ -16,7 +16,7 @@ import {
   reportClientInterruption,
 } from '@shared/observability/reportClientError'
 import { useMutation } from '@tanstack/react-query'
-import {
+import type {
   StripeCheckoutExpressCheckoutElementOptions,
   StripeCheckoutPaymentElementOptions,
   StripeError,

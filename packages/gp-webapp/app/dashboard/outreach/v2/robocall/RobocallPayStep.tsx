@@ -8,7 +8,6 @@ import {
   useElements,
   useStripe,
 } from '@stripe/react-stripe-js'
-import { loadStripe } from '@stripe/stripe-js'
 import { FetchError } from 'ofetch'
 import { formatInTimeZone } from 'date-fns-tz'
 import {
@@ -32,7 +31,10 @@ import { clientRequest } from 'gpApi/typed-request'
 import { extractApiErrorInfo } from 'helpers/extractApiErrorInfo'
 import { PaymentPortalButton } from '@shared/PaymentPortalButton'
 import PromoCodeSection from 'app/dashboard/purchase/components/PromoCodeSection'
-import { NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY } from 'appEnv'
+import {
+  STRIPE_LOAD_FAILED_MESSAGE,
+  useStripeLoader,
+} from 'app/dashboard/shared/stripe/useStripeLoader'
 import {
   useCreditUsedCents,
   useOutreachCredit,
@@ -55,10 +57,6 @@ const ManagePaymentMethodsButton = () => (
     Manage payment methods
   </PaymentPortalButton>
 )
-
-// Reuses the existing Stripe wiring (the same publishable-key source and
-// loadStripe singleton the checkout flow uses) rather than a second one.
-const stripePromise = loadStripe(NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY)
 
 // Stripe's Appearance API needs concrete values, so the design tokens are read
 // from the live cascade with a fallback (mirrors CheckoutPayment).
@@ -665,17 +663,11 @@ export const RobocallPayStep = ({
             </p>
           </div>
         ) : clientSecret ? (
-          <Elements
-            key={clientSecret}
-            stripe={stripePromise}
-            options={{ clientSecret, appearance: elementsAppearance() }}
-          >
-            <RobocallPayForm
-              outreachId={draft.outreachId}
-              amountInCents={draft.amountDueInCents}
-              onOutcome={onOutcome}
-            />
-          </Elements>
+          <RobocallStripeElements
+            clientSecret={clientSecret}
+            draft={draft}
+            onOutcome={onOutcome}
+          />
         ) : null}
       </div>
     )
@@ -694,6 +686,59 @@ export const RobocallPayStep = ({
       />
       {body()}
     </div>
+  )
+}
+
+const RobocallStripeElements = ({
+  clientSecret,
+  draft,
+  onOutcome,
+}: {
+  clientSecret: string
+  draft: RobocallDraftCreateResponse
+  onOutcome: (outcome: RobocallAuthorizeResponse, outreachId?: number) => void
+}) => {
+  const { stripePromise, loadFailed, retry } = useStripeLoader(true)
+
+  if (loadFailed) {
+    return (
+      <Alert variant="destructive">
+        <AlertDescription>{STRIPE_LOAD_FAILED_MESSAGE}</AlertDescription>
+        <AlertAction>
+          <Button
+            type="button"
+            variant="alertOutline"
+            size="small"
+            onClick={retry}
+          >
+            Try again
+          </Button>
+        </AlertAction>
+      </Alert>
+    )
+  }
+
+  if (!stripePromise) {
+    return (
+      <p className="flex items-center gap-2 text-sm text-muted-foreground">
+        <Loader2Icon className="size-4 animate-spin" />
+        Preparing your payment…
+      </p>
+    )
+  }
+
+  return (
+    <Elements
+      key={clientSecret}
+      stripe={stripePromise}
+      options={{ clientSecret, appearance: elementsAppearance() }}
+    >
+      <RobocallPayForm
+        outreachId={draft.outreachId}
+        amountInCents={draft.amountDueInCents}
+        onOutcome={onOutcome}
+      />
+    </Elements>
   )
 }
 

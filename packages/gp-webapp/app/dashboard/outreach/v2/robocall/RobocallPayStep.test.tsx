@@ -6,7 +6,7 @@ import { RobocallPayStep } from './RobocallPayStep'
 
 const credit = vi.hoisted(() => ({ cents: 0 }))
 
-vi.mock('@stripe/stripe-js', () => ({
+vi.mock('@stripe/stripe-js/pure', () => ({
   loadStripe: vi.fn(() => Promise.resolve(null)),
 }))
 

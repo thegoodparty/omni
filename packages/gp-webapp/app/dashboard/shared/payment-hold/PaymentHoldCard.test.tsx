@@ -10,7 +10,7 @@ const { confirmSetupMock, stripeState } = vi.hoisted(() => ({
   stripeState: { autoReady: true },
 }))
 
-vi.mock('@stripe/stripe-js', () => ({
+vi.mock('@stripe/stripe-js/pure', () => ({
   loadStripe: vi.fn(() => Promise.resolve(null)),
 }))
 

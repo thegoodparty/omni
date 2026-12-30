@@ -1,13 +1,14 @@
 'use client'
 
-import { ReactNode } from 'react'
+import { ReactNode, useEffect } from 'react'
 import { CheckoutProvider } from '@stripe/react-stripe-js/checkout'
-import { loadStripe } from '@stripe/stripe-js'
+import { Button, Spinner } from '@styleguide'
 import CheckoutForm from './CheckoutForm'
-import { NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY } from 'appEnv'
 import { useCheckoutSession } from './CheckoutSessionProvider'
-
-const stripePromise = loadStripe(NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY)
+import {
+  STRIPE_LOAD_FAILED_MESSAGE,
+  useStripeLoader,
+} from 'app/dashboard/shared/stripe/useStripeLoader'
 
 // Stripe's Appearance API needs concrete color values, so the design tokens
 // are resolved from the live cascade (SSR falls back to the token defaults).
@@ -73,7 +74,10 @@ export type CheckoutPaymentProps = {
   // Lays out chrome around the form (card, order summary) inside the
   // CheckoutProvider so it can read the live total via Stripe's useCheckout —
   // e.g. the Pro plan payment step.
-  renderLayout?: (form: ReactNode) => ReactNode
+  renderLayout?: (form: ReactNode, stripeReady: boolean) => ReactNode
+  // Reports when the Stripe form is mounted and usable, so an outside pay
+  // button (a flow footer) can stay disabled while Stripe.js loads or fails.
+  onReadyChange?: (ready: boolean) => void
 }
 
 const CheckoutPayment: React.FC<CheckoutPaymentProps> = ({
@@ -88,10 +92,39 @@ const CheckoutPayment: React.FC<CheckoutPaymentProps> = ({
   hideSubmit,
   onSubmittingChange,
   renderLayout,
+  onReadyChange,
 }) => {
   const { checkoutSession } = useCheckoutSession()
+  const { stripePromise, loadFailed, retry } = useStripeLoader(
+    Boolean(checkoutSession?.clientSecret),
+  )
+  const isReady = Boolean(
+    checkoutSession?.clientSecret && stripePromise && !loadFailed,
+  )
+
+  useEffect(() => {
+    onReadyChange?.(isReady)
+  }, [isReady, onReadyChange])
 
   if (!checkoutSession?.clientSecret) return null
+
+  if (loadFailed || !stripePromise) {
+    const status = loadFailed ? (
+      <div className="space-y-4">
+        <p role="alert" className="text-sm text-destructive">
+          {STRIPE_LOAD_FAILED_MESSAGE}
+        </p>
+        <Button type="button" size="large" className="w-full" onClick={retry}>
+          Try again
+        </Button>
+      </div>
+    ) : (
+      <div className="flex justify-center py-6">
+        <Spinner />
+      </div>
+    )
+    return renderLayout ? renderLayout(status, false) : status
+  }
 
   const form = (
     <CheckoutForm
@@ -117,7 +150,7 @@ const CheckoutPayment: React.FC<CheckoutPaymentProps> = ({
         elementsOptions: elementsOptions(),
       }}
     >
-      {renderLayout ? renderLayout(form) : form}
+      {renderLayout ? renderLayout(form, true) : form}
     </CheckoutProvider>
   )
 }

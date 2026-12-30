@@ -8,7 +8,7 @@ import { WIN_EMAIL_SURFACE } from './emailSurface'
 
 const { confirmSetupMock } = vi.hoisted(() => ({ confirmSetupMock: vi.fn() }))
 
-vi.mock('@stripe/stripe-js', () => ({
+vi.mock('@stripe/stripe-js/pure', () => ({
   loadStripe: vi.fn(() => Promise.resolve(null)),
 }))
 
