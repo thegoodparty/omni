@@ -1010,6 +1010,33 @@ describe('PUT /v1/resident-join/profile', () => {
     expect(res.status).toBe(200)
   })
 
+  it('saves the address when the ZIP check runs out of time', async () => {
+    const { slug } = await asResident()
+    const read = zipAnswers(true)
+    let signal: AbortSignal | undefined
+    let started: () => void = () => undefined
+    const reading = new Promise<void>((resolve) => {
+      started = resolve
+    })
+    read.mockImplementation((_district, _dataset, _zip, options) => {
+      signal = options?.signal
+      started()
+      return new Promise<boolean>(() => undefined)
+    })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    onTestFinished(() => {
+      vi.useRealTimers()
+    })
+
+    const pending = writeProfile(slug)
+    await reading
+    await vi.advanceTimersByTimeAsync(10_000)
+    const res = await pending
+
+    expect(res.status).toBe(200)
+    expect(signal?.aborted).toBe(true)
+  })
+
   it('refuses a P.O. box', async () => {
     const { slug } = await asResident()
 

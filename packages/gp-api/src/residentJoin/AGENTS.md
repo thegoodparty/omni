@@ -118,7 +118,8 @@ source: 'resident_signup' })` for the minted person id, called from
   `sendWelcomeEmail` sends it in the official's name and stamps
   `CivicPanelMembership.welcomeEmailSentAt`; a stamped seat sends nothing. The
   stamp lands after the send, so a crash between them can send one more copy.
-  A failed send retries and dead-letters; it never fails the address save.
+  A failed send retries and dead-letters, and a failure to queue it is logged;
+  neither fails the address save.
   The email names no town or number, so a failed district read never holds
   it.
   Copy: `util/residentWelcomeEmail.util.ts`. ADR

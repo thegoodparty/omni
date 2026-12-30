@@ -67,4 +67,11 @@ describe('getBasicEmailContent', () => {
     expect(html).not.toContain('endorsements')
     expect(html).not.toContain('goodparty.org/profile')
   })
+
+  it('escapes the subject in the hidden preview line', () => {
+    const html = getBasicEmailContent('Hi', 'Thanks, </div><a href="x">')
+
+    expect(html).not.toContain('</div><a href="x">')
+    expect(html).toContain('&lt;/div&gt;&lt;a href=&quot;x&quot;&gt;')
+  })
 })

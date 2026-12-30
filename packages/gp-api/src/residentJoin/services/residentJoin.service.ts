@@ -426,11 +426,20 @@ export class ResidentJoinService extends createPrismaBase(
       user.phoneVerifiedAt &&
       !seat.welcomeEmailSentAt
     ) {
-      await this.jobs.send(
-        'residentWelcomeEmail',
-        { civicPanelId: panelId, userId: user.id },
-        { key: `${panelId}:${user.id}` },
-      )
+      try {
+        await this.jobs.send(
+          'residentWelcomeEmail',
+          { civicPanelId: panelId, userId: user.id },
+          { key: `${panelId}:${user.id}` },
+        )
+      } catch (err) {
+        // The address and consent are already saved, so the queue failing
+        // must not fail the request; a re-save queues the email again.
+        this.logger.error(
+          { err, civicPanelId: panelId, userId: user.id },
+          'failed to send residentWelcomeEmail',
+        )
+      }
     }
     return {
       profile: {
