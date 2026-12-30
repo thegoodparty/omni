@@ -70,7 +70,6 @@ export {
   Footprints as FootprintsIcon,
   Globe as GlobeIcon,
   GripVertical as GripVerticalIcon,
-  IdCard as IdCardIcon,
   Image as ImageIcon,
   Info as InfoIcon,
   Italic as ItalicIcon,

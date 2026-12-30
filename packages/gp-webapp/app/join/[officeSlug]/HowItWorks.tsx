@@ -16,7 +16,7 @@ import {
 } from '@styleguide'
 import {
   ChevronRightIcon,
-  IdCardIcon,
+  ClipboardListIcon,
   MessageSquareIcon,
 } from '@styleguide/components/ui/icons'
 import { useIsMobile } from '@styleguide/hooks/use-mobile'
@@ -27,7 +27,7 @@ const DESCRIPTION = 'What joining asks for, and what happens after.'
 // Generic on purpose: no official's name, so it reads true for every office.
 const ROWS: { icon: ReactNode; heading: string; body: string }[] = [
   {
-    icon: <IdCardIcon className="size-5" aria-hidden />,
+    icon: <ClipboardListIcon className="size-5" aria-hidden />,
     heading: 'What you’ll need to join',
     body: 'Your name, email, mobile number and street address, to confirm you live in the district.',
   },
