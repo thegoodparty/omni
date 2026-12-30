@@ -8,6 +8,7 @@ import {
 } from '../../generated/prisma'
 import { ElectionsService } from '@/elections/services/elections.service'
 import { FeaturesService } from '@/features/services/features.service'
+import { OrganizationsService } from '@/organizations/services/organizations.service'
 import { ContactsService } from '@/contacts/services/contacts.service'
 import { VoterQueryService } from '@/peopleDb/services/voterQuery.service'
 import { ResidentJoinService } from '../services/residentJoin.service'
@@ -159,6 +160,40 @@ describe('GET /v1/resident-join', () => {
       user: ownerId,
       feature: SERVE_CIVIC_PANEL_SIGN_UP_FLAG,
     })
+  })
+
+  it('names the town from the office district', async () => {
+    pinFlag(true)
+    const district = vi
+      .spyOn(service.app.get(OrganizationsService), 'getDistrictForOrgSlug')
+      .mockResolvedValue({
+        id: 'district-1',
+        state: 'NC',
+        l2Type: 'City',
+        l2Name: 'ASHEVILLE CITY',
+      })
+    onTestFinished(() => district.mockRestore())
+    const { slug } = await seedOffice()
+
+    const res = await lookup(slug, false)
+
+    expect(res.status).toBe(200)
+    expect(res.data.office.place).toBe('Asheville')
+  })
+
+  it('still names the office when the district read fails', async () => {
+    pinFlag(true)
+    const district = vi
+      .spyOn(service.app.get(OrganizationsService), 'getDistrictForOrgSlug')
+      .mockRejectedValue(new Error('district read failed'))
+    onTestFinished(() => district.mockRestore())
+    const { slug } = await seedOffice()
+
+    const res = await lookup(slug, false)
+
+    expect(res.status).toBe(200)
+    expect(res.data.office.officeName).toBe('City Council')
+    expect(res.data.office.place).toBeNull()
   })
 
   it.each(['paused', 'ready'] as const)(
