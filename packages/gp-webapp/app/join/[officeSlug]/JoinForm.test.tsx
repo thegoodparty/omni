@@ -330,4 +330,15 @@ describe('JoinForm', () => {
     )
     expect(screen.queryByRole('link', { name: /sign in/i })).toBeNull()
   })
+
+  it('keeps what the resident typed after How it works closes', async () => {
+    const user = userEvent.setup()
+    renderForm()
+
+    await user.type(screen.getByLabelText('First name'), 'Tom')
+    await user.click(screen.getByRole('button', { name: 'How it works' }))
+    await user.click(await screen.findByRole('button', { name: 'Got it' }))
+
+    expect(screen.getByLabelText('First name')).toHaveValue('Tom')
+  })
 })
