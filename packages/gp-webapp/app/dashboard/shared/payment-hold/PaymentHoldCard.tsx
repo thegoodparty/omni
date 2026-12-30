@@ -8,15 +8,15 @@ import {
   useElements,
   useStripe,
 } from '@stripe/react-stripe-js'
-import { loadStripe } from '@stripe/stripe-js'
 import { FetchError } from 'ofetch'
 import type { PaymentHoldCardResponse } from '@goodparty_org/contracts'
 import { Button, Spinner } from '@styleguide'
 import { clientRequest } from 'gpApi/typed-request'
 import { extractApiErrorInfo } from 'helpers/extractApiErrorInfo'
-import { NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY } from 'appEnv'
-
-const stripePromise = loadStripe(NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY)
+import {
+  STRIPE_LOAD_FAILED_MESSAGE,
+  useStripeLoader,
+} from 'app/dashboard/shared/stripe/useStripeLoader'
 
 const cssColor = (name: string, fallback: string): string => {
   if (typeof window === 'undefined') return fallback
@@ -102,6 +102,9 @@ export const PaymentHoldCard = ({
     undefined,
   )
   const startedRef = useRef(false)
+  const { stripePromise, loadFailed, retry } = useStripeLoader(
+    Boolean(clientSecret),
+  )
 
   const cardIntentMutation = useMutation({
     mutationFn: async () => {
@@ -175,7 +178,20 @@ export const PaymentHoldCard = ({
     )
   }
 
-  if (!clientSecret) {
+  if (loadFailed) {
+    return (
+      <div className="space-y-4">
+        <p role="alert" className="text-sm text-destructive">
+          {STRIPE_LOAD_FAILED_MESSAGE}
+        </p>
+        <Button type="button" size="large" className="w-full" onClick={retry}>
+          Try again
+        </Button>
+      </div>
+    )
+  }
+
+  if (!clientSecret || !stripePromise) {
     return (
       <div className="flex justify-center py-6">
         <Spinner />

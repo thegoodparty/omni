@@ -2,12 +2,13 @@
 
 import { ReactNode } from 'react'
 import { CheckoutProvider } from '@stripe/react-stripe-js/checkout'
-import { loadStripe } from '@stripe/stripe-js'
+import { Button, Spinner } from '@styleguide'
 import CheckoutForm from './CheckoutForm'
-import { NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY } from 'appEnv'
 import { useCheckoutSession } from './CheckoutSessionProvider'
-
-const stripePromise = loadStripe(NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY)
+import {
+  STRIPE_LOAD_FAILED_MESSAGE,
+  useStripeLoader,
+} from 'app/dashboard/shared/stripe/useStripeLoader'
 
 // Stripe's Appearance API needs concrete color values, so the design tokens
 // are resolved from the live cascade (SSR falls back to the token defaults).
@@ -90,8 +91,32 @@ const CheckoutPayment: React.FC<CheckoutPaymentProps> = ({
   renderLayout,
 }) => {
   const { checkoutSession } = useCheckoutSession()
+  const { stripePromise, loadFailed, retry } = useStripeLoader(
+    Boolean(checkoutSession?.clientSecret),
+  )
 
   if (!checkoutSession?.clientSecret) return null
+
+  if (loadFailed) {
+    return (
+      <div className="space-y-4">
+        <p role="alert" className="text-sm text-destructive">
+          {STRIPE_LOAD_FAILED_MESSAGE}
+        </p>
+        <Button type="button" size="large" className="w-full" onClick={retry}>
+          Try again
+        </Button>
+      </div>
+    )
+  }
+
+  if (!stripePromise) {
+    return (
+      <div className="flex justify-center py-6">
+        <Spinner />
+      </div>
+    )
+  }
 
   const form = (
     <CheckoutForm
