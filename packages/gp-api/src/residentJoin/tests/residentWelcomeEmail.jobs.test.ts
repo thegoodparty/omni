@@ -3,6 +3,7 @@ import { useTestService } from '@/test-service'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { ManagedCivicPanelStatus } from '../../generated/prisma'
 import { EmailService } from '@/email/email.service'
+import { JobsService } from '@/jobs/jobs.service'
 import { FeaturesService } from '@/features/services/features.service'
 import { OrganizationsService } from '@/organizations/services/organizations.service'
 
@@ -173,5 +174,17 @@ describe('the resident thank-you email', () => {
     ])
     expect(send).toHaveBeenCalledTimes(5)
     expect((await seatOf(panelId)).welcomeEmailSentAt).toBeNull()
+  })
+
+  it('saves the address when the email cannot be queued', async () => {
+    const queue = vi
+      .spyOn(service.app.get(JobsService), 'send')
+      .mockRejectedValue(new Error('queue down'))
+    onTestFinished(() => queue.mockRestore())
+    const { slug, panelId } = await seedResident()
+
+    expect((await saveAddress(slug)).status).toBe(200)
+    expect(queue).toHaveBeenCalledTimes(1)
+    expect((await seatOf(panelId)).consentAcceptedAt).not.toBeNull()
   })
 })
