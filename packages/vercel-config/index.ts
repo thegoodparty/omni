@@ -405,10 +405,12 @@ new vercel.MonitorWebhookNotification(
 // what that suite can raise. At medium, a pile-up of twelve runs crossed three
 // meters in one quarter-hour and filed four tickets for a CI coincidence
 // (ENG-11873 to ENG-11876) while no visitor saw a 5xx. High is the floor
-// Vercel's own ar_default already pages at, so this monitor adds the swarm
-// ticket to that bar rather than lowering it, and real traffic that scores high
-// still reaches the swarm. The 5xx monitor above stays at medium, because a
-// failed request is what a visitor actually feels.
+// Vercel's own ar_default already pages at. After a three-preview CI pile-up
+// cleared high on 2026-12-30 (ENG-12026), the swarm link comes off: the monitor
+// stays at high and still records every alert in Observability, and ar_default
+// still emails the team owners at high. The 5xx monitor above stays at medium
+// and still routes to the swarm, because a failed request is what a visitor
+// actually feels.
 const gpUiUsageAnomalies = new vercel.Monitor(
   'gp-ui-usage-anomalies',
   {
@@ -422,10 +424,18 @@ const gpUiUsageAnomalies = new vercel.Monitor(
   { provider, protect: true },
 )
 
+// ENG-12026: this link goes. The monitor's usage series is dominated by the
+// end-to-end suite's preview traffic, and a high-severity CI pile-up filed a
+// ticket again on 2026-12-30: three previews ran the suite together, 99.2% of
+// the alert bucket was preview traffic and zero 5xx. A usage trigger filters on
+// the meter name only, so no floor can separate that from visitors. A protected
+// resource cannot be deleted, so its protection is dropped here and the link
+// goes in the PR that follows. The monitor stays at high, still records in
+// Observability, and ar_default still emails the team owners at high severity.
 new vercel.MonitorWebhookNotification(
   'gp-ui-usage-anomalies-delegate-swarm',
   { monitorId: gpUiUsageAnomalies.id, webhookId: DELEGATE_SWARM_WEBHOOK_ID },
-  { provider, protect: true },
+  { provider },
 )
 
 // candidate-sites, high only. Its low baseline (735 requests per 15 minutes,
