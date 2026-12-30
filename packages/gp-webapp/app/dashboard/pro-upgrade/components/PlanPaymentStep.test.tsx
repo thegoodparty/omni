@@ -46,7 +46,7 @@ vi.mock('@shared/hooks/useCampaign', () => ({
 vi.mock('app/dashboard/shared/smsCutoff/useSmsCompliance', () => ({
   useSmsCompliance: vi.fn(),
 }))
-vi.mock('@stripe/stripe-js', () => ({
+vi.mock('@stripe/stripe-js/pure', () => ({
   loadStripe: vi.fn(() => Promise.resolve(null)),
 }))
 vi.mock('@stripe/react-stripe-js/checkout', () => ({

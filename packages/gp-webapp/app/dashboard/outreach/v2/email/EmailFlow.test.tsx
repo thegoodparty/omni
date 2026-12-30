@@ -47,7 +47,7 @@ vi.mock('helpers/analyticsHelper', async (importOriginal) => ({
 
 const { confirmSetupMock } = vi.hoisted(() => ({ confirmSetupMock: vi.fn() }))
 
-vi.mock('@stripe/stripe-js', () => ({
+vi.mock('@stripe/stripe-js/pure', () => ({
   loadStripe: vi.fn(() => Promise.resolve(null)),
 }))
 

@@ -51,6 +51,30 @@ const successReturnUrl = (): string =>
 // Reads the live total from the mounted Stripe checkout so the amount can't
 // drift from the configured Stripe price. Rendered inside CheckoutProvider.
 // Design: the "Pro subscription" card above the payment details.
+const OrderSummaryLayout = ({
+  amountLabel,
+}: {
+  amountLabel: string | null
+}): React.JSX.Element => (
+  <div className="flex flex-col gap-2.5 rounded-xl border border-base-border bg-card p-4">
+    <div className="flex items-center justify-between gap-3">
+      <span className="text-[15px] font-semibold">Pro subscription</span>
+      <ProBadge />
+    </div>
+    <div className="h-px bg-base-border" />
+    <div className="flex items-center justify-between gap-3 text-sm">
+      <span className="text-base-muted-foreground">Pro plan, monthly</span>
+      <span className="font-medium">
+        {amountLabel === null ? '—' : `${amountLabel}/mo`}
+      </span>
+    </div>
+    <div className="flex items-center justify-between gap-3 text-[15px] font-semibold">
+      <span>Total due today</span>
+      <span>{amountLabel ?? '—'}</span>
+    </div>
+  </div>
+)
+
 const OrderSummary = (): React.JSX.Element => {
   const checkoutResult = useCheckout()
   const monthly =
@@ -58,27 +82,18 @@ const OrderSummary = (): React.JSX.Element => {
       ? null
       : checkoutResult.checkout.total.total.minorUnitsAmount / 100
   const amountLabel = monthly === null ? null : `$${monthly.toFixed(2)}`
-
-  return (
-    <div className="flex flex-col gap-2.5 rounded-xl border border-base-border bg-card p-4">
-      <div className="flex items-center justify-between gap-3">
-        <span className="text-[15px] font-semibold">Pro subscription</span>
-        <ProBadge />
-      </div>
-      <div className="h-px bg-base-border" />
-      <div className="flex items-center justify-between gap-3 text-sm">
-        <span className="text-base-muted-foreground">Pro plan, monthly</span>
-        <span className="font-medium">
-          {amountLabel === null ? '—' : `${amountLabel}/mo`}
-        </span>
-      </div>
-      <div className="flex items-center justify-between gap-3 text-[15px] font-semibold">
-        <span>Total due today</span>
-        <span>{amountLabel ?? '—'}</span>
-      </div>
-    </div>
-  )
+  return <OrderSummaryLayout amountLabel={amountLabel} />
 }
+
+const OrderSummaryPlaceholder = ({
+  total,
+}: {
+  total: number | null
+}): React.JSX.Element => (
+  <OrderSummaryLayout
+    amountLabel={total === null ? null : `$${total.toFixed(2)}`}
+  />
+)
 
 const dollars = (cents: number): string => `$${(cents / 100).toFixed(2)}`
 
@@ -110,6 +125,67 @@ const planCheckout = (
 
 // Design: the one-time plan card. The total reads the live Stripe total so a
 // promo code shows in it; the lines above are the plan's own price.
+const PlanOrderSummaryLayout = ({
+  order,
+  totalCents,
+  discount,
+  taxCents,
+  promo,
+}: {
+  order: PlanCheckout
+  totalCents: number | null
+  discount?: { promotionCode?: string | null; minorUnitsAmount: number }
+  taxCents: number
+  promo?: React.ReactNode
+}): React.JSX.Element => (
+  <div className="flex flex-col gap-2.5 rounded-xl border border-base-border bg-card p-4">
+    <div className="flex items-center justify-between gap-3">
+      <span className="text-[15px] font-semibold">{order.name}</span>
+      {order.plan === 'team' ? <TeamBadge /> : <ProBadge />}
+    </div>
+    <div className="h-px bg-base-border" />
+    {order.isUpgrade ? (
+      <>
+        <div className="flex items-center justify-between gap-3 text-sm">
+          <span>Team plan</span>
+          <span className="font-medium">{dollars(PLAN_PRICING.teamCents)}</span>
+        </div>
+        <div className="flex items-center justify-between gap-3 text-sm">
+          <span>Pro, already paid</span>
+          <span className="font-medium">
+            &minus;{dollars(PLAN_PRICING.proCents)}
+          </span>
+        </div>
+      </>
+    ) : (
+      <div className="flex items-center justify-between gap-3 text-sm">
+        <span>{`${order.name} plan with ${formatPlanCents(PLAN_PRICING.includedCreditCents)} outreach credit`}</span>
+        <span className="font-medium">{dollars(order.priceCents)}</span>
+      </div>
+    )}
+    {discount?.promotionCode && (
+      <div className="flex items-center justify-between gap-3 text-sm">
+        <span>{`Promo code ${discount.promotionCode}`}</span>
+        <span className="font-medium text-success-dark">
+          &minus;{dollars(discount.minorUnitsAmount)}
+        </span>
+      </div>
+    )}
+    {taxCents > 0 && (
+      <div className="flex items-center justify-between gap-3 text-sm">
+        <span>Sales tax</span>
+        <span className="font-medium">{dollars(taxCents)}</span>
+      </div>
+    )}
+    <div className="h-px bg-base-border" />
+    <div className="flex items-center justify-between gap-3 text-[15px] font-semibold">
+      <span>Total</span>
+      <span>{totalCents === null ? '—' : dollars(totalCents)}</span>
+    </div>
+    {promo}
+  </div>
+)
+
 const PlanOrderSummary = ({
   checkout: order,
 }: {
@@ -118,60 +194,33 @@ const PlanOrderSummary = ({
   const checkoutResult = useCheckout()
   const checkout =
     checkoutResult.type === 'success' ? checkoutResult.checkout : null
-  const total = checkout ? checkout.total.total.minorUnitsAmount : null
+  const totalCents = checkout ? checkout.total.total.minorUnitsAmount : null
   const discount = checkout?.discountAmounts?.[0]
   const taxCents = checkout?.total.taxExclusive.minorUnitsAmount ?? 0
   return (
-    <div className="flex flex-col gap-2.5 rounded-xl border border-base-border bg-card p-4">
-      <div className="flex items-center justify-between gap-3">
-        <span className="text-[15px] font-semibold">{order.name}</span>
-        {order.plan === 'team' ? <TeamBadge /> : <ProBadge />}
-      </div>
-      <div className="h-px bg-base-border" />
-      {order.isUpgrade ? (
-        <>
-          <div className="flex items-center justify-between gap-3 text-sm">
-            <span>Team plan</span>
-            <span className="font-medium">
-              {dollars(PLAN_PRICING.teamCents)}
-            </span>
-          </div>
-          <div className="flex items-center justify-between gap-3 text-sm">
-            <span>Pro, already paid</span>
-            <span className="font-medium">
-              &minus;{dollars(PLAN_PRICING.proCents)}
-            </span>
-          </div>
-        </>
-      ) : (
-        <div className="flex items-center justify-between gap-3 text-sm">
-          <span>{`${order.name} plan with ${formatPlanCents(PLAN_PRICING.includedCreditCents)} outreach credit`}</span>
-          <span className="font-medium">{dollars(order.priceCents)}</span>
-        </div>
-      )}
-      {discount?.promotionCode && (
-        <div className="flex items-center justify-between gap-3 text-sm">
-          <span>{`Promo code ${discount.promotionCode}`}</span>
-          <span className="font-medium text-success-dark">
-            &minus;{dollars(discount.minorUnitsAmount)}
-          </span>
-        </div>
-      )}
-      {taxCents > 0 && (
-        <div className="flex items-center justify-between gap-3 text-sm">
-          <span>Sales tax</span>
-          <span className="font-medium">{dollars(taxCents)}</span>
-        </div>
-      )}
-      <div className="h-px bg-base-border" />
-      <div className="flex items-center justify-between gap-3 text-[15px] font-semibold">
-        <span>Total</span>
-        <span>{total === null ? '—' : dollars(total)}</span>
-      </div>
-      {checkout && <PromoCodeLink checkout={checkout} />}
-    </div>
+    <PlanOrderSummaryLayout
+      order={order}
+      totalCents={totalCents}
+      discount={discount}
+      taxCents={taxCents}
+      promo={checkout && <PromoCodeLink checkout={checkout} />}
+    />
   )
 }
+
+const PlanOrderSummaryPlaceholder = ({
+  order,
+  total,
+}: {
+  order: PlanCheckout
+  total: number | null
+}): React.JSX.Element => (
+  <PlanOrderSummaryLayout
+    order={order}
+    totalCents={total === null ? null : Math.round(total * 100)}
+    taxCents={0}
+  />
+)
 
 // Verification starts at payment, so a texting or standalone launch says so
 // under the price. In the closing week it names the cutoff instead, and once
@@ -302,7 +351,7 @@ interface PaymentContentProps {
   intro: React.ReactNode
   notice?: React.ReactNode
   footnote: React.ReactNode
-  summary: React.ReactNode
+  summary: (stripeReady: boolean, total: number | null) => React.ReactNode
   // Per-campaign plan checkout: wallets, accordion, and the promo link in the
   // order summary instead of the box above the form.
   planForm?: boolean
@@ -374,10 +423,10 @@ const PaymentContent = ({
       submitLabel={
         typeof submitLabel === 'string' ? submitLabel : submitLabel(total)
       }
-      renderLayout={(form) => (
+      renderLayout={(form, stripeReady) => (
         <PaymentFrame
           onBack={onBack}
-          summary={summary}
+          summary={summary(stripeReady, total)}
           intro={intro}
           notice={notice}
           footnote={footnote}
@@ -409,7 +458,9 @@ const SubscriptionPayment = (): React.JSX.Element => {
         submitLabel="Complete upgrade"
         intro={SUBSCRIPTION_INTRO}
         footnote={SUBSCRIPTION_FOOTNOTE}
-        summary={<OrderSummary />}
+        summary={(ready, total) =>
+          ready ? <OrderSummary /> : <OrderSummaryPlaceholder total={total} />
+        }
       />
     </CheckoutSessionProvider>
   )
@@ -478,7 +529,13 @@ const PlanPayment = (): React.JSX.Element => {
         intro={planIntro(order)}
         notice={planNotice(order)}
         footnote={PLAN_FOOTNOTE}
-        summary={<PlanOrderSummary checkout={order} />}
+        summary={(ready, total) =>
+          ready ? (
+            <PlanOrderSummary checkout={order} />
+          ) : (
+            <PlanOrderSummaryPlaceholder order={order} total={total} />
+          )
+        }
         planForm
       />
     </CheckoutSessionProvider>

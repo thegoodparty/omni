@@ -1,6 +1,6 @@
 'use client'
 
-import { ReactNode } from 'react'
+import { ReactNode, useEffect } from 'react'
 import { CheckoutProvider } from '@stripe/react-stripe-js/checkout'
 import { Button, Spinner } from '@styleguide'
 import CheckoutForm from './CheckoutForm'
@@ -74,7 +74,10 @@ export type CheckoutPaymentProps = {
   // Lays out chrome around the form (card, order summary) inside the
   // CheckoutProvider so it can read the live total via Stripe's useCheckout —
   // e.g. the Pro plan payment step.
-  renderLayout?: (form: ReactNode) => ReactNode
+  renderLayout?: (form: ReactNode, stripeReady: boolean) => ReactNode
+  // Reports when the Stripe form is mounted and usable, so an outside pay
+  // button (a flow footer) can stay disabled while Stripe.js loads or fails.
+  onReadyChange?: (ready: boolean) => void
 }
 
 const CheckoutPayment: React.FC<CheckoutPaymentProps> = ({
@@ -89,16 +92,24 @@ const CheckoutPayment: React.FC<CheckoutPaymentProps> = ({
   hideSubmit,
   onSubmittingChange,
   renderLayout,
+  onReadyChange,
 }) => {
   const { checkoutSession } = useCheckoutSession()
   const { stripePromise, loadFailed, retry } = useStripeLoader(
     Boolean(checkoutSession?.clientSecret),
   )
+  const isReady = Boolean(
+    checkoutSession?.clientSecret && stripePromise && !loadFailed,
+  )
+
+  useEffect(() => {
+    onReadyChange?.(isReady)
+  }, [isReady, onReadyChange])
 
   if (!checkoutSession?.clientSecret) return null
 
-  if (loadFailed) {
-    return (
+  if (loadFailed || !stripePromise) {
+    const status = loadFailed ? (
       <div className="space-y-4">
         <p role="alert" className="text-sm text-destructive">
           {STRIPE_LOAD_FAILED_MESSAGE}
@@ -107,15 +118,12 @@ const CheckoutPayment: React.FC<CheckoutPaymentProps> = ({
           Try again
         </Button>
       </div>
-    )
-  }
-
-  if (!stripePromise) {
-    return (
+    ) : (
       <div className="flex justify-center py-6">
         <Spinner />
       </div>
     )
+    return renderLayout ? renderLayout(status, false) : status
   }
 
   const form = (
@@ -142,7 +150,7 @@ const CheckoutPayment: React.FC<CheckoutPaymentProps> = ({
         elementsOptions: elementsOptions(),
       }}
     >
-      {renderLayout ? renderLayout(form) : form}
+      {renderLayout ? renderLayout(form, true) : form}
     </CheckoutProvider>
   )
 }

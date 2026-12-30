@@ -8,7 +8,7 @@ import { STRIPE_LOAD_FAILED_MESSAGE } from 'app/dashboard/shared/stripe/useStrip
 
 const loadStripeMock = vi.hoisted(() => vi.fn())
 
-vi.mock('@stripe/stripe-js', () => ({
+vi.mock('@stripe/stripe-js/pure', () => ({
   loadStripe: (...args: unknown[]) => loadStripeMock(...args),
 }))
 

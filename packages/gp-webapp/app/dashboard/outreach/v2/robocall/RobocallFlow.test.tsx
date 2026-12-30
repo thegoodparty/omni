@@ -243,7 +243,7 @@ vi.mock('app/dashboard/contacts/crm/wizard/NameStep', () => ({
 // call. Mirrors the pro-upgrade PaymentStep test's Stripe stubbing.
 const { confirmSetupMock } = vi.hoisted(() => ({ confirmSetupMock: vi.fn() }))
 
-vi.mock('@stripe/stripe-js', () => ({
+vi.mock('@stripe/stripe-js/pure', () => ({
   loadStripe: vi.fn(() => Promise.resolve(null)),
 }))
 
@@ -2125,7 +2125,7 @@ describe('RobocallFlow', () => {
     // The amount shown is the server's ($5.60 total: $3.60 calls + $2 number),
     // never a client computation.
     expect(await screen.findByText('Amount to authorize')).toBeInTheDocument()
-    expect(screen.getByTestId('payment-element')).toBeInTheDocument()
+    expect(await screen.findByTestId('payment-element')).toBeInTheDocument()
     // The breakdown is derived from server cents: the calls subtotal is the
     // total minus the fee, so a broken subtraction or a zero fee fails here (the
     // Authorize total alone would not catch it, since it reads amountInCents).

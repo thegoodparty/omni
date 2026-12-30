@@ -199,6 +199,7 @@ export const SmsReviewStep = ({
   // Back that minted a new draft and session (Dujuan Thomas, 2026-10-06).
   const [cardError, setCardError] = useState<string | null>(null)
   const [paySubmitting, setPaySubmitting] = useState(false)
+  const [payFormReady, setPayFormReady] = useState(false)
   const isRedeemingRef = useRef(false)
   const hasFetchedSession = useRef(false)
 
@@ -359,12 +360,20 @@ export const SmsReviewStep = ({
                 const form = document.getElementById(PAY_FORM_ID)
                 if (form instanceof HTMLFormElement) form.requestSubmit()
               },
+              disabled: !payFormReady,
               loading: paySubmitting,
             }
           : null,
     )
     return () => onFooterCtaChange(null)
-  }, [footerMode, footerAction, isRedeeming, paySubmitting, onFooterCtaChange])
+  }, [
+    footerMode,
+    footerAction,
+    isRedeeming,
+    payFormReady,
+    paySubmitting,
+    onFooterCtaChange,
+  ])
 
   const payBlock = readOnlySummary ? null : buildFailed ? (
     <Alert variant="destructive">
@@ -436,6 +445,7 @@ export const SmsReviewStep = ({
             formId: PAY_FORM_ID,
             hideSubmit: true,
             onSubmittingChange: setPaySubmitting,
+            onReadyChange: setPayFormReady,
           })}
         />
       </Card>

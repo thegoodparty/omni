@@ -4,7 +4,7 @@ import type { Stripe } from '@stripe/stripe-js'
 
 const stripeModule = vi.hoisted(() => ({ loadStripe: vi.fn() }))
 
-vi.mock('@stripe/stripe-js', () => ({
+vi.mock('@stripe/stripe-js/pure', () => ({
   loadStripe: (...args: unknown[]) => stripeModule.loadStripe(...args),
 }))
 
