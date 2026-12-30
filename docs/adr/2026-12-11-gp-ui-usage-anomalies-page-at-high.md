@@ -1,13 +1,13 @@
 ---
 title: gp-ui usage anomalies page the swarm at high severity
-status: active
+status: superseded
 decided_by: [swain]
 date: 2026-12-11
 code: ['#4405']
 scope:
   - packages/vercel-config/**
 supersedes: [2026-12-09-gp-ui-usage-anomalies-are-not-monitored.md]
-superseded_by:
+superseded_by: 2026-12-30-gp-ui-usage-alerts-do-not-file-tickets.md
 ---
 
 # gp-ui usage anomalies page the swarm at high severity
