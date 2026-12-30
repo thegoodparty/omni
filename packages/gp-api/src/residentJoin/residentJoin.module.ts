@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common'
 import { ContactInteractionModule } from '@/contactInteraction/contactInteraction.module'
 import { ContactsModule } from '@/contacts/contacts.module'
+import { ElectionsModule } from '@/elections/elections.module'
 import { FeaturesModule } from '@/features/features.module'
 import { OrganizationsModule } from '@/organizations/organizations.module'
 import { PeopleQueryModule } from '@/peopleDb/peopleQuery.module'
@@ -25,6 +26,9 @@ import { ResidentMatchService } from './services/residentMatch.service'
     // The phone step reads the resident's verified primary from Clerk; the
     // request carries no phone.
     ClerkModule,
+    // The address step reads the office's state to refuse an address in
+    // another one.
+    ElectionsModule,
   ],
   controllers: [ResidentJoinController],
   providers: [

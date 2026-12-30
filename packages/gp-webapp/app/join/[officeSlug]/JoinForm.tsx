@@ -16,6 +16,7 @@ import {
 import { GoogleIcon } from 'app/sign-up/GoogleIcon'
 import { RESIDENT_CONSENT_VERSION } from 'app/resident/setup/consentCopy'
 import ResidentConsentLabel from 'app/resident/setup/ResidentConsentLabel'
+import type { ResidentJoinSource } from '@goodparty_org/contracts'
 import { markPendingJoin } from '../pendingJoin'
 import { joinPath } from '../paths'
 import ResidentFrame, { type ResidentFrameOffice } from '../ResidentFrame'
@@ -110,11 +111,13 @@ const Field = ({
 // the resident left the form would still join them.
 export default function JoinForm({
   officeSlug,
+  source,
   office,
   onBack,
   onSignedIn,
 }: {
   officeSlug: string
+  source?: ResidentJoinSource
   office: ResidentFrameOffice
   onBack: () => void
   onSignedIn: (consentVersion: string) => void
@@ -236,7 +239,7 @@ export default function JoinForm({
       // and Clerk sends that case through the callback page, which forwards
       // both outcomes back to this office's landing page. The marker is what
       // tells that page its own Join button started this.
-      markPendingJoin(officeSlug)
+      markPendingJoin(officeSlug, source)
       await clerk.signUp.authenticateWithRedirect({
         strategy: 'oauth_google',
         redirectUrl: `/join/${officeSlug}/sso-callback`,

@@ -1,15 +1,27 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import userEvent from '@testing-library/user-event'
-import { screen, waitFor } from '@testing-library/react'
+import { screen } from '@testing-library/react'
 import { render } from 'helpers/test-utils/render'
 import { api } from 'helpers/test-utils/api-mocking'
 import { RESIDENT_CONSENT_VERSION } from '../consentCopy'
 import ResidentSetup from './ResidentSetup'
 
-const { replace } = vi.hoisted(() => ({ replace: vi.fn() }))
+const { trackEvent } = vi.hoisted(() => ({ trackEvent: vi.fn() }))
 
-vi.mock('next/navigation', () => ({
-  useRouter: () => ({ replace }),
+vi.mock('helpers/analyticsHelper', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('helpers/analyticsHelper')>()),
+  trackEvent,
+}))
+
+vi.mock('@clerk/nextjs', () => ({
+  useUser: () => ({
+    user: {
+      fullName: 'Jane Doe',
+      firstName: 'Jane',
+      primaryEmailAddress: { emailAddress: 'jane@example.com' },
+      primaryPhoneNumber: { phoneNumber: '+15555550100' },
+    },
+  }),
 }))
 
 // The phone step drives Clerk's phone resources; the flow under test is the
@@ -55,18 +67,29 @@ const CANDIDATE = {
   addressLine: null,
 }
 
+const SAVED = {
+  addressLine1: '12 Elm St',
+  addressLine2: null,
+  city: 'Asheville',
+  state: 'NC',
+  zip: '28801',
+  googlePlaceId: null,
+  consentVersion: RESIDENT_CONSENT_VERSION,
+  consentAcceptedAt: new Date(),
+}
+
 beforeEach(() => {
-  replace.mockReset()
+  trackEvent.mockReset()
   api.mock('PUT /v1/resident-join/profile', {
     status: 200,
-    data: { profile: {} as never },
+    data: { profile: SAVED },
   })
   api.mock('POST /v1/resident-join/match', {
     status: 200,
     data: {
       outcome: 'verified',
       residentPersonId: null,
-      confirmable: false,
+      confirmable: true,
       candidate: CANDIDATE,
       match: null,
     },
@@ -101,14 +124,15 @@ const renderSetup = (initialStep: 1 | 2 | 3 = 1) =>
 
 describe('ResidentSetup', () => {
   // The whole onboarding, in one page and one stepper: phone, address and
-  // consent, then "Is this you?", then the shell. This is the flow the resident
-  // walks, so it is asserted as one walk rather than one step at a time.
-  it('walks a resident from the phone through the address and the match to the shell', async () => {
+  // consent, then "Is this you?", then the thank-you screen. This is the flow
+  // the resident walks, so it is asserted as one walk rather than one step at
+  // a time.
+  it('walks a resident from the phone through the address and the match to the thank-you screen', async () => {
     const user = userEvent.setup()
     const writes: unknown[] = []
     api.mock('PUT /v1/resident-join/profile', ({ body }) => {
       writes.push(body)
-      return { status: 200, data: { profile: {} as never } }
+      return { status: 200, data: { profile: SAVED } }
     })
     renderSetup()
 
@@ -147,13 +171,78 @@ describe('ResidentSetup', () => {
       }),
     ])
 
-    // The only answer the card offers: confirming is off until a second
-    // channel can corroborate what the resident typed, and a walk that clicked
-    // a button the API never enables would be covering a path nobody takes.
-    await user.click(screen.getByTestId('resident-match-reject'))
+    api.mock('POST /v1/resident-join/match', {
+      status: 200,
+      data: {
+        outcome: 'settled',
+        residentPersonId: '0a0a0a0a-0000-4000-8000-00000000000a',
+        confirmable: false,
+        candidate: null,
+        match: null,
+      },
+    })
+    await user.click(screen.getByTestId('resident-match-confirm'))
 
-    await waitFor(() =>
-      expect(replace).toHaveBeenCalledWith('/resident/eo-city-council'),
+    // The thank-you screen asks nothing, so the step bar is gone, and it shows
+    // what the resident gave: Clerk's name, email and phone, and the address.
+    expect(
+      await screen.findByRole('heading', { name: 'You’re signed up' }),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('progressbar')).toBeNull()
+    const summary = screen.getByTestId('resident-done-summary')
+    expect(summary).toHaveTextContent('Jane Doe')
+    expect(summary).toHaveTextContent('jane@example.com')
+    expect(summary).toHaveTextContent('(555) 555-0100')
+    expect(summary).toHaveTextContent('12 Elm St, Asheville, NC 28801')
+
+    const viewed = trackEvent.mock.calls
+      .filter(([name]) => name === 'Civic Panel - Sign-up Step Viewed')
+      .map(([, props]) => props.step)
+    expect(viewed).toEqual(['phone', 'address', 'match', 'done'])
+    const completed = trackEvent.mock.calls
+      .filter(([name]) => name === 'Civic Panel - Sign-up Step Completed')
+      .map(([, props]) => props)
+    expect(completed).toEqual([
+      { step: 'phone', officeSlug: 'eo-city-council' },
+      { step: 'address', officeSlug: 'eo-city-council' },
+      {
+        step: 'match',
+        officeSlug: 'eo-city-council',
+        matchAnswer: 'confirm',
+      },
+    ])
+  })
+
+  it('copies a share link that marks the sign-up as shared', async () => {
+    const user = userEvent.setup()
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    })
+    api.mock('POST /v1/resident-join/match', {
+      status: 200,
+      data: {
+        outcome: 'settled',
+        residentPersonId: '0a0a0a0a-0000-4000-8000-00000000000a',
+        confirmable: false,
+        candidate: null,
+        match: null,
+      },
+    })
+    renderSetup(3)
+
+    await user.click(await screen.findByTestId('resident-done-share'))
+
+    expect(writeText).toHaveBeenCalledWith(
+      `${window.location.origin}/join/eo-city-council?src=share`,
+    )
+    expect(
+      await screen.findByText('Link copied. Paste it anywhere to share.'),
+    ).toBeInTheDocument()
+    expect(trackEvent).toHaveBeenCalledWith(
+      'Civic Panel - Sign-up Link Shared',
+      { officeSlug: 'eo-city-council', method: 'copy' },
     )
   })
 

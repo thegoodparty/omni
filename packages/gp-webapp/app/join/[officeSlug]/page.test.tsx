@@ -55,6 +55,7 @@ const renderPage = async (): Promise<string | null> => {
     render(
       await JoinLandingPage({
         params: Promise.resolve({ officeSlug: office.officeSlug }),
+        searchParams: Promise.resolve({}),
       } as never),
     )
     return null

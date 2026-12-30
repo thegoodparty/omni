@@ -191,18 +191,69 @@ describe('ResidentAddressForm', () => {
     await user.click(screen.getByTestId('resident-address-submit'))
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'We could not save your address. Please try again.',
+      'We couldn’t save your address. Try again.',
     )
     expect(onSaved).not.toHaveBeenCalled()
   })
 
-  it('offers a way to skip, pointed at the shell', async () => {
+  // The address is how the office knows where a resident lives, so there is
+  // no way past it without one.
+  it('offers no way to skip the address', () => {
     renderForm()
 
-    expect(screen.getByRole('link', { name: 'Skip for now' })).toHaveAttribute(
-      'href',
-      '/resident/eo-city-council',
+    expect(screen.queryByRole('link', { name: 'Skip for now' })).toBeNull()
+  })
+
+  it('refuses a P.O. box before saving anything', async () => {
+    const user = userEvent.setup()
+    const writes: unknown[] = []
+    api.mock('PUT /v1/resident-join/profile', ({ body }) => {
+      writes.push(body)
+      return { status: 200, data: { profile: {} as never } }
+    })
+    renderForm()
+
+    await user.type(screen.getByLabelText('Street address'), 'PO Box 12')
+    await user.type(screen.getByPlaceholderText('Asheville'), 'Asheville')
+    await user.type(screen.getByPlaceholderText('28801'), '28801')
+    await user.click(screen.getByRole('combobox'))
+    await user.click(screen.getByRole('option', { name: 'NC' }))
+    await user.click(screen.getByTestId('resident-consent'))
+    await user.click(screen.getByTestId('resident-address-submit'))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Enter the street address where you live, not a P.O. box.',
     )
+    expect(writes).toEqual([])
+  })
+
+  // gp-api answers an address it can tell is outside the office with its own
+  // error code; the fields stay so a mistyped address can be fixed.
+  it('says the address is outside the area, with the way back', async () => {
+    api.mock('PUT /v1/resident-join/profile', {
+      status: 400,
+      data: {
+        message: 'This address is outside the office',
+        errorCode: 'RESIDENT_ADDRESS_OUTSIDE_AREA',
+      } as never,
+    })
+    const user = userEvent.setup()
+    renderForm()
+
+    await fillAddress(user)
+    await user.click(screen.getByTestId('resident-consent'))
+    await user.click(screen.getByTestId('resident-address-submit'))
+
+    expect(
+      await screen.findByTestId('resident-address-outside'),
+    ).toHaveTextContent(
+      'Dana Okafor’s updates are for people who live in the area. Check your address, or go back to Dana Okafor’s page.',
+    )
+    expect(
+      screen.getByRole('link', { name: 'go back to Dana Okafor’s page' }),
+    ).toHaveAttribute('href', '/join/eo-city-council')
+    expect(screen.getByLabelText('Street address')).toHaveValue('12 Elm St')
+    expect(onSaved).not.toHaveBeenCalled()
   })
 
   // A resident who joined a second office already gave their address to the

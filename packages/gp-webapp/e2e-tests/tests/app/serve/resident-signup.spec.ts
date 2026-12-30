@@ -4,6 +4,7 @@ import {
   gotoCrmContacts,
   openPersonViaTypeahead,
 } from 'src/helpers/crm-contacts-e2e'
+import { captureAnalyticsEvents } from 'src/helpers/analyticsEvents.helper'
 import { blockSlowScripts } from 'src/helpers/navigation.helper'
 import {
   RESIDENT_CONSENT_VERSION,
@@ -149,6 +150,7 @@ test('a resident signs up through the office’s link, and the office holds thei
   // so no API token has to be minted for an account that did not exist yet.
   const residentApi = residentContext.request
   const residentPage = await residentContext.newPage()
+  const analytics = await captureAnalyticsEvents(residentPage)
 
   // Hold the one POST that writes the seat until the resident's own panel list
   // has been read, so "signing up through the link joins nobody until the app's
@@ -272,7 +274,7 @@ test('a resident signs up through the office’s link, and the office holds thei
     await expect(
       residentPage.getByRole('heading', {
         level: 1,
-        name: 'Where can we reach you?',
+        name: 'What’s your mobile number?',
       }),
     ).toBeVisible({ timeout: 30_000 })
     // One page, three steps: the stepper says the resident is on the first of
@@ -335,8 +337,8 @@ test('a resident signs up through the office’s link, and the office holds thei
     await residentPage.getByTestId('resident-address-submit').click()
 
     // --- the match step ---------------------------------------------------
-    // The step is rendered while its match read is in flight, and offers the
-    // resident a way on without waiting for it.
+    // The step is rendered while its match read is in flight. There is no way
+    // past it but an answer, or the step moving on by itself.
     await expect(
       residentPage.getByRole('heading', { level: 1, name: 'Is this you?' }),
     ).toBeVisible({ timeout: 30_000 })
@@ -345,27 +347,23 @@ test('a resident signs up through the office’s link, and the office holds thei
     ).toHaveAttribute('aria-valuetext', 'Step 3 of 3')
     await expect(
       residentPage.getByRole('link', { name: 'Skip for now' }),
-    ).toBeVisible()
+    ).toHaveCount(0)
     releaseMatchRequest()
 
-    // `verified` and `needs_confirmation` are the two outcomes that STAY on this
-    // step: the resident has to answer, and `ResidentMatchStep` only forwards
-    // on its own for the other three (`new`, `unavailable`, `settled`). So the
-    // step is answered here when it asks, and passes through when it does not.
-    // Both branches are real: a run with a reachable warehouse and a resident
-    // named after a real voter gets a candidate and waits; a run without one
-    // forwards on by itself.
-    // Wait for whichever the step really does: forward on by itself, or hold
-    // with an enabled answer button. Both waits resolve and their loser is
-    // swallowed, so nothing is left armed as an unhandled rejection.
+    // The step asks when the read finds a candidate worth showing; nobody to
+    // show, or a read that did not finish, moves on by itself to the
+    // thank-you screen. Wait for whichever the step really does. Both waits resolve
+    // and their loser is swallowed, so nothing is left armed as an unhandled
+    // rejection.
+    const doneHeading = residentPage.getByRole('heading', {
+      level: 1,
+      name: 'You’re signed up',
+    })
     const rejectButton = residentPage.getByTestId('resident-match-reject')
-    const shellReached = residentPage
-      .waitForURL(
-        (url) => url.pathname === residentShellUrl(official.officeSlug),
-        { timeout: 90_000 },
-      )
+    const doneReached = expect(doneHeading)
+      .toBeVisible({ timeout: 90_000 })
       .then(
-        () => 'shell',
+        () => 'done',
         () => 'no',
       )
     const stepAsks = expect(rejectButton)
@@ -374,19 +372,38 @@ test('a resident signs up through the office’s link, and the office holds thei
         () => 'asks',
         () => 'no',
       )
-    const stepEnding = await Promise.race([shellReached, stepAsks])
+    const stepEnding = await Promise.race([doneReached, stepAsks])
     let rejectedCandidate = false
     if (stepEnding === 'asks') {
       await rejectButton.click()
       rejectedCandidate = true
     }
 
+    // --- the thank-you screen ---------------------------------------------
+    // Every ending lands here: an answer, nobody found, or a warehouse that
+    // did not answer.
+    await expect(doneHeading).toBeVisible({ timeout: 120_000 })
+    await expect(
+      residentPage.getByTestId('resident-done-summary'),
+    ).toContainText(voter.address.line1)
+    await expect(residentPage.getByTestId('resident-done-share')).toBeVisible()
+    for (const step of ['phone', 'address', 'match', 'done']) {
+      await analytics.expectEvent('Civic Panel - Sign-up Step Viewed', {
+        step,
+        officeSlug: official.officeSlug,
+      })
+    }
+    await analytics.expectEvent('Civic Panel - Sign-up Step Completed', {
+      step: 'match',
+      officeSlug: official.officeSlug,
+      matchAnswer: expect.any(String),
+    })
+
     // --- the resident shell ----------------------------------------------
-    // Every ending lands here: a rejected candidate, nobody found, or a
-    // warehouse that did not answer.
+    await residentPage.getByRole('link', { name: 'Done' }).click()
     await residentPage.waitForURL(
       (url) => url.pathname === residentShellUrl(official.officeSlug),
-      { timeout: 120_000 },
+      { timeout: 60_000 },
     )
     await expect(residentPage.getByRole('heading', { level: 1 })).toContainText(
       `signed up with ${official.officialName}`,
@@ -927,10 +944,9 @@ test('a resident who confirms their match is bound to the real voter, and the of
     ).toBeVisible({ timeout: 60_000 })
     await expect(confirmButton).toBeEnabled()
     await confirmButton.click()
-    await residentPage.waitForURL(
-      (url) => url.pathname === residentShellUrl(official.officeSlug),
-      { timeout: 90_000 },
-    )
+    await expect(
+      residentPage.getByRole('heading', { level: 1, name: 'You’re signed up' }),
+    ).toBeVisible({ timeout: 90_000 })
 
     // The match is now settled on the real voter: the resident's own session
     // answers `settled` with the voter's id, not a minted uuid.

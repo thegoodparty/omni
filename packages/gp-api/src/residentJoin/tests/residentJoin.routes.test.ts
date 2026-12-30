@@ -6,9 +6,13 @@ import {
   ManagedCivicPanelStatus,
   OrganizationRole,
 } from '../../generated/prisma'
+import { ElectionsService } from '@/elections/services/elections.service'
 import { FeaturesService } from '@/features/services/features.service'
 import { ResidentJoinService } from '../services/residentJoin.service'
-import { SERVE_CIVIC_PANEL_SIGN_UP_FLAG } from '@goodparty_org/contracts'
+import {
+  RESIDENT_ADDRESS_OUTSIDE_AREA_ERROR_CODE,
+  SERVE_CIVIC_PANEL_SIGN_UP_FLAG,
+} from '@goodparty_org/contracts'
 
 const service = useTestService()
 
@@ -277,6 +281,30 @@ describe('GET /v1/resident-join', () => {
 })
 
 describe('POST /v1/resident-join', () => {
+  it('records a join from a shared link on the new seat', async () => {
+    pinFlag(true)
+    const { slug } = await seedOffice()
+
+    const res = await service.client.post('/v1/resident-join', {
+      officeSlug: slug,
+      source: 'share',
+    })
+
+    expect(res.status).toBe(200)
+    const [seat] = await seatsFor(slug)
+    expect(seat?.joinSource).toBe('share')
+  })
+
+  it('leaves the source empty for the official link', async () => {
+    pinFlag(true)
+    const { slug } = await seedOffice()
+
+    await residentJoin(slug)
+
+    const [seat] = await seatsFor(slug)
+    expect(seat?.joinSource).toBeNull()
+  })
+
   it('writes a civic panel membership once and is idempotent, with no organization membership row', async () => {
     pinFlag(true)
     const { slug, panelId } = await seedOffice()
@@ -861,6 +889,71 @@ describe('PUT /v1/resident-join/profile', () => {
     await addSeat(seeded, service.user.id)
     return seeded
   }
+
+  // The office's state comes off its district. Seeded orgs carry no
+  // position, so a test that is about the state check gives the org an
+  // override district and pins what the election read answers for it.
+  const inState = async (state: string | Error) => {
+    const seeded = await asResident()
+    await service.prisma.organization.update({
+      where: { slug: seeded.slug },
+      data: { overrideDistrictId: randomUUID() },
+    })
+    // Once, so the test service's own stub answers every later read.
+    const getDistrict = vi.spyOn(
+      service.app.get(ElectionsService),
+      'getDistrict',
+    )
+    if (state instanceof Error) getDistrict.mockRejectedValueOnce(state)
+    else
+      getDistrict.mockResolvedValueOnce({
+        id: randomUUID(),
+        state,
+        L2DistrictType: 'City',
+        L2DistrictName: 'Maplewood',
+      })
+    return seeded
+  }
+
+  it('refuses an address in another state, and saves nothing', async () => {
+    const { slug } = await inState('NJ')
+
+    const res = await writeProfile(slug, { state: 'NC' })
+
+    expect(res.status).toBe(400)
+    expect(res.data.errorCode).toBe(RESIDENT_ADDRESS_OUTSIDE_AREA_ERROR_CODE)
+    expect(
+      await service.prisma.residentProfile.findUnique({
+        where: { userId: service.user.id },
+      }),
+    ).toBeNull()
+  })
+
+  it('saves an address in the office state', async () => {
+    const { slug } = await inState('NC')
+
+    const res = await writeProfile(slug, { state: 'nc' })
+
+    expect(res.status).toBe(200)
+  })
+
+  // A failed election read is "cannot tell", and a resident is never held on
+  // the address step by a system error.
+  it('saves the address when the office state cannot be read', async () => {
+    const { slug } = await inState(new Error('election db down'))
+
+    const res = await writeProfile(slug)
+
+    expect(res.status).toBe(200)
+  })
+
+  it('refuses a P.O. box', async () => {
+    const { slug } = await asResident()
+
+    const res = await writeProfile(slug, { addressLine1: 'P.O. Box 12' })
+
+    expect(res.status).toBe(400)
+  })
 
   it('writes the address and stamps consent on this panel', async () => {
     const { slug, panelId } = await asResident()

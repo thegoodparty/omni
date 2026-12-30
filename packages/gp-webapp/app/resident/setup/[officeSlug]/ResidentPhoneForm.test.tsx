@@ -95,7 +95,7 @@ const renderForm = () =>
   )
 
 const sendCode = async (user: ReturnType<typeof userEvent.setup>) => {
-  await user.type(screen.getByPlaceholderText('(555) 123-4567'), '5551234567')
+  await user.type(screen.getByPlaceholderText('(555) 555-0100'), '5551234567')
   await user.click(screen.getByTestId('resident-phone-send'))
   await waitFor(() =>
     expect(screen.getByTestId('resident-phone-otp-input')).toBeInTheDocument(),
@@ -122,21 +122,55 @@ describe('ResidentPhoneForm', () => {
     ).toEqual(expect.arrayContaining(['function', 'function']))
   })
 
-  // The reverification modal was cancelled, or Clerk refused the step-up: the
-  // step says so and stays on the number rather than moving to a code step
-  // nobody sent.
-  it('shows an error and stays put when reverification is cancelled', async () => {
+  // The reverification modal was cancelled, Clerk refused the step-up, or the
+  // send failed: the step says so with a way to try again, and stays on the
+  // number rather than moving to a code step nobody sent.
+  it('offers a retry and stays put when the code cannot be sent', async () => {
     const user = userEvent.setup()
-    createPhoneNumber.mockRejectedValue({ code: 'reverification_cancelled' })
+    createPhoneNumber.mockRejectedValueOnce({
+      code: 'reverification_cancelled',
+    })
     renderForm()
 
-    await user.type(screen.getByPlaceholderText('(555) 123-4567'), '5551234567')
+    await user.type(screen.getByPlaceholderText('(555) 555-0100'), '5551234567')
     await user.click(screen.getByTestId('resident-phone-send'))
 
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'We could not send that code. Please try again.',
+    expect(
+      await screen.findByTestId('resident-phone-send-failed'),
+    ).toHaveTextContent(
+      'Couldn’t send the code. Check your connection and try again.',
     )
     expect(screen.queryByTestId('resident-phone-otp-input')).toBeNull()
+
+    await user.click(screen.getByRole('button', { name: 'Try again' }))
+
+    await waitFor(() =>
+      expect(
+        screen.getByTestId('resident-phone-otp-input'),
+      ).toBeInTheDocument(),
+    )
+  })
+
+  // Clerk's own words would name a column; a resident can fix this by signing
+  // in to the account that has the number, or by using another one.
+  it('says the number is on another account, with a way to sign in', async () => {
+    const user = userEvent.setup()
+    createPhoneNumber.mockRejectedValue({
+      errors: [{ code: 'form_identifier_exists' }],
+    })
+    renderForm()
+
+    await user.type(screen.getByPlaceholderText('(555) 555-0100'), '5551234567')
+    await user.click(screen.getByTestId('resident-phone-send'))
+
+    const message = await screen.findByTestId('resident-phone-in-use')
+    expect(message).toHaveTextContent(
+      'This number is on another GoodParty account. Sign in or use a different number.',
+    )
+    expect(screen.getByRole('link', { name: 'Sign in' })).toHaveAttribute(
+      'href',
+      '/login',
+    )
   })
 
   it('asks the question and sends the code in E.164', async () => {
@@ -144,12 +178,10 @@ describe('ResidentPhoneForm', () => {
     renderForm()
 
     expect(
-      screen.getByRole('heading', { name: 'Where can we reach you?' }),
+      screen.getByRole('heading', { name: 'What’s your mobile number?' }),
     ).toBeInTheDocument()
     expect(
-      screen.getByText(
-        'We text you only about this office. Reply STOP to opt out.',
-      ),
+      screen.getByText('We’ll text you a code to confirm it’s yours.'),
     ).toBeInTheDocument()
 
     await sendCode(user)
@@ -160,17 +192,19 @@ describe('ResidentPhoneForm', () => {
     expect(prepareVerification).toHaveBeenCalledTimes(1)
   })
 
-  it('keeps the send disabled until the number is a full US number', async () => {
+  it('asks for a full number instead of sending a short one', async () => {
     const user = userEvent.setup()
     renderForm()
 
     expect(screen.getByTestId('resident-phone-send')).toBeDisabled()
 
-    await user.type(screen.getByPlaceholderText('(555) 123-4567'), '555123')
-    expect(screen.getByTestId('resident-phone-send')).toBeDisabled()
+    await user.type(screen.getByPlaceholderText('(555) 555-0100'), '555123')
+    await user.click(screen.getByTestId('resident-phone-send'))
 
-    await user.type(screen.getByPlaceholderText('(555) 123-4567'), '4567')
-    expect(screen.getByTestId('resident-phone-send')).toBeEnabled()
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Enter a 10-digit mobile number, like (555) 555-0100.',
+    )
+    expect(createPhoneNumber).not.toHaveBeenCalled()
   })
 
   it('verifies the code with Clerk, records the number, and advances', async () => {
@@ -215,10 +249,10 @@ describe('ResidentPhoneForm', () => {
     expect(prepareVerification).toHaveBeenCalledTimes(1)
   })
 
-  it('shows the Clerk error and stays on the code step', async () => {
+  it('says the code is wrong in its own words and stays on the code step', async () => {
     const user = userEvent.setup()
     attemptVerification.mockRejectedValue({
-      errors: [{ longMessage: 'That code is not correct.' }],
+      errors: [{ code: 'form_code_incorrect', longMessage: 'Incorrect code' }],
     })
     renderForm()
     await sendCode(user)
@@ -227,7 +261,7 @@ describe('ResidentPhoneForm', () => {
     await user.click(screen.getByTestId('resident-phone-verify'))
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'That code is not correct.',
+      'That code isn’t right. Check the text and try again.',
     )
     expect(update).not.toHaveBeenCalled()
     expect(onVerified).not.toHaveBeenCalled()
@@ -243,7 +277,7 @@ describe('ResidentPhoneForm', () => {
     await user.click(screen.getByTestId('resident-phone-verify'))
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'We could not verify that code. Please try again.',
+      'We couldn’t check that code. Try again.',
     )
     expect(onVerified).not.toHaveBeenCalled()
   })
@@ -258,7 +292,7 @@ describe('ResidentPhoneForm', () => {
     await user.click(screen.getByTestId('resident-phone-verify'))
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'We could not save your number. Please try again.',
+      'We couldn’t save your number. Try again.',
     )
     expect(onVerified).not.toHaveBeenCalled()
   })
@@ -274,7 +308,7 @@ describe('ResidentPhoneForm', () => {
     await user.type(screen.getByTestId('resident-phone-otp-input'), '123456')
     await user.click(screen.getByTestId('resident-phone-verify'))
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'We could not save your number. Please try again.',
+      'We couldn’t save your number. Try again.',
     )
 
     api.mock('POST /v1/resident-join/phone', {

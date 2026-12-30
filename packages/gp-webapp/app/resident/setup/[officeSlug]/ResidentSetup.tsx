@@ -1,8 +1,10 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ResidentProfile } from '@goodparty_org/contracts'
+import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import ResidentAddressForm from './ResidentAddressForm'
+import ResidentDone from './ResidentDone'
 import ResidentMatchStep from './ResidentMatchStep'
 import ResidentPhoneForm from './ResidentPhoneForm'
 import ResidentFrame, { type ResidentFrameOffice } from 'app/join/ResidentFrame'
@@ -22,11 +24,23 @@ import ResidentFrame, { type ResidentFrameOffice } from 'app/join/ResidentFrame'
 // resident can see how much is left, which is what a three-step flow is for.
 // It has no overline: the official's frame already names whose updates these
 // are.
+//
+// The thank-you screen follows the last step and is not one of them: it asks
+// nothing, so the step bar is gone there.
 export const SETUP_STEPS = [
-  'Where can we reach you?',
-  'Where you live',
+  'What’s your mobile number?',
+  'Where do you live?',
   'Is this you?',
 ] as const
+
+type Screen = 1 | 2 | 3 | 'done'
+
+const STEP_NAMES = {
+  1: 'phone',
+  2: 'address',
+  3: 'match',
+  done: 'done',
+} as const
 
 export default function ResidentSetup({
   officeSlug,
@@ -50,11 +64,39 @@ export default function ResidentSetup({
   // consent, and one with no verified phone owes that before anything else.
   initialStep: 1 | 2 | 3
 }): React.JSX.Element {
-  const [currentStep, setCurrentStep] = useState(initialStep)
+  const [currentStep, setCurrentStep] = useState<Screen>(initialStep)
+  const [address, setAddress] = useState<ResidentProfile | null>(initialAddress)
+  const complete = useCallback(
+    (step: Screen, properties: Record<string, string> = {}) => {
+      trackEvent(EVENTS.CivicPanelSignUp.StepCompleted, {
+        step: STEP_NAMES[step],
+        officeSlug,
+        ...properties,
+      })
+    },
+    [officeSlug],
+  )
+  // The match step answers with the resident's choice, or null when it asked
+  // nothing (no one to show, a candidate it could not confirm, a read that did
+  // not finish).
+  const finish = useCallback(
+    (answer: 'confirm' | 'reject' | 'unconfirmed' | null) => {
+      complete(3, { matchAnswer: answer ?? 'not_asked' })
+      setCurrentStep('done')
+    },
+    [complete],
+  )
   const stepRef = useRef<HTMLDivElement>(null)
 
   // Design rule: when the step changes, scroll to the top and move focus to
   // the step's title.
+  useEffect(() => {
+    trackEvent(EVENTS.CivicPanelSignUp.StepViewed, {
+      step: STEP_NAMES[currentStep],
+      officeSlug,
+    })
+  }, [currentStep, officeSlug])
+
   useEffect(() => {
     window.scrollTo(0, 0)
     stepRef.current
@@ -65,14 +107,21 @@ export default function ResidentSetup({
   return (
     <ResidentFrame
       office={office}
-      step={{ current: currentStep, total: SETUP_STEPS.length }}
+      step={
+        currentStep === 'done'
+          ? undefined
+          : { current: currentStep, total: SETUP_STEPS.length }
+      }
     >
       <div ref={stepRef}>
         {currentStep === 1 ? (
           <ResidentPhoneForm
             officeSlug={officeSlug}
             officeName={officeName}
-            onVerified={() => setCurrentStep(2)}
+            onVerified={() => {
+              complete(1)
+              setCurrentStep(2)
+            }}
           />
         ) : currentStep === 2 ? (
           <ResidentAddressForm
@@ -80,11 +129,31 @@ export default function ResidentSetup({
             officeName={officeName}
             officialName={office.officialName ?? officeName}
             needsConsent={needsConsent}
-            initialAddress={initialAddress}
-            onSaved={() => setCurrentStep(3)}
+            initialAddress={address}
+            onSaved={(saved) => {
+              complete(2)
+              setAddress(saved)
+              setCurrentStep(3)
+            }}
+          />
+        ) : currentStep === 3 ? (
+          <ResidentMatchStep
+            officeSlug={officeSlug}
+            street={address?.addressLine1 ?? null}
+            onDone={finish}
           />
         ) : (
-          <ResidentMatchStep officeSlug={officeSlug} officeName={officeName} />
+          <ResidentDone
+            officeSlug={officeSlug}
+            officialName={office.officialName ?? officeName}
+            address={address}
+            onShared={(method) =>
+              trackEvent(EVENTS.CivicPanelSignUp.LinkShared, {
+                officeSlug,
+                method,
+              })
+            }
+          />
         )}
       </div>
     </ResidentFrame>
