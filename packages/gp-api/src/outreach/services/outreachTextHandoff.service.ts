@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common'
 import { subDays, subHours } from 'date-fns'
 import { formatInTimeZone } from 'date-fns-tz'
 import {
+  OutreachHandoffApiStep,
   OutreachHandoffHandler,
   OutreachHandoffStatus,
 } from '@/generated/prisma'
@@ -15,9 +16,14 @@ import {
 import { recordManagedPanelHandoffAlarm } from '../observability/managedPanelHandoff.metrics'
 
 export const HANDOFF_OVERDUE_REASON = 'overdue'
-// gp-api never hears that a wave was scheduled, only that its replies landed.
-// So the only overdue signal is no replies by the end of the 48-hour reply
-// window plus a few hours for the swarm to export and upload them.
+// gp-api never hears that an agent wave was scheduled, only that its replies
+// landed. The only overdue signal for them is no replies by the end of the
+// 48-hour reply window plus a few hours for the swarm to export and upload
+// them. API rows progress through gp-api's Scale to Win sweep, which stops a
+// row with its own reason on any failure. An API row that reached `sent` is
+// done and must not be flagged here: the earlier sweep did flag it, so it
+// also clears those stale overdue flags. An API row still short of `sent`
+// keeps this sweep as the backstop for a wave that stalled or was never sent.
 const OVERDUE_AFTER_SEND_HOURS = 48 + 6
 const NON_PANEL_ALARM_DAYS = 7
 
@@ -49,19 +55,40 @@ export class OutreachTextHandoffService extends createPrismaBase(
   }
 
   /**
-   * Flags to a person every agent or api row with no replies well past its
-   * reply window, and counts the rows that need one. Returns the outreach ids
-   * flagged.
+   * Flags to a person every agent row with no replies well past its reply
+   * window, plus every api row still short of `sent`, and counts the rows
+   * that need one. Returns the outreach ids flagged. A sent api row is done,
+   * so stale overdue flags on one are cleared instead of counted.
    */
   async markOverdue(now: Date): Promise<number[]> {
+    const cleared = await this.model.updateMany({
+      where: {
+        handler: OutreachHandoffHandler.api,
+        apiStep: OutreachHandoffApiStep.sent,
+        needsHumanAt: { not: null },
+        needsHumanReason: HANDOFF_OVERDUE_REASON,
+      },
+      data: { needsHumanAt: null, needsHumanReason: null },
+    })
+    if (cleared.count > 0) {
+      this.logger.info(
+        { count: cleared.count },
+        'Cleared overdue flags on sent api text hand-offs',
+      )
+    }
+
     const due = await this.model.findMany({
       where: {
-        handler: {
-          in: [OutreachHandoffHandler.agent, OutreachHandoffHandler.api],
-        },
         status: OutreachHandoffStatus.queued,
         needsHumanAt: null,
         sendAt: { lte: subHours(now, OVERDUE_AFTER_SEND_HOURS) },
+        OR: [
+          { handler: OutreachHandoffHandler.agent },
+          {
+            handler: OutreachHandoffHandler.api,
+            apiStep: { not: OutreachHandoffApiStep.sent },
+          },
+        ],
       },
       select: { id: true, outreachId: true },
     })
