@@ -7,24 +7,27 @@ enum CivicPanelJoinSource {
 /// joined, so a panel that later spans several organizations leaves every
 /// resident untouched.
 model CivicPanelMembership {
-  createdAt         DateTime              @default(now()) @map("created_at")
-  updatedAt         DateTime              @updatedAt @map("updated_at")
-  civicPanelId      String                @map("civic_panel_id")
-  civicPanel        ManagedCivicPanel     @relation(fields: [civicPanelId], references: [id], onDelete: Cascade)
-  userId            Int                   @map("user_id")
-  user              User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt          DateTime              @default(now()) @map("created_at")
+  updatedAt          DateTime              @updatedAt @map("updated_at")
+  civicPanelId       String                @map("civic_panel_id")
+  civicPanel         ManagedCivicPanel     @relation(fields: [civicPanelId], references: [id], onDelete: Cascade)
+  userId             Int                   @map("user_id")
+  user               User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
   /// The agreement this resident gave THIS panel: the copy they accepted and
   /// when. CONSENT is an agreement with a specific office ("share my address
   /// with the office I joined, and hear from them"), so it lives here, per
   /// panel; the ADDRESS is a fact about the person and stays once on
   /// `ResidentProfile`. Null for a resident of this panel who has not finished
   /// setup yet.
-  consentVersion    String?               @map("consent_version")
-  consentAcceptedAt DateTime?             @map("consent_accepted_at")
+  consentVersion     String?               @map("consent_version")
+  consentAcceptedAt  DateTime?             @map("consent_accepted_at")
   /// How the resident reached the join page: `share` is a link another
   /// resident shared from their thank-you screen. Null is the official's own
   /// link, and every seat written before this column.
-  joinSource        CivicPanelJoinSource? @map("join_source")
+  joinSource         CivicPanelJoinSource? @map("join_source")
+  /// When the thank-you email for THIS panel went out. Null until the
+  /// resident finishes setup; set once, so the email is never sent twice.
+  welcomeEmailSentAt DateTime?             @map("welcome_email_sent_at")
 
   @@id([civicPanelId, userId])
   @@index([userId])
