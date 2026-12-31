@@ -2,6 +2,7 @@ import {
   BadGatewayException,
   BadRequestException,
   forwardRef,
+  GatewayTimeoutException,
   HttpException,
   Inject,
   Injectable,
@@ -44,6 +45,7 @@ import { peerlyScrubCounts } from '../utils/peerlyScrubCounts.util'
 import { VoterFileFilterService } from '@/voters/services/voterFileFilter.service'
 import { WIN_SMS_HOLD_BILLING_FLAG } from '@/shared/util/winSmsHold.util'
 import { FeaturesService } from '@/features/services/features.service'
+import { VOTER_QUERY_TIMEOUT_ERROR_CODE } from '@/shared/constants/voterData.consts'
 
 // Mirrors outreachMaterialization.service.ts's paging shape. Not shared as an
 // export — each contacts-pipeline consumer keeps its own copy (see that
@@ -52,6 +54,17 @@ const SEGMENT_PAGE_SIZE = 1000
 const MAX_PHONE_LIST_RECIPIENTS = 200_000
 
 const CSV_HEADER_ROW = 'first_name,last_name,lead_phone,state,city,zip'
+
+const isVoterQueryTimeout = (err: unknown): boolean => {
+  if (!(err instanceof GatewayTimeoutException)) return false
+  const response = err.getResponse()
+  return (
+    typeof response === 'object' &&
+    response !== null &&
+    'errorCode' in response &&
+    response.errorCode === VOTER_QUERY_TIMEOUT_ERROR_CODE
+  )
+}
 
 type PhoneListRecipient = { personId: string; phone: string }
 
@@ -626,18 +639,33 @@ export class P2pPhoneListUploadService {
       this.resolveOptOutScrub(organization.slug),
       this.resolveOptedOutPhoneKeys(organization.slug),
     ])
-    const { pagination } = await this.contactsService.findContactsForFilter(
-      { ...resolvedFilterInput, hasCellPhone: true },
-      {
-        resultsPerPage: 1,
-        page: 1,
-        distinctGeoTargetableCellPhone: true,
-        excludeCellPhoneKeys: [...optedOutPhoneKeys],
-      },
-      organization,
-      excludePersonIds,
-    )
-    return pagination.totalResults
+    const query = () =>
+      this.contactsService.findContactsForFilter(
+        { ...resolvedFilterInput, hasCellPhone: true },
+        {
+          resultsPerPage: 1,
+          page: 1,
+          distinctGeoTargetableCellPhone: true,
+          excludeCellPhoneKeys: [...optedOutPhoneKeys],
+        },
+        organization,
+        excludePersonIds,
+      )
+
+    // A 504 from the 10-second inline voter-read wait is usually queue time,
+    // not a bad filter: the same read succeeds on immediate retry. Retry once,
+    // then return the 504 so the user can narrow the audience or retry again.
+    // A 502 (warehouse unreachable) and a 500 still fail immediately.
+    for (let attempt = 1; ; attempt++) {
+      try {
+        const { pagination } = await query()
+        return pagination.totalResults
+      } catch (err) {
+        if (!isVoterQueryTimeout(err)) throw err
+        if (attempt < 2) continue
+        throw err
+      }
+    }
   }
 
   // Resolves a persisted voterFileFilterId into the full saved-segment
