@@ -18,6 +18,7 @@ import { markPendingJoin } from '../pendingJoin'
 import { joinPath } from '../paths'
 import { RESIDENT_SETUP_TOTAL_STEPS } from '../residentSteps'
 import ResidentFrame, { type ResidentFrameOffice } from '../ResidentFrame'
+import HowItWorks from './HowItWorks'
 
 const RESEND_SECONDS = 30
 const FORM_ID = 'join-form'
@@ -396,6 +397,7 @@ export default function JoinForm({
             About once a month, I&rsquo;ll ask for your input so your views
             shape what I work on.
           </p>
+          <HowItWorks />
         </div>
 
         <Button

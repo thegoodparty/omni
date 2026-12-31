@@ -282,7 +282,9 @@ screen. The steps fire
 `matchAnswer` on the match) and `Civic Panel - Sign-up Link Shared`.
 
 The join form asks for name, email and consent, then emails a code on a screen
-of its own. Residents never see a password: the sign-up sends Clerk a long
+of its own. A "How it works" link under the title opens a drawer (a dialog
+from 1024px) saying what joining needs and what happens after; its copy names
+no official, so it reads true for every office. Residents never see a password: the sign-up sends Clerk a long
 random one, because the instance requires one for candidates. There is no
 resident sign-in: residents hear from the office by text and leave by
 replying STOP, so nobody needs to come back.
