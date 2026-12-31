@@ -1157,6 +1157,9 @@ jwIDAQAB
         ? `gpdb_pr_${prNumber}`
         : rdsCluster!.databaseName,
       SECRETS_MANAGER_KEYS: Object.keys(containerSecrets).join(','),
+      ...(environment !== 'preview'
+        ? { DATABASE_SECRET_ARN: secretInfo.arn }
+        : {}),
       AGENTCORE_WEB_ANSWER_GATEWAY_URL: webAnswerGatewayUrl(webAnswerGateway),
       // Names, not credentials. The webhook accepts only this topic, and the
       // reply handler reads only this bucket.
@@ -1324,6 +1327,18 @@ jwIDAQAB
               Effect: 'Allow' as const,
               Action: ['secretsmanager:GetSecretValue'],
               Resource: localDevEnvSecretArns,
+            },
+          ]
+        : []),
+      ...(environment !== 'preview'
+        ? [
+            {
+              // Running tasks re-read DB_PASSWORD and ELECTION_DATABASE_URL
+              // from this secret after a rotation so old tasks recover new
+              // connections without waiting for ECS to replace them.
+              Effect: 'Allow' as const,
+              Action: ['secretsmanager:GetSecretValue'],
+              Resource: [pulumi.interpolate`${secretInfo.arn}`],
             },
           ]
         : []),

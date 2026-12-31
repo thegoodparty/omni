@@ -113,6 +113,13 @@ election" reads run against real dates.
 - **Query logging is gated on `ENABLE_QUERY_LOGGING`, not `LOG_LEVEL`.** gp-api
   deploys `LOG_LEVEL=debug` in prod, so gating on it would ship every query and
   its parameters to Loki off the request event loop.
+- **Reads recover from a database password rotation.** `ElectionDbService`
+  proxies client reads so a Prisma P1000 authentication failure re-reads
+  `ELECTION_DATABASE_URL` from `DATABASE_SECRET_ARN` (dev and prod only),
+  rebuilds the client, and retries the read once; the old pool disconnects
+  after 60 seconds. The same secret refresh runs every 30 seconds for the main
+  Prisma client and pg-boss connections. A preview has no `DATABASE_SECRET_ARN`
+  and keeps the boot credential.
 - **Reads back off from the nightly swap.** The gp-data-platform swap takes
   `ACCESS EXCLUSIVE` locks on the election tables one at a time, so a read
   joining two of them can deadlock with it, and Postgres cancels one side

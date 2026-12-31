@@ -71,17 +71,27 @@ export function createPrismaBase<T extends Prisma.ModelName>(modelName: T) {
 
     onModuleInit() {
       this.logger.setContext(this.constructor.name)
-      // Have to do these in onModuleInit, client is not available at constructor
+      // Have to do these in onModuleInit, client is not available at constructor.
+      // Resolve the delegate on each call so a credential rebuild's new client
+      // is used instead of the boot-time delegate.
       for (const method of PASSTHROUGH_MODEL_METHODS) {
         const thisWithMethod: Record<string, (...args: unknown[]) => unknown> =
           // Prisma delegate types are dynamically resolved — no static narrowing possible
           // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
           this as unknown as Record<string, (...args: unknown[]) => unknown>
-        // Prisma delegate types are dynamically resolved — no static narrowing possible
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
-        thisWithMethod[method] = this.model[method].bind(this.model) as (
-          ...args: unknown[]
-        ) => unknown
+        thisWithMethod[method] = (...args: unknown[]) => {
+          // Prisma delegate types are dynamically resolved — no static narrowing possible
+          // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+          const model = this.model as unknown as Record<
+            string,
+            (...modelArgs: unknown[]) => unknown
+          >
+          const fn = model[method]
+          if (!fn) {
+            throw new Error(`Prisma delegate has no ${method}`)
+          }
+          return fn.apply(model, args)
+        }
       }
     }
 

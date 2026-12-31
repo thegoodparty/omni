@@ -18,7 +18,7 @@ import {
 import { AGENTS } from '@/agents/agents.registry'
 import { AgentRunStatus, Prisma } from '@/generated/prisma'
 import { PrismaService } from '@/prisma/prisma.service'
-import { requireEnv } from '@/shared/util/env.util'
+import { databaseConnectionOptions } from '@/prisma/util/databaseCredentials.util'
 import { isJsonObject } from '@/shared/util/objects.util'
 import { DEFAULT_PAGINATION_OFFSET } from '@/shared/constants/paginationOptions.consts'
 import { deadLetterQueue } from '@/jobs/jobs.service'
@@ -81,7 +81,7 @@ export class AdminJobDeadLettersService implements OnModuleDestroy {
   private async reader(): Promise<PgBoss> {
     if (!this.boss) {
       const boss = new PgBoss({
-        connectionString: requireEnv('DATABASE_URL'),
+        ...databaseConnectionOptions(),
         max: 2,
         migrate: false,
         supervise: false,
