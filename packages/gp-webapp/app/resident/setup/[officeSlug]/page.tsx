@@ -29,8 +29,8 @@ export const dynamic = 'force-dynamic'
 //
 // The steps live here rather than in the URL because they are one task with one
 // answer each: a phone number Clerk verifies, where the resident lives, and
-// which person in the voter file they are. `SETUP_STEPS` in `ResidentSetup` is
-// the model, and the page only decides where to start.
+// which person in the voter file they are. `ResidentSetup` holds the steps,
+// and the page only decides where to start.
 //
 // A phone number not verified on this account is the first gate. Nothing below
 // it can be corroborated without one, and the address step asks the resident to
@@ -88,6 +88,7 @@ export default async function ResidentSetupPage({
     officialName: office.officialName,
     officeName: office.officeName,
     officialAvatarUrl: office.officialAvatarUrl,
+    place: office.place,
   }
 
   const existing = await serverRequest(
@@ -97,7 +98,7 @@ export default async function ResidentSetupPage({
   )
   if (!existing.ok) {
     return (
-      <ResidentFrame office={frameOffice}>
+      <ResidentFrame office={frameOffice} header="slim">
         <h1 className="text-2xl font-semibold text-foreground">
           Where do you live?
         </h1>

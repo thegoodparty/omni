@@ -6,7 +6,17 @@ import { render } from 'helpers/test-utils/render'
 import { api } from 'helpers/test-utils/api-mocking'
 import ResidentMatchStep from './ResidentMatchStep'
 
-const { onDone } = vi.hoisted(() => ({ onDone: vi.fn() }))
+const { onDone, onBack } = vi.hoisted(() => ({
+  onDone: vi.fn(),
+  onBack: vi.fn(),
+}))
+
+const OFFICE = {
+  officialName: 'Dana Okafor',
+  officeName: 'City Council',
+  officialAvatarUrl: null,
+  place: 'Fayetteville',
+}
 
 const CANDIDATE = {
   firstName: 'Jane',
@@ -38,13 +48,17 @@ const answered = (
 
 beforeEach(() => {
   onDone.mockReset()
+  onBack.mockReset()
 })
 
-const renderStep = () =>
+const renderStep = (addressLine: string | null = '12 Elm St') =>
   render(
     <ResidentMatchStep
       officeSlug="eo-city-council"
-      street="12 Elm St"
+      office={OFFICE}
+      step={4}
+      addressLine={addressLine}
+      onBack={onBack}
       onDone={onDone}
     />,
   )
@@ -69,6 +83,36 @@ describe('ResidentMatchStep', () => {
     expect(screen.getByTestId('resident-match-confirm')).toBeEnabled()
     expect(screen.getByTestId('resident-match-reject')).toBeEnabled()
     expect(screen.queryByRole('link', { name: 'Skip for now' })).toBeNull()
+    // The answers sit in the bottom bar, and this is the last of four steps.
+    const bar = screen.getByTestId('resident-bottom-bar')
+    expect(bar).toContainElement(screen.getByTestId('resident-match-confirm'))
+    expect(bar).toContainElement(screen.getByTestId('resident-match-reject'))
+    expect(
+      screen.getByRole('progressbar', { name: 'Progress' }),
+    ).toHaveAttribute('aria-valuetext', 'Step 4 of 4')
+  })
+
+  it('shows only the name when no typed address came along', async () => {
+    api.mock('POST /v1/resident-join/match', { status: 200, data: CONFIRMABLE })
+    renderStep(null)
+
+    expect(await screen.findByTestId('resident-match-card')).toHaveTextContent(
+      /^Jane Doe$/,
+    )
+  })
+
+  it('offers no answers while the lookup runs, and goes back on Back', async () => {
+    const user = userEvent.setup()
+    api.mock('POST /v1/resident-join/match', { status: 200, data: CONFIRMABLE })
+    renderStep()
+
+    expect(screen.getByText('Looking you up…')).toBeInTheDocument()
+    expect(screen.queryByTestId('resident-match-confirm')).toBeNull()
+    await screen.findByText('Jane Doe')
+
+    await user.click(screen.getByTestId('resident-back'))
+
+    expect(onBack).toHaveBeenCalledOnce()
   })
 
   // The resident's word alone is not evidence, and the person id is

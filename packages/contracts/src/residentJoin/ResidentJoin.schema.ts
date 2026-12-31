@@ -22,6 +22,9 @@ export const ResidentJoinOfficeSchema = z.object({
   // The official's own profile photo, shown beside their name so a resident
   // can see who is asking. Null when they never uploaded one.
   officialAvatarUrl: z.string().nullable(),
+  // The town the office serves ("Maplewood"), for copy that names it. Null
+  // when the office's district names no town.
+  place: z.string().nullable(),
 })
 export type ResidentJoinOffice = z.infer<typeof ResidentJoinOfficeSchema>
 

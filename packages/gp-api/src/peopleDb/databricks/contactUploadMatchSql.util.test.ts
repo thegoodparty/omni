@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildContactUploadMatchSql,
+  buildZipInDistrictSql,
   CONTACT_UPLOAD_MATCH_INPUT_MAX_CHARS,
   fitContactUploadMatchRows,
   mapContactUploadMatchRows,
@@ -297,5 +298,33 @@ describe('mapContactUploadMatchRows', () => {
         ['7', 'person-a', 'fuzzy', 'true', 'false', '1'],
       ]),
     ).toThrow()
+  })
+})
+
+describe('buildZipInDistrictSql', () => {
+  it('reads the plain people table in the district, bound ZIP, one row', () => {
+    const { sql, params } = buildZipInDistrictSql({
+      district: CITY,
+      zip: '49503',
+    })
+    expect(sql).toContain(`FROM ${CONSTITUENTS_TABLE} v WHERE`)
+    expect(sql).not.toContain('some_overlay_join')
+    expect(sql).toContain('`City` = :p1')
+    expect(sql).toContain('left(v.`Residence_Addresses_Zip`, 5) = :p2')
+    expect(sql.endsWith(' LIMIT 1')).toBe(true)
+    expect(params.map((p) => p.value)).toEqual([
+      'MI',
+      'GRAND RAPIDS CITY',
+      '49503',
+    ])
+  })
+
+  it('scopes a statewide office on State alone', () => {
+    const { sql, params } = buildZipInDistrictSql({
+      district: STATEWIDE,
+      zip: '49503',
+    })
+    expect(sql).not.toContain('`State` = :p1 AND `State`')
+    expect(params.map((p) => p.value)).toEqual(['MI', '49503'])
   })
 })

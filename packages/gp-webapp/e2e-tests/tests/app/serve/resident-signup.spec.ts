@@ -202,19 +202,15 @@ test('a resident signs up through the office’s link, and the office holds thei
       { name: 'cookiesAccepted', value: 'true', url: baseURL },
     ])
 
-    // --- the landing page -------------------------------------------------
+    // --- the landing page is the sign-up form ------------------------------
+    // Opening the link writes nothing: only the form's own submit can join.
     await residentPage.goto(residentJoinUrl(official.officeSlug))
     await expect(
       residentPage.getByRole('heading', {
         level: 1,
-        name: 'Share what matters to you',
+        name: /^Will you help me make .+ better\?$/,
       }),
     ).toBeVisible({ timeout: 30_000 })
-
-    // --- Join → the sign-up form, on this same URL -------------------------
-    // Joining is deliberately not a URL: pressing Join only reveals the form,
-    // so nothing can join a visitor who was sent a link.
-    await residentPage.getByTestId('join-start').click()
     await expect(residentPage.getByTestId('join-form')).toBeVisible()
     expect(new URL(residentPage.url()).pathname).toBe(
       residentJoinUrl(official.officeSlug),
@@ -239,8 +235,8 @@ test('a resident signs up through the office’s link, and the office holds thei
       .then(() => true)
       .catch(() => false)
     if (askedForCode) {
+      // The sixth digit checks the code on its own.
       await codeInput.fill(CLERK_TEST_OTP_CODE)
-      await residentPage.getByTestId('join-verify-submit').click()
     }
 
     // The browser now holds a Clerk session and the app's own join POST has
@@ -277,12 +273,11 @@ test('a resident signs up through the office’s link, and the office holds thei
         name: 'What’s your mobile number?',
       }),
     ).toBeVisible({ timeout: 30_000 })
-    // One page, three steps: the stepper says the resident is on the first of
-    // the three answers this office owes — the phone, then the address and
-    // consent, then the match.
+    // The bar counts the email code as step 1, so the phone is step 2 of 4,
+    // then the address, then the match.
     await expect(
       residentPage.getByRole('progressbar', { name: 'Progress' }),
-    ).toHaveAttribute('aria-valuetext', 'Step 1 of 3')
+    ).toHaveAttribute('aria-valuetext', 'Step 2 of 4')
 
     // The seat exists, and it is a CivicPanelMembership on this office's panel
     // — not an organization membership. A resident holds no org row at all.
@@ -321,7 +316,7 @@ test('a resident signs up through the office’s link, and the office holds thei
     ).toBeVisible({ timeout: 30_000 })
     await expect(
       residentPage.getByRole('progressbar', { name: 'Progress' }),
-    ).toHaveAttribute('aria-valuetext', 'Step 2 of 3')
+    ).toHaveAttribute('aria-valuetext', 'Step 3 of 4')
     await residentPage
       .locator('#resident-address-line1')
       .fill(voter.address.line1)
@@ -344,7 +339,7 @@ test('a resident signs up through the office’s link, and the office holds thei
     ).toBeVisible({ timeout: 30_000 })
     await expect(
       residentPage.getByRole('progressbar', { name: 'Progress' }),
-    ).toHaveAttribute('aria-valuetext', 'Step 3 of 3')
+    ).toHaveAttribute('aria-valuetext', 'Step 4 of 4')
     await expect(
       residentPage.getByRole('link', { name: 'Skip for now' }),
     ).toHaveCount(0)
@@ -357,7 +352,7 @@ test('a resident signs up through the office’s link, and the office holds thei
     // rejection.
     const doneHeading = residentPage.getByRole('heading', {
       level: 1,
-      name: 'You’re signed up',
+      name: `Thanks for joining, ${form.firstName}`,
     })
     const rejectButton = residentPage.getByTestId('resident-match-reject')
     const doneReached = expect(doneHeading)
@@ -383,9 +378,6 @@ test('a resident signs up through the office’s link, and the office holds thei
     // Every ending lands here: an answer, nobody found, or a warehouse that
     // did not answer.
     await expect(doneHeading).toBeVisible({ timeout: 120_000 })
-    await expect(
-      residentPage.getByTestId('resident-done-summary'),
-    ).toContainText(voter.address.line1)
     await expect(residentPage.getByTestId('resident-done-share')).toBeVisible()
     for (const step of ['phone', 'address', 'match', 'done']) {
       await analytics.expectEvent('Civic Panel - Sign-up Step Viewed', {
@@ -400,7 +392,9 @@ test('a resident signs up through the office’s link, and the office holds thei
     })
 
     // --- the resident shell ----------------------------------------------
-    await residentPage.getByRole('link', { name: 'Done' }).click()
+    // The thank-you screen ends the flow; a resident's link back to it lands
+    // on the shell.
+    await residentPage.goto(residentShellUrl(official.officeSlug))
     await residentPage.waitForURL(
       (url) => url.pathname === residentShellUrl(official.officeSlug),
       { timeout: 60_000 },
@@ -610,7 +604,6 @@ test('a warehouse read of the office’s people returns the resident as a new co
     ])
 
     await residentPage.goto(residentJoinUrl(official.officeSlug))
-    await residentPage.getByTestId('join-start').click()
     await residentPage.getByTestId('join-form').waitFor()
     await residentPage.locator('input[name=firstName]').fill(form.firstName)
     await residentPage.locator('input[name=lastName]').fill(form.lastName)
@@ -625,7 +618,6 @@ test('a warehouse read of the office’s people returns the resident as a new co
       .catch(() => false)
     if (askedForCode) {
       await codeInput.fill('424242')
-      await residentPage.getByTestId('join-verify-submit').click()
     }
 
     await residentPage.waitForURL(
@@ -883,7 +875,6 @@ test('a resident who confirms their match is bound to the real voter, and the of
     // The resident signs up through the office's own link, named after the
     // voter so the match has somebody to offer.
     await residentPage.goto(residentJoinUrl(official.officeSlug))
-    await residentPage.getByTestId('join-start').click()
     await residentPage.getByTestId('join-form').waitFor()
     await residentPage.locator('input[name=firstName]').fill(form.firstName)
     await residentPage.locator('input[name=lastName]').fill(form.lastName)
@@ -897,8 +888,8 @@ test('a resident who confirms their match is bound to the real voter, and the of
       .then(() => true)
       .catch(() => false)
     if (askedForCode) {
+      // The sixth digit checks the code on its own.
       await codeInput.fill(CLERK_TEST_OTP_CODE)
-      await residentPage.getByTestId('join-verify-submit').click()
     }
 
     // The seat, the phone, the address+consent and the match are all done over
@@ -945,7 +936,10 @@ test('a resident who confirms their match is bound to the real voter, and the of
     await expect(confirmButton).toBeEnabled()
     await confirmButton.click()
     await expect(
-      residentPage.getByRole('heading', { level: 1, name: 'You’re signed up' }),
+      residentPage.getByRole('heading', {
+        level: 1,
+        name: /^Thanks for joining/,
+      }),
     ).toBeVisible({ timeout: 90_000 })
 
     // The match is now settled on the real voter: the resident's own session
@@ -1083,7 +1077,6 @@ test('a resident the voter file cannot match still gets a person, and is on the 
     ])
 
     await residentPage.goto(residentJoinUrl(official.officeSlug))
-    await residentPage.getByTestId('join-start').click()
     await residentPage.getByTestId('join-form').waitFor()
     await residentPage.locator('input[name=firstName]').fill(form.firstName)
     await residentPage.locator('input[name=lastName]').fill(form.lastName)
@@ -1097,8 +1090,8 @@ test('a resident the voter file cannot match still gets a person, and is on the 
       .then(() => true)
       .catch(() => false)
     if (askedForCode) {
+      // The sixth digit checks the code on its own.
       await codeInput.fill(CLERK_TEST_OTP_CODE)
-      await residentPage.getByTestId('join-verify-submit').click()
     }
 
     await residentPage.waitForURL(

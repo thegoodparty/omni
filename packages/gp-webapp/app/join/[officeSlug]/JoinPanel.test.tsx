@@ -51,6 +51,7 @@ const FRAME = {
   officialName: 'Dana Okafor',
   officeName: 'City Council',
   officialAvatarUrl: null,
+  place: 'Fayetteville',
 }
 
 const joinResponse = (role: ResidentJoinResponse['role']) => ({
@@ -61,6 +62,7 @@ const joinResponse = (role: ResidentJoinResponse['role']) => ({
       officeName: 'City Council',
       officialName: 'Dana Okafor',
       officialAvatarUrl: null,
+      place: 'Fayetteville',
     },
     role,
     alreadyMember: false,
@@ -82,7 +84,8 @@ describe('JoinPanel', () => {
   // Opening the page joins nobody: the POST is not made until Join is pressed
   // and Clerk has a session. This is the property that makes the link safe to
   // forward.
-  it('writes nothing until the visitor presses Join', async () => {
+  it('writes nothing until a signed-in visitor presses Join', async () => {
+    signedIn = true
     const writes: unknown[] = []
     api.mock('POST /v1/resident-join', ({ body }) => {
       writes.push(body)
@@ -91,16 +94,36 @@ describe('JoinPanel', () => {
     renderPanel()
 
     expect(screen.getByTestId('join-start')).toBeVisible()
+    expect(
+      screen.getByRole('heading', {
+        name: 'Will you help me make Fayetteville better?',
+      }),
+    ).toBeVisible()
     expect(writes).toEqual([])
   })
 
-  it('reveals the sign-up form for a logged-out visitor', async () => {
-    const user = userEvent.setup()
+  it('says "our community" to a signed-in visitor when no town is on file', () => {
+    signedIn = true
+    render(<JoinPanel officeSlug={OFFICE} office={{ ...FRAME, place: null }} />)
+
+    expect(
+      screen.getByRole('heading', {
+        name: 'Will you help me make our community better?',
+      }),
+    ).toBeVisible()
+  })
+
+  it('shows a logged-out visitor the sign-up form at once, and writes nothing', () => {
+    const writes: unknown[] = []
+    api.mock('POST /v1/resident-join', ({ body }) => {
+      writes.push(body)
+      return joinResponse('resident')
+    })
     renderPanel()
 
-    await user.click(screen.getByTestId('join-start'))
-
     expect(screen.getByTestId('stub-signed-in')).toBeVisible()
+    expect(screen.queryByTestId('join-start')).toBeNull()
+    expect(writes).toEqual([])
   })
 
   it('joins straight away for a visitor who is already signed in', async () => {
@@ -126,7 +149,6 @@ describe('JoinPanel', () => {
     const user = userEvent.setup()
     renderPanel()
 
-    await user.click(screen.getByTestId('join-start'))
     await user.click(screen.getByTestId('stub-signed-in'))
 
     await waitFor(() =>

@@ -14,9 +14,7 @@ const input = (
   officialName: 'Carla Reyes',
   officialFirstName: 'Carla',
   officeName: 'Maplewood City Council',
-  place: 'Maplewood',
   officialAvatarUrl: 'https://assets.goodparty.org/carla.jpg',
-  phone: '(555) 555-0100',
   shareUrl: 'https://goodparty.org/join/eo-carla?src=share',
   ...overrides,
 })
@@ -72,27 +70,21 @@ describe('residentWelcomeEmailHtml', () => {
         residentFirstName: null,
         officialAvatarUrl: null,
         officeName: null,
-        phone: null,
-        place: null,
       }),
     )
 
     expect(html).toContain('Hi,')
     expect(html).not.toContain('<img')
     expect(html).not.toContain('Maplewood City Council')
-    expect(html).toContain('I’ll text you a short question')
-    expect(html).toContain('I want to hear what matters to you.')
   })
 })
 
 describe('residentWelcomeEmailText', () => {
-  it('reads without a name or phone', () => {
-    const text = residentWelcomeEmailText(
-      input({ residentFirstName: null, phone: null }),
-    )
+  it('reads without a name', () => {
+    const text = residentWelcomeEmailText(input({ residentFirstName: null }))
 
     expect(text.startsWith('Hi,')).toBe(true)
-    expect(text).toContain('I’ll text you a short question')
+    expect(text).toContain('Help me hear from more voices in our community')
     expect(text).toContain('eo-carla?src=share')
   })
 })

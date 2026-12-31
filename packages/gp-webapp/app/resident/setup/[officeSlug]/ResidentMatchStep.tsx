@@ -6,6 +6,8 @@ import type {
   ResidentMatchResponse,
 } from '@goodparty_org/contracts'
 import { Alert, Button, Card, Spinner } from '@styleguide'
+import ResidentFrame, { type ResidentFrameOffice } from 'app/join/ResidentFrame'
+import { RESIDENT_SETUP_TOTAL_STEPS } from 'app/join/residentSteps'
 import { clientRequest } from 'gpApi/typed-request'
 
 const nameOf = (candidate: ResidentMatchCandidate): string =>
@@ -39,12 +41,18 @@ const nameOf = (candidate: ResidentMatchCandidate): string =>
 // goes straight on rather than being asked again.
 export default function ResidentMatchStep({
   officeSlug,
-  street,
+  office,
+  step,
+  addressLine,
+  onBack,
   onDone,
 }: {
   officeSlug: string
-  // The street line the resident typed on the address step.
-  street: string | null
+  office: ResidentFrameOffice
+  step: number
+  // The address the resident typed on the address step, as one line.
+  addressLine: string | null
+  onBack: () => void
   onDone: (answer: 'confirm' | 'reject' | 'unconfirmed' | null) => void
 }): React.JSX.Element {
   const ranRef = useRef(false)
@@ -107,16 +115,48 @@ export default function ResidentMatchStep({
   const candidate = result?.candidate ?? null
 
   return (
-    <div className="flex flex-col gap-6">
-      <div className="flex flex-col gap-3">
+    <ResidentFrame
+      office={office}
+      header="slim"
+      step={{ current: step, total: RESIDENT_SETUP_TOTAL_STEPS }}
+      onBack={saving ? undefined : onBack}
+      actions={
+        candidate && (
+          <>
+            <Button
+              type="button"
+              size="large"
+              className="w-full"
+              loading={saving}
+              onClick={() => void answer('confirm')}
+              data-testid="resident-match-confirm"
+            >
+              Yes, that&rsquo;s me
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              size="large"
+              className="w-full"
+              disabled={saving}
+              onClick={() => void answer('reject')}
+              data-testid="resident-match-reject"
+            >
+              That&rsquo;s not me
+            </Button>
+          </>
+        )
+      }
+    >
+      <div className="flex flex-col gap-2">
         <h1
           data-setup-step-title
           tabIndex={-1}
-          className="text-[32px] leading-[44px] font-bold text-base-foreground outline-none font-outfit"
+          className="text-2xl font-semibold text-foreground outline-none"
         >
           Is this you?
         </h1>
-        <p className="text-sm leading-5 text-muted-foreground">
+        <p className="text-sm text-muted-foreground">
           We found this name at your address in public records. If it
           isn&rsquo;t you, that&rsquo;s fine.
         </p>
@@ -125,17 +165,17 @@ export default function ResidentMatchStep({
       {candidate === null ? (
         <div className="flex flex-col items-center gap-3 py-6">
           <Spinner />
-          <p className="text-sm leading-5 text-muted-foreground">
+          <p className="text-sm text-muted-foreground">
             Looking you up&hellip;
           </p>
         </div>
       ) : (
         <Card className="gap-1 p-6" data-testid="resident-match-card">
-          <p className="text-lg leading-6 font-semibold text-base-foreground">
+          <p className="text-lg leading-6 font-semibold text-foreground">
             {nameOf(candidate)}
           </p>
-          {street && (
-            <p className="text-sm leading-5 text-muted-foreground">{street}</p>
+          {addressLine && (
+            <p className="text-sm text-muted-foreground">{addressLine}</p>
           )}
         </Card>
       )}
@@ -145,30 +185,6 @@ export default function ResidentMatchStep({
           <p>{error}</p>
         </Alert>
       )}
-
-      {candidate && (
-        <div className="flex flex-col gap-3">
-          <Button
-            type="button"
-            className="w-full"
-            loading={saving}
-            onClick={() => void answer('confirm')}
-            data-testid="resident-match-confirm"
-          >
-            Yes, that&rsquo;s me
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            className="w-full"
-            disabled={saving}
-            onClick={() => void answer('reject')}
-            data-testid="resident-match-reject"
-          >
-            That&rsquo;s not me
-          </Button>
-        </div>
-      )}
-    </div>
+    </ResidentFrame>
   )
 }

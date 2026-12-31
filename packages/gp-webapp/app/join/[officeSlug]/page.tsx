@@ -20,10 +20,10 @@ export const metadata = { ...meta, robots: { index: false, follow: false } }
 export const dynamic = 'force-dynamic'
 
 // The one public resident page, and the only path under `/join` that exists.
-// It describes the office and does nothing else: opening the link never joins
-// anybody, signed in or not, which is what makes the link safe to share. The
-// sign-up form is revealed here by pressing Join, and the POST that records
-// the membership runs from this page once Clerk has a session.
+// Opening the link never joins anybody, signed in or not, which is what makes
+// the link safe to share. A signed-out visitor sees the sign-up form at once; a
+// signed-in one presses Join. The POST that records the membership runs from
+// this page once Clerk has a session.
 //
 // Every office that is not open to sign-up (unknown, not a Serve office, no
 // approved panel, panel stopped, or the rollout flag off for the office's
@@ -80,6 +80,7 @@ export default async function JoinLandingPage({
         officialName: office.officialName,
         officeName: office.officeName,
         officialAvatarUrl: office.officialAvatarUrl,
+        place: office.place,
       }}
     />
   )
