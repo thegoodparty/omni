@@ -15,8 +15,11 @@ import { ImageIcon, XMarkIcon } from '@styleguide/components/ui/icons'
 import { apiRoutes } from 'gpApi/routes'
 import { clientFetch } from 'gpApi/clientFetch'
 import { trackEvent, EVENTS } from 'helpers/analyticsHelper'
-
-const MAX_FILE_SIZE = 5 * 1000 * 1000 // 5MB
+import {
+  IMAGE_TOO_LARGE_MESSAGE,
+  isImageTooLargeError,
+  prepareImageForUpload,
+} from '@shared/utils/imageUpload'
 
 interface UploadAvatarResponse {
   avatar?: string
@@ -37,12 +40,18 @@ export default function UploadAvatarDialog({
   onSave,
 }: UploadAvatarDialogProps): React.JSX.Element {
   const fileRef = useRef<HTMLInputElement>(null)
+  // Each selection, removal, or dialog reset invalidates any redraw still in
+  // flight so a slow earlier result cannot replace the newer choice.
+  const selectionRef = useRef(0)
   const [preview, setPreview] = useState<string | null>(null)
   const [file, setFile] = useState<File | null>(null)
+  const [preparing, setPreparing] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
+    selectionRef.current += 1
+    setPreparing(false)
     if (open) {
       setPreview(currentImage ?? null)
       setFile(null)
@@ -50,24 +59,37 @@ export default function UploadAvatarDialog({
     }
   }, [open, currentImage])
 
-  const handleSelect = (f: File): void => {
-    if (f.size > MAX_FILE_SIZE) {
-      setError(`Max file size allowed: ${MAX_FILE_SIZE / 1000 / 1000}MB`)
+  const handleSelect = async (f: File): Promise<void> => {
+    const requestId = ++selectionRef.current
+    setError(null)
+    setPreparing(true)
+    const prepared = await prepareImageForUpload(f)
+    if (requestId !== selectionRef.current) return
+    setPreparing(false)
+    if (!prepared.ok) {
+      setFile(null)
+      setPreview(null)
+      setError(prepared.message)
       return
     }
-    setError(null)
-    setFile(f)
+    setFile(prepared.file)
     const reader = new FileReader()
-    reader.onload = (ev) => setPreview(ev.target?.result as string)
-    reader.readAsDataURL(f)
+    reader.onload = (ev) => {
+      if (requestId !== selectionRef.current) return
+      setPreview(ev.target?.result as string)
+    }
+    reader.readAsDataURL(prepared.file)
   }
 
   const removeImage = (): void => {
+    selectionRef.current += 1
+    setPreparing(false)
     setPreview(null)
     setFile(null)
   }
 
   const handleSave = async (): Promise<void> => {
+    if (preparing) return
     if (!file) {
       onOpenChange(false)
       return
@@ -83,14 +105,20 @@ export default function UploadAvatarDialog({
         formData,
         { revalidate: 3600 },
       )
-      if (resp.data?.avatar) {
+      if (resp.status === 413) {
+        setError(IMAGE_TOO_LARGE_MESSAGE)
+      } else if (resp.data?.avatar) {
         onSave(resp.data.avatar)
         onOpenChange(false)
       } else {
         setError('Upload failed. Please try again.')
       }
-    } catch {
-      setError('Upload failed. Please try again.')
+    } catch (err) {
+      setError(
+        isImageTooLargeError(err)
+          ? IMAGE_TOO_LARGE_MESSAGE
+          : 'Upload failed. Please try again.',
+      )
     }
     setSaving(false)
   }
@@ -143,8 +171,8 @@ export default function UploadAvatarDialog({
           )}
           <HiddenFileUploadInput
             ref={fileRef}
-            accept="image/*"
-            onChange={handleSelect}
+            accept="image/png,image/jpeg,image/gif"
+            onChange={(f) => void handleSelect(f)}
           />
         </div>
 
@@ -158,7 +186,11 @@ export default function UploadAvatarDialog({
           >
             Cancel
           </Button>
-          <Button onClick={handleSave} loading={saving} disabled={saving}>
+          <Button
+            onClick={handleSave}
+            loading={saving || preparing}
+            disabled={saving || preparing}
+          >
             Save
           </Button>
         </div>

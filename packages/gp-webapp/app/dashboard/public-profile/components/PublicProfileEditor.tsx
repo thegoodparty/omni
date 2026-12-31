@@ -9,6 +9,11 @@ import type { Priority } from '@goodparty_org/contracts'
 import { clientRequest } from 'gpApi/typed-request'
 import { useSnackbar } from 'helpers/useSnackbar'
 import { reportClientError } from '@shared/observability/reportClientError'
+import {
+  IMAGE_TOO_LARGE_MESSAGE,
+  isImageTooLargeError,
+  prepareImageForUpload,
+} from '@shared/utils/imageUpload'
 import type {
   PersonProfile,
   PersonProfileAccomplishment,
@@ -420,8 +425,13 @@ function LoadedEditor({
     if (!file) return
     setUploading(target)
     try {
+      const prepared = await prepareImageForUpload(file)
+      if (!prepared.ok) {
+        errorSnackbar(prepared.message)
+        return
+      }
       const formData = new FormData()
-      formData.append('file', file, file.name)
+      formData.append('file', prepared.file, prepared.file.name)
       const { data } = await clientRequest(
         'POST /v1/person-profiles/mine/upload-image',
         {},
@@ -431,7 +441,11 @@ function LoadedEditor({
       successSnackbar('Image uploaded.')
     } catch (err) {
       reportClientError(err, { context: 'PublicProfileEditor.upload' })
-      errorSnackbar("Couldn't upload that image. Please try again.")
+      errorSnackbar(
+        isImageTooLargeError(err)
+          ? IMAGE_TOO_LARGE_MESSAGE
+          : "Couldn't upload that image. Please try again.",
+      )
     } finally {
       setUploading(null)
     }

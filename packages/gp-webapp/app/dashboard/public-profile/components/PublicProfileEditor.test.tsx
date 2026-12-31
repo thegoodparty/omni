@@ -1,5 +1,6 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { screen, waitFor, within } from '@testing-library/react'
+import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { FetchError } from 'ofetch'
 import userEvent from '@testing-library/user-event'
 import { render } from 'helpers/test-utils/render'
 import type { Priority } from '@goodparty_org/contracts'
@@ -34,6 +35,11 @@ vi.mock('@shared/observability/reportClientError', () => ({
 import { clientRequest } from 'gpApi/typed-request'
 import PublicProfileEditor, { FORM_KEYS } from './PublicProfileEditor'
 import { fieldLabel } from './publicProfileValidation'
+import {
+  IMAGE_TOO_LARGE_MESSAGE,
+  IMAGE_UNSUPPORTED_MESSAGE,
+  MAX_UPLOAD_IMAGE_BYTES,
+} from '@shared/utils/imageUpload'
 
 const mockedRequest = vi.mocked(clientRequest)
 
@@ -868,6 +874,127 @@ describe('PublicProfileEditor — mutations', () => {
     expect(body.accomplishments).toEqual([
       { title: 'Balanced the budget', description: '', date: '' },
     ])
+  })
+})
+
+describe('PublicProfileEditor — avatar upload', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  const renderEditor = () => {
+    const result = render(
+      <PublicProfileEditor
+        product="win"
+        initialProfile={profile()}
+        canCreate
+        priorities={[]}
+      />,
+    )
+    const input = result.container.querySelector(
+      'input[type="file"]',
+    ) as HTMLInputElement
+    return { input }
+  }
+
+  it('uploads a small avatar unchanged', async () => {
+    const { input } = renderEditor()
+    const small = new File(['png'], 'avatar.png', { type: 'image/png' })
+
+    fireEvent.change(input, { target: { files: [small] } })
+
+    await waitFor(() =>
+      expect(mockedRequest).toHaveBeenCalledWith(
+        'POST /v1/person-profiles/mine/upload-image',
+        {},
+        expect.anything(),
+      ),
+    )
+    const call = mockedRequest.mock.calls.find(
+      ([endpoint]) => endpoint === 'POST /v1/person-profiles/mine/upload-image',
+    )
+    const body = (call![2] as { body: FormData }).body
+    const uploaded = body.get('file') as File
+    expect(uploaded.name).toBe('avatar.png')
+    expect(uploaded.type).toBe('image/png')
+    expect(uploaded.size).toBe(small.size)
+    expect(successSnackbar).toHaveBeenCalledWith('Image uploaded.')
+  })
+
+  it('redraws an oversized avatar before uploading it', async () => {
+    const bitmap = { width: 3000, height: 2000, close: vi.fn() }
+    vi.stubGlobal('createImageBitmap', vi.fn().mockResolvedValue(bitmap))
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      fillStyle: '',
+      fillRect: vi.fn(),
+      drawImage: vi.fn(),
+    } as unknown as CanvasRenderingContext2D)
+    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(
+      function (callback) {
+        callback(new Blob([new Uint8Array(120_000)], { type: 'image/jpeg' }))
+      },
+    )
+    const { input } = renderEditor()
+    const large = new File(
+      [new Uint8Array(MAX_UPLOAD_IMAGE_BYTES + 1)],
+      'headshot.jpg',
+      { type: 'image/jpeg' },
+    )
+
+    fireEvent.change(input, { target: { files: [large] } })
+
+    await waitFor(() =>
+      expect(mockedRequest).toHaveBeenCalledWith(
+        'POST /v1/person-profiles/mine/upload-image',
+        {},
+        expect.anything(),
+      ),
+    )
+    const call = mockedRequest.mock.calls.find(
+      ([endpoint]) => endpoint === 'POST /v1/person-profiles/mine/upload-image',
+    )
+    const body = (call![2] as { body: FormData }).body
+    const uploaded = body.get('file') as File
+    expect(uploaded.type).toBe('image/jpeg')
+    expect(uploaded.size).toBe(120_000)
+    expect(uploaded.name).toBe('headshot.jpeg')
+    expect(successSnackbar).toHaveBeenCalledWith('Image uploaded.')
+  })
+
+  it('shows a clear size message when the upload returns 413', async () => {
+    mockedRequest.mockRejectedValueOnce(
+      Object.assign(new FetchError('413'), { status: 413 }),
+    )
+    const { input } = renderEditor()
+
+    fireEvent.change(input, {
+      target: {
+        files: [new File(['png'], 'avatar.png', { type: 'image/png' })],
+      },
+    })
+
+    await waitFor(() =>
+      expect(errorSnackbar).toHaveBeenCalledWith(IMAGE_TOO_LARGE_MESSAGE),
+    )
+    expect(errorSnackbar).not.toHaveBeenCalledWith(
+      "Couldn't upload that image. Please try again.",
+    )
+  })
+
+  it('rejects an unsupported image type before uploading', async () => {
+    const { input } = renderEditor()
+
+    fireEvent.change(input, {
+      target: {
+        files: [new File(['webp'], 'avatar.webp', { type: 'image/webp' })],
+      },
+    })
+
+    await waitFor(() =>
+      expect(errorSnackbar).toHaveBeenCalledWith(IMAGE_UNSUPPORTED_MESSAGE),
+    )
+    expect(mockedRequest).not.toHaveBeenCalled()
   })
 })
 
