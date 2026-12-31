@@ -2,12 +2,7 @@ import type { VotedStatus } from '@goodparty_org/contracts'
 import type { SegmentResponse } from 'app/dashboard/contacts/crm/shared/contacts-types'
 import type { DecodedPack } from '../packDecoder'
 import { runFilter } from '../filterEngine'
-import {
-  savedListFilterKeys,
-  savedListPrecincts,
-  savedListVotedStatus,
-} from '../savedListFilters'
-import { filtersToDimSelections } from './voterFilterPreview'
+import { savedListFilterKeys, savedListVotedStatus } from '../savedListFilters'
 
 export interface SavedListOption {
   id: number
@@ -30,23 +25,17 @@ export interface AudienceOptions {
   lists: SavedListOption[]
 }
 
-// The who step's list picker, counts included. The counts are the SAME
-// quantity and the SAME derivation as the step's own `districtHouseholds` —
-// `runFilter().households` over the pack — rather than a second one that could
-// disagree with the number in the Continue button once a list is picked. They
-// are district-wide and un-softened for the reason the district figure always
-// is: the polygon does not exist yet, and the pack's only caveat here is that
-// it holds rooftop-geocoded rows.
+// The who step's list picker, counts included. Each row's count comes from
+// gp-api, resolved through the same filter/sample/boundary path list detail
+// runs — the browser pack cannot express a list's frozen sample or the
+// clauses it has no plane for, and re-deriving a count from filter columns
+// showed the whole district for those lists. All contacts still reads the
+// pack's district-wide household count, the universe row that has no saved
+// list behind it.
 //
-// One `runFilter` pass per list, memoised by the caller on the pack and the
-// lists. That is the price of the parenthesised counts the canvas asks for;
-// nothing here re-runs while the candidate is toggling pills, because the
-// draft is not an input.
 // `isServe` reaches `savedListFilterKeys` so a legacy list's party and voter-
-// likelihood columns are dropped before they become a draft: the picker's own
-// door count is computed off the same keys the pick seeds the pills with, so
-// stripping anywhere later would leave the count describing a cut the flow no
-// longer applies.
+// likelihood columns are dropped before they become a draft: the pills the
+// pick seeds are the ones the create flow can show.
 export const audienceOptions = (
   lists: SegmentResponse[] | undefined,
   pack: DecodedPack | null,
@@ -66,22 +55,10 @@ export const audienceOptions = (
         id: list.id,
         name: list.name,
         ...(votedStatus.length ? { votedStatus } : {}),
-        // The precincts go in BESIDE the boolean keys, because the draft
-        // carries only the mark and the values are what narrows. Missing
-        // them here was worse than it looks: with the pack able to shade
-        // precinct, `narrowsPreview` stops flagging the key, so this count
-        // would have gone on reporting the district with the disclosure
-        // that used to cover it now silenced.
-        households: pack
-          ? (runFilter(
-              pack,
-              filtersToDimSelections(
-                filters,
-                pack.manifest,
-                savedListPrecincts(list),
-              ),
-            ).households ?? null)
-          : null,
+        // gp-api's answer, never a second derivation here: null until the
+        // count arrives, so the row still renders without a number rather
+        // than printing the district as if it were the list.
+        households: list.doorKnockingHouseholds ?? null,
         filters,
       }
     }),

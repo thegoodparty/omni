@@ -59,7 +59,10 @@ import { DoorKnockingSurface } from './doorKnockingSurface'
 import { type CreateFlowStep } from './createFlow/CreateListFlow'
 import { HARD_STOP_LIMIT } from './createFlow/stopCap'
 import { filtersToDimSelections } from './createFlow/voterFilterPreview'
-import CreateListSurface, { useCreateListDraw } from './CreateListSurface'
+import CreateListSurface, {
+  useCreateListDraw,
+  type ServerPreviewState,
+} from './CreateListSurface'
 import type { JoinSaveState } from './createFlow/CreateListFlow'
 import { TurfPanel } from './createFlow/TurfPanel'
 import { useTeamOptions } from './useTeamOptions'
@@ -113,6 +116,21 @@ const MapLoader = ({ bottomPadPx }: { bottomPadPx?: number | null } = {}) => (
     <p className="text-base text-foreground">Loading your route</p>
   </div>
 )
+
+const sameStatsMaps = (
+  a: Map<string, PolygonStats>,
+  b: Map<string, PolygonStats>,
+): boolean =>
+  a.size === b.size &&
+  [...a].every(([clientId, stats]) => {
+    const other = b.get(clientId)
+    return (
+      other !== undefined &&
+      other.stops === stats.stops &&
+      other.people === stats.people &&
+      other.households === stats.households
+    )
+  })
 
 const VoterMapCanvas = dynamic(() => import('./VoterMapCanvas'), {
   ssr: false,
@@ -358,6 +376,29 @@ export default function NativeDoorKnockingPage({
   // on save. Empty on a fresh campaign, populated as the candidate presses
   // "+ Add turf" / "Save turf(s)" on the drawing surface.
   const [turfDrafts, setTurfDrafts] = useState<TurfDraft[]>([])
+  // Exact per-draft counts gp-api returns when the picked saved list is a
+  // frozen sample or carries a clause the pack cannot shade. Null for every
+  // ordinary list, where the pack's own pass stays the draw-step source.
+  const [serverPreview, setServerPreview] = useState<ServerPreviewState | null>(
+    null,
+  )
+  const handleServerPreviewChange = useCallback(
+    (next: ServerPreviewState | null) => {
+      setServerPreview((previous) => {
+        if (previous === null && next === null) return previous
+        if (
+          previous &&
+          next &&
+          previous.active === next.active &&
+          sameStatsMaps(previous.draftStats, next.draftStats)
+        ) {
+          return previous
+        }
+        return next
+      })
+    },
+    [],
+  )
   // Which committed draft the canvas is currently holding open for edits, or
   // null when the ring being drawn is a brand-new turf nobody has committed.
   //
@@ -960,9 +1001,17 @@ export default function NativeDoorKnockingPage({
   // own route pins. The saved-list scope that used to be the third case — a
   // selected turf's filters, masked to its polygon — went with the rail that
   // was the only thing able to select one.
+  const serverPreviewActive = serverPreview?.active === true
   const selections = useMemo(() => {
     if (!packQuery.data) return null
     if (flowStep) {
+      // The pack cannot express a frozen sample (and has no plane for some
+      // saved-list criteria), so shading the district would claim the wrong
+      // audience. Leave every dot unmatched until the server preview answers
+      // the actual drawn shape.
+      if (serverPreviewActive) {
+        return new Map<string, Set<number>>([['canvassStatus', new Set()]])
+      }
       return filtersToDimSelections(
         filters,
         packQuery.data.manifest,
@@ -970,7 +1019,13 @@ export default function NativeDoorKnockingPage({
       )
     }
     return new Map<string, Set<number>>()
-  }, [flowStep, filters, packQuery.data, effectivePrecincts])
+  }, [
+    flowStep,
+    filters,
+    packQuery.data,
+    effectivePrecincts,
+    serverPreviewActive,
+  ])
   const filterResult = useMemo<FilterResult | null>(
     () =>
       packQuery.data && selections
@@ -1040,6 +1095,16 @@ export default function NativeDoorKnockingPage({
     }
     return stats
   }, [packQuery.data, selections, turfDrafts])
+  const effectiveDraftStats = serverPreview?.active
+    ? serverPreview.draftStats
+    : draftStats
+  const activeServerStats =
+    serverPreview?.active && activeDraftId !== null
+      ? serverPreview.draftStats.get(activeDraftId)
+      : undefined
+  const effectiveTurfStats = serverPreview?.active
+    ? (activeServerStats ?? null)
+    : turfStats
   // Leaving the walk is the only way out of it. Doors logged along the way
   // mean the landing map's dots are stale.
   const endWalk = () => {
@@ -1614,7 +1679,9 @@ export default function NativeDoorKnockingPage({
                   // boundary's hue to destructive red so the map itself says
                   // this shape won't route — matching the count pill's error
                   // state on the drawing surface above.
-                  drawOverCap={(turfStats?.stops ?? 0) > HARD_STOP_LIMIT}
+                  drawOverCap={
+                    (effectiveTurfStats?.stops ?? 0) > HARD_STOP_LIMIT
+                  }
                   frameDrawToken={draw.frameDrawToken}
                   frameDrawBottomPct={draw.frameDrawBottomPct}
                   // Every step of the create flow covers the map except the
@@ -1639,8 +1706,10 @@ export default function NativeDoorKnockingPage({
                       ? draw.undoPoint
                       : undefined
                   }
-                  drawStopCount={turfStats?.stops ?? 0}
-                  drawStopsOverCap={(turfStats?.stops ?? 0) > HARD_STOP_LIMIT}
+                  drawStopCount={effectiveTurfStats?.stops ?? 0}
+                  drawStopsOverCap={
+                    (effectiveTurfStats?.stops ?? 0) > HARD_STOP_LIMIT
+                  }
                   // Route framing padding — reuses the same sheet-height
                   // measurement the controls do, so the pins land in the
                   // visible band above the walk sheet as it snaps between
@@ -1748,7 +1817,8 @@ export default function NativeDoorKnockingPage({
                   {...(proposalLink && { proposalLink })}
                   launchSource={launchSource}
                   turfDrafts={turfDrafts}
-                  draftStats={draftStats}
+                  draftStats={effectiveDraftStats}
+                  onServerPreviewChange={handleServerPreviewChange}
                   onSelectDraft={selectDraft}
                   onRemoveDraft={removeDraft}
                   preselectedRecommendedVariant={carriedVariant}
@@ -1784,7 +1854,7 @@ export default function NativeDoorKnockingPage({
                 active={activeDraft}
                 pendingName={pendingName}
                 drawColor={ringColor}
-                draftStats={draftStats}
+                draftStats={effectiveDraftStats}
                 savedTurfs={siblingTurfs ?? []}
                 team={teamOptions}
                 onSelectDraft={selectDraft}

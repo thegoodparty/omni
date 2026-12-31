@@ -84,6 +84,12 @@ export interface SegmentResponse {
   // Serve: a list our code saved as a civic panel invite's audience. The
   // lists index leaves it out; the built-in Civic panel row is the panel's.
   civicPanelInvite?: boolean
+  // Set when the list is a frozen random sample of its criteria. The picker
+  // needs this to know the pack cannot express its membership.
+  sampleSize?: number | null
+  // Server-resolved distinct households, present when the saved-lists request
+  // asks for door-knocking counts. Null when the count could not be resolved.
+  doorKnockingHouseholds?: number | null
   [key: string]: unknown
 }
 

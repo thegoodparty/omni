@@ -1832,6 +1832,30 @@ families into one door — so it is not shippable, and `hashtextextended` comes
 back from the driver as a string, which reintroduces the allocation it was
 meant to remove.
 
+## Saved-list picker counts (who step)
+
+`GET /v1/voters/voter-file/filters?includeDoorKnockingCounts=true` attaches a
+`doorKnockingHouseholds` count to each usable saved list. Each row resolves
+through `ContactsService.resolveSavedFilterForQuery` — the same filter, frozen
+sample, drawn boundary, activity, support-status and imported-contact
+resolution list detail runs — and its count is distinct physical households
+(`householdKey()` in the pack's SQL), over the same rooftop-and-coordinates row
+gate the pack encodes and with do-not-knock/not-a-voter people excluded. A
+normal unsampled list therefore keeps the number the browser pack showed, while
+a frozen sample counts only its drawn people and an empty sample resolves to 0,
+never the whole district. The counts run in one statement per `MAX_FILTER_SET_COUNTS`
+lists; without the query parameter the endpoint returns the plain rows and
+reads nothing from people-db.
+
+The create flow's list picker and Continue button read that server count. When
+a picked list is a frozen sample (or carries a clause the pack has no plane
+for, such as support status or prior outreach), the browser pack cannot shade
+or count it, so `CreateListSurface` asks `address-preview` for each drawn draft
+and reports those exact stops as the draft counts the drawing panel, map pill
+and 150-stop gate read; the page also leaves the pack dots unmatched instead of
+shading the whole district. A pending or failed preview fails open (absent
+count) rather than blocking a turf on the district's number.
+
 ## The audience check (who step)
 
 `POST /v1/door-knocking/audience-check` answers "does this list keep anybody at

@@ -29,9 +29,16 @@ const list = (over: Partial<SegmentResponse>): SegmentResponse =>
   ({ id: 1, name: 'Saved list', ...over }) as SegmentResponse
 
 describe('audienceOptions', () => {
-  it('counts all contacts and each list district-wide, off the same pack pass', () => {
+  it('counts all contacts from the pack and each list from gp-api', () => {
     const { allContactsHouseholds, lists } = audienceOptions(
-      [list({ id: 4, name: 'Democrats', partyDemocrat: true })],
+      [
+        list({
+          id: 4,
+          name: 'Democrats',
+          partyDemocrat: true,
+          doorKnockingHouseholds: 2,
+        }),
+      ],
       pack,
     )
 
@@ -46,10 +53,29 @@ describe('audienceOptions', () => {
     ])
   })
 
+  // A frozen sample has no filter columns the pack could evaluate, and a list
+  // with an unshadeable clause looks like the whole district there: both must
+  // show the server's own resolved count instead.
+  it('uses the server’s resolved count for a sampled list, not the pack', () => {
+    const { lists } = audienceOptions(
+      [
+        list({
+          id: 8,
+          name: 'Knock doors: Black residents',
+          sampleSize: 40,
+          doorKnockingHouseholds: 31,
+        }),
+      ],
+      pack,
+    )
+
+    expect(lists[0]?.households).toBe(31)
+  })
+
   // A count that arrives late is fine; a picker that hides its rows until the
-  // pack decodes is not — the candidate would see an empty audience step and
+  // count lands is not — the candidate would see an empty audience step and
   // conclude they have no lists.
-  it('still offers every row before the pack has decoded', () => {
+  it('still offers every row before the count has arrived', () => {
     const { allContactsHouseholds, lists } = audienceOptions(
       [list({ id: 4, name: 'Democrats', partyDemocrat: true })],
       null,
@@ -94,36 +120,20 @@ describe('audienceOptions', () => {
     expect(lists[0]?.filters).toEqual({ languageSpanish: true })
   })
 
-  it('narrows a list by its precincts, not just its boolean pills', () => {
-    // The precinct values are not boolean keys, so they do not arrive in
-    // `savedListFilterKeys` — they travel beside it and have to be handed to
-    // `filtersToDimSelections` separately. Missing that here was worse than
-    // an unnarrowed count: once the pack can shade precinct,
-    // `narrowsPreview` stops flagging the key, so the row would report the
-    // whole district with the disclosure that used to cover it silenced.
-    const withPrecinct = {
-      ...pack,
-      manifest: {
-        ...pack.manifest,
-        dims: [
-          ...pack.manifest.dims,
-          {
-            key: 'precinct',
-            values: ['Unknown', 'Brevard|300', 'Brevard|301'],
-          },
-        ],
-      },
-      dimPlanes: new Map([
-        ...pack.dimPlanes,
-        // People 0 and 1 share household 0 and sit in 300; people 2 and 3
-        // are in 301, in households 1 and 2.
-        ['precinct', new Uint8Array([1, 1, 2, 2])],
-      ]),
-    } as unknown as DecodedPack
-
+  // A list narrowed only by an unshadeable criterion (support status,
+  // activity, imported-in) has no pack plane to constrain the map, so its row
+  // must still carry the server's exact count instead of the district's.
+  it('keeps a server count for a list narrowed by an unshadeable criterion', () => {
     const { lists } = audienceOptions(
-      [list({ id: 7, name: 'Ward 1', precincts: ['Brevard|300'] })],
-      withPrecinct,
+      [
+        list({
+          id: 7,
+          name: 'Persuasion walk list',
+          supportStatus: ['undecided'],
+          doorKnockingHouseholds: 1,
+        }),
+      ],
+      pack,
     )
 
     expect(lists[0]?.households).toBe(1)

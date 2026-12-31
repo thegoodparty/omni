@@ -25,6 +25,7 @@ const flowProps: {
     audienceEmpty: boolean
     savedLists: { id: number; name: string; households: number | null }[]
     allContactsHouseholds: number | null
+    draftStats: Map<string, { stops: number; people: number }>
     proposalLink?: ProposalLink
   } | null
 } = { current: null }
@@ -38,6 +39,7 @@ vi.mock('./createFlow/CreateListFlow', () => ({
     audienceEmpty: boolean
     savedLists: { id: number; name: string; households: number | null }[]
     allContactsHouseholds: number | null
+    draftStats: Map<string, { stops: number; people: number }>
     onShowAddresses: () => void
     onHideAddresses: () => void
     onStepChange: (step: CreateFlowStep) => void
@@ -500,10 +502,17 @@ describe('CreateListSurface seam', () => {
     )
   })
 
-  it('counts the saved lists off the pack the page already holds', async () => {
+  it('uses each saved list’s server count while all contacts stays the pack count', async () => {
     api.mock('GET /v1/voters/voter-file/filters', {
       status: 200,
-      data: [{ id: 4, name: 'Democrats', partyDemocrat: true }],
+      data: [
+        {
+          id: 4,
+          name: 'Democrats',
+          partyDemocrat: true,
+          doorKnockingHouseholds: 2,
+        },
+      ],
     })
     testQueryClient.setQueryData(['door-knocking-pack'], pack)
 
@@ -522,9 +531,68 @@ describe('CreateListSurface seam', () => {
     expect(flowProps.current?.allContactsHouseholds).toBe(3)
   })
 
+  // A frozen sample cannot be shaded by the pack, so the picker's picked
+  // list asks the server address preview for each drawn draft and uses those
+  // exact stops instead of the whole district's cap-breaking count.
+  it('drives a sampled list’s draft stats from the server address preview', async () => {
+    const draftPolygon: PolygonRing = [
+      [-87.66, 41.92],
+      [-87.65, 41.92],
+      [-87.65, 41.93],
+    ]
+    api.mock('GET /v1/voters/voter-file/filters', {
+      status: 200,
+      data: [
+        {
+          id: 4,
+          name: 'Knock doors: Black residents',
+          sampleSize: 40,
+          doorKnockingHouseholds: 12,
+        },
+      ],
+    })
+
+    render(
+      surface({
+        turfDrafts: [
+          {
+            clientId: 'draft-1',
+            polygon: draftPolygon,
+            color: '#2563eb',
+            name: 'Turf 1',
+            assigneeId: null,
+          },
+        ],
+        draftStats: new Map([
+          [
+            'draft-1',
+            {
+              stops: 633,
+              people: 900,
+              households: 633,
+              partyMix: [],
+              ageMix: [],
+            },
+          ],
+        ]),
+      }),
+    )
+
+    await waitFor(() => expect(flowProps.current?.savedLists).toHaveLength(1))
+    fireEvent.click(screen.getByRole('button', { name: 'pick list 4' }))
+
+    await waitFor(() =>
+      expect(flowProps.current?.draftStats.get('draft-1')?.stops).toBe(1),
+    )
+    const autoPreview = previewCalls.bodies.find(
+      (body) => body.voterFileFilterId === 4,
+    )
+    expect(autoPreview).toBeDefined()
+  })
+
   // A pack fetch here would be a second tens-of-MB download of what the page
   // already gates the whole feature on, so the observer is read-only.
-  it('fetches no pack of its own, and offers the lists uncounted until one lands', async () => {
+  it('fetches no pack of its own, and offers an uncounted list without a count', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch')
     api.mock('GET /v1/voters/voter-file/filters', {
       status: 200,

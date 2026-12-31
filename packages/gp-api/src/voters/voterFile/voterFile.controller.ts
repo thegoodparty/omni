@@ -167,10 +167,16 @@ export class VoterFileController {
 
   @Get('filters')
   @UseOrganization()
-  listVoterFileFilters(@ReqOrganization() organization: Organization) {
-    return this.voterFileFilterService.findUsableByOrganizationSlug(
-      organization,
-    )
+  async listVoterFileFilters(
+    @ReqOrganization() organization: Organization,
+    @Query('includeDoorKnockingCounts') includeDoorKnockingCounts?: string,
+  ) {
+    const filters =
+      await this.voterFileFilterService.findUsableByOrganizationSlug(
+        organization,
+      )
+    if (includeDoorKnockingCounts !== 'true') return filters
+    return this.contacts.attachDoorKnockingHouseholds(organization, filters)
   }
 
   // Whether a chat card's list has been created yet, so the card can render

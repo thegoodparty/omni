@@ -1764,6 +1764,51 @@ const ROOFTOP_ONLY = `${col('Residence_Addresses_LatLongAccuracy')} = 'GeoMatchR
 const latDouble = `CAST(${col('Residence_Addresses_Latitude')} AS DOUBLE)`
 const lngDouble = `CAST(${col('Residence_Addresses_Longitude')} AS DOUBLE)`
 
+// The door-knocking picker's saved-list count: one statement for many lists,
+// counting DISTINCT households over the same rows the pack encodes
+// (rooftop-accurate, with coordinates) so a normal list's number matches the
+// map's own `runFilter` count. The resolve step that precedes this (saved
+// filters, frozen samples, activity and server-side criteria) is the same one
+// `list-detail` runs — what changes here is only the final aggregation: a
+// distinct physical household rather than a person.
+export const buildFilterSetHouseholdCountsSql = (
+  args: Pick<DbxScopeArgs, 'district' | 'filters'> & {
+    sets: DbxFilterSet[]
+  },
+): DbxStatement => {
+  const bag = createBag()
+  const { district } = args
+  const scope = buildScopeSql(bag, { district, filters: args.filters })
+  const counts = args.sets.map((set, i) => {
+    const predicate = [
+      set.search ? buildSearchSql(bag, set.search, district) : null,
+      buildVoterFiltersSql(
+        bag,
+        set.filters,
+        set.idOverrides,
+        set.contactsMadeIdOverrides,
+        affinityColumnForDataset({
+          district,
+          affinityColumn: set.affinityColumn,
+        }),
+        district.dataset.overlayOrgSlug !== undefined,
+        district.state,
+      ),
+    ].filter((clause): clause is string => !!clause)
+    const match = predicate.length ? predicate.join(' AND ') : 'TRUE'
+    return (
+      `COUNT(DISTINCT CASE WHEN ${match}` +
+      ` THEN ${householdKey()} END) AS count_${i}`
+    )
+  })
+  const sql =
+    `SELECT ${counts.join(', ')}` +
+    ` FROM ${district.table} v ${scope}` +
+    ` AND ${ROOFTOP_ONLY}` +
+    ` AND ${latDouble} IS NOT NULL AND ${lngDouble} IS NOT NULL`
+  return { sql, params: bag.params }
+}
+
 export const buildDoorKnockingEvaluateSql = (
   args: DbxScopeArgs & {
     bbox: Bbox

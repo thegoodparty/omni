@@ -12,6 +12,7 @@ import {
   buildCountSql,
   buildCsvSql,
   buildFilterSetCountsSql,
+  buildFilterSetHouseholdCountsSql,
   buildOverlapCountSql,
   buildPageSql,
   buildPrecinctsSql,
@@ -2414,5 +2415,49 @@ describe('buildFilterSetCountsSql', () => {
         VOTERS_TABLE +
         ' v WHERE v.`State` = :p0 AND v.`US_Congressional_District` = :p1',
     )
+  })
+})
+
+describe('buildFilterSetHouseholdCountsSql', () => {
+  const emailOnly = parseFilters({ hasEmail: true })
+
+  it('counts distinct physical households over the pack row gate', () => {
+    const { sql } = buildFilterSetHouseholdCountsSql({
+      district: CONGRESSIONAL,
+      filters: noFilters(),
+      sets: [
+        { filters: noFilters() },
+        {
+          filters: parseFilters({
+            hasEmail: true,
+            id: { in: ['11111111-1111-4111-8111-111111111111'] },
+          }),
+        },
+      ],
+    })
+
+    expect(sql).toContain('COUNT(DISTINCT CASE WHEN TRUE THEN concat_ws(')
+    expect(sql).toContain('COUNT(DISTINCT CASE WHEN')
+    expect(sql).toContain('v.`Residence_Addresses_LatLongAccuracy`')
+    expect(sql).toContain("= 'GeoMatchRooftop'")
+    expect(sql).toContain(
+      'CAST(v.`Residence_Addresses_Latitude` AS DOUBLE) IS NOT NULL',
+    )
+    expect(sql).toContain(
+      'CAST(v.`Residence_Addresses_Longitude` AS DOUBLE) IS NOT NULL',
+    )
+    expect(sql).toContain('AS count_0')
+    expect(sql).toContain('AS count_1')
+    expect(sql).not.toContain('COUNT_IF(')
+  })
+
+  it('binds a set search and filters rather than inlining them', () => {
+    const { sql, params } = buildFilterSetHouseholdCountsSql({
+      district: CONGRESSIONAL,
+      filters: emailOnly,
+      sets: [{ filters: emailOnly, search: 'maria lopez' }],
+    })
+    expect(sql).not.toContain('maria')
+    expect(params.map(({ value }) => value)).toContain('%maria%')
   })
 })
