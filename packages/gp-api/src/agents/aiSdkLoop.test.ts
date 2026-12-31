@@ -64,6 +64,7 @@ const loopArgs = (
     },
   },
   output: OutputSchema,
+  input: { organizationSlug: 'org' },
   toolContext: {
     runId: 'run-1',
     organizationSlug: 'org',
@@ -119,6 +120,38 @@ describe('runAgentLoop', () => {
     const error = /"error-text","value":"([^"]*)"/.exec(prompts[1] ?? '')?.[1]
     expect(error).toContain('output.minutes')
     expect(error).not.toContain('eight')
+  })
+
+  it('refuses an output validateOutput rejects and takes the corrected submit', async () => {
+    const prompts: string[] = []
+    const saved: AgentMessageRow[] = []
+    const model = new MockLanguageModelV3({
+      doStream: async ({ prompt }) => {
+        prompts.push(JSON.stringify(prompt))
+        return callTool(SUBMIT_TOOL, {
+          output: {
+            status: 'found',
+            minutes: prompts.length === 1 ? 8 : 9,
+          },
+        })
+      },
+    })
+    let checks = 0
+    const output = await runAgentLoop(
+      loopArgs(model, saved, {
+        validateOutput: (candidate) => {
+          checks++
+          const parsed = OutputSchema.parse(candidate)
+          return parsed.status === 'found' && parsed.minutes === 8
+            ? 'The meeting is not in Wayzata. Find the right town.'
+            : undefined
+        },
+      }),
+    )
+
+    expect(output).toEqual({ status: 'found', minutes: 9 })
+    expect(checks).toBe(2)
+    expect(prompts[1]).toContain('The meeting is not in Wayzata')
   })
 
   it('returns an output already submitted in the saved messages without a model call', async () => {

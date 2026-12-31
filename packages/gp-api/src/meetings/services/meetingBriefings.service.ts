@@ -45,6 +45,7 @@ import {
   type MeetingScheduleOutput,
   type StoredMeetingSchedule,
   isUsableFoundSchedule,
+  jurisdictionMatchesDistrict,
   StoredMeetingScheduleSchema,
   toMeetingSchedule,
 } from '../meetingScheduleAgent/meetingSchedule.schema'
@@ -525,6 +526,8 @@ export class MeetingBriefingsService extends createPrismaBase(
       organizationSlug: ctx.organizationSlug,
       state: ctx.state,
       office: ctx.positionName,
+      ...(ctx.l2DistrictType ? { l2DistrictType: ctx.l2DistrictType } : {}),
+      ...(ctx.l2DistrictName ? { l2DistrictName: ctx.l2DistrictName } : {}),
       ...(hint ? { knownScheduleLocation: hint } : {}),
       today: formatInTimeZone(new Date(), 'UTC', 'yyyy-MM-dd'),
     })
@@ -1156,7 +1159,13 @@ export class MeetingBriefingsService extends createPrismaBase(
   // it passes no known schedule to the gate: the row is what the office's
   // briefing must be built from, not this run's older artifact.
   async onScheduleArtifact(
-    run: { runId: string; organizationSlug: string },
+    run: {
+      runId: string
+      organizationSlug: string
+      state?: string
+      l2DistrictType?: string
+      l2DistrictName?: string
+    },
     schedule: MeetingScheduleOutput,
   ): Promise<void> {
     const eo = await this.client.electedOffice.findUnique({
@@ -1184,6 +1193,26 @@ export class MeetingBriefingsService extends createPrismaBase(
       this.logger.error(
         { runId: run.runId },
         'meeting_schedule artifact arrived for a run that does not exist',
+      )
+      return
+    }
+    if (
+      schedule.status === 'found' &&
+      run.l2DistrictName &&
+      !jurisdictionMatchesDistrict(
+        schedule.jurisdiction,
+        run.l2DistrictName,
+        run.state,
+        run.l2DistrictType,
+      )
+    ) {
+      this.logger.error(
+        {
+          runId: run.runId,
+          jurisdiction: schedule.jurisdiction,
+          districtName: run.l2DistrictName,
+        },
+        'meeting_schedule jurisdiction does not match the office district; not writing',
       )
       return
     }

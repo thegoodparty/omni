@@ -2,7 +2,10 @@ import { addDays, isBefore, parseISO } from 'date-fns'
 import { formatInTimeZone, fromZonedTime } from 'date-fns-tz'
 import { DateFormats } from '@/shared/util/date.util'
 import { resolveSendWindowTimeZone } from '@/shared/util/sendWindowTimeZone.util'
-import { meetingOccurrencesInWindow } from './meetingRecurrence.util'
+import {
+  type MeetingRecurrence,
+  meetingOccurrencesInWindow,
+} from './meetingRecurrence.util'
 
 export type MeetingOnDay = {
   meetingDate: string
@@ -53,7 +56,7 @@ export const meetingStart = (meeting: MeetingOnDay, timezone: string): Date =>
  * or window.
  */
 export const recurrenceDays = (
-  schedule: { rrule: string; time: string },
+  schedule: MeetingRecurrence,
   fromDay: string,
   toDay: string,
 ): string[] =>

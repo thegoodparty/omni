@@ -4163,11 +4163,19 @@ export interface MeetingScheduleInput {
    */
   elected_office_id?: string
   /**
+   * Optional L2 voter-file district type for the office (e.g. City, County). Pairs with l2_district_name as the known jurisdiction when the office title is generic.
+   */
+  l2_district_type?: string
+  /**
+   * Optional L2 voter-file district name for the office (e.g. WAYZATA CITY). Authoritative jurisdiction for the schedule search.
+   */
+  l2_district_name?: string
+  /**
    * Optional hint from a prior run describing where the meeting schedule was last found. Usually a URL to the city's meetings page or a municipal-code section, but may include prose navigation notes. The agent SHOULD try this location first before falling back to full WebSearch discovery; if the hint is stale, the agent must continue with normal discovery — do not bail.
    */
   known_schedule_location?: string
   /**
-   * Full position/office name as it appears to the candidate (e.g. 'Burnsville City Council Member', 'Mayor of Cheyenne'). Usually contains the jurisdiction verbatim; when generic (e.g. just 'City Council'), the agent must infer the city from the position + state via WebSearch.
+   * Full position/office name as it appears to the candidate (e.g. 'Burnsville City Council Member', 'Mayor of Cheyenne'). Usually contains the jurisdiction verbatim; when generic (e.g. just 'City Council'), the agent must infer the city from the position + state via WebSearch, or use l2_district_type / l2_district_name when provided.
    */
   office: string
   /**
@@ -4181,6 +4189,10 @@ export interface MeetingScheduleFound {
    */
   discovered_schedule_location: string | null
   /**
+   * Dates (YYYY-MM-DD) the base RRULE generates that the official calendar skips.
+   */
+  exdates: string[]
+  /**
    * Typical meeting length in minutes.
    */
   duration_minutes: number
@@ -4190,6 +4202,10 @@ export interface MeetingScheduleFound {
    */
   human: string
   /**
+   * City, town, village or county the body belongs to, as the official source names it (without state).
+   */
+  jurisdiction: string
+  /**
    * Customary location for regular meetings (e.g. 'City Hall Council Chambers, 200 Main St'). Falls back to a city-hall address if the source doesn't state a specific room.
    */
   location: string
@@ -4197,6 +4213,10 @@ export interface MeetingScheduleFound {
    * Official name of the meeting body as the source refers to it (e.g. 'City Council', 'Planning Board'). Used as the list-row title in the candidate dashboard.
    */
   meeting_name: string
+  /**
+   * Official meeting dates (YYYY-MM-DD) the base RRULE misses.
+   */
+  rdates: string[]
   /**
    * iCalendar RFC 5545 RRULE string. MUST NOT contain DTSTART.
    */
@@ -5102,10 +5122,13 @@ export interface MeetingScheduleNotFound {
    */
   discovered_schedule_location: string | null
   duration_minutes: number
+  exdates: string[]
   generated_at: string
   human: string
+  jurisdiction: string
   location: string
   meeting_name: string
+  rdates: string[]
   rrule: string
   /**
    * @maxItems 20

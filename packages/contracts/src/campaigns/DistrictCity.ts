@@ -13,6 +13,8 @@
  *   "North Port City (Est.)"       → "North Port"
  *   "West Mifflin Boro"            → "West Mifflin"
  *   "Alvin City Cncl D"            → "Alvin"
+ *   "Phoenix City Cncl 8"          → "Phoenix"
+ *   "New York City Cncl Dist 25 (Est.)" → "New York"
  *   "Dubuque City Ward 3"          → "Dubuque"
  *   "Mona Shores Public Schls"     → "Mona Shores Public Schools"
  *
@@ -28,9 +30,11 @@ export const cityFromDistrictName = (districtName: string): string | null => {
   name = name.replace(/\s*\([^)]*\)\.?\s*$/i, '')
 
   // Strip trailing abbreviated council/district suffixes before ward/district stripping:
-  // "Cncl D", "Cncl Dist", "Council D", "Council Dist"
-  name = name.replace(/\s+Cncl\s*(D(ist)?\.?)?\s*$/i, '')
-  name = name.replace(/\s+Council\s+D(ist)?\.?\s*$/i, '')
+  // "Cncl D", "Cncl Dist", "Cncl 8", "Cncl Dist 8", "Council D", "Council Dist 8"
+  name = name.replace(
+    /\s+(?:Cncl|Council)(?:\s+(?:D(?:ist(?:rict)?)?\.?(?=\s|$)|\d[\w-]*\.?))?(?:\s+\d[\w-]*\.?)?\s*$/i,
+    '',
+  )
 
   // Strip trailing ward/district/precinct suffixes: "Ward 4", "District 3", "Precinct 2A"
   name = name.replace(

@@ -58,6 +58,13 @@ export type AgentDefinition<
     artifact: z.infer<O>,
     results: RecordedToolResults,
   ) => string | undefined
+  // A deterministic check on a schema-valid output, run before submitOutput
+  // accepts it. Returning a message refuses the submission and shows the model
+  // the message to correct.
+  validateOutput?: (
+    artifact: z.infer<O>,
+    input: z.infer<I>,
+  ) => string | undefined
   // Saves the validated output where the product reads it. It can run twice
   // for one run, so make it an upsert.
   onArtifact: (
@@ -116,6 +123,7 @@ export const defineAgent = <
     validateRun,
     allowWithoutWarehouseData,
     validateOutputEvidence,
+    validateOutput,
     ...rest
   } = definition
   return {
@@ -137,6 +145,13 @@ export const defineAgent = <
     ...(validateOutputEvidence && {
       validateOutputEvidence: (artifact, results) =>
         validateOutputEvidence(definition.output.parse(artifact), results),
+    }),
+    ...(validateOutput && {
+      validateOutput: (artifact, input) =>
+        validateOutput(
+          definition.output.parse(artifact),
+          definition.input.parse(input),
+        ),
     }),
     ...(completion && {
       completion: (artifact, input) =>

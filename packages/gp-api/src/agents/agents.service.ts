@@ -380,6 +380,10 @@ export class AgentsService extends createPrismaBase(MODELS.AgentRun) {
       messages,
       tools: definition.tools,
       output: definition.output,
+      input: definition.input.parse(run.input),
+      ...(definition.validateOutput && {
+        validateOutput: definition.validateOutput,
+      }),
       ...(definition.dataRequiredUnless && {
         dataRequiredUnless: definition.dataRequiredUnless,
       }),

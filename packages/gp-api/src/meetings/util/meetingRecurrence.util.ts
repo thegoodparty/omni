@@ -13,7 +13,14 @@ const VALIDATION_ANCHOR = '2000-01-01'
 const WEEKDAY = /^(?:[+-]?(?:0?[1-9]|[1-4]\d|5[0-3]))?(?:MO|TU|WE|TH|FR|SA|SU)$/
 const MAX_DAYS_IN_MONTH = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
 
-type MeetingRecurrence = { rrule: string; time: string }
+export type MeetingRecurrence = {
+  rrule: string
+  time: string
+  exdates?: readonly string[]
+  rdates?: readonly string[]
+}
+
+const EXCEPTION_DATE = /^(\d{4})-(\d{2})-(\d{2})$/
 
 class MeetingRecurrenceBudgetExceeded extends Error {
   constructor() {
@@ -53,12 +60,29 @@ const hasPossibleMonthDay = ({ options }: RRule): boolean => {
   )
 }
 
+const dateStamp = (date: string, time: string): string => {
+  const match = EXCEPTION_DATE.exec(date)
+  if (!match) throw new Error('Unsupported meeting recurrence')
+  const [, year, month, day] = match
+  const parsed = new Date(
+    Date.UTC(Number(year), Number(month) - 1, Number(day)),
+  )
+  if (
+    parsed.getUTCFullYear() !== Number(year) ||
+    parsed.getUTCMonth() !== Number(month) - 1 ||
+    parsed.getUTCDate() !== Number(day)
+  ) {
+    throw new Error('Unsupported meeting recurrence')
+  }
+  return `${year}${month}${day}T${time.replace(':', '')}00`
+}
+
 const boundedMeetingRecurrence = (
   schedule: MeetingRecurrence,
   anchorDay: string,
   limit: number,
 ): RRule => {
-  const { rrule, time } = schedule
+  const { rrule, time, exdates = [], rdates = [] } = schedule
   if (rrule.length > MAX_STORED_RRULE_LENGTH || !MEETING_TIME.test(time)) {
     throw new Error('Unsupported meeting recurrence')
   }
@@ -71,7 +95,7 @@ const boundedMeetingRecurrence = (
   const start = `DTSTART:${anchorDay.replaceAll('-', '')}T${time.replace(':', '')}00`
   const byDay = /^FREQ=MONTHLY;BYDAY=([^;\s]+)$/.exec(rrule)?.[1]
   const days = byDay?.split(',')
-  let text = `${start}\nRRULE:${rrule}`
+  const ruleLines = [`RRULE:${rrule}`]
 
   // rrule intersects plain and ordinal weekdays. A bare monthly BYDAY can
   // be split into a union without applying COUNT or BYSETPOS twice.
@@ -79,9 +103,26 @@ const boundedMeetingRecurrence = (
     const plain = days.filter((day) => day.length === 2)
     const ordinal = days.filter((day) => day.length > 2)
     if (plain.length && ordinal.length) {
-      text = `${start}\nRRULE:FREQ=MONTHLY;BYDAY=${plain.join(',')}\nRRULE:FREQ=MONTHLY;BYDAY=${ordinal.join(',')}`
+      ruleLines.splice(
+        0,
+        1,
+        `RRULE:FREQ=MONTHLY;BYDAY=${plain.join(',')}`,
+        `RRULE:FREQ=MONTHLY;BYDAY=${ordinal.join(',')}`,
+      )
     }
   }
+  if (exdates.length) {
+    ruleLines.push(
+      `EXDATE:${exdates.map((date) => dateStamp(date, time)).join(',')}`,
+    )
+  }
+  if (rdates.length) {
+    const stamps = [
+      ...new Set(rdates.map((date) => dateStamp(date, time))),
+    ].sort()
+    ruleLines.push(`RDATE:${stamps.join(',')}`)
+  }
+  const text = [start, ...ruleLines].join('\n')
 
   const rule = rrulestr(text)
   // The set accessors reparse copies; the iterator uses these originals.

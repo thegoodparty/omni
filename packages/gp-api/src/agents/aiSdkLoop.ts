@@ -297,6 +297,8 @@ export type AgentLoopArgs = {
   messages: ModelMessage[]
   tools: Record<string, AgentTool>
   output: z.ZodType
+  input: { organizationSlug: string }
+  validateOutput?: AgentDefinition['validateOutput']
   // The agent's anti-fabrication carve-out (defineAgent.ts). Absent means the
   // gate never applies, which is every agent that reads no warehouse table.
   dataRequiredUnless?: { field: string; values: readonly string[] }
@@ -378,6 +380,8 @@ export const runAgentLoop = async (args: AgentLoopArgs): Promise<unknown> => {
         `The output does not match the schema. Fix these and call ${SUBMIT_TOOL} again:\n${problems.join('\n')}`,
       )
     }
+    const outputProblem = args.validateOutput?.(parsed.data, args.input)
+    if (outputProblem) throw new ToolRefusalError('schema', outputProblem)
     const problem = args.validateOutputEvidence?.(parsed.data, evidence)
     if (problem) throw new ToolRefusalError('no_data', problem)
     // The anti-fabrication gate. Distinct from the schema check above on
