@@ -7,6 +7,7 @@ import { AreaCodeFromZipService } from '@/ai/util/areaCodeFromZip.util'
 import { CallhubHttpService } from '@/vendors/callhub/services/callhubHttp.service'
 import { CallhubNumbersService } from '@/vendors/callhub/services/callhubNumbers.service'
 import { RobocallComplianceService } from '@/outreach/services/robocallCompliance.service'
+import { OutreachNotificationService } from '@/outreach/services/outreachNotification.service'
 import { S3Service } from '@/vendors/aws/services/s3.service'
 import { Campaign } from '../../generated/prisma'
 
@@ -585,6 +586,49 @@ describe('POST /v1/outreach/robocall/number', () => {
     const res = await postNumber()
 
     expect(res.status).toBe(HttpStatus.BAD_GATEWAY)
+  })
+
+  // 2026-12-25, ENG-12020: CallHub refused the rental because the shared
+  // account had no credit. The candidate gets a clear temporary-unavailable
+  // message, CAS gets one low-credit alert, and the rental is not retried.
+  it('returns a clear temporary-unavailable response and alerts CAS on a low-credit rental refusal', async () => {
+    getAreaCodeFromZip.mockResolvedValue(['512'])
+    vi.mocked(service.app.get(CallhubNumbersService).rentNumber).mockRestore()
+    vi.spyOn(service.app.get(CallhubHttpService), 'get').mockResolvedValue({
+      count: 0,
+      next: null,
+      previous: null,
+      results: [],
+    })
+    const post = vi
+      .spyOn(service.app.get(CallhubHttpService), 'post')
+      .mockRejectedValue(
+        callhubAxiosError(400, {
+          data: {
+            error:
+              'Error: You do not have enough credits to buy this number. ' +
+              'Please add credits to your account now.',
+          },
+        }),
+      )
+    const lowCreditSpy = vi
+      .spyOn(
+        service.app.get(OutreachNotificationService),
+        'notifyRobocallLowCredit',
+      )
+      .mockResolvedValue()
+
+    const res = await postNumber()
+
+    expect(res.status).toBe(HttpStatus.SERVICE_UNAVAILABLE)
+    expect(res.data).toMatchObject({
+      statusCode: HttpStatus.SERVICE_UNAVAILABLE,
+      message:
+        "We couldn't get a callback number right now. Try again in a few minutes.",
+    })
+    expect(post).toHaveBeenCalledTimes(1)
+    expect(lowCreditSpy).toHaveBeenCalledTimes(1)
+    expect(lowCreditSpy).toHaveBeenCalledWith(campaign.slug)
   })
 
   // 2026-12-10, ENG-11880: CallHub answered the first rental with its generic

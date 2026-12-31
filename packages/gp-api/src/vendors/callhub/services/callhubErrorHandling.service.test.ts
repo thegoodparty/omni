@@ -7,6 +7,7 @@ import {
   CallhubPermanentError,
   CallhubRecoverableError,
   CALLHUB_IMPORT_IN_PROGRESS_DETAIL,
+  CALLHUB_LOW_CREDIT_DETAIL,
   isRecoverableCallhubError,
 } from './callhubErrorHandling.service'
 
@@ -201,6 +202,24 @@ describe('CallhubErrorHandlingService', () => {
       ).toBeInstanceOf(CallhubPermanentError)
     })
 
+    // 2026-12-25, ENG-12020: CallHub refused the number rental with its
+    // nested low-credit prose. It is permanent (a second rental cannot help),
+    // but carries the shared low_credit code so the route can alert CAS.
+    it('classifies the nested low-credit 400 as permanent low_credit', () => {
+      const thrown = classifyBody(400, {
+        data: {
+          error:
+            'Error: You do not have enough credits to buy this number. ' +
+            'Please <a href="/billing/">add credits</a> to your account now.',
+        },
+      })
+
+      expect(thrown).toBeInstanceOf(CallhubPermanentError)
+      expect((thrown as CallhubPermanentError).callhubDetail).toBe(
+        CALLHUB_LOW_CREDIT_DETAIL,
+      )
+    })
+
     // The nested error is vendor-supplied, so it is not guaranteed to be a
     // string either.
     it('treats a non-string nested error as permanent rather than throwing', () => {
@@ -267,6 +286,19 @@ describe('CallhubErrorHandlingService', () => {
       expect(
         isRecoverableCallhubError(
           axiosError(400, { data: { error: 'Invalid' } }),
+        ),
+      ).toBe(false)
+    })
+
+    it('is false for the nested low-credit 400 so a rental is not retried', () => {
+      expect(
+        isRecoverableCallhubError(
+          axiosError(400, {
+            data: {
+              error:
+                'Error: You do not have enough credits to buy this number.',
+            },
+          }),
         ),
       ).toBe(false)
     })

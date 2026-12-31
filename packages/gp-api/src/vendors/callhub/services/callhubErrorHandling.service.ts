@@ -148,6 +148,15 @@ const isGenericRetryableError = (data?: CallhubErrorData): boolean => {
   )
 }
 
+// CallHub's low-credit refusal on the number-rental endpoint nests prose at
+// data.data.error instead of carrying the launch's `detail: "low_credit"` code.
+const LOW_CREDIT_ERROR_PATTERN = /enough credits/i
+
+const isNestedLowCreditError = (data?: CallhubErrorData): boolean => {
+  const message = data?.data?.error
+  return typeof message === 'string' && LOW_CREDIT_ERROR_PATTERN.test(message)
+}
+
 // Our own code for that collision, carried as `callhubDetail` on the
 // CallhubRecoverableError. CallHub sends no code for it, so this one is
 // synthetic; it lets a caller tell the collision apart from other transient
@@ -241,10 +250,16 @@ export class CallhubErrorHandlingService {
         !RECOVERABLE_4XX_STATUSES.includes(status) &&
         !isRecoverableBody(data)
       if (permanent) {
+        const lowCredit =
+          isLowCreditDetail(data?.detail) || isNestedLowCreditError(data)
         throw new CallhubPermanentError(
           customMessage ?? generic,
           { cause: error },
-          typeof data?.detail === 'string' ? data.detail : undefined,
+          lowCredit
+            ? CALLHUB_LOW_CREDIT_DETAIL
+            : typeof data?.detail === 'string'
+              ? data.detail
+              : undefined,
         )
       }
       // Transient. When the transience came from a recoverable BODY detail (a

@@ -312,11 +312,15 @@ export class OutreachNotificationService {
    */
   async notifyRobocallLowCredit(
     campaignSlug: string,
-    outreachId: number,
+    outreachId?: number,
   ): Promise<void> {
+    const where =
+      outreachId === undefined
+        ? campaignSlug
+        : `${campaignSlug} · outreach #${outreachId}`
     await this.postRobocallLine(
-      `⚠️ Robocall could not send — the CallHub account is out of credit. ` +
-        `Top up CallHub to resume. ${campaignSlug} · outreach #${outreachId}`,
+      `⚠️ Robocall blocked — the CallHub account is out of credit. ` +
+        `Top up CallHub to resume. ${where}`,
       outreachId,
     )
   }
@@ -385,7 +389,7 @@ export class OutreachNotificationService {
 
   private async postRobocallLine(
     text: string,
-    outreachId: number,
+    outreachId?: number,
   ): Promise<void> {
     try {
       const message: SlackMessage = {

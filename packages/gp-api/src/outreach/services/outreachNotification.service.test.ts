@@ -710,6 +710,15 @@ describe('OutreachNotificationService', () => {
       expect(text).toContain('#83708')
     })
 
+    it('notifyRobocallLowCredit posts only the slug when no outreach id is present', async () => {
+      await service.notifyRobocallLowCredit('jane-doe')
+
+      const [message] = firstOrThrow(mockSlackMessage.mock.calls)
+      const text = JSON.stringify(message)
+      expect(text).toContain('jane-doe')
+      expect(text).not.toContain('outreach #')
+    })
+
     it('notifyRobocallCanceled names the candidate when not an admin', async () => {
       await service.notifyRobocallCanceled('jane-doe', 84877, false)
 

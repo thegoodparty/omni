@@ -119,6 +119,13 @@ HTTP routes of its own.
   of the shared 429/5xx backoff) so a rental never waits on it. A 5xx or network
   failure is never retried there: the rental may have gone through, and a retry
   could rent and bill a second number.
+- **Low-credit refusal is permanent and carries `low_credit`.** CallHub reports
+  an exhausted account as `detail: "low_credit"` on launch or nested prose
+  containing "enough credits" at `data.data.error` on number rental. Both
+  classify as `CallhubPermanentError` with `callhubDetail` set to
+  `CALLHUB_LOW_CREDIT_DETAIL`, so no caller retries them; the number-rental
+  route alerts CAS with `notifyRobocallLowCredit` and answers the candidate
+  with a 503 temporary-unavailable message.
 
 ## Config
 
