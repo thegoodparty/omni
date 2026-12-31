@@ -990,17 +990,20 @@ describe('PUT /v1/resident-join/profile', () => {
   // The ZIP check reads the warehouse, so these pin the district and what the
   // read answers for it.
   const zipAnswers = (answer: boolean | Error) => {
-    vi.spyOn(
-      service.app.get(ContactsService),
-      'resolveEligibleDistrict',
-    ).mockResolvedValue({
-      districtId: 'district-1',
-      dataset: { base: 'voters' },
-    })
+    const district = vi
+      .spyOn(service.app.get(ContactsService), 'resolveEligibleDistrict')
+      .mockResolvedValue({
+        districtId: 'district-1',
+        dataset: { base: 'voters' },
+      })
     const read = vi.spyOn(
       service.app.get(VoterQueryService),
       'hasZipInDistrict',
     )
+    onTestFinished(() => {
+      district.mockRestore()
+      read.mockRestore()
+    })
     if (answer instanceof Error) read.mockRejectedValue(answer)
     else read.mockResolvedValue(answer)
     return read
