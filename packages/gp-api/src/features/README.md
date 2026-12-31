@@ -4,7 +4,7 @@ Feature-flag service. Wraps Amplitude Experiment for runtime feature toggles.
 
 `services/features.service.ts` is the public surface. Inject it; ask it whether a flag is on for a user. Don't read `process.env` for feature toggles — go through this service so flags can be changed without redeploys.
 
-gp-api evaluates through its own `gp-api` server deployment in each Amplitude project, keyed by `AMPLITUDE_EXPERIMENT_DEPLOYMENT_KEY`. A flag serves here only when that deployment is attached to it; the `amplitude-flag` skill attaches every deployment at create time.
+gp-api evaluates through its own `gp-api` server deployment in each Amplitude project, keyed by `AMPLITUDE_EXPERIMENT_DEPLOYMENT_KEY`. A flag serves here only when that deployment is attached to it; the `amplitude-flag` skill resolves the deployment by label and attaches it at create time, and `scripts/check-amplitude-flag-deployments.ts` audits active flags. A configured key that returns an empty variant map logs a warning naming the user and the deployment-attachment check, because an emptied map reads as every flag off.
 
 ## Flags that roll out by organization
 

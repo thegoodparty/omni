@@ -31,6 +31,7 @@ from typing import Any
 import httpx
 
 AMPLITUDE_BASE_URL = "https://experiment.amplitude.com/api/1"
+GP_API_DEPLOYMENT_LABEL = "gp-api"
 
 # The only variant this client creates: a plain on/off flag, no experiment
 # arms. rolloutWeights={"on": 1} means "of whatever slice of traffic
@@ -76,6 +77,13 @@ class _EnvConfig:
     deployment_ids: list[str]
 
 
+def _deployment_id(entry: dict[str, Any]) -> str:
+    deployment_id = entry.get("id")
+    if deployment_id is None:
+        raise AmplitudeFlagError(f"Amplitude deployment entry has no 'id': {entry!r}")
+    return str(deployment_id)
+
+
 def _require_env(name: str) -> str:
     value = os.environ.get(name)
     if not value:
@@ -112,6 +120,7 @@ class AmplitudeFlagClient:
             deployment_ids=_require_deployment_ids("AMPLITUDE_PROD_DEPLOYMENT_IDS"),
         )
         self._timeout = timeout
+        self._deployments: list[dict[str, Any]] | None = None
 
     def get_flag(self, flag_key: str) -> FlagResult | None:
         """Looks up an existing flag by key in both projects.
@@ -153,14 +162,25 @@ class AmplitudeFlagClient:
         if existing is not None:
             return existing
 
-        dev_state = self._create_and_enable(self._dev, flag_key, description, DEV_ROLLOUT_PERCENTAGE)
-        prod_state = self._create_and_enable(self._prod, flag_key, description, PROD_ROLLOUT_PERCENTAGE)
+        dev_deployment_ids = self._deployment_ids(self._dev)
+        prod_deployment_ids = self._deployment_ids(self._prod)
+        dev_state = self._create_and_enable(
+            self._dev, flag_key, description, DEV_ROLLOUT_PERCENTAGE, dev_deployment_ids
+        )
+        prod_state = self._create_and_enable(
+            self._prod, flag_key, description, PROD_ROLLOUT_PERCENTAGE, prod_deployment_ids
+        )
         return FlagResult(flag_key=flag_key, dev=dev_state, prod=prod_state)
 
     def _create_and_enable(
-        self, env: _EnvConfig, flag_key: str, description: str, rollout_percentage: int
+        self,
+        env: _EnvConfig,
+        flag_key: str,
+        description: str,
+        rollout_percentage: int,
+        deployment_ids: list[str],
     ) -> EnvironmentFlagState:
-        created = self._create(env, flag_key, description)
+        created = self._create(env, flag_key, description, deployment_ids)
         if "id" not in created:
             raise AmplitudeFlagError(
                 f"Amplitude create flag {flag_key!r} in {env.label} returned a 2xx response with no 'id': {created!r}"
@@ -174,7 +194,7 @@ class AmplitudeFlagClient:
             rollout_percentage=rollout_percentage,
         )
 
-    def _create(self, env: _EnvConfig, flag_key: str, description: str) -> dict[str, Any]:
+    def _create(self, env: _EnvConfig, flag_key: str, description: str, deployment_ids: list[str]) -> dict[str, Any]:
         response = httpx.post(
             f"{AMPLITUDE_BASE_URL}/flags",
             json={
@@ -184,7 +204,7 @@ class AmplitudeFlagClient:
                 "description": description,
                 "variants": _FLAG_VARIANTS,
                 "rolloutWeights": _FLAG_ROLLOUT_WEIGHTS,
-                "deployments": env.deployment_ids,
+                "deployments": deployment_ids,
                 "evaluationMode": _EVALUATION_MODE,
             },
             headers=self._headers(),
@@ -235,6 +255,57 @@ class AmplitudeFlagClient:
             and not f.get("deleted", False)
         ]
         return matches[0] if matches else None
+
+    def _deployment_ids(self, env: _EnvConfig) -> list[str]:
+        deployments = self._list_deployments()
+        matches = [
+            entry
+            for entry in deployments
+            if str(entry.get("projectId", "")) == env.project_id
+            and entry.get("label") == GP_API_DEPLOYMENT_LABEL
+            and not entry.get("deleted", False)
+        ]
+        if len(matches) != 1:
+            raise AmplitudeFlagError(
+                f"Expected exactly one active {GP_API_DEPLOYMENT_LABEL!r} deployment in {env.label} "
+                f"(project {env.project_id}), found {len(matches)}"
+            )
+        ids = [_deployment_id(matches[0])]
+        for configured_id in env.deployment_ids:
+            if configured_id not in ids:
+                ids.append(configured_id)
+        return ids
+
+    def _list_deployments(self) -> list[dict[str, Any]]:
+        if self._deployments is not None:
+            return self._deployments
+
+        deployments: list[dict[str, Any]] = []
+        cursor: str | None = None
+        while True:
+            response = httpx.get(
+                f"{AMPLITUDE_BASE_URL}/deployments",
+                params={"cursor": cursor} if cursor else None,
+                headers=self._headers(),
+                timeout=self._timeout,
+            )
+            self._raise_for_auth_or_bad_request(response, "list deployments")
+            try:
+                payload = response.json()
+            except Exception as exc:
+                raise AmplitudeFlagError(
+                    f"Amplitude management API returned a non-JSON 2xx body while trying to list deployments: "
+                    f"{response.text[:200]!r}"
+                ) from exc
+            page = payload.get("deployments", [])
+            if not isinstance(page, list):
+                raise AmplitudeFlagError(f"Amplitude management API returned a malformed deployments list: {payload!r}")
+            deployments.extend(entry for entry in page if isinstance(entry, dict))
+            cursor = payload.get("nextCursor")
+            if not cursor:
+                break
+        self._deployments = deployments
+        return deployments
 
     def _raise_for_auth_or_bad_request(self, response: httpx.Response, action: str) -> None:
         if response.status_code == 401:

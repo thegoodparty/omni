@@ -100,6 +100,10 @@ export class FeaturesService {
         },
       })
 
+      if (Object.keys(variants).length === 0) {
+        this.warnOnEmptyVariants(user.id)
+      }
+
       const value = variants[params.feature]?.value === 'on'
 
       this.logger.info({
@@ -144,14 +148,18 @@ export class FeaturesService {
         : params.user
 
     try {
-      const variant = (
-        await getAmplitudeClient().fetchV2({
-          user_id: user.id.toString(),
-          user_properties: {
-            email: user.email,
-          },
-        })
-      )[params.feature]
+      const variants = await getAmplitudeClient().fetchV2({
+        user_id: user.id.toString(),
+        user_properties: {
+          email: user.email,
+        },
+      })
+
+      if (Object.keys(variants).length === 0) {
+        this.warnOnEmptyVariants(user.id)
+      }
+
+      const variant = variants[params.feature]
 
       return { enabled: variant?.value === 'on', payload: variant?.payload }
     } catch (err) {
@@ -247,6 +255,10 @@ export class FeaturesService {
         user_properties: this.buildUserProperties(user),
       })
 
+      if (Object.keys(variants).length === 0) {
+        this.warnOnEmptyVariants(user.id)
+      }
+
       return Object.fromEntries(
         Object.entries(variants).map(([flag, variant]) => [
           flag,
@@ -264,6 +276,13 @@ export class FeaturesService {
       })
       return {}
     }
+  }
+
+  private warnOnEmptyVariants(userId: number): void {
+    this.logger.warn({
+      userId,
+      msg: 'Amplitude returned no variants; check flag deployment attachments',
+    })
   }
 
   private buildUserProperties(user: User): ExperimentUserProperties {
