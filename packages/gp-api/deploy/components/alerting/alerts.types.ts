@@ -76,9 +76,25 @@ export type Alert = {
    *   the metric carries no dimensions unless `cloudwatchStatistic` and
    *   `cloudwatchDimensions` say otherwise. Prod only, like every rule here.
    *
+   * - `infinity`: One HTTP call to the Databricks workspace through the
+   *   Infinity data source in alerting/pipeline-alerts.ts. `infinity` says
+   *   what to call and how to reduce the response to one number, and `expr`
+   *   names that number's column. The window does not apply.
+   *
    * All use `$ENV` as a placeholder for the environment name (e.g. "prod").
    */
-  type: 'log' | 'metric' | 'usage' | 'cloudwatch'
+  type: 'log' | 'metric' | 'usage' | 'cloudwatch' | 'infinity'
+  /**
+   * The request, for an `infinity` rule. `url` is relative to the data
+   * source's base URL. `jsonata` turns the JSON response into an object with
+   * one numeric field, named by `expr`.
+   */
+  infinity?: {
+    method: 'GET' | 'POST'
+    url: string
+    body?: Record<string, unknown>
+    jsonata: string
+  }
   /** The CloudWatch namespace, for a `cloudwatch` rule. */
   cloudwatchNamespace?: string
   /**

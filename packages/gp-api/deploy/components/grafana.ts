@@ -32,6 +32,7 @@ import {
   electionDbDashboardConfigJson,
   GRAFANA_CLOUDWATCH_ROLE_ARN,
 } from './electionDbDashboard'
+import { DATABRICKS_DATASOURCE_UID } from './alerting/pipeline-alerts'
 
 export interface GrafanaConfig {
   environment: 'dev' | 'prod'
@@ -47,6 +48,7 @@ const datasourceConfig = {
   metric: { uid: PROM_DATASOURCE_UID, queryType: 'instant' },
   usage: { uid: USAGE_DATASOURCE_UID, queryType: 'instant' },
   cloudwatch: { uid: CLOUDWATCH_DATASOURCE_UID, queryType: '' },
+  infinity: { uid: DATABRICKS_DATASOURCE_UID, queryType: '' },
 } as const
 
 /**
@@ -61,49 +63,87 @@ export const alertTimeRange = (alert: Alert) => {
 }
 
 /**
+ * An Infinity query on the backend JSONata parser, which is the parser that
+ * runs in alerting. It returns a one-row table whose numeric column `expr` is
+ * what the reduce step reads.
+ */
+const infinityQueryModel = (alert: Alert) => {
+  const request = alert.infinity
+  if (!request) {
+    throw new Error(`${alert.slug}: an infinity rule needs \`infinity\``)
+  }
+  return JSON.stringify({
+    refId: 'A',
+    datasource: {
+      type: 'yesoreyeram-infinity-datasource',
+      uid: DATABRICKS_DATASOURCE_UID,
+    },
+    type: 'json',
+    source: 'url',
+    parser: 'backend',
+    format: 'table',
+    url: request.url,
+    url_options: {
+      method: request.method,
+      ...(request.body
+        ? {
+            data: JSON.stringify(request.body),
+            body_type: 'raw',
+            body_content_type: 'application/json',
+          }
+        : {}),
+    },
+    root_selector: request.jsonata,
+    columns: [{ selector: alert.expr, text: alert.expr, type: 'number' }],
+  })
+}
+
+/**
  * The model JSON for an alert's query, the A step of every rule.
  *
  * Exported so the tests can assert what Loki is actually asked to run, which
  * is the only place the instant-versus-range decision is visible.
  */
 export const alertQueryModel = (alert: Alert, environment: string) =>
-  alert.type === 'cloudwatch'
-    ? JSON.stringify({
-        refId: 'A',
-        datasource: { type: 'cloudwatch', uid: CLOUDWATCH_DATASOURCE_UID },
-        queryMode: 'Metrics',
-        metricQueryType: 0,
-        metricEditorMode: 0,
-        region: 'us-west-2',
-        namespace: alert.cloudwatchNamespace,
-        metricName: alert.expr,
-        dimensions: alert.cloudwatchDimensions ?? {},
-        statistic: alert.cloudwatchStatistic ?? 'Average',
-        period: '300',
-        matchExact: true,
-        id: '',
-        expression: '',
-        label: '',
-      })
-    : JSON.stringify({
-        expr: alert.expr.replace(/\$ENV/g, environment),
-        refId: 'A',
-        // INSTANT, AND THE KEY HAS TO BE IN THE MODEL. Loki's backend reads
-        // `queryType` from here, not from the rule's DataQuery-level field, and
-        // without it every log rule ran as a range query: a point per second
-        // across the whole fetch window, each re-reading its own range vector,
-        // so a `[10m]` count over a 600s fetch read twenty minutes of logs to
-        // produce the one value `reduce: last` kept. Measured on 2026-10-09
-        // against prod: a range query read 2.4x what the instant query over the
-        // same vector read, and 3x on a one-hour vector. Only the vector is read
-        // now, ending `timeRangeOffsetSeconds` before the evaluation.
-        //
-        // Not on metric or usage rules: Prometheus ignores the key, and those
-        // queries are not billed by bytes.
-        ...(alert.type === 'log'
-          ? { queryType: 'instant', instant: true, range: false }
-          : {}),
-      })
+  alert.type === 'infinity'
+    ? infinityQueryModel(alert)
+    : alert.type === 'cloudwatch'
+      ? JSON.stringify({
+          refId: 'A',
+          datasource: { type: 'cloudwatch', uid: CLOUDWATCH_DATASOURCE_UID },
+          queryMode: 'Metrics',
+          metricQueryType: 0,
+          metricEditorMode: 0,
+          region: 'us-west-2',
+          namespace: alert.cloudwatchNamespace,
+          metricName: alert.expr,
+          dimensions: alert.cloudwatchDimensions ?? {},
+          statistic: alert.cloudwatchStatistic ?? 'Average',
+          period: '300',
+          matchExact: true,
+          id: '',
+          expression: '',
+          label: '',
+        })
+      : JSON.stringify({
+          expr: alert.expr.replace(/\$ENV/g, environment),
+          refId: 'A',
+          // INSTANT, AND THE KEY HAS TO BE IN THE MODEL. Loki's backend reads
+          // `queryType` from here, not from the rule's DataQuery-level field, and
+          // without it every log rule ran as a range query: a point per second
+          // across the whole fetch window, each re-reading its own range vector,
+          // so a `[10m]` count over a 600s fetch read twenty minutes of logs to
+          // produce the one value `reduce: last` kept. Measured on 2026-10-09
+          // against prod: a range query read 2.4x what the instant query over the
+          // same vector read, and 3x on a one-hour vector. Only the vector is read
+          // now, ending `timeRangeOffsetSeconds` before the evaluation.
+          //
+          // Not on metric or usage rules: Prometheus ignores the key, and those
+          // queries are not billed by bytes.
+          ...(alert.type === 'log'
+            ? { queryType: 'instant', instant: true, range: false }
+            : {}),
+        })
 
 /**
  * The snapshot, read rather than imported.

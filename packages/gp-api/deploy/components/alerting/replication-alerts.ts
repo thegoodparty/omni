@@ -16,8 +16,8 @@ import { Alert } from './alerts.types'
  * (`execErrState: KeepLast`), because a CloudWatch throttle says nothing about
  * the slot. `alerting-rule-evaluations-failing` reports a broken query path.
  *
- * The Databricks side (pipeline state, the event log) is not here. Grafana
- * reads it through Infinity, and those rules are defined with it.
+ * The Databricks side (pipeline state, the event log) is in
+ * pipeline-alerts.ts. Grafana reads it through Infinity.
  */
 
 type ReplicationEnv = 'dev' | 'prod'
