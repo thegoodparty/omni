@@ -1,0 +1,611 @@
+/* The slides around the demo, on black, in the old prototype deck's look. */
+.wtsdeck {
+  --primary: #1e63ec;
+  --outfit: var(--outfit-font), system-ui, sans-serif;
+  --opensans: var(--open-sans-font), system-ui, sans-serif;
+  --pad: clamp(28px, 7vw, 110px);
+  position: fixed;
+  inset: 0;
+  z-index: 2147483001;
+  background: #000;
+  color: #fff;
+  cursor: pointer;
+  overflow: hidden;
+  font-family: var(--outfit);
+  opacity: 1;
+  transition: opacity 0.5s ease;
+  -webkit-font-smoothing: antialiased;
+}
+.wtsdeck.closed {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    opacity 0.9s ease,
+    visibility 0s 0.9s;
+}
+.wtsdeck .slide {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: var(--pad);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(14px);
+  transition:
+    opacity 0.5s ease,
+    transform 0.5s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.wtsdeck .slide.on {
+  opacity: 1;
+  pointer-events: auto;
+  transform: none;
+  transition-delay: 0.15s;
+}
+.wtsdeck .slide.gone {
+  transform: translateY(-14px);
+}
+.wtsdeck h1 {
+  margin: 0;
+  font-family: var(--outfit);
+  font-weight: 700;
+  font-size: clamp(40px, 7vw, 96px);
+  line-height: 1.02;
+  letter-spacing: -0.01em;
+  color: #fff;
+}
+.wtsdeck h2 {
+  margin: 0;
+  font-family: var(--outfit);
+  font-weight: 600;
+  font-size: clamp(30px, 4.6vw, 60px);
+  line-height: 1.08;
+  color: #fff;
+}
+.wtsdeck .sub {
+  font-weight: 500;
+  font-size: clamp(18px, 2.2vw, 28px);
+  color: rgba(255, 255, 255, 0.55);
+  margin: 18px 0 0;
+}
+.wtsdeck .list {
+  list-style: none;
+  margin: 36px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  font-weight: 500;
+  font-size: clamp(22px, 3vw, 40px);
+  line-height: 1.25;
+}
+.wtsdeck .list li {
+  display: flex;
+  gap: 0.6em;
+  align-items: baseline;
+}
+.wtsdeck .list {
+  align-items: flex-start;
+}
+.wtsdeck .list .n {
+  font-variant-numeric: tabular-nums;
+  min-width: 1.2em;
+}
+
+/* The reveal: a soft wipe from the left whose leading edge is the foil's
+   colors. The text behind it settles to white. One property drives both the
+   wipe and the colors, so they cannot drift apart. */
+@property --wts-p {
+  syntax: '<percentage>';
+  inherits: false;
+  initial-value: -10%;
+}
+.wtsdeck .holo {
+  --wts-p: -10%;
+  --holo-base: linear-gradient(#fff, #fff);
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  padding: 0.06em 0 0.2em;
+  margin: -0.06em 0 -0.2em;
+  color: transparent;
+  background-image:
+    linear-gradient(
+      100deg,
+      transparent calc(var(--wts-p) - 62%),
+      #ffb3c6 calc(var(--wts-p) - 50%),
+      #ffd9a8 calc(var(--wts-p) - 40%),
+      #fff2a8 calc(var(--wts-p) - 30%),
+      #b8f0d2 calc(var(--wts-p) - 20%),
+      #b3dcff calc(var(--wts-p) - 10%),
+      #d9c2ff var(--wts-p)
+    ),
+    var(--holo-base);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-mask-image: linear-gradient(
+    100deg,
+    #000 calc(var(--wts-p) - 14%),
+    transparent var(--wts-p)
+  );
+  mask-image: linear-gradient(
+    100deg,
+    #000 calc(var(--wts-p) - 14%),
+    transparent var(--wts-p)
+  );
+  transform: translateY(0.18em);
+  transition:
+    --wts-p 0s linear 0.6s,
+    transform 0s linear 0.6s;
+}
+.wtsdeck .holo.in {
+  --wts-p: 175%;
+  transform: none;
+  transition:
+    --wts-p var(--hs, 1.5s) cubic-bezier(0.3, 0.55, 0.3, 1) var(--hd, 0.1s),
+    transform 0.9s cubic-bezier(0.2, 0.8, 0.2, 1) var(--hd, 0.1s);
+}
+.wtsdeck h1 .holo,
+.wtsdeck h1.holo {
+  --hs: 1.9s;
+}
+.wtsdeck .list li.holo {
+  display: flex;
+  --holo-base: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.55) 1.7em,
+    #fff 1.7em
+  );
+}
+.wtsdeck .chrome {
+  position: absolute;
+  left: var(--pad);
+  right: var(--pad);
+  font-weight: 500;
+  font-size: 15px;
+  color: rgba(255, 255, 255, 0.55);
+  pointer-events: none;
+  transition: opacity 0.5s;
+}
+.wtsdeck .chrome.top {
+  top: 28px;
+}
+.wtsdeck .chrome.bottom {
+  bottom: 26px;
+}
+.wtsdeck .chrome.hide {
+  opacity: 0;
+}
+
+/* The GoodParty.org heart, as the welcome draws it. */
+.wtsdeck .gp {
+  position: absolute;
+  top: 24px;
+  right: var(--pad);
+  width: 44px;
+  z-index: 2;
+  display: inline-block;
+  aspect-ratio: 79/65;
+  isolation: isolate;
+  --rb: 61%;
+  --sheen-o: 0.8;
+  --sheen-w: 30%;
+  --sheen-angle: 113deg;
+  --ww-sheen-pos: 50%;
+  --speed: 11s;
+  --tint: rgb(254, 255, 255);
+  --tint2: rgb(244, 245, 248);
+}
+.wtsdeck .gp .foil {
+  position: absolute;
+  inset: 0;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 79 65'%3E%3Cpath d='M39.0136 61.4542C54.9548 53.5239 65.5372 44.6254 70.9409 35.4964C75.4891 27.7505 76.0745 20.2352 73.1925 14.0109C70.5807 8.38595 65.3121 4.37471 59.1878 3.31427C52.6582 2.20772 46.0386 4.55914 40.8149 10.4146L38.9686 12.4433L37.1223 10.4146C31.8536 4.55914 25.234 2.20772 18.7494 3.31427C12.6702 4.32861 7.35644 8.38595 4.74461 14.0109C1.86259 20.1891 2.448 27.7505 6.99619 35.4964C12.4 44.6254 22.9824 53.5239 38.9236 61.4542H39.0136Z' fill='%23fff'/%3E%3C/svg%3E")
+    center/contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 79 65'%3E%3Cpath d='M39.0136 61.4542C54.9548 53.5239 65.5372 44.6254 70.9409 35.4964C75.4891 27.7505 76.0745 20.2352 73.1925 14.0109C70.5807 8.38595 65.3121 4.37471 59.1878 3.31427C52.6582 2.20772 46.0386 4.55914 40.8149 10.4146L38.9686 12.4433L37.1223 10.4146C31.8536 4.55914 25.234 2.20772 18.7494 3.31427C12.6702 4.32861 7.35644 8.38595 4.74461 14.0109C1.86259 20.1891 2.448 27.7505 6.99619 35.4964C12.4 44.6254 22.9824 53.5239 38.9236 61.4542H39.0136Z' fill='%23fff'/%3E%3C/svg%3E")
+    center/contain no-repeat;
+  background:
+    linear-gradient(
+      var(--sheen-angle),
+      transparent calc(var(--ww-sheen-pos) - var(--sheen-w)),
+      rgba(255, 255, 255, var(--sheen-o)) var(--ww-sheen-pos),
+      transparent calc(var(--ww-sheen-pos) + var(--sheen-w))
+    ),
+    conic-gradient(
+      from var(--ww-foil-a) at 50% 50%,
+      color-mix(in srgb, #ffb3c6 var(--rb), var(--tint)),
+      color-mix(in srgb, #ffd9a8 var(--rb), var(--tint)),
+      color-mix(in srgb, #fff2a8 var(--rb), var(--tint)),
+      color-mix(in srgb, #b8f0d2 var(--rb), var(--tint)),
+      color-mix(in srgb, #b3dcff var(--rb), var(--tint)),
+      color-mix(in srgb, #d9c2ff var(--rb), var(--tint)),
+      color-mix(in srgb, #ffb3c6 var(--rb), var(--tint))
+    ),
+    linear-gradient(160deg, var(--tint), var(--tint2));
+  background-blend-mode: screen, normal, normal;
+  animation:
+    ww-foilspin var(--speed) linear infinite,
+    ww-sheen calc(var(--speed) * 0.6) ease-in-out infinite alternate;
+}
+.wtsdeck .gp svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* The journey: two boxes that part to let Win to Serve in between them.
+   Every box has a place worked out from the row's width, and the outer two
+   move on one curve, so nothing is laid out again while they travel. */
+.wtsdeck .swap {
+  display: inline-grid;
+  vertical-align: baseline;
+  clip-path: inset(0 -1em);
+  transition: width 0.5s cubic-bezier(0.3, 0.7, 0.2, 1);
+}
+.wtsdeck .swap span {
+  grid-area: 1 / 1;
+  justify-self: start;
+  transition:
+    transform 0.5s cubic-bezier(0.3, 0.7, 0.2, 1),
+    opacity 0.4s ease 0.08s;
+}
+.wtsdeck .swap .below {
+  opacity: 0;
+  transform: translateY(85%);
+  transition:
+    transform 0.5s cubic-bezier(0.3, 0.7, 0.2, 1),
+    opacity 0.3s ease;
+}
+.wtsdeck .swap .above {
+  opacity: 0;
+  transform: translateY(-85%);
+  transition:
+    transform 0.5s cubic-bezier(0.3, 0.7, 0.2, 1),
+    opacity 0.3s ease;
+}
+.wtsdeck .jwrap {
+  container-type: inline-size;
+  margin-top: 40px;
+}
+.wtsdeck .journey {
+  --a: 9cqw;
+  --w2: calc((100% - var(--a)) / 2);
+  --w3: calc((100% - 2 * var(--a)) / 3);
+  --fs: clamp(11px, 2.7cqw, 34px);
+  --move: 1s cubic-bezier(0.65, 0, 0.35, 1);
+  --light:
+    border-color 0.45s, color 0.45s, background 0.45s, box-shadow 0.45s,
+    transform 0.45s cubic-bezier(0.2, 0.8, 0.2, 1);
+  position: relative;
+  height: calc(var(--fs) * 3.9);
+  font-size: var(--fs);
+}
+.wtsdeck .jbox {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  display: grid;
+  place-items: center;
+  border: 2px solid rgba(255, 255, 255, 0.22);
+  border-radius: 18px;
+  font-weight: 600;
+  line-height: 1.15;
+  white-space: nowrap;
+  color: rgba(255, 255, 255, 0.45);
+  transition:
+    width var(--move),
+    left var(--move),
+    var(--light);
+}
+.wtsdeck .jbox.entry {
+  left: 0;
+  width: var(--w3);
+}
+.wtsdeck .journey.old .jbox.entry {
+  width: var(--w2);
+}
+.wtsdeck .jbox.serve {
+  left: calc(100% - var(--w3));
+  width: var(--w3);
+}
+.wtsdeck .journey.old .jbox.serve {
+  left: calc(100% - var(--w2));
+  width: var(--w2);
+}
+.wtsdeck .jbox.mid {
+  left: calc(var(--w3) + var(--a));
+  width: var(--w3);
+  transition:
+    opacity 0.6s ease 0.45s,
+    scale 0.9s cubic-bezier(0.2, 0.8, 0.2, 1) 0.4s,
+    var(--light);
+}
+.wtsdeck .journey.old .jbox.mid {
+  opacity: 0;
+  scale: 0.9;
+  pointer-events: none;
+  transition:
+    opacity 0.3s ease,
+    scale 0.4s ease,
+    var(--light);
+}
+.wtsdeck .jbox.hi {
+  border-color: #fff;
+  color: #fff;
+  background: rgba(255, 255, 255, 0.06);
+  transform: translateY(-4px);
+}
+.wtsdeck .jbox.glow {
+  border-color: var(--primary);
+  color: #fff;
+  background: rgba(30, 99, 236, 0.14);
+  animation: wtsdeck-glow 1.8s ease-in-out infinite;
+}
+@keyframes wtsdeck-glow {
+  0%,
+  100% {
+    box-shadow: 0 0 24px rgba(30, 99, 236, 0.25);
+  }
+  50% {
+    box-shadow:
+      0 0 0 6px rgba(30, 99, 236, 0.18),
+      0 0 54px rgba(30, 99, 236, 0.6);
+  }
+}
+.wtsdeck .arrow {
+  position: absolute;
+  top: 50%;
+  left: calc(var(--w3) + var(--a) / 2);
+  translate: -50% -50%;
+  color: rgba(255, 255, 255, 0.3);
+  font-size: 1.15em;
+  line-height: 1;
+  transition: left var(--move);
+}
+.wtsdeck .journey.old .arrow.first {
+  left: 50%;
+}
+.wtsdeck .arrow.second {
+  left: calc(100% - var(--w3) - var(--a) / 2);
+  transition: opacity 0.5s ease 0.55s;
+}
+.wtsdeck .journey.old .arrow.second {
+  opacity: 0;
+  transition: opacity 0.25s ease;
+}
+.wtsdeck .entry {
+  cursor: help;
+}
+.wtsdeck .tip {
+  position: absolute;
+  top: calc(100% + 16px);
+  left: 50%;
+  z-index: 3;
+  width: max-content;
+  max-width: min(78vw, 420px);
+  padding: 16px 20px;
+  border-radius: 14px;
+  background: #fff;
+  color: #1e1f20;
+  text-align: left;
+  font-weight: 500;
+  font-size: clamp(15px, 1.5vw, 19px);
+  line-height: 1.3;
+  white-space: normal;
+  cursor: default;
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, -6px) scale(0.96);
+  transform-origin: 50% 0;
+  transition:
+    opacity 0.25s ease,
+    transform 0.3s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.wtsdeck .tip::before {
+  content: '';
+  position: absolute;
+  top: -6px;
+  left: 50%;
+  width: 14px;
+  height: 14px;
+  margin-left: -7px;
+  background: #fff;
+  border-radius: 2px;
+  transform: rotate(45deg);
+}
+.wtsdeck .tip.in {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translate(-50%, 0);
+}
+.wtsdeck .tip ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.wtsdeck .tip li {
+  display: flex;
+  gap: 0.6em;
+}
+.wtsdeck .tip .n {
+  color: rgba(30, 31, 32, 0.5);
+  font-variant-numeric: tabular-nums;
+}
+
+.wtsdeck .dots {
+  position: absolute;
+  right: var(--pad);
+  bottom: 26px;
+  display: flex;
+  gap: 8px;
+  z-index: 2;
+}
+.wtsdeck .dots button {
+  position: relative;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  background: rgba(255, 255, 255, 0.28);
+  cursor: pointer;
+  transition:
+    background 0.3s,
+    transform 0.3s;
+}
+.wtsdeck .dots button:hover {
+  background: rgba(255, 255, 255, 0.6);
+}
+.wtsdeck .dots button[aria-current] {
+  background: #fff;
+  transform: scale(1.25);
+}
+.wtsdeck .dots button::after {
+  content: attr(data-t);
+  position: absolute;
+  bottom: 14px;
+  right: -6px;
+  transform: translateY(4px);
+  white-space: nowrap;
+  font: 500 13px/1 var(--outfit);
+  color: #fff;
+  background: rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(6px);
+  padding: 7px 10px;
+  border-radius: 8px;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity 0.2s,
+    transform 0.2s;
+}
+.wtsdeck .dots button:hover::after,
+.wtsdeck .dots button:focus-visible::after {
+  opacity: 1;
+  transform: none;
+}
+.wtsdeck .dknav {
+  position: absolute;
+  right: var(--pad);
+  bottom: 72px;
+  display: flex;
+  gap: 8px;
+  z-index: 2;
+}
+.wtsdeck .dknav button {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: transparent;
+  color: rgba(255, 255, 255, 0.7);
+  display: grid;
+  place-items: center;
+  padding: 0;
+  cursor: pointer;
+  transition:
+    background 0.2s,
+    color 0.2s,
+    border-color 0.2s,
+    opacity 0.3s;
+}
+.wtsdeck .dknav button:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  border-color: rgba(255, 255, 255, 0.5);
+}
+.wtsdeck .dknav button:disabled {
+  opacity: 0.25;
+  pointer-events: none;
+}
+.wtsdeck .i {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.wtsdeck .skip {
+  align-self: flex-start;
+  margin-top: 40px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 42px;
+  padding: 0 18px 0 20px;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: transparent;
+  color: rgba(255, 255, 255, 0.8);
+  font: 500 15px var(--opensans);
+  cursor: pointer;
+  transition:
+    background 0.2s,
+    color 0.2s,
+    border-color 0.2s;
+}
+.wtsdeck .skip:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+  border-color: rgba(255, 255, 255, 0.7);
+}
+.wtsdeck .skip .i {
+  width: 16px;
+  height: 16px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .wtsdeck,
+  .wtsdeck.closed,
+  .wtsdeck .slide,
+  .wtsdeck .holo,
+  .wtsdeck .holo.in,
+  .wtsdeck .jbox,
+  .wtsdeck .jbox.mid,
+  .wtsdeck .journey.old .jbox.mid,
+  .wtsdeck .arrow,
+  .wtsdeck .arrow.second,
+  .wtsdeck .journey.old .arrow.second,
+  .wtsdeck .swap,
+  .wtsdeck .swap span,
+  .wtsdeck .tip {
+    transition: none;
+  }
+  .wtsdeck .jbox.glow {
+    animation: none;
+    box-shadow: 0 0 0 6px rgba(30, 99, 236, 0.18);
+  }
+  .wtsdeck .gp .foil {
+    animation: none;
+  }
+}
+@media (max-width: 640px) {
+  .wtsdeck .chrome.bottom {
+    display: none;
+  }
+  .wtsdeck .journey {
+    --a: 7cqw;
+  }
+  .wtsdeck .jbox {
+    border-radius: 12px;
+  }
+  .wtsdeck .tip {
+    left: 0;
+    transform: translateY(-6px) scale(0.96);
+    transform-origin: 40px 0;
+  }
+  .wtsdeck .tip.in {
+    transform: none;
+  }
+  .wtsdeck .tip::before {
+    left: 40px;
+  }
+}
