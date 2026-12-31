@@ -11,6 +11,12 @@
 # to use another connection string, for example against a local database.
 # Refuses unless wal_level is logical, enhanced logical replication is off and
 # the publication exists. If the slot already exists it reports it and exits 0.
+#
+# The reboot that makes wal_level logical is a change window, not a detail: it
+# takes the writer down for about two minutes and every database-backed route
+# fails while it starts up (ENG-11891, 2026-12-11). Schedule it, announce it,
+# and finish the slot creation in the same sitting; see deploy/AGENTS.md,
+# "Production database restarts are a change window".
 set -euo pipefail
 
 SLOT=databricks_lakeflow
