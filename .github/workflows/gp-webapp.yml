@@ -27,7 +27,8 @@ env:
   # e2e-tests/src/helpers/analyticsEvents.helper.ts). off | shadow | block.
   # shadow lists a missing event in the E2E comment and summary without
   # failing; block fails the spec, and with it the required E2E check.
-  # The date to switch to block is tracked in DATA-2861.
+  # No block date is set. Switching to block is a call for the owner of the
+  # analytics merge checks (docs/adr/2026-12-03-run-analytics-checks-from-main.md).
   E2E_EVENT_ASSERTIONS: shadow
 
 jobs:
