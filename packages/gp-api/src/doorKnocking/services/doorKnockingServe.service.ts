@@ -1,4 +1,8 @@
-import { Injectable, NotFoundException } from '@nestjs/common'
+import {
+  GatewayTimeoutException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common'
 import { ModuleRef } from '@nestjs/core'
 import {
   DoorKnockingDemographicsShape,
@@ -14,6 +18,7 @@ import {
   RouteTargetActivity,
 } from '@goodparty_org/contracts'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
+import { VOTER_QUERY_TIMEOUT_ERROR_CODE } from '@/shared/constants/voterData.consts'
 import { CIVIC_PANEL_ONLY_SELECT } from '@/voters/util/civicPanelOnlySelect.util'
 import { ContactsService } from '@/contacts/services/contacts.service'
 import { OrganizationsService } from '@/organizations/services/organizations.service'
@@ -53,6 +58,16 @@ const TURF_INCLUDE = {
 } as const satisfies Prisma.DoorKnockingTurfInclude
 
 type LiveAddress = DoorKnockingResidentsResponse['addresses'][number]
+
+const isVoterQueryTimeout = (err: GatewayTimeoutException): boolean => {
+  const response = err.getResponse()
+  return (
+    typeof response === 'object' &&
+    response !== null &&
+    'errorCode' in response &&
+    response.errorCode === VOTER_QUERY_TIMEOUT_ERROR_CODE
+  )
+}
 
 const composeName = (
   person: { firstName: string | null; lastName: string | null } | undefined,
@@ -177,14 +192,44 @@ export class DoorKnockingServeService extends createPrismaBase(
 
     // knock() can't freeze a targetless route, but guard anyway: people-api
     // rejects empty key arrays, which would surface here as a 502.
-    const residents =
-      targets.length > 0
-        ? await this.peopleApi.residents({
-            ...(await this.contacts.resolveEligibleDistrict(organization)),
-            addressKeys,
-            targetPersonIds,
-          })
-        : { addresses: [] }
+    let residents: DoorKnockingResidentsResponse = { addresses: [] }
+    let liveLookupUnavailable = false
+    if (targets.length > 0) {
+      const { districtId, dataset } =
+        await this.contacts.resolveEligibleDistrict(organization)
+      const loadResidents = () =>
+        this.peopleApi.residents({
+          districtId,
+          dataset,
+          addressKeys,
+          targetPersonIds,
+        })
+      // A 504 from the 10-second inline wait is usually queue time, not a bad
+      // route: retry once, then serve the frozen route with live-only fields
+      // null rather than blocking the whole walk. A 502 and a 500 still fail.
+      for (let attempt = 1; ; attempt++) {
+        try {
+          residents = await loadResidents()
+          break
+        } catch (err) {
+          if (
+            !(
+              err instanceof GatewayTimeoutException && isVoterQueryTimeout(err)
+            )
+          ) {
+            throw err
+          }
+          if (attempt < 2) continue
+          liveLookupUnavailable = true
+          this.logger.warn(
+            { turfId: turf.id, districtId },
+            'Door-knocking live voter refresh timed out twice; serving ' +
+              'frozen route',
+          )
+          break
+        }
+      }
+    }
     const liveByAddressKey = new Map<string, LiveAddress>(
       residents.addresses.map((address) => [address.addressKey, address]),
     )
@@ -243,6 +288,7 @@ export class DoorKnockingServeService extends createPrismaBase(
           historyByPersonId,
           notesByPersonId,
           isServe,
+          liveLookupUnavailable,
         )
         return {
           id: stop.id,
@@ -314,6 +360,7 @@ export class DoorKnockingServeService extends createPrismaBase(
     historyByPersonId: Map<string, RouteTargetActivity[]>,
     notesByPersonId: Map<string, RoutePayloadTargetNotes>,
     isServe: boolean,
+    liveLookupUnavailable: boolean,
   ): RoutePayloadAddress[] {
     const byAddressKey = new Map<string, DoorKnockingStopTarget[]>()
     for (const target of targets) {
@@ -378,7 +425,7 @@ export class DoorKnockingServeService extends createPrismaBase(
             // snapshot; notAVoterReason is a person at the door saying so.
             // They are independent on purpose — the file lags, and a mover's
             // live row is still where phone numbers come from.
-            mayHaveMoved: !livePerson,
+            mayHaveMoved: liveLookupUnavailable ? null : !livePerson,
             doNotKnock: doNotKnockPersonIds.has(target.personId),
             notAVoterReason: notAVoterReasons.get(target.personId),
             // Keyed by personId, so it is this resident's history

@@ -180,7 +180,10 @@ export const RoutePayloadTargetSchema = z.object({
   // snapshot — see `demographicFacts.ts`, which normalizes both.
   ...optionalDemographics(),
   knockStatus: DoorKnockStatusSchema,
-  mayHaveMoved: z.boolean(),
+  // True when the live lookup succeeded and found no row at the frozen
+  // address; null when the live lookup itself timed out, so neither status is
+  // claimed.
+  mayHaveMoved: z.boolean().nullable(),
   // Do-not-knock. A flag rather than a DoorKnockStatus member: a knock
   // status is derived from an interaction, and this comes from the
   // contact-status projection instead. Read live at serve time, so a person

@@ -1181,6 +1181,12 @@ target's own recent outreach history and saved contact notes (see below), no
 `navigate` block (phone builds deep links from lat/lng + a per-route
 locale), and is snapshotted offline on the phone.
 
+The live residents read gets one retry when it hits the designed 10-second
+voter-query ceiling (`VOTER_QUERY_TIMEOUT`). If the retry also times out the
+route still returns 200 with the frozen doors: live-only fields are null,
+`mayHaveMoved` is null rather than a claim about every target, and a warning
+logs the turf and district ids. A 500 or 502 still fails the request.
+
 ### Win and Serve on one route
 
 The payload carries `isServe`, set from the `eo-` org-slug prefix — the
@@ -2055,10 +2061,12 @@ household context for the conversation, not someone the candidate asked to
 contact.
 
 They are live-only, which falls out of the join rather than being enforced
-separately: `mayHaveMoved` is `!livePerson`, so a mover has no live row and
-therefore no number — never one belonging to whoever lives there now. Blank and
-NULL are not used consistently in the voter file, so both are normalized to
-null.
+separately: a successful live lookup with no row sets `mayHaveMoved`, so a
+mover has no live row and therefore no number — never one belonging to whoever
+lives there now. When the live lookup times out twice and the route serves
+frozen, `mayHaveMoved` is null (no claim) and the numbers are null the same
+way. Blank and NULL are not used consistently in the voter file, so both are
+normalized to null.
 
 The webapp renders them in `PersonSheet` and **not** on either paper surface —
 the printed walk sheet or the downloadable PDF walk list; paper leaves the
