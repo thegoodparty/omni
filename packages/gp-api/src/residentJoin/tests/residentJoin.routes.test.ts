@@ -1256,6 +1256,7 @@ describe('PUT /v1/resident-join/profile', () => {
 
   it('refuses an address with no consent version on a seat that has none', async () => {
     const { slug } = await asResident()
+    const read = zipAnswers(true)
 
     const res = await writeProfile(slug, { consentVersion: undefined })
 
@@ -1265,6 +1266,22 @@ describe('PUT /v1/resident-join/profile', () => {
         where: { userId: service.user.id },
       }),
     ).toBe(0)
+    expect(read).not.toHaveBeenCalled()
+  })
+
+  it('refuses a save past the account’s budget, before the ZIP read', async () => {
+    const { slug } = await asResident()
+    const read = zipAnswers(true)
+
+    for (let i = 0; i < 10; i++) {
+      expect((await writeProfile(slug)).status).toBe(200)
+    }
+    expect(read).toHaveBeenCalledTimes(10)
+
+    const refused = await writeProfile(slug)
+
+    expect(refused.status).toBe(429)
+    expect(read).toHaveBeenCalledTimes(10)
   })
 
   it('saves the address and keeps the join form consent when no version is sent', async () => {
