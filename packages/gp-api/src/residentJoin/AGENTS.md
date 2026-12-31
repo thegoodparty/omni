@@ -110,7 +110,9 @@ source: 'resident_signup' })` for the minted person id, called from
   warehouse read with a 10s budget). A state it cannot read, a state that is
   not a 2-letter code, a district it cannot resolve, or a ZIP read that fails
   or runs out of time is "cannot tell" and the address saves: a system error
-  never holds a resident. ADR
+  never holds a resident. The consent refusal runs before that read, and the
+  route shares the match route's per-account rate limit, so a loop of saves
+  cannot run unbounded warehouse reads. ADR
   `2026-12-25-resident-address-outside-the-office-by-zip.md`.
 - **Finishing setup sends one thank-you email per seat.** When `PUT profile`
   saves an address on a seat with consent, for a caller with a verified phone,

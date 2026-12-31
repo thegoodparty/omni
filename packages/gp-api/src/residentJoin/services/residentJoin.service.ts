@@ -353,6 +353,22 @@ export class ResidentJoinService extends createPrismaBase(
       user,
       { cached: false },
     )
+    const seatKey = {
+      civicPanelId_userId: { civicPanelId: panelId, userId: user.id },
+    }
+    // No version in the body means the join form already took this office's
+    // consent. A seat without one has agreed to nothing, so its address is not
+    // saved: the step must ask. Checked before the warehouse read, so a
+    // request that saves nothing never pays for one.
+    if (!input.consentVersion) {
+      const existing = await this.model.findUnique({
+        where: seatKey,
+        select: { consentAcceptedAt: true },
+      })
+      if (!existing?.consentAcceptedAt) {
+        throw new BadRequestException('Consent is required')
+      }
+    }
     const officeState = await this.officeState(organization)
     // Compared only when it is a 2-letter code like the address's, so a
     // differently spelled state is "cannot tell", never a false block.
@@ -380,21 +396,6 @@ export class ResidentJoinService extends createPrismaBase(
       state: input.state,
       zip: input.zip,
       googlePlaceId: input.googlePlaceId,
-    }
-    const seatKey = {
-      civicPanelId_userId: { civicPanelId: panelId, userId: user.id },
-    }
-    // No version in the body means the join form already took this office's
-    // consent. A seat without one has agreed to nothing, so its address is not
-    // saved: the step must ask.
-    if (!input.consentVersion) {
-      const existing = await this.model.findUnique({
-        where: seatKey,
-        select: { consentAcceptedAt: true },
-      })
-      if (!existing?.consentAcceptedAt) {
-        throw new BadRequestException('Consent is required')
-      }
     }
     const [profile, seat] = await this.client.$transaction([
       this.client.residentProfile.upsert({

@@ -1330,6 +1330,9 @@ describe('POST /v1/resident-join/match', () => {
     const slug = await asResident()
     await nameCaller('Jane', 'Doe')
     await writeAddress(slug)
+    // The address save shares this budget; start the count from full.
+    const guard = service.app.get(ResidentMatchRateLimitGuard)
+    ;(guard as unknown as { buckets: Map<string, unknown> }).buckets.clear()
     // Every read fails, so the step stays retryable and records nothing: this
     // is the loop the guard exists to bound.
     const read = vi

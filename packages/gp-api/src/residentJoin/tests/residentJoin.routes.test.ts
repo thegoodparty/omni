@@ -1,7 +1,7 @@
 import { randomUUID } from 'crypto'
 import jwt from 'jsonwebtoken'
 import { useTestService } from '@/test-service'
-import { describe, expect, it, onTestFinished, vi } from 'vitest'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
   ManagedCivicPanelStatus,
   OrganizationRole,
@@ -11,6 +11,7 @@ import { FeaturesService } from '@/features/services/features.service'
 import { OrganizationsService } from '@/organizations/services/organizations.service'
 import { ContactsService } from '@/contacts/services/contacts.service'
 import { VoterQueryService } from '@/peopleDb/services/voterQuery.service'
+import { ResidentMatchRateLimitGuard } from '../guards/residentMatchRateLimit.guard'
 import { ResidentJoinService } from '../services/residentJoin.service'
 import {
   RESIDENT_ADDRESS_OUTSIDE_AREA_ERROR_CODE,
@@ -910,6 +911,13 @@ describe('GET /v1/resident-join/profile', () => {
 })
 
 describe('PUT /v1/resident-join/profile', () => {
+  // The route is metered per account, and every test here authenticates as the
+  // same seeded user, so each test starts with a fresh budget.
+  beforeEach(() => {
+    const guard = service.app.get(ResidentMatchRateLimitGuard)
+    ;(guard as unknown as { buckets: Map<string, unknown> }).buckets.clear()
+  })
+
   const writeProfile = (officeSlug: string, patch = {}) =>
     service.client.put('/v1/resident-join/profile', {
       officeSlug,
@@ -990,17 +998,20 @@ describe('PUT /v1/resident-join/profile', () => {
   // The ZIP check reads the warehouse, so these pin the district and what the
   // read answers for it.
   const zipAnswers = (answer: boolean | Error) => {
-    vi.spyOn(
-      service.app.get(ContactsService),
-      'resolveEligibleDistrict',
-    ).mockResolvedValue({
-      districtId: 'district-1',
-      dataset: { base: 'voters' },
-    })
+    const district = vi
+      .spyOn(service.app.get(ContactsService), 'resolveEligibleDistrict')
+      .mockResolvedValue({
+        districtId: 'district-1',
+        dataset: { base: 'voters' },
+      })
     const read = vi.spyOn(
       service.app.get(VoterQueryService),
       'hasZipInDistrict',
     )
+    onTestFinished(() => {
+      district.mockRestore()
+      read.mockRestore()
+    })
     if (answer instanceof Error) read.mockRejectedValue(answer)
     else read.mockResolvedValue(answer)
     return read
@@ -1245,6 +1256,7 @@ describe('PUT /v1/resident-join/profile', () => {
 
   it('refuses an address with no consent version on a seat that has none', async () => {
     const { slug } = await asResident()
+    const read = zipAnswers(true)
 
     const res = await writeProfile(slug, { consentVersion: undefined })
 
@@ -1254,6 +1266,22 @@ describe('PUT /v1/resident-join/profile', () => {
         where: { userId: service.user.id },
       }),
     ).toBe(0)
+    expect(read).not.toHaveBeenCalled()
+  })
+
+  it('refuses a save past the account’s budget, before the ZIP read', async () => {
+    const { slug } = await asResident()
+    const read = zipAnswers(true)
+
+    for (let i = 0; i < 10; i++) {
+      expect((await writeProfile(slug)).status).toBe(200)
+    }
+    expect(read).toHaveBeenCalledTimes(10)
+
+    const refused = await writeProfile(slug)
+
+    expect(refused.status).toBe(429)
+    expect(read).toHaveBeenCalledTimes(10)
   })
 
   it('saves the address and keeps the join form consent when no version is sent', async () => {
