@@ -161,11 +161,16 @@ const seedScheduleCompletion = (orgSlug: string) =>
 const completeScheduleRun = async (
   run: { id: string; organizationSlug: string },
   schedule: MeetingScheduleOutput,
+  district: {
+    state?: string
+    l2DistrictType?: string
+    l2DistrictName?: string
+  } = {},
 ) =>
   service.app
     .get(MeetingBriefingsService)
     .onScheduleArtifact(
-      { runId: run.id, organizationSlug: run.organizationSlug },
+      { runId: run.id, organizationSlug: run.organizationSlug, ...district },
       schedule,
     )
 
@@ -2877,20 +2882,18 @@ describe('the meeting schedule as a product row', () => {
     const office = await service.prisma.electedOffice.create({
       data: { organizationSlug: orgSlug, userId: service.user.id },
     })
-    mockResolveServeContext({
-      state: 'MN',
-      positionName: 'Mayor',
-      l2DistrictType: 'City',
-      l2DistrictName: 'WAYZATA CITY',
-      isServeIcp: true,
-    })
     const run = await scheduleRun(orgSlug, new Date('2026-06-01T00:00:00.000Z'))
 
-    await completeScheduleRun(run, {
-      ...scheduleBody('City Council'),
-      jurisdiction: 'Minneapolis',
-      location: 'Council Chamber, Room 380, 350 S. Fifth St., Minneapolis, MN',
-    })
+    await completeScheduleRun(
+      run,
+      {
+        ...scheduleBody('City Council'),
+        jurisdiction: 'Minneapolis',
+        location:
+          'Council Chamber, Room 380, 350 S. Fifth St., Minneapolis, MN',
+      },
+      { state: 'MN', l2DistrictType: 'City', l2DistrictName: 'WAYZATA CITY' },
+    )
 
     expect(
       await service.prisma.meetingSchedule.findUnique({
@@ -2906,19 +2909,20 @@ describe('the meeting schedule as a product row', () => {
     const office = await service.prisma.electedOffice.create({
       data: { organizationSlug: orgSlug, userId: service.user.id },
     })
-    mockResolveServeContext({
-      state: 'MI',
-      positionName: 'Mayor',
-      l2DistrictType: 'City',
-      l2DistrictName: 'FLINT CITY WARD 3 (EST.)',
-      isServeIcp: true,
-    })
     const run = await scheduleRun(orgSlug, new Date('2026-06-01T00:00:00.000Z'))
 
-    await completeScheduleRun(run, {
-      ...scheduleBody('Flint City Council'),
-      jurisdiction: 'Flint',
-    })
+    await completeScheduleRun(
+      run,
+      {
+        ...scheduleBody('Flint City Council'),
+        jurisdiction: 'Flint',
+      },
+      {
+        state: 'MI',
+        l2DistrictType: 'City',
+        l2DistrictName: 'FLINT CITY WARD 3 (EST.)',
+      },
+    )
 
     const row = await service.prisma.meetingSchedule.findUniqueOrThrow({
       where: { electedOfficeId: office.id },
@@ -2932,19 +2936,20 @@ describe('the meeting schedule as a product row', () => {
     const office = await service.prisma.electedOffice.create({
       data: { organizationSlug: orgSlug, userId: service.user.id },
     })
-    mockResolveServeContext({
-      state: 'CA',
-      positionName: 'School Board',
-      l2DistrictType: 'SchoolDistrict',
-      l2DistrictName: 'LAUSD',
-      isServeIcp: true,
-    })
     const run = await scheduleRun(orgSlug, new Date('2026-06-01T00:00:00.000Z'))
 
-    await completeScheduleRun(run, {
-      ...scheduleBody('School Board'),
-      jurisdiction: 'Los Angeles Unified School District',
-    })
+    await completeScheduleRun(
+      run,
+      {
+        ...scheduleBody('School Board'),
+        jurisdiction: 'Los Angeles Unified School District',
+      },
+      {
+        state: 'CA',
+        l2DistrictType: 'SchoolDistrict',
+        l2DistrictName: 'LAUSD',
+      },
+    )
 
     const row = await service.prisma.meetingSchedule.findUniqueOrThrow({
       where: { electedOfficeId: office.id },
@@ -2960,13 +2965,6 @@ describe('the meeting schedule as a product row', () => {
     const office = await service.prisma.electedOffice.create({
       data: { organizationSlug: orgSlug, userId: service.user.id },
     })
-    mockResolveServeContext({
-      state: 'MN',
-      positionName: 'Mayor',
-      l2DistrictType: 'City',
-      l2DistrictName: 'WAYZATA CITY',
-      isServeIcp: true,
-    })
     const run = await scheduleRun(orgSlug, new Date('2026-06-01T00:00:00.000Z'))
 
     const wayzataSchedule: Extract<MeetingScheduleOutput, { status: 'found' }> =
@@ -2979,7 +2977,11 @@ describe('the meeting schedule as a product row', () => {
         time: '19:00',
         timezone: 'America/Chicago',
       }
-    await completeScheduleRun(run, wayzataSchedule)
+    await completeScheduleRun(run, wayzataSchedule, {
+      state: 'MN',
+      l2DistrictType: 'City',
+      l2DistrictName: 'WAYZATA CITY',
+    })
 
     const row = await service.prisma.meetingSchedule.findUniqueOrThrow({
       where: { electedOfficeId: office.id },

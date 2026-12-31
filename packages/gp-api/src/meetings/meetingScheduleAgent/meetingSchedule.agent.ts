@@ -45,7 +45,13 @@ export const meetingScheduleAgent = defineAgent({
   },
   onArtifact: (output, run, { get }) =>
     get(MeetingBriefingsService).onScheduleArtifact(
-      { runId: run.runId, organizationSlug: run.input.organizationSlug },
+      {
+        runId: run.runId,
+        organizationSlug: run.input.organizationSlug,
+        state: run.input.state,
+        l2DistrictType: run.input.l2DistrictType,
+        l2DistrictName: run.input.l2DistrictName,
+      },
       output,
     ),
 })

@@ -239,7 +239,18 @@ export const jurisdictionMatchesDistrict = (
     expectedKind === 'county' ? withoutCounty(expectedTokens) : expectedTokens
   if (expected.length === 0) return true
   const actualKind = placeKind(jurisdiction)
-  if (actualKind && actualKind !== expectedKind) return false
+  // A county-equivalent district can carry a municipal word in its own name
+  // (ORLEANS PARISH, RICHMOND CITY), so its name kind differs from the type's
+  // kind. When both sides use that same name kind, compare tokens instead of
+  // refusing on the type clash.
+  const expectedNameKind = placeKind(districtName)
+  if (
+    actualKind &&
+    actualKind !== expectedKind &&
+    actualKind !== expectedNameKind
+  ) {
+    return false
+  }
   const actualTokens = normalizedPlaceTokens(jurisdiction, state)
   const actual =
     expectedKind === 'county' ? withoutCounty(actualTokens) : actualTokens

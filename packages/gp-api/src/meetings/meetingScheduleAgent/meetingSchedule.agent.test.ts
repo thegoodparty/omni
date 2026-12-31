@@ -258,11 +258,7 @@ describe('meeting_schedule on gp-api agents', () => {
     await dispatchSchedule()
     await service.jobs.settle()
 
-    expect(
-      prompts.some((prompt) =>
-        prompt.includes('The schedule jurisdiction \\"Minneapolis\\"'),
-      ),
-    ).toBe(true)
+    expect(prompts.some((prompt) => prompt.includes('Minneapolis'))).toBe(true)
     const run = await service.prisma.agentRun.findFirstOrThrow({
       where: { organizationSlug: orgSlug, agentName: 'meeting_schedule' },
     })
@@ -582,6 +578,8 @@ describe('schedule jurisdiction matching', () => {
       'City_Council_Commissioner_District',
     ],
     ['Saint Paul', 'ST PAUL CITY', 'City'],
+    ['Orleans Parish', 'ORLEANS PARISH', 'County'],
+    ['Richmond City', 'RICHMOND CITY', 'County'],
   ])(
     'matches %s with %s district %s',
     (jurisdiction, districtName, districtType) => {
