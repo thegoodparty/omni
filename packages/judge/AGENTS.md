@@ -37,19 +37,21 @@ judge call for the case. Any arm run that produces no usable output, or a
 judge call that still fails after its retries, fails the case loudly: the test
 throws, naming the case, the failed side(s) and the error.
 
-| File                     | What                                                                            |
-| ------------------------ | ------------------------------------------------------------------------------- |
-| `src/general-grader.ts`  | The grader: comparison schema, prompt, judgment call and retries, web search,   |
-|                          | the hardcoded judge model (`expectedResult.ts` uses it too)                     |
-| `src/pairwise.ts`        | The pairwise eval: suite definition, arm runs and verdict tallying              |
-| `src/arm.ts`             | Arm reaching: test-user context, API-root probe, commit read, preview context   |
-| `src/chatTurns.ts`       | The agent driver (`runAgentThroughRoutes`) and the chat turn helpers            |
-| `src/reporter.ts`        | The verdict tables, results file and `PairwiseReporter`                         |
-| `src/expectedResult.ts`  | The expected-result runner                                                      |
-| `src/guard/`             | The PR guard's picker, code map and verdict mapping                             |
-| `src/guard/reach.ts`     | What a changed path can reach: the preview's build inputs, the code map's bound |
-| `src/guard/diffFiles.ts` | The picker's diff, per file, within a byte budget                               |
-| `src/guard/baseDrift.ts` | Whether a base change reaches a suite: the skew skip and the VOID rule          |
+| File                            | What                                                                            |
+| ------------------------------- | ------------------------------------------------------------------------------- |
+| `src/general-grader.ts`         | The grader: comparison schema, prompt, judgment call and retries, web search,   |
+|                                 | the hardcoded judge model (`expectedResult.ts` uses it too)                     |
+| `src/generalGrader.eval.ts`     | The grader's own expected-result suite over labeled pairs                       |
+| `src/general_grader.cases.json` | The suite's de-identified cases                                                 |
+| `src/pairwise.ts`               | The pairwise eval: suite definition, arm runs and verdict tallying              |
+| `src/arm.ts`                    | Arm reaching: test-user context, API-root probe, commit read, preview context   |
+| `src/chatTurns.ts`              | The agent driver (`runAgentThroughRoutes`) and the chat turn helpers            |
+| `src/reporter.ts`               | The verdict tables, results file and `PairwiseReporter`                         |
+| `src/expectedResult.ts`         | The expected-result runner                                                      |
+| `src/guard/`                    | The PR guard's picker, code map and verdict mapping                             |
+| `src/guard/reach.ts`            | What a changed path can reach: the preview's build inputs, the code map's bound |
+| `src/guard/diffFiles.ts`        | The picker's diff, per file, within a byte budget                               |
+| `src/guard/baseDrift.ts`        | Whether a base change reaches a suite: the skew skip and the VOID rule          |
 
 ## The general grader
 
@@ -105,6 +107,37 @@ The runner reads the candidate's commit at suite start and suite end. A
 candidate that serves a new commit mid-run voids the suite, which is **VOID**
 whatever its pairs say. Base commits are only recorded; the guard decides with
 git whether a base change reached the suite.
+
+## Grading the grader
+
+The general grader's own expected-result suite lives beside it at
+`src/generalGrader.eval.ts` (`defineExpectedResultEvalSuite('general_grader', …)`).
+Its cases live in `src/general_grader.cases.json`, committed beside the suite:
+`{ fixture?, cases: [{ id, agent, task, base, candidate, expectedVerdict: 'base' |
+'candidate' | 'tie', reasoning }] }`, validated by a Zod schema in the eval file.
+`run` calls `compareOutputs` once with each arm as one output and web search
+on, annotates the grader's reason, and `check` maps the grader's preference
+(`A` → `base`, `B` → `candidate`, `same` → `tie`) against `expectedVerdict`,
+failing with both reasons.
+
+**Every case is de-identified fiction.** Omni is a public repo: before a real
+labeled pair goes in, replace every real person, official, place, district,
+county, organization, jurisdiction and URL with invented ones, and long digit
+runs with plausible invented ones, keeping the artifact's structure, length and
+behavior intact. Never commit a real sample. To add a case, append it to
+`cases` in `general_grader.cases.json` (a new `id`, the human label's
+`expectedVerdict` and `reasoning`); `npm test` covers the schema and the
+A/B/same mapping.
+
+```sh
+ANTHROPIC_API_KEY=... npm run eval:grader -w packages/judge
+```
+
+The suite runs under its own config (`vitest.grader.config.ts`, globals on,
+one worker, 180 s timeout) and needs `ANTHROPIC_API_KEY` for the grader model
+and its web search; `npm test` only picks up `src/**/*.test.ts` and ignores
+`*.eval.ts`. Its unit tests in `src/generalGrader.test.ts` drive the suite
+through a fake `generateTextFn` and never call the model.
 
 ## A missing arm output or grader failure fails the case
 
@@ -239,3 +272,9 @@ for the provider and the two arms; nothing here touches a network.
 `src/expectedResult.test.ts` drives the expected-result helper through fake
 Vitest globals and a fake model to cover registration, parallel attempts,
 per-attempt evidence, and failures without a live provider.
+
+`src/generalGrader.test.ts` drives the grader's own eval suite (`generalGrader.eval.ts`)
+through a fake `generateTextFn`: suite registration from the committed cases,
+the Zod case-file schema, the `A`/`B`/`same` → `base`/`candidate`/`tie`
+mapping, a matching reading passing and a mismatching one failing with both
+reasons.

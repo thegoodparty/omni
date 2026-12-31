@@ -101,6 +101,34 @@ structured evidence, such as checking a quoted span, use
 Only cases that use either model helper need `ANTHROPIC_API_KEY`; the judge
 model is hardcoded to `claude-sonnet-5-5` on the direct Anthropic API.
 
+## Grading the grader
+
+The general grader has its own expected-result suite beside it in
+[`packages/judge/src/generalGrader.eval.ts`](../packages/judge/src/generalGrader.eval.ts)
+(`general_grader`). Its cases are committed beside the suite in
+[`packages/judge/src/general_grader.cases.json`](../packages/judge/src/general_grader.cases.json):
+`{ fixture?, cases: [{ id, agent, task, base, candidate, expectedVerdict: 'base' |
+'candidate' | 'tie', reasoning }] }`, validated by a Zod schema in the eval
+file. `run` calls `compareOutputs` once with each arm as one output and web
+search on, and `check` maps the grader's preference (`A` → `base`, `B` →
+`candidate`, `same` → `tie`) against `expectedVerdict`, failing with the
+grader's reason and the human's.
+
+Every case is de-identified fiction: real people, officials, places, districts,
+organizations and URLs are replaced with invented ones, keeping the artifacts'
+structure and behavior. Never commit a real sample. To add a case, append it to
+`cases` in `general_grader.cases.json` with the human label's `expectedVerdict`
+and `reasoning`; `npm test` covers the schema and the mapping. Decision:
+[ADR](adr/2026-12-29-the-general-grader-eval-cases-are-de-identified-and-committed.md).
+
+```sh
+ANTHROPIC_API_KEY=... npm run eval:grader -w packages/judge
+```
+
+It runs under `packages/judge/vitest.grader.config.ts` (globals on, one worker,
+180 s timeout) and needs `ANTHROPIC_API_KEY` for the grader model and its web
+search. `npm test` in `packages/judge` only picks up `src/**/*.test.ts`.
+
 ## Pairwise suites
 
 Pairwise suites are paused. Their helper registers every case as skipped,
