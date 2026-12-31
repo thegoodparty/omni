@@ -105,6 +105,20 @@ const NO_STATUS_MIN_MS = 30_000
 const NO_STATUS_PROSE = '30 seconds'
 const noStatusFilter = `response_statusCode = "" and responseTimeMs > ${NO_STATUS_MIN_MS}`
 
+// ENG-11608. A cold Databricks warehouse cuts a voter read at the 10s inline
+// wait, and one page load fans out into several reads at once: 9 in the busiest
+// measured minute on `POST /v1/door-knocking/turfs`, 4 on
+// `POST /v1/contacts/overlap-count`. So a lone error on those two routes is the
+// cold warehouse, not a broken route, and they get a threshold of one in their
+// own rule. Every other route keeps its single-error page: alerts.ts promises a
+// lone Peerly 502, a lone contacts 502/500 and a lone null-status kill still
+// page.
+export const VOTER_READ_FANOUT_ENDPOINTS: readonly string[] = [
+  'POST /v1/door-knocking/turfs',
+  'POST /v1/contacts/overlap-count',
+]
+const VOTER_READ_FANOUT_FLOOR = 1
+
 // Parenthesized rather than left to operator precedence: `A and B or C` is one
 // misread away from `A and (B or C)`, which would count every 401.
 const orNoStatus = (statusFilter: string) =>
@@ -321,7 +335,9 @@ export const routeAlertGroups = (): RouteAlertGroup[] => {
     if (CONTROLLERS_WITHOUT_ROUTE_ALERTS.includes(controller)) continue
 
     const routes = ROUTE_MAP[controller].filter(
-      ({ endpoint }) => !ROUTES_WITHOUT_ROUTE_ALERTS.includes(endpoint),
+      ({ endpoint }) =>
+        !ROUTES_WITHOUT_ROUTE_ALERTS.includes(endpoint) &&
+        !VOTER_READ_FANOUT_ENDPOINTS.includes(endpoint),
     )
     if (routes.length === 0) continue
 
@@ -530,6 +546,8 @@ export const routeErrorAlerts = (): Alert[] =>
         routeEndpointPattern(group.endpoints),
         window.range,
       ),
+      // Every route rule pages on one error. The voter-read fan-out rule below
+      // is the one exception.
       threshold: 0,
       // Zero, and MORE load-bearing on the minute window than it was on the
       // ten. `for` is counted in whole evaluations, so a `for` of '1m' means
@@ -562,6 +580,40 @@ export const routeErrorAlerts = (): Alert[] =>
       ),
     } satisfies Alert
   })
+
+// ENG-11608. These endpoints need their own rule because Grafana applies a
+// threshold to a whole rule, and this one must reach these two routes only.
+// The window and status filter match the route rules, so the series is the same.
+export const voterReadFanoutAlert = (): Alert => {
+  const window = MINUTE_WINDOW
+  const windowProse = `in the ${window.prose} ending ${window.offsetProse} before this check`
+
+  return {
+    slug: 'voter-read-fanout',
+    name: 'Route errors detected (voter read fan-out)',
+    type: 'log' as const,
+    expr: routeErrorExpr(
+      serverErrorFilter,
+      routeEndpointPattern(VOTER_READ_FANOUT_ENDPOINTS),
+      window.range,
+    ),
+    // Two in the same minute page; one does not, because one page load fans out
+    // into several reads and a lone one is the cold warehouse.
+    threshold: VOTER_READ_FANOUT_FLOOR,
+    for: '0m',
+    summaryDetail: `{{ if $labels.request_endpoint }}\`{{ $labels.request_endpoint }}\`{{ else }}${NO_ROUTE_SUMMARY}{{ end }}`,
+    timeRangeSeconds: window.seconds,
+    timeRangeOffsetSeconds: window.offsetSeconds,
+    evaluationIntervalSeconds: window.seconds,
+    message: whenRouteIsNamed(
+      [
+        `\`{{ $labels.request_endpoint }}\` returned server errors, or no status at all, ${windowProse} (status ≥ 500 or null). This route is here rather than in the main route rule because one page load fans out into several voter reads at once: a single error is treated as a cold-start timeout and does not page, two or more do.`,
+        `The rule reads ${window.offsetProse} behind real time so that log lines reaching Loki a few seconds late are still counted, which means this page arrives up to ${window.offsetProse} later than the error would otherwise allow.`,
+        `<${errorLinesLink}|Open this route's error lines> to read the exception each failing request logged (type, message, stack trace) before deciding what to fix. *View in Grafana* shows only the count that fired.`,
+      ].join('\n\n'),
+    ),
+  } satisfies Alert
+}
 
 // THE OTHER HALF OF ENG-11848: THE CAP IS WATCHED FOR A REFUSAL THAT NEVER
 // STOPS, NOT FOR A BIG WAVE.

@@ -12,6 +12,7 @@ import {
   ROUTE_EVALUATION_SECONDS,
   routeErrorAlerts,
   routeShedAlerts,
+  voterReadFanoutAlert,
 } from './alerting/route-alerts'
 import { FRONTEND_ERROR_ALERTS } from './alerting/frontend-error-alerts'
 import {
@@ -641,6 +642,16 @@ export const createGrafanaResources = async ({
     folderUid: alertFolder.uid,
     intervalSeconds: ROUTE_EVALUATION_SECONDS,
     rules: routeErrorAlerts().map(alertToRule),
+  })
+
+  // The voter-read fan-out rule runs on the same minute cadence as the route
+  // rules, but needs its own group because Grafana applies a threshold to a
+  // whole rule and this one has to reach two endpoints and nothing else.
+  new grafana.alerting.RuleGroup('voter-read-fanout-rules', {
+    name: 'Voter read fan-out',
+    folderUid: alertFolder.uid,
+    intervalSeconds: ROUTE_EVALUATION_SECONDS,
+    rules: [alertToRule(voterReadFanoutAlert())],
   })
 
   // The shed rule judges ten-minute windows, so it shares nothing with the
