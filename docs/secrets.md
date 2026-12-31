@@ -97,7 +97,13 @@ adding one needs a code change:
   `packages/gp-api/deploy/gp-api-secret-keys.ts`, so a pull request's
   `pulumi preview` needs no `GetSecretValue`. Every dev and prod deploy checks
   the live secret against that list (`infra-cli.ts`) and stops on a declared
-  key the secret lacks. The ECS agent reads
+  key the secret lacks. It also probes gp-marketing's revalidation endpoint
+  with `MARKETING_REVALIDATE_SECRET` and fails on a 401 or 503, catching a
+  drifted copy shared with gp-marketing's Vercel environment. Set
+  `SKIP_MARKETING_REVALIDATE_CHECK=true` to skip the probe when invoking
+  `infra deploy` directly. The release train passes the repository variable of
+  that name on dev, and that variable or `force` on prod, so a drifted dev-only
+  copy does not force a checks-skipping break-glass run. The ECS agent reads
   those values through the execution role, which may read only the secrets the
   task definition names (`executionRoleSecretArns` in
   `packages/gp-api/deploy/components/service.ts`, derived from the
