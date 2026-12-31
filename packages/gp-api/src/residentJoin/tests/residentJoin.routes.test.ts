@@ -1,7 +1,7 @@
 import { randomUUID } from 'crypto'
 import jwt from 'jsonwebtoken'
 import { useTestService } from '@/test-service'
-import { describe, expect, it, onTestFinished, vi } from 'vitest'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
   ManagedCivicPanelStatus,
   OrganizationRole,
@@ -11,6 +11,7 @@ import { FeaturesService } from '@/features/services/features.service'
 import { OrganizationsService } from '@/organizations/services/organizations.service'
 import { ContactsService } from '@/contacts/services/contacts.service'
 import { VoterQueryService } from '@/peopleDb/services/voterQuery.service'
+import { ResidentMatchRateLimitGuard } from '../guards/residentMatchRateLimit.guard'
 import { ResidentJoinService } from '../services/residentJoin.service'
 import {
   RESIDENT_ADDRESS_OUTSIDE_AREA_ERROR_CODE,
@@ -910,6 +911,13 @@ describe('GET /v1/resident-join/profile', () => {
 })
 
 describe('PUT /v1/resident-join/profile', () => {
+  // The route is metered per account, and every test here authenticates as the
+  // same seeded user, so each test starts with a fresh budget.
+  beforeEach(() => {
+    const guard = service.app.get(ResidentMatchRateLimitGuard)
+    ;(guard as unknown as { buckets: Map<string, unknown> }).buckets.clear()
+  })
+
   const writeProfile = (officeSlug: string, patch = {}) =>
     service.client.put('/v1/resident-join/profile', {
       officeSlug,

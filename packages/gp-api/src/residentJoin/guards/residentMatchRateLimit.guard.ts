@@ -8,7 +8,9 @@ import {
 } from '@nestjs/common'
 
 /**
- * In-memory per-user token bucket for `POST /v1/resident-join/match`.
+ * In-memory per-user token bucket for `POST /v1/resident-join/match` and
+ * `PUT /v1/resident-join/profile`, whose outside-the-office check is also a
+ * warehouse read; both routes share one budget per account.
  *
  * The route is authenticated, but that is not a limit: anyone can self-sign-up
  * through `/join` and hold a resident seat on an office. Every call runs up to

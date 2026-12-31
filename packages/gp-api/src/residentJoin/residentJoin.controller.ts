@@ -112,6 +112,8 @@ export class ResidentJoinController {
 
   // PUT rather than POST: the step is an upsert of one row per resident, and a
   // revisit (an address correction) replaces it rather than adding a second.
+  // Metered with the match: the outside-the-office check is a warehouse read.
+  @UseGuards(ResidentMatchRateLimitGuard)
   @Put('profile')
   @HttpCode(HttpStatus.OK)
   @ResponseSchema(ResidentProfileUpsertResponseSchema)
