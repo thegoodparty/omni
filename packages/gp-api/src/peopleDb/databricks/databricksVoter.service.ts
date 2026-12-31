@@ -63,7 +63,13 @@ import {
 } from './databricksVoterSql.util'
 import type { PeopleDataset } from '../services/peopleDataset.service'
 import type { FilterData } from '../schemas/filters.schema'
-import { buildRankPrecinctsSql } from './databricksRecommendedListsSql.util'
+import {
+  buildRankPrecinctsSql,
+  buildRecommendedListCountsSql,
+  buildRecommendedListCountsSqlBatches,
+  type RecommendedListCountOutcome,
+  type RecommendedListCountScope,
+} from './databricksRecommendedListsSql.util'
 import {
   DoorKnockingEvaluateDTO,
   DoorKnockingResidentsDTO,
@@ -120,10 +126,12 @@ import {
   type ContactUploadMatchInputRow,
 } from './contactUploadMatchSql.util'
 import {
+  PeopleDbxClientAbortedError,
   PeopleDbxStatementClient,
   PeopleDbxStatementTooLargeError,
   PeopleDbxTimeoutError,
   PeopleDbxUnavailableError,
+  requestAbortSignal,
 } from './peopleDbxStatement.client'
 
 const STATE_DISTRICT_TYPE = 'State'
@@ -196,6 +204,9 @@ export type PrecinctLandlinesResult = {
   precincts: PrecinctLandlines[]
   truncated: boolean
 }
+
+const toError = (error: unknown): Error =>
+  error instanceof Error ? error : new Error(String(error))
 
 const toRecord = (
   columns: readonly string[],
@@ -515,24 +526,133 @@ export class DatabricksVoterService {
     }))
   }
 
-  // A recommended-list variant's own count, scoped to a resolved district.
-  // Callers already have `district` -- the recommended-lists endpoint fans
-  // out several of these plus a districtTotal concurrently against one
-  // resolved district, so resolving it again per variant would be wasted work.
-  // `idOverrides` carries the Voter Likelihood override resolution, which
-  // every voterStatus-bearing filter picks up before it is countable; a
-  // count that dropped it would disagree with the list the same filter
-  // saves.
-  async countForFilter(
+  // Every variant's count from the statement scan, in the order given. The
+  // recommended-lists endpoint used to ask for one statement per variant, so
+  // a single page view put up to thirteen district-wide aggregates on the
+  // warehouse at once; this is the same collapse buildListDetailAggregatesSql
+  // applies to the reachability tiles. Only an org whose inlined id sets
+  // exceed one statement's byte budget gets more than one, and each still
+  // carries a whole batch of variants.
+  //
+  // Failure is per variant only where the failure can belong to one variant:
+  // a slow predicate (timeout) or an oversized id set retries its variants
+  // individually. Timeout retries run concurrently so the fallback costs at
+  // most one more statement ceiling instead of N in series. A client abort,
+  // an unreachable warehouse or any other shared failure rethrows instead of
+  // fanning out more statements, and every retry stops once the request's
+  // abort signal fires.
+  async countsForFilters(
     district: DbxDistrict,
-    filters: FilterData,
-    idOverrides?: IdOverrides,
-    affinityColumn?: AffinityColumn,
-  ): Promise<number> {
-    const { rows } = await this.run(
-      buildCountSql({ district, filters, idOverrides, affinityColumn }),
+    variants: ReadonlyArray<RecommendedListCountScope>,
+  ): Promise<RecommendedListCountOutcome[]> {
+    if (variants.length === 0) return []
+    const batches = buildRecommendedListCountsSqlBatches({
+      district,
+      variants,
+    })
+    const outcomes: RecommendedListCountOutcome[] = variants.map(() => ({
+      error: new Error('Recommended list count was not read'),
+    }))
+    const readRow = async (statement: DbxStatement) => {
+      const { rows } = await this.run(statement)
+      return rows[0] ?? []
+    }
+
+    await Promise.all(
+      batches.map(async ({ statement, variantIndices }) => {
+        try {
+          const row = await readRow(statement)
+          variantIndices.forEach((variantIndex, columnIndex) => {
+            outcomes[variantIndex] = {
+              count: Number(row[columnIndex] ?? 0),
+            }
+          })
+          return
+        } catch (error) {
+          if (
+            error instanceof PeopleDbxClientAbortedError ||
+            requestAbortSignal.getStore()?.aborted === true
+          ) {
+            throw error instanceof PeopleDbxClientAbortedError
+              ? error
+              : new PeopleDbxClientAbortedError()
+          }
+          // A warehouse that is down (or an auth failure) says nothing about
+          // any one variant, and retrying each would add N more statements to
+          // an already failing warehouse.
+          if (
+            error instanceof PeopleDbxUnavailableError ||
+            error instanceof BadGatewayException
+          ) {
+            throw error
+          }
+          const tooLarge =
+            error instanceof PeopleDbxStatementTooLargeError ||
+            error instanceof BadRequestException
+          const timedOut =
+            error instanceof PeopleDbxTimeoutError ||
+            error instanceof GatewayTimeoutException
+          // Any other shared failure would repeat the same broken statement
+          // once per variant, so fail the call as a whole.
+          if (!tooLarge && !timedOut) throw error
+
+          // A one-variant batch has nowhere to fall back to, and it is also
+          // the shape a single oversized variant takes. Record its failure
+          // alone and let the other batches stand.
+          if (variantIndices.length === 1) {
+            const variantIndex = variantIndices[0]
+            if (variantIndex !== undefined) {
+              outcomes[variantIndex] = { error: toError(error) }
+            }
+            return
+          }
+
+          const retryOne = async (variantIndex: number) => {
+            const variant = variants[variantIndex]
+            if (!variant) return
+            if (requestAbortSignal.getStore()?.aborted === true) {
+              throw new PeopleDbxClientAbortedError()
+            }
+            try {
+              const row = await readRow(
+                buildRecommendedListCountsSql({
+                  district,
+                  variants: [variant],
+                }),
+              )
+              outcomes[variantIndex] = { count: Number(row[0] ?? 0) }
+            } catch (retryError) {
+              if (
+                retryError instanceof PeopleDbxClientAbortedError ||
+                requestAbortSignal.getStore()?.aborted === true
+              ) {
+                throw retryError instanceof PeopleDbxClientAbortedError
+                  ? retryError
+                  : new PeopleDbxClientAbortedError()
+              }
+              if (
+                retryError instanceof PeopleDbxUnavailableError ||
+                retryError instanceof BadGatewayException
+              ) {
+                throw retryError
+              }
+              outcomes[variantIndex] = { error: toError(retryError) }
+            }
+          }
+
+          if (timedOut) {
+            await Promise.all(variantIndices.map((i) => retryOne(i)))
+            return
+          }
+          for (const variantIndex of variantIndices) {
+            await retryOne(variantIndex)
+          }
+          return
+        }
+      }),
     )
-    return Number(rows[0]?.[0] ?? 0)
+
+    return outcomes
   }
 
   // The door-knocking precinct picker: the variant's matching voters in the

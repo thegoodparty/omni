@@ -6,6 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { appEnvOverrides } from '@/shared/test-utils/appEnvOverrides'
 import {
   aggregatesSchema,
   listPeopleSchema,
@@ -16,11 +17,14 @@ import { filtersSchema, type FilterData } from '../schemas/filters.schema'
 import { DatabricksVoterService } from './databricksVoter.service'
 import { buildVoterSelectSql } from '../voter.select'
 import type { DbxDistrict } from './databricksVoterSql.util'
+import { buildRecommendedListCountsSql } from './databricksRecommendedListsSql.util'
 import {
+  PeopleDbxClientAbortedError,
   PeopleDbxStatementClient,
   PeopleDbxStatementTooLargeError,
   PeopleDbxTimeoutError,
   PeopleDbxUnavailableError,
+  requestAbortSignal,
 } from './peopleDbxStatement.client'
 
 const DISTRICT_ID = '635757db-1111-4111-8111-111111111111'
@@ -1137,13 +1141,203 @@ describe('DatabricksVoterService', () => {
     }
     const noFilters = (): FilterData => filtersSchema.parse({})
 
-    it('countForFilter takes a resolved district, no lookup', async () => {
-      query.mockResolvedValueOnce({ columns: ['voter_count'], rows: [['42']] })
+    it('countsForFilters takes a resolved district, no lookup', async () => {
+      query.mockResolvedValueOnce({ columns: ['count_0'], rows: [['42']] })
 
-      const count = await service.countForFilter(DISTRICT, noFilters())
+      const counts = await service.countsForFilters(DISTRICT, [
+        { filters: noFilters() },
+      ])
 
-      expect(count).toBe(42)
+      expect(counts).toEqual([{ count: 42 }])
       expect(findDistrictById).not.toHaveBeenCalled()
+    })
+
+    it('reads one count per variant, in the order given', async () => {
+      query.mockResolvedValueOnce({
+        columns: ['count_0', 'count_1'],
+        rows: [['42', '7']],
+      })
+
+      const counts = await service.countsForFilters(DISTRICT, [
+        { filters: noFilters() },
+        { filters: noFilters() },
+      ])
+
+      expect(counts).toEqual([{ count: 42 }, { count: 7 }])
+      expect(query).toHaveBeenCalledTimes(1)
+    })
+
+    const overrideIds = [
+      '00000000-0000-4000-8000-000000000011',
+      '00000000-0000-4000-8000-000000000012',
+      '00000000-0000-4000-8000-000000000013',
+    ]
+
+    it('splits override sets into several statements, keeping order', async () => {
+      const variants = Array.from({ length: 13 }, () => ({
+        filters: filtersSchema.parse({ voterStatus: { in: ['Super'] } }),
+        idOverrides: { include: overrideIds },
+      }))
+      appEnvOverrides.RECOMMENDED_LIST_STATEMENT_BUDGET_BYTES =
+        Buffer.byteLength(
+          buildRecommendedListCountsSql({
+            district: DISTRICT,
+            variants: variants.slice(0, 3),
+          }).sql,
+          'utf8',
+        )
+      let next = 1
+      query.mockImplementation(async (statement: { sql: string }) => {
+        const columns = Array.from(
+          { length: (statement.sql.match(/ AS count_\d+/g) ?? []).length },
+          (_, index) => `count_${index}`,
+        )
+        const row = columns.map(() => String(next++))
+        return { columns, rows: [row] }
+      })
+
+      const counts = await service.countsForFilters(DISTRICT, variants)
+
+      expect(query.mock.calls.length).toBeGreaterThan(1)
+      expect(counts).toEqual(variants.map((_, index) => ({ count: index + 1 })))
+    })
+
+    it('retries timed-out variants concurrently so the fallback costs one ceiling', async () => {
+      let releaseRetry:
+        | ((value: { columns: string[]; rows: string[][] }) => void)
+        | undefined
+      const pendingRetry = new Promise<{
+        columns: string[]
+        rows: string[][]
+      }>((resolve) => {
+        releaseRetry = resolve
+      })
+      query
+        .mockRejectedValueOnce(new PeopleDbxTimeoutError(60_000))
+        .mockReturnValueOnce(pendingRetry)
+        .mockResolvedValueOnce({ columns: ['count_0'], rows: [['22']] })
+
+      const countsPromise = service.countsForFilters(DISTRICT, [
+        { filters: filtersSchema.parse({ hasCellPhone: true }) },
+        { filters: noFilters() },
+      ])
+
+      await vi.waitFor(() => expect(query).toHaveBeenCalledTimes(3))
+      releaseRetry?.({ columns: ['count_0'], rows: [['11']] })
+      await expect(countsPromise).resolves.toEqual([
+        { count: 11 },
+        { count: 22 },
+      ])
+    })
+
+    it('does not fan out when the client cancelled the shared statement', async () => {
+      query.mockRejectedValueOnce(new PeopleDbxClientAbortedError())
+
+      await expect(
+        service.countsForFilters(DISTRICT, [
+          { filters: filtersSchema.parse({ hasCellPhone: true }) },
+          { filters: noFilters() },
+        ]),
+      ).rejects.toThrow(PeopleDbxClientAbortedError)
+      expect(query).toHaveBeenCalledTimes(1)
+    })
+
+    it('does not fan out when the warehouse is unreachable', async () => {
+      query.mockRejectedValueOnce(new PeopleDbxUnavailableError('down'))
+
+      await expect(
+        service.countsForFilters(DISTRICT, [
+          { filters: filtersSchema.parse({ hasCellPhone: true }) },
+          { filters: noFilters() },
+        ]),
+      ).rejects.toThrow(BadGatewayException)
+      expect(query).toHaveBeenCalledTimes(1)
+    })
+
+    it('does not repeat a shared failure no variant can explain', async () => {
+      query.mockRejectedValueOnce(new Error('SQL compilation failed'))
+
+      await expect(
+        service.countsForFilters(DISTRICT, [
+          { filters: filtersSchema.parse({ hasCellPhone: true }) },
+          { filters: noFilters() },
+        ]),
+      ).rejects.toThrow('SQL compilation failed')
+      expect(query).toHaveBeenCalledTimes(1)
+    })
+
+    it('stops retrying once the request abort signal fires', async () => {
+      const aborter = new AbortController()
+      query.mockRejectedValueOnce(new PeopleDbxTimeoutError(60_000))
+      aborter.abort()
+
+      await expect(
+        requestAbortSignal.run(aborter.signal, () =>
+          service.countsForFilters(DISTRICT, [
+            { filters: filtersSchema.parse({ hasCellPhone: true }) },
+            { filters: noFilters() },
+          ]),
+        ),
+      ).rejects.toThrow(PeopleDbxClientAbortedError)
+      expect(query).toHaveBeenCalledTimes(1)
+    })
+
+    it('retries a failed shared statement per variant so one slow variant costs one card', async () => {
+      query
+        .mockRejectedValueOnce(new PeopleDbxTimeoutError(60_000))
+        .mockResolvedValueOnce({ columns: ['count_0'], rows: [['11']] })
+        .mockRejectedValueOnce(new PeopleDbxTimeoutError(60_000))
+        .mockResolvedValueOnce({ columns: ['count_0'], rows: [['33']] })
+
+      const counts = await service.countsForFilters(DISTRICT, [
+        { filters: filtersSchema.parse({ hasCellPhone: true }) },
+        { filters: filtersSchema.parse({ voterStatus: { in: ['Super'] } }) },
+        { filters: noFilters() },
+      ])
+
+      expect(query).toHaveBeenCalledTimes(4)
+      expect(counts[0]).toEqual({ count: 11 })
+      expect(counts[1]).toMatchObject({
+        error: expect.any(GatewayTimeoutException),
+      })
+      expect(counts[2]).toEqual({ count: 33 })
+    })
+
+    it('isolates a single oversized variant in its own failed batch', async () => {
+      const oversizedMarker = `'${overrideIds[0] ?? ''}'`
+      appEnvOverrides.RECOMMENDED_LIST_STATEMENT_BUDGET_BYTES =
+        Buffer.byteLength(
+          buildRecommendedListCountsSql({
+            district: DISTRICT,
+            variants: [{ filters: noFilters() }],
+          }).sql,
+          'utf8',
+        )
+      query.mockImplementation(async (statement: { sql: string }) => {
+        if (statement.sql.includes(oversizedMarker)) {
+          throw new PeopleDbxStatementTooLargeError(17 * 1024 * 1024)
+        }
+        return { columns: ['count_0'], rows: [['42']] }
+      })
+
+      const counts = await service.countsForFilters(DISTRICT, [
+        { filters: noFilters() },
+        {
+          filters: filtersSchema.parse({ voterStatus: { in: ['Super'] } }),
+          idOverrides: { include: overrideIds },
+        },
+      ])
+
+      expect(query).toHaveBeenCalledTimes(2)
+      expect(counts[0]).toEqual({ count: 42 })
+      expect(counts[1]).toMatchObject({
+        error: expect.any(BadRequestException),
+      })
+    })
+
+    it('asks the warehouse nothing when there is no variant to size', async () => {
+      await expect(service.countsForFilters(DISTRICT, [])).resolves.toEqual([])
+      expect(query).not.toHaveBeenCalled()
     })
 
     // The cut is the SQL's LIMIT, so this only has to sum what came back --

@@ -57,6 +57,26 @@ vi.mock(
 )
 
 vi.mock(
+  '@/peopleDb/databricks/recommendedListStatementBudget.const',
+  async (importOriginal) => {
+    const actual =
+      await importOriginal<
+        typeof import('@/peopleDb/databricks/recommendedListStatementBudget.const')
+      >()
+    const { appEnvOverrides } =
+      await import('@/shared/test-utils/appEnvOverrides.js')
+    return {
+      get RECOMMENDED_LIST_STATEMENT_BUDGET_BYTES() {
+        return (
+          appEnvOverrides.RECOMMENDED_LIST_STATEMENT_BUDGET_BYTES ??
+          actual.RECOMMENDED_LIST_STATEMENT_BUDGET_BYTES
+        )
+      },
+    }
+  },
+)
+
+vi.mock(
   '@/emailOutreach/senderProfileTimeout.const',
   async (importOriginal) => {
     const actual =

@@ -9,6 +9,7 @@ export type AppEnvOverrides = {
   APP_ROOT?: string
   WEBAPP_ROOT?: string
   MAX_RESOLVED_ID_SET_SIZE?: number
+  RECOMMENDED_LIST_STATEMENT_BUDGET_BYTES?: number
   SENDER_PROFILE_TIMEOUT_MS?: number
 }
 
