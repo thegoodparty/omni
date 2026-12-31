@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common'
 import { ClerkClient } from '@clerk/backend'
 import {
+  RESIDENT_ADDRESS_OUTSIDE_AREA_ERROR_CODE,
   SERVE_CIVIC_PANEL_SIGN_UP_FLAG,
   type ResidentJoinOffice,
   type ResidentJoinLookupResponse,
@@ -17,6 +18,7 @@ import {
   type ResidentProfileLookupResponse,
   type ResidentProfileUpsertResponse,
   type ResidentProfileWriteRequest,
+  cityNameCase,
 } from '@goodparty_org/contracts'
 import {
   CivicPanelStatus,
@@ -28,13 +30,30 @@ import {
   User,
 } from '../../generated/prisma'
 import { ContactStatusService } from '@/contactInteraction/services/contactStatus.service'
+import { ContactsService } from '@/contacts/services/contacts.service'
+import { VoterQueryService } from '@/peopleDb/services/voterQuery.service'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
 import { isUniqueConstraintError } from '@/prisma/util/prismaErrors.util'
+import { ElectionsService } from '@/elections/services/elections.service'
+import { EmailService } from '@/email/email.service'
+import { JobsService } from '@/jobs/jobs.service'
+import type { JobRun } from '@/jobs/jobs.registry'
 import { FeaturesService } from '@/features/services/features.service'
 import { OrganizationsService } from '@/organizations/services/organizations.service'
 import { getUserFullName } from '@/users/util/users.util'
 import { CLERK_CLIENT_PROVIDER_TOKEN } from '@/vendors/clerk/providers/clerk-client.provider'
 import { clerkCall } from '@/vendors/clerk/util/clerkCall.util'
+import { APP_ROOT } from '@/shared/util/appEnvironment.util'
+import {
+  residentWelcomeEmailFrom,
+  residentWelcomeEmailHtml,
+  residentWelcomeEmailSubject,
+  residentWelcomeEmailText,
+} from '../util/residentWelcomeEmail.util'
+
+// The resident is waiting on the address step, and the match read that follows
+// has its own budget, so the ZIP check gets less than the match does.
+const ZIP_CHECK_BUDGET_MS = 10_000
 
 type ResidentJoinableOffice = {
   organization: Organization
@@ -45,6 +64,12 @@ type ResidentJoinableOffice = {
 // The address half of a resident's onboarding answers. Spelled out rather than
 // returned whole so the row's id, user id and timestamps never cross. Consent
 // is NOT here: it is per panel, and comes off the caller's panel membership.
+const SEAT_SELECT = {
+  consentVersion: true,
+  consentAcceptedAt: true,
+  welcomeEmailSentAt: true,
+} as const
+
 const RESIDENT_PROFILE_SELECT = {
   addressLine1: true,
   addressLine2: true,
@@ -70,6 +95,11 @@ export class ResidentJoinService extends createPrismaBase(
     private readonly features: FeaturesService,
     private readonly organizations: OrganizationsService,
     private readonly contactStatus: ContactStatusService,
+    private readonly elections: ElectionsService,
+    private readonly email: EmailService,
+    private readonly jobs: JobsService,
+    private readonly contacts: ContactsService,
+    private readonly voterQuery: VoterQueryService,
     @Inject(CLERK_CLIENT_PROVIDER_TOKEN)
     private readonly clerkClient: ClerkClient,
   ) {
@@ -111,7 +141,7 @@ export class ResidentJoinService extends createPrismaBase(
   // panel twice can never overwrite a manager or a volunteer. There is no path
   // here that writes an organization membership or a team role at all.
   async join(
-    { officeSlug, consentVersion }: ResidentJoinCreateRequest,
+    { officeSlug, consentVersion, source }: ResidentJoinCreateRequest,
     user: User,
   ): Promise<ResidentJoinResponse> {
     // Deliberately the uncached read: this one authorises a real membership
@@ -181,7 +211,12 @@ export class ResidentJoinService extends createPrismaBase(
 
     try {
       await this.model.create({
-        data: { civicPanelId: panelId, userId: user.id, ...consent },
+        data: {
+          civicPanelId: panelId,
+          userId: user.id,
+          joinSource: source ?? null,
+          ...consent,
+        },
       })
       return { office, role: OrganizationRole.resident, alreadyMember: false }
     } catch (err) {
@@ -264,6 +299,42 @@ export class ResidentJoinService extends createPrismaBase(
     }
   }
 
+  // Whether anyone in the office's district lives in this ZIP. `null` is
+  // "cannot tell" (no district yet, a failed or slow read), and the address
+  // saves: a system error never holds a resident out.
+  private async zipInDistrict(
+    organization: Organization,
+    zip: string,
+  ): Promise<boolean | null> {
+    const abort = new AbortController()
+    let timer: NodeJS.Timeout | undefined
+    const outOfTime = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), ZIP_CHECK_BUDGET_MS)
+    })
+    const read = this.contacts
+      .resolveEligibleDistrict(organization)
+      .then(({ districtId, dataset }) =>
+        this.voterQuery.hasZipInDistrict(districtId, dataset, zip.slice(0, 5), {
+          signal: abort.signal,
+        }),
+      )
+      .catch((err: Error) => {
+        if (!abort.signal.aborted) {
+          this.logger.warn(
+            { err, organizationSlug: organization.slug },
+            'resident ZIP check failed; the address saves unchecked',
+          )
+        }
+        return null
+      })
+    const result = await Promise.race([read, outOfTime])
+    clearTimeout(timer)
+    if (result === null && !abort.signal.aborted) {
+      abort.abort()
+    }
+    return result
+  }
+
   // Upsert, so the address step can be revisited without a second row, and
   // every write re-checks the gate: an office that closed since the resident
   // joined stops accepting new answers. The address is written once per
@@ -277,24 +348,18 @@ export class ResidentJoinService extends createPrismaBase(
   ): Promise<ResidentProfileUpsertResponse> {
     // The uncached resolution, for the same reason joining uses it: this
     // writes a real row and must see a panel the moment it closes.
-    const { panelId } = await this.assertResident(input.officeSlug, user, {
-      cached: false,
-    })
-
-    const address = {
-      addressLine1: input.addressLine1,
-      addressLine2: input.addressLine2,
-      city: input.city,
-      state: input.state,
-      zip: input.zip,
-      googlePlaceId: input.googlePlaceId,
-    }
+    const { panelId, organization } = await this.assertResident(
+      input.officeSlug,
+      user,
+      { cached: false },
+    )
     const seatKey = {
       civicPanelId_userId: { civicPanelId: panelId, userId: user.id },
     }
     // No version in the body means the join form already took this office's
     // consent. A seat without one has agreed to nothing, so its address is not
-    // saved: the step must ask.
+    // saved: the step must ask. Checked before the warehouse read, so a
+    // request that saves nothing never pays for one.
     if (!input.consentVersion) {
       const existing = await this.model.findUnique({
         where: seatKey,
@@ -303,6 +368,34 @@ export class ResidentJoinService extends createPrismaBase(
       if (!existing?.consentAcceptedAt) {
         throw new BadRequestException('Consent is required')
       }
+    }
+    const officeState = await this.officeState(organization)
+    // Compared only when it is a 2-letter code like the address's, so a
+    // differently spelled state is "cannot tell", never a false block.
+    if (
+      officeState &&
+      /^[A-Z]{2}$/.test(officeState) &&
+      officeState !== input.state
+    ) {
+      throw new BadRequestException({
+        message: 'This address is outside the office',
+        errorCode: RESIDENT_ADDRESS_OUTSIDE_AREA_ERROR_CODE,
+      })
+    }
+    if ((await this.zipInDistrict(organization, input.zip)) === false) {
+      throw new BadRequestException({
+        message: 'This address is outside the office',
+        errorCode: RESIDENT_ADDRESS_OUTSIDE_AREA_ERROR_CODE,
+      })
+    }
+
+    const address = {
+      addressLine1: input.addressLine1,
+      addressLine2: input.addressLine2,
+      city: input.city,
+      state: input.state,
+      zip: input.zip,
+      googlePlaceId: input.googlePlaceId,
     }
     const [profile, seat] = await this.client.$transaction([
       this.client.residentProfile.upsert({
@@ -318,13 +411,37 @@ export class ResidentJoinService extends createPrismaBase(
               consentVersion: input.consentVersion,
               consentAcceptedAt: new Date(),
             },
-            select: { consentVersion: true, consentAcceptedAt: true },
+            select: SEAT_SELECT,
           })
         : this.model.findUniqueOrThrow({
             where: seatKey,
-            select: { consentVersion: true, consentAcceptedAt: true },
+            select: SEAT_SELECT,
           }),
     ])
+    // The address is the last step a resident must answer, so a seat with
+    // consent, a verified phone and an address has finished setup. The key
+    // keeps a re-save from queueing a second email while one is queued, and
+    // the worker's stamp keeps it from sending twice after that.
+    if (
+      seat.consentAcceptedAt &&
+      user.phoneVerifiedAt &&
+      !seat.welcomeEmailSentAt
+    ) {
+      try {
+        await this.jobs.send(
+          'residentWelcomeEmail',
+          { civicPanelId: panelId, userId: user.id },
+          { key: `${panelId}:${user.id}` },
+        )
+      } catch (err) {
+        // The address and consent are already saved, so the queue failing
+        // must not fail the request; a re-save queues the email again.
+        this.logger.error(
+          { err, civicPanelId: panelId, userId: user.id },
+          'failed to send residentWelcomeEmail',
+        )
+      }
+    }
     return {
       profile: {
         ...profile,
@@ -332,6 +449,51 @@ export class ResidentJoinService extends createPrismaBase(
         consentAcceptedAt: seat.consentAcceptedAt,
       },
     }
+  }
+
+  // The thank-you email, from the `residentWelcomeEmail` job. Sent once per
+  // seat: a seat already stamped sends nothing. The stamp lands after the send,
+  // so an attempt that dies between the two sends one more copy on retry,
+  // which is better than a resident who never hears back. A seat that is gone,
+  // or an office no longer open to sign-up, sends nothing.
+  async sendWelcomeEmail({
+    data: { civicPanelId, userId },
+  }: JobRun<{ civicPanelId: string; userId: number }>): Promise<void> {
+    const seat = await this.model.findUnique({
+      where: { civicPanelId_userId: { civicPanelId, userId } },
+      include: {
+        user: true,
+        civicPanel: {
+          include: { organization: { include: { owner: true } } },
+        },
+      },
+    })
+    if (!seat || seat.welcomeEmailSentAt) return
+    const { user } = seat
+    const { organization } = seat.civicPanel
+    const resolved = await this.resolveJoinableOffice(organization.slug)
+    if (!resolved) return
+    const officialName = getUserFullName(organization.owner)
+    if (!officialName || !user.email) return
+    const input = {
+      residentFirstName: user.firstName || null,
+      officialName,
+      officialFirstName: organization.owner.firstName || officialName,
+      officeName: resolved.office.officeName,
+      officialAvatarUrl: organization.owner.avatar ?? null,
+      shareUrl: `${APP_ROOT}/join/${organization.slug}?src=share`,
+    }
+    await this.email.sendEmail({
+      to: user.email,
+      from: residentWelcomeEmailFrom(officialName),
+      subject: residentWelcomeEmailSubject(input.residentFirstName),
+      message: residentWelcomeEmailText(input),
+      html: residentWelcomeEmailHtml(input),
+    })
+    await this.model.update({
+      where: { civicPanelId_userId: { civicPanelId, userId } },
+      data: { welcomeEmailSentAt: new Date() },
+    })
   }
 
   // Copies a phone the resident verified in Clerk onto their account. Clerk
@@ -390,6 +552,42 @@ export class ResidentJoinService extends createPrismaBase(
   // Public so a later match route gates on exactly the same predicate rather
   // than restating it; it returns the resolved office because that step needs
   // the org to resolve a district.
+  // The state the office serves, from the district the org's contacts read
+  // (an override first, as `resolveDistrictInfoFromOrg` does) or else its
+  // position. Only the state: it is the one boundary a typed address and the
+  // district agree on spelling, so a mismatch is certain. A city or county
+  // office's own line needs a geocode we do not run (ADR
+  // `2026-12-25-resident-address-outside-the-office`).
+  //
+  // Null when it cannot be told, and the resident continues: a failed
+  // election read must not hold anyone on the address step. The warn is the
+  // record of the skipped check; the same stale-row case is already alerted
+  // on by the organization reads.
+  private async officeState(
+    organization: Organization,
+  ): Promise<string | null> {
+    try {
+      if (organization.overrideDistrictId) {
+        const district = await this.elections.getDistrict(
+          organization.overrideDistrictId,
+        )
+        return district?.state.toUpperCase() ?? null
+      }
+      if (!organization.positionId) return null
+      const position = await this.elections.getPositionById(
+        organization.positionId,
+      )
+      return position?.state.toUpperCase() ?? null
+    } catch (err) {
+      this.logger.warn({
+        err,
+        organizationSlug: organization.slug,
+        msg: 'Resident address area check skipped; office state did not resolve',
+      })
+      return null
+    }
+  }
+
   async assertResident(
     officeSlug: string,
     user: User,
@@ -599,7 +797,32 @@ export class ResidentJoinService extends createPrismaBase(
         officeName,
         officialName: getUserFullName(organization.owner) || null,
         officialAvatarUrl: organization.owner.avatar ?? null,
+        place: await this.resolvePlace(organization),
       },
+    }
+  }
+
+  // The town the office serves, for copy like "make Maplewood better". It
+  // only flavours the copy, so a failed district read is no town rather than
+  // a closed office or a held email.
+  private async resolvePlace(
+    organization: Organization,
+  ): Promise<string | null> {
+    try {
+      const district = await this.organizations.getDistrictForOrgSlug(
+        organization.slug,
+      )
+      const city = district?.l2Name
+        ? OrganizationsService.extractCityFromDistrictName(district.l2Name)
+        : null
+      return city ? cityNameCase(city) : null
+    } catch (err) {
+      this.logger.warn({
+        err,
+        organizationSlug: organization.slug,
+        msg: 'Resident sign-up place did not resolve; copy goes without it',
+      })
+      return null
     }
   }
 }

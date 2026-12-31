@@ -6,7 +6,7 @@ answers their onboarding steps. Two resources, one module:
 | Route                           | Auth    | Writes                                                                                             |
 | ------------------------------- | ------- | -------------------------------------------------------------------------------------------------- |
 | `GET /v1/resident-join`         | public  | nothing                                                                                            |
-| `POST /v1/resident-join`        | session | a `CivicPanelMembership` on the office's `ManagedCivicPanel`, with consent when the form sent one  |
+| `POST /v1/resident-join`        | session | a `CivicPanelMembership` on the office's `ManagedCivicPanel`, with consent and source when sent    |
 | `GET /v1/resident-join/panels`  | session | nothing (every panel seat the caller holds)                                                        |
 | `GET /v1/resident-join/profile` | session | nothing                                                                                            |
 | `PUT /v1/resident-join/profile` | session | the caller's one `ResidentProfile` row, and this panel's seat consent                              |
@@ -91,10 +91,41 @@ source: 'resident_signup' })` for the minted person id, called from
   `2026-12-23-resident-consent-on-the-join-form.md`). `POST` takes an optional
   `consentVersion` and stamps it, with a server-side time, on the new seat, or
   on an existing seat that has none; a seat that already holds consent keeps
-  it. A Google sign-up or an already signed-in Join sends none, and the address
-  step asks instead. `GET profile` returns this office's `consentAcceptedAt`
+  it. A Google sign-up sends none, so the phone step asks and posts `POST`
+  again with the version once the number is verified; the address step asks
+  only if consent is still missing. `GET profile` returns this office's `consentAcceptedAt`
   at the top level too, so the page knows consent is given before any address
   is saved.
+- **A join from a shared link is recorded on the seat.** `POST` takes an
+  optional `source: 'share'` (the thank-you screen's link is
+  `/join/<slug>?src=share`) and writes it to `CivicPanelMembership.joinSource`
+  on a NEW seat only; null is the official's own link. ADR
+  `2026-12-25-resident-share-source-on-the-seat.md`.
+- **`PUT profile` refuses a P.O. box and an address outside the office.**
+  The contract rejects a P.O. box line (`isPoBoxLine`). The service answers
+  400 with `RESIDENT_ADDRESS_OUTSIDE_AREA` and saves nothing when the
+  address's state differs from the office's (the org's `overrideDistrictId`
+  district, else its position), or when nobody in the office's district
+  lives in the address's ZIP (`VoterQueryService.hasZipInDistrict`, one
+  warehouse read with a 10s budget). A state it cannot read, a state that is
+  not a 2-letter code, a district it cannot resolve, or a ZIP read that fails
+  or runs out of time is "cannot tell" and the address saves: a system error
+  never holds a resident. The consent refusal runs before that read, and the
+  route shares the match route's per-account rate limit, so a loop of saves
+  cannot run unbounded warehouse reads. ADR
+  `2026-12-25-resident-address-outside-the-office-by-zip.md`.
+- **Finishing setup sends one thank-you email per seat.** When `PUT profile`
+  saves an address on a seat with consent, for a caller with a verified phone,
+  it queues the `residentWelcomeEmail` job (keyed by seat).
+  `sendWelcomeEmail` sends it in the official's name and stamps
+  `CivicPanelMembership.welcomeEmailSentAt`; a stamped seat sends nothing. The
+  stamp lands after the send, so a crash between them can send one more copy.
+  A failed send retries and dead-letters, and a failure to queue it is logged;
+  neither fails the address save.
+  The email names no town or number, so a failed district read never holds
+  it.
+  Copy: `util/residentWelcomeEmail.util.ts`. ADR
+  `2026-12-25-resident-thank-you-email-from-a-job.md`.
 - **`PUT profile` upserts** the address on `User`. With a `consentVersion` it
   stamps `consentAcceptedAt: new Date()` server-side on the caller's panel seat
   for that office; without one it keeps the seat's consent and refuses (400) a
@@ -230,18 +261,37 @@ xxx-xxxx`) because the statement compares `VoterTelephones_CellPhoneFormatted`
   exemption (`residentOnlyOfficeSlug`).
 
 The page and its copy live in gp-webapp (`app/join/` is the one public
-landing page; the onboarding is one page with a `SETUP_STEPS` stepper —
-phone-verification, then address-and-consent, then the match — and the shell
-is under `app/resident/`); the product map entry is gp-api's
-`product-knowledge/productMap.ts`.
+landing page, which is the sign-up form itself; its email code is step 1 of a
+four-step bar, and the onboarding page holds steps 2 to 4 — the phone, then
+the address, then the match — followed by a thank-you screen with confetti
+and "Share with a neighbor"; the shell is under `app/resident/`); the product
+map entry is gp-api's `product-knowledge/productMap.ts`.
+
+The office response carries `place`, the town the office serves (from its
+district's L2 name, as the email used to read it), for copy like "Will you
+help me make Maplewood better?". A district read that fails is `null`, never
+a closed office.
+
+The match step shows any candidate the read offers, with "Yes, that’s me" and
+"That’s not me". A "yes" on a candidate that is not `confirmable` writes
+nothing (`matchAnswer: 'unconfirmed'`): the resident's word alone is not
+evidence, and the write-once id could not be corrected if it were wrong. Nobody
+to show, or a read that did not finish, moves straight to the thank-you
+screen. The steps fire
+`Civic Panel - Sign-up Step Viewed` / `Step Completed` (`step`, `officeSlug`,
+`matchAnswer` on the match) and `Civic Panel - Sign-up Link Shared`.
 
 The join form asks for name, email and consent, then emails a code on a screen
 of its own. Residents never see a password: the sign-up sends Clerk a long
-random one, because the instance requires one for candidates.
+random one, because the instance requires one for candidates. There is no
+resident sign-in: residents hear from the office by text and leave by
+replying STOP, so nobody needs to come back.
 
 Every resident page renders inside `ResidentFrame` (`app/join/ResidentFrame.tsx`):
-the official's photo, name and office in the header, and a bottom bar with the
-step's actions and "Powered by GoodParty.org". `officialAvatarUrl` on the office
+the official's photo (with a GoodParty heart), name and office in a gradient
+band (full on the first screen, slim on the steps, none on the thank-you
+screen), and a bottom bar with the step's actions and "Powered by
+GoodParty.org". `officialAvatarUrl` on the office
 and panel responses is the owner's `User.avatar`, or null for initials.
 `/join/*` and `/resident/*` load no third-party scripts (ADR
 `2026-12-22-resident-pages-load-no-marketing-trackers.md`).

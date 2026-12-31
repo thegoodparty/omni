@@ -99,7 +99,7 @@ export function getBasicEmailContent(msg = '', subject = '') {
     <td width="100%" valign="top" align="center">
       <div
         style="display: none; font-size: 1px; line-height: 1px; max-height: 0px; max-width: 0px; opacity: 0; overflow: hidden;">
-        ${subject}
+        ${escapeHtml(subject)}
       </div>
       <center>
         <table border="0" cellpadding="0" cellspacing="0" height="100%" width="100%">

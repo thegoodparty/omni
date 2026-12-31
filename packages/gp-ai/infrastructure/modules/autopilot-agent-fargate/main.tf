@@ -234,7 +234,7 @@ locals {
     },
     {
       name  = "AMPLITUDE_DEV_DEPLOYMENT_IDS"
-      value = "239950,239954"
+      value = "280288,239954"
     },
     {
       name  = "AMPLITUDE_PROD_PROJECT_ID"
@@ -242,7 +242,7 @@ locals {
     },
     {
       name  = "AMPLITUDE_PROD_DEPLOYMENT_IDS"
-      value = "239951,239956"
+      value = "280287,239956"
     },
     # Where the qa stage's test-fixtures calls go. Deliberately the dev API in
     # both AWS envs, same as the Amplitude ids above: qa verifies stories on

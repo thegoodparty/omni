@@ -3,6 +3,18 @@ import { zCoerceDate } from '../shared/Date.schema'
 import { ZipSchema } from '../shared/Zip.schema'
 import { ResidentPhoneSchema } from './ResidentPhone.schema'
 
+// "PO Box 12", "P.O. Box 12", "Post Office Box 12", "POB 12", "Box 12".
+const PO_BOX_LINE =
+  /^\s*(p\.?\s*o\.?\s*b(ox)?|post\s+office\s+box|box)\b\.?\s*#?\s*\d/i
+
+export const isPoBoxLine = (line: string): boolean => PO_BOX_LINE.test(line)
+
+// The 400 `PUT /v1/resident-join/profile` answers when the address is in a
+// different state from the office, so the page can show the outside-the-area
+// screen instead of a generic error.
+export const RESIDENT_ADDRESS_OUTSIDE_AREA_ERROR_CODE =
+  'RESIDENT_ADDRESS_OUTSIDE_AREA'
+
 // A resident's address, captured through Google Places but stored as the
 // components rather than the formatted string: the formatted line is a display
 // artifact, and every later reader (matching, district resolution) needs the
@@ -43,10 +55,16 @@ export type ResidentProfileAddress = z.infer<
 // service ever sees it. `consentVersion` is absent when this office already
 // holds the resident's consent from the join form; the server then refuses a
 // seat that has none rather than saving an address nobody agreed to share.
+//
+// A P.O. box is refused: the office needs to know which part of the district a
+// resident lives in, and a box says where their mail goes, not where they live.
 export const ResidentProfileWriteRequestSchema =
   ResidentProfileAddressSchema.extend({
     officeSlug: z.string().min(1).max(100),
     consentVersion: z.string().trim().min(1).max(100).optional(),
+  }).refine(({ addressLine1 }) => !isPoBoxLine(addressLine1), {
+    path: ['addressLine1'],
+    message: 'A street address is required, not a P.O. box',
   })
 export type ResidentProfileWriteRequest = z.infer<
   typeof ResidentProfileWriteRequestSchema

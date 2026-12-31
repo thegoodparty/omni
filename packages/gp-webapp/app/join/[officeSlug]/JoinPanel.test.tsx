@@ -6,10 +6,13 @@ import { api } from 'helpers/test-utils/api-mocking'
 import type { ResidentJoinResponse } from '@goodparty_org/contracts'
 import JoinPanel from './JoinPanel'
 
-const { replace, consumePendingJoin } = vi.hoisted(() => ({
-  replace: vi.fn(),
-  consumePendingJoin: vi.fn(),
-}))
+const { replace, consumePendingJoin, consumePendingJoinSource } = vi.hoisted(
+  () => ({
+    consumePendingJoinSource: vi.fn(),
+    replace: vi.fn(),
+    consumePendingJoin: vi.fn(),
+  }),
+)
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ replace }),
@@ -20,7 +23,10 @@ vi.mock('@clerk/nextjs', () => ({
   useUser: () => ({ isLoaded: true, isSignedIn: signedIn }),
 }))
 
-vi.mock('../pendingJoin', () => ({ consumePendingJoin }))
+vi.mock('../pendingJoin', () => ({
+  consumePendingJoin,
+  consumePendingJoinSource,
+}))
 
 // The form's own Clerk behaviour is covered by JoinForm.test.tsx; here the
 // panel's job is which of its three states shows and when it posts.
@@ -45,6 +51,7 @@ const FRAME = {
   officialName: 'Dana Okafor',
   officeName: 'City Council',
   officialAvatarUrl: null,
+  place: 'Fayetteville',
 }
 
 const joinResponse = (role: ResidentJoinResponse['role']) => ({
@@ -55,6 +62,7 @@ const joinResponse = (role: ResidentJoinResponse['role']) => ({
       officeName: 'City Council',
       officialName: 'Dana Okafor',
       officialAvatarUrl: null,
+      place: 'Fayetteville',
     },
     role,
     alreadyMember: false,
@@ -64,6 +72,7 @@ const joinResponse = (role: ResidentJoinResponse['role']) => ({
 beforeEach(() => {
   replace.mockReset()
   consumePendingJoin.mockReset().mockReturnValue(false)
+  consumePendingJoinSource.mockReset().mockReturnValue(undefined)
   signedIn = false
   api.mock('POST /v1/resident-join', joinResponse('resident'))
 })
@@ -75,7 +84,8 @@ describe('JoinPanel', () => {
   // Opening the page joins nobody: the POST is not made until Join is pressed
   // and Clerk has a session. This is the property that makes the link safe to
   // forward.
-  it('writes nothing until the visitor presses Join', async () => {
+  it('writes nothing until a signed-in visitor presses Join', async () => {
+    signedIn = true
     const writes: unknown[] = []
     api.mock('POST /v1/resident-join', ({ body }) => {
       writes.push(body)
@@ -84,16 +94,36 @@ describe('JoinPanel', () => {
     renderPanel()
 
     expect(screen.getByTestId('join-start')).toBeVisible()
+    expect(
+      screen.getByRole('heading', {
+        name: 'Will you help me make Fayetteville better?',
+      }),
+    ).toBeVisible()
     expect(writes).toEqual([])
   })
 
-  it('reveals the sign-up form for a logged-out visitor', async () => {
-    const user = userEvent.setup()
+  it('says "our community" to a signed-in visitor when no town is on file', () => {
+    signedIn = true
+    render(<JoinPanel officeSlug={OFFICE} office={{ ...FRAME, place: null }} />)
+
+    expect(
+      screen.getByRole('heading', {
+        name: 'Will you help me make our community better?',
+      }),
+    ).toBeVisible()
+  })
+
+  it('shows a logged-out visitor the sign-up form at once, and writes nothing', () => {
+    const writes: unknown[] = []
+    api.mock('POST /v1/resident-join', ({ body }) => {
+      writes.push(body)
+      return joinResponse('resident')
+    })
     renderPanel()
 
-    await user.click(screen.getByTestId('join-start'))
-
     expect(screen.getByTestId('stub-signed-in')).toBeVisible()
+    expect(screen.queryByTestId('join-start')).toBeNull()
+    expect(writes).toEqual([])
   })
 
   it('joins straight away for a visitor who is already signed in', async () => {
@@ -119,7 +149,6 @@ describe('JoinPanel', () => {
     const user = userEvent.setup()
     renderPanel()
 
-    await user.click(screen.getByTestId('join-start'))
     await user.click(screen.getByTestId('stub-signed-in'))
 
     await waitFor(() =>
@@ -159,6 +188,25 @@ describe('JoinPanel', () => {
       expect(replace).toHaveBeenCalledWith('/resident/setup/eo-city-council'),
     )
     expect(consumePendingJoin).toHaveBeenCalledWith(OFFICE)
+  })
+
+  // The handshake comes back without `?src=share`, so the source the tab left
+  // with is read back from the marker.
+  it('joins with the shared-link source the tab left with', async () => {
+    signedIn = true
+    consumePendingJoin.mockReturnValue(true)
+    consumePendingJoinSource.mockReturnValue('share')
+    const writes: unknown[] = []
+    api.mock('POST /v1/resident-join', ({ body }) => {
+      writes.push(body)
+      return joinResponse('resident')
+    })
+
+    renderPanel()
+
+    await waitFor(() =>
+      expect(writes).toEqual([{ officeSlug: OFFICE, source: 'share' }]),
+    )
   })
 
   // The marker must survive until Clerk reports a session. Consuming it while

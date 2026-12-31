@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  isPoBoxLine,
   ResidentProfileWriteRequestSchema,
   ResidentProfileAddressSchema,
   ResidentProfileSchema,
@@ -171,5 +172,37 @@ describe('ResidentProfileSchema', () => {
 
     expect(parsed.consentVersion).toBe('v1')
     expect(parsed.consentAcceptedAt).toBeInstanceOf(Date)
+  })
+})
+
+describe('isPoBoxLine', () => {
+  it.each([
+    'PO Box 12',
+    'P.O. Box 12',
+    'po box #12',
+    'Post Office Box 9',
+    'POB 4',
+    'Box 7',
+  ])('refuses %s', (line) => {
+    expect(isPoBoxLine(line)).toBe(true)
+  })
+
+  it.each(['12 Boxwood Ln', '12 Elm St', 'Pobox Farm Rd', '1 Post Office Sq'])(
+    'keeps %s',
+    (line) => {
+      expect(isPoBoxLine(line)).toBe(false)
+    },
+  )
+
+  it('refuses a P.O. box in the write request', () => {
+    expect(
+      ResidentProfileWriteRequestSchema.safeParse({
+        officeSlug: 'eo-city-council',
+        addressLine1: 'PO Box 12',
+        city: 'Asheville',
+        state: 'NC',
+        zip: '28801',
+      }).success,
+    ).toBe(false)
   })
 })

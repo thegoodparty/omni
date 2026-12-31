@@ -1,14 +1,22 @@
 import { randomUUID } from 'crypto'
 import jwt from 'jsonwebtoken'
 import { useTestService } from '@/test-service'
-import { describe, expect, it, onTestFinished, vi } from 'vitest'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
   ManagedCivicPanelStatus,
   OrganizationRole,
 } from '../../generated/prisma'
+import { ElectionsService } from '@/elections/services/elections.service'
 import { FeaturesService } from '@/features/services/features.service'
+import { OrganizationsService } from '@/organizations/services/organizations.service'
+import { ContactsService } from '@/contacts/services/contacts.service'
+import { VoterQueryService } from '@/peopleDb/services/voterQuery.service'
+import { ResidentMatchRateLimitGuard } from '../guards/residentMatchRateLimit.guard'
 import { ResidentJoinService } from '../services/residentJoin.service'
-import { SERVE_CIVIC_PANEL_SIGN_UP_FLAG } from '@goodparty_org/contracts'
+import {
+  RESIDENT_ADDRESS_OUTSIDE_AREA_ERROR_CODE,
+  SERVE_CIVIC_PANEL_SIGN_UP_FLAG,
+} from '@goodparty_org/contracts'
 
 const service = useTestService()
 
@@ -147,11 +155,46 @@ describe('GET /v1/resident-join', () => {
       officeName: 'City Council',
       officialName: 'Dana Okafor',
       officialAvatarUrl: 'https://assets.goodparty.org/test/dana.jpg',
+      place: null,
     })
     expect(flag).toHaveBeenCalledWith({
       user: ownerId,
       feature: SERVE_CIVIC_PANEL_SIGN_UP_FLAG,
     })
+  })
+
+  it('names the town from the office district', async () => {
+    pinFlag(true)
+    const district = vi
+      .spyOn(service.app.get(OrganizationsService), 'getDistrictForOrgSlug')
+      .mockResolvedValue({
+        id: 'district-1',
+        state: 'NC',
+        l2Type: 'City',
+        l2Name: 'ASHEVILLE CITY',
+      })
+    onTestFinished(() => district.mockRestore())
+    const { slug } = await seedOffice()
+
+    const res = await lookup(slug, false)
+
+    expect(res.status).toBe(200)
+    expect(res.data.office.place).toBe('Asheville')
+  })
+
+  it('still names the office when the district read fails', async () => {
+    pinFlag(true)
+    const district = vi
+      .spyOn(service.app.get(OrganizationsService), 'getDistrictForOrgSlug')
+      .mockRejectedValue(new Error('district read failed'))
+    onTestFinished(() => district.mockRestore())
+    const { slug } = await seedOffice()
+
+    const res = await lookup(slug, false)
+
+    expect(res.status).toBe(200)
+    expect(res.data.office.officeName).toBe('City Council')
+    expect(res.data.office.place).toBeNull()
   })
 
   it.each(['paused', 'ready'] as const)(
@@ -277,6 +320,30 @@ describe('GET /v1/resident-join', () => {
 })
 
 describe('POST /v1/resident-join', () => {
+  it('records a join from a shared link on the new seat', async () => {
+    pinFlag(true)
+    const { slug } = await seedOffice()
+
+    const res = await service.client.post('/v1/resident-join', {
+      officeSlug: slug,
+      source: 'share',
+    })
+
+    expect(res.status).toBe(200)
+    const [seat] = await seatsFor(slug)
+    expect(seat?.joinSource).toBe('share')
+  })
+
+  it('leaves the source empty for the official link', async () => {
+    pinFlag(true)
+    const { slug } = await seedOffice()
+
+    await residentJoin(slug)
+
+    const [seat] = await seatsFor(slug)
+    expect(seat?.joinSource).toBeNull()
+  })
+
   it('writes a civic panel membership once and is idempotent, with no organization membership row', async () => {
     pinFlag(true)
     const { slug, panelId } = await seedOffice()
@@ -844,6 +911,13 @@ describe('GET /v1/resident-join/profile', () => {
 })
 
 describe('PUT /v1/resident-join/profile', () => {
+  // The route is metered per account, and every test here authenticates as the
+  // same seeded user, so each test starts with a fresh budget.
+  beforeEach(() => {
+    const guard = service.app.get(ResidentMatchRateLimitGuard)
+    ;(guard as unknown as { buckets: Map<string, unknown> }).buckets.clear()
+  })
+
   const writeProfile = (officeSlug: string, patch = {}) =>
     service.client.put('/v1/resident-join/profile', {
       officeSlug,
@@ -861,6 +935,161 @@ describe('PUT /v1/resident-join/profile', () => {
     await addSeat(seeded, service.user.id)
     return seeded
   }
+
+  // The office's state comes off its district. Seeded orgs carry no
+  // position, so a test that is about the state check gives the org an
+  // override district and pins what the election read answers for it.
+  const inState = async (state: string | Error) => {
+    const seeded = await asResident()
+    await service.prisma.organization.update({
+      where: { slug: seeded.slug },
+      data: { overrideDistrictId: randomUUID() },
+    })
+    // The office's town reads the same district, so every read in the test
+    // answers this, and the test service's own stub is back after it.
+    const getDistrict = vi.spyOn(
+      service.app.get(ElectionsService),
+      'getDistrict',
+    )
+    onTestFinished(() => getDistrict.mockRestore())
+    if (state instanceof Error) getDistrict.mockRejectedValue(state)
+    else
+      getDistrict.mockResolvedValue({
+        id: randomUUID(),
+        state,
+        L2DistrictType: 'City',
+        L2DistrictName: 'Maplewood',
+      })
+    return seeded
+  }
+
+  it('refuses an address in another state, and saves nothing', async () => {
+    const { slug } = await inState('NJ')
+
+    const res = await writeProfile(slug, { state: 'NC' })
+
+    expect(res.status).toBe(400)
+    expect(res.data.errorCode).toBe(RESIDENT_ADDRESS_OUTSIDE_AREA_ERROR_CODE)
+    expect(
+      await service.prisma.residentProfile.findUnique({
+        where: { userId: service.user.id },
+      }),
+    ).toBeNull()
+  })
+
+  it('saves an address in the office state', async () => {
+    const { slug } = await inState('NC')
+
+    const res = await writeProfile(slug, { state: 'nc' })
+
+    expect(res.status).toBe(200)
+  })
+
+  // A failed election read is "cannot tell", and a resident is never held on
+  // the address step by a system error.
+  it('saves the address when the office state cannot be read', async () => {
+    const { slug } = await inState(new Error('election db down'))
+
+    const res = await writeProfile(slug)
+
+    expect(res.status).toBe(200)
+  })
+
+  // The ZIP check reads the warehouse, so these pin the district and what the
+  // read answers for it.
+  const zipAnswers = (answer: boolean | Error) => {
+    const district = vi
+      .spyOn(service.app.get(ContactsService), 'resolveEligibleDistrict')
+      .mockResolvedValue({
+        districtId: 'district-1',
+        dataset: { base: 'voters' },
+      })
+    const read = vi.spyOn(
+      service.app.get(VoterQueryService),
+      'hasZipInDistrict',
+    )
+    onTestFinished(() => {
+      district.mockRestore()
+      read.mockRestore()
+    })
+    if (answer instanceof Error) read.mockRejectedValue(answer)
+    else read.mockResolvedValue(answer)
+    return read
+  }
+
+  it('refuses a ZIP nobody in the district lives in', async () => {
+    const { slug } = await asResident()
+    const read = zipAnswers(false)
+
+    const res = await writeProfile(slug, { zip: '28801-1234' })
+
+    expect(res.status).toBe(400)
+    expect(res.data.errorCode).toBe(RESIDENT_ADDRESS_OUTSIDE_AREA_ERROR_CODE)
+    expect(read).toHaveBeenCalledWith(
+      'district-1',
+      { base: 'voters' },
+      '28801',
+      expect.anything(),
+    )
+    expect(
+      await service.prisma.residentProfile.findUnique({
+        where: { userId: service.user.id },
+      }),
+    ).toBeNull()
+  })
+
+  it('saves an address whose ZIP is in the district', async () => {
+    const { slug } = await asResident()
+    zipAnswers(true)
+
+    const res = await writeProfile(slug)
+
+    expect(res.status).toBe(200)
+  })
+
+  it('saves the address when the ZIP check fails', async () => {
+    const { slug } = await asResident()
+    zipAnswers(new Error('warehouse down'))
+
+    const res = await writeProfile(slug)
+
+    expect(res.status).toBe(200)
+  })
+
+  it('saves the address when the ZIP check runs out of time', async () => {
+    const { slug } = await asResident()
+    const read = zipAnswers(true)
+    let signal: AbortSignal | undefined
+    let started: () => void = () => undefined
+    const reading = new Promise<void>((resolve) => {
+      started = resolve
+    })
+    read.mockImplementation((_district, _dataset, _zip, options) => {
+      signal = options?.signal
+      started()
+      return new Promise<boolean>(() => undefined)
+    })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    onTestFinished(() => {
+      vi.useRealTimers()
+    })
+
+    const pending = writeProfile(slug)
+    await reading
+    await vi.advanceTimersByTimeAsync(10_000)
+    const res = await pending
+
+    expect(res.status).toBe(200)
+    expect(signal?.aborted).toBe(true)
+  })
+
+  it('refuses a P.O. box', async () => {
+    const { slug } = await asResident()
+
+    const res = await writeProfile(slug, { addressLine1: 'P.O. Box 12' })
+
+    expect(res.status).toBe(400)
+  })
 
   it('writes the address and stamps consent on this panel', async () => {
     const { slug, panelId } = await asResident()
@@ -1027,6 +1256,7 @@ describe('PUT /v1/resident-join/profile', () => {
 
   it('refuses an address with no consent version on a seat that has none', async () => {
     const { slug } = await asResident()
+    const read = zipAnswers(true)
 
     const res = await writeProfile(slug, { consentVersion: undefined })
 
@@ -1036,6 +1266,22 @@ describe('PUT /v1/resident-join/profile', () => {
         where: { userId: service.user.id },
       }),
     ).toBe(0)
+    expect(read).not.toHaveBeenCalled()
+  })
+
+  it('refuses a save past the account’s budget, before the ZIP read', async () => {
+    const { slug } = await asResident()
+    const read = zipAnswers(true)
+
+    for (let i = 0; i < 10; i++) {
+      expect((await writeProfile(slug)).status).toBe(200)
+    }
+    expect(read).toHaveBeenCalledTimes(10)
+
+    const refused = await writeProfile(slug)
+
+    expect(refused.status).toBe(429)
+    expect(read).toHaveBeenCalledTimes(10)
   })
 
   it('saves the address and keeps the join form consent when no version is sent', async () => {

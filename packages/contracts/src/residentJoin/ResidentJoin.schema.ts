@@ -1,5 +1,8 @@
 import { z } from 'zod'
-import { OrganizationRoleSchema } from '../generated/enums'
+import {
+  CivicPanelJoinSourceSchema,
+  OrganizationRoleSchema,
+} from '../generated/enums'
 
 // The rollout flag for the public resident sign-up page. Flags follow the
 // organization: the page resolves the office's owner and reads the flag for
@@ -19,6 +22,9 @@ export const ResidentJoinOfficeSchema = z.object({
   // The official's own profile photo, shown beside their name so a resident
   // can see who is asking. Null when they never uploaded one.
   officialAvatarUrl: z.string().nullable(),
+  // The town the office serves ("Maplewood"), for copy that names it. Null
+  // when the office's district names no town.
+  place: z.string().nullable(),
 })
 export type ResidentJoinOffice = z.infer<typeof ResidentJoinOfficeSchema>
 
@@ -27,6 +33,12 @@ export const ResidentJoinRequestSchema = z.object({
 })
 export type ResidentJoinRequest = z.infer<typeof ResidentJoinRequestSchema>
 
+// How the resident reached the join page. `share` is a link another resident
+// shared from their thank-you screen (`/join/<slug>?src=share`); absent is the
+// official's own link.
+export const ResidentJoinSourceSchema = CivicPanelJoinSourceSchema
+export type ResidentJoinSource = z.infer<typeof ResidentJoinSourceSchema>
+
 // The join itself. `consentVersion` is the consent the resident ticked on the
 // join form, stamped on their new seat with a server-side time. It is absent
 // when they joined without that form (a Google sign-up, or an account that was
@@ -34,6 +46,7 @@ export type ResidentJoinRequest = z.infer<typeof ResidentJoinRequestSchema>
 export const ResidentJoinCreateRequestSchema = ResidentJoinRequestSchema.extend(
   {
     consentVersion: z.string().trim().min(1).max(100).optional(),
+    source: ResidentJoinSourceSchema.optional(),
   },
 )
 export type ResidentJoinCreateRequest = z.infer<

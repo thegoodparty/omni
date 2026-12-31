@@ -1,0 +1,4 @@
+event: Civic Panel - Sign-up Step Completed
+intent: added
+reason: Count residents who finish each sign-up step, and how they answer the Is this you question.
+date: '2026-12-25'
