@@ -3,11 +3,11 @@ set -e
 
 # When invoked with a command (e.g. an ECS containerOverrides.command for the
 # preview DB-maintenance tasks: drop-preview-db, drop-orphaned-preview-dbs),
-# exec it directly and skip the app-start flow.
+# exec it directly. The credential check instead shares boot's DB config.
 # ENTRYPOINT is exec-form with no CMD and the service task definition sets no
 # command, so normal startup (no args) is unaffected. Must run before the env
 # guards below — those tasks intentionally do not set DB_NAME.
-if [ "$#" -gt 0 ]; then
+if [ "$#" -gt 0 ] && [ "$1" != "check-db-credentials" ]; then
   exec "$@"
 fi
 
@@ -29,6 +29,10 @@ else
   DB_CONN_LIMIT=20
 fi
 export DATABASE_URL="postgresql://$DB_USER:$DB_PASSWORD@$DB_HOST:5432/$DB_NAME?connection_limit=$DB_CONN_LIMIT"
+
+if [ "${1:-}" = "check-db-credentials" ]; then
+  exec node --import tsx scripts/check-db-credentials.ts
+fi
 
 # Per-PR preview: create the database (empty) if it does not already exist.
 # Must run before prisma migrate deploy because $DB_NAME may not exist yet on

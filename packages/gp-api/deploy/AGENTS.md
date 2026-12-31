@@ -1,6 +1,6 @@
 # Deploy
 
-Pulumi (TypeScript) infrastructure-as-code, the production Dockerfile, and the `infra-cli.ts` wrapper used by the `npm run infra` commands. Targets these environments: `preview` (per-PR), `dev` (deployed on push to `main`, the single long-lived branch), and `prod`. A push to `main` deploys dev; `prod` is reached only by the release train (`release.yml`) — it deploys the commit to dev, runs the E2E, then promotes the same commit to prod. It is forward-only (ECS circuit breaker auto-reverts a crash-on-boot; there is no manual rollback). There is no manual promotion.
+Pulumi (TypeScript) infrastructure-as-code, the production Dockerfile, and the `infra-cli.ts` wrapper used by the `npm run infra` commands. Targets these environments: `preview` (per-PR), `dev` (deployed on push to `main`, the single long-lived branch), and `prod`. A push to `main` deploys dev; `prod` is reached only by the release train (`release.yml`) — it deploys the commit to dev, runs the E2E, then promotes the same commit to prod. The ECS circuit breaker marks a failed rollout without automatically reverting it. There is no manual promotion.
 
 ## AWS provider
 
@@ -175,6 +175,13 @@ and be an ancestor of the running release workflow. Both dev and prod enforce
 this floor, even on `force`. A pre-writer image can change a verified code record
 without replacing its TOC. Dispatch the current workflow for recovery; do not
 rerun a historical workflow that lacks this floor.
+
+The image also accepts the `check-db-credentials` command override for a
+standalone candidate task. It uses the same connection inputs as boot, opens
+one direct session per database, and exits before migrations or app startup.
+See the [rotation procedure](../../../docs/secrets.md#gp-api-postgres-rotation)
+for its scope and how to interpret the result. The release train does not yet
+run this command.
 
 ## Shared preview cluster (`components/preview-shared-cluster.ts`)
 
