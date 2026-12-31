@@ -437,6 +437,23 @@ export {
 } from './users/ListUsersPagination.schema'
 
 export {
+  ListUserOutputSchema,
+  type ListUserOutput,
+} from './users/ListUserOutput.schema'
+
+export {
+  USER_PLAN,
+  UserPlanSchema,
+  type UserPlan,
+  PRO_STATUS_FILTER,
+  ProStatusFilterSchema,
+  type ProStatusFilter,
+  USER_TYPE,
+  UserTypeSchema,
+  type UserType,
+} from './users/UserSegments'
+
+export {
   UpdateUserInputSchema,
   type UpdateUserInput,
 } from './users/UpdateUserInput.schema'

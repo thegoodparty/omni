@@ -46,41 +46,22 @@ export const searchUsers = async (
       firstName: params[SEARCH_PARAMS.FIRST_NAME],
       lastName: params[SEARCH_PARAMS.LAST_NAME],
       email: params[SEARCH_PARAMS.EMAIL],
-      ...(params[SEARCH_PARAMS.IS_PRO] !== undefined
-        ? { isPro: params[SEARCH_PARAMS.IS_PRO] }
-        : {}),
-    } as Parameters<(typeof client)['users']['list']>[0])
-
-    const users = result.data ?? []
+      proStatus: params[SEARCH_PARAMS.PRO_STATUS],
+      userType: params[SEARCH_PARAMS.USER_TYPE],
+    })
 
     return {
-      data: users.map((user) => ({ ...user, isPro: false })),
+      data: (result.data ?? []).map((user) => ({
+        id: user.id,
+        email: user.email,
+        firstName: user.firstName,
+        lastName: user.lastName,
+        phone: user.phone,
+        plan: user.plan,
+        userTypes: user.userTypes,
+      })),
       meta: result.meta,
     }
-  })
-}
-
-export const getUsersProFlags = async (
-  userIds: readonly number[]
-): Promise<Record<number, boolean>> => {
-  const { has } = await auth()
-  if (!has({ permission: PERMISSIONS.READ_USERS })) {
-    throw new Error('Missing read_users permission')
-  }
-  return gpAction(async (client) => {
-    const entries = await Promise.all(
-      userIds.map(async (id): Promise<readonly [number, boolean]> => {
-        try {
-          const { data: campaigns } = await client.campaigns.list({
-            userId: id,
-          })
-          return [id, campaigns.some((c) => c.isPro === true)] as const
-        } catch {
-          return [id, false] as const
-        }
-      })
-    )
-    return Object.fromEntries(entries)
   })
 }
 

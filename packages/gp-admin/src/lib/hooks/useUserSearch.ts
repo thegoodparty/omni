@@ -4,7 +4,14 @@ import { useState, useEffect, useRef } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useForm } from 'react-hook-form'
 import { useDebouncedCallback } from './useDebouncedCallback'
-import { SEARCH_PARAMS } from '@/app/dashboard/users/types'
+import {
+  ALL,
+  SEARCH_PARAMS,
+  parseProStatusParam,
+  parseUserTypeParam,
+  type ProStatusOption,
+  type UserTypeOption,
+} from '@/app/dashboard/users/types'
 import { FORM_MODE } from '@/shared/constants/form'
 
 const USERS_PATH = '/dashboard/users'
@@ -16,27 +23,30 @@ export const SEARCH_TAB = {
 
 export type Tab = (typeof SEARCH_TAB)[keyof typeof SEARCH_TAB]
 
-export type ProFilter = 'all' | 'pro' | 'not_pro'
-
-const PRO_FILTER_TO_PARAM: Record<ProFilter, string | undefined> = {
-  all: undefined,
-  pro: 'true',
-  not_pro: 'false',
-}
-
 type NavState = {
   email: string
   firstName: string
   lastName: string
-  proFilter: ProFilter
+  proFilter: ProStatusOption
+  userTypeFilter: UserTypeOption
 }
 
-const buildUsersUrl = ({ email, firstName, lastName, proFilter }: NavState) => {
+const filterParam = (value: string): string | undefined =>
+  value === ALL ? undefined : value
+
+const buildUsersUrl = ({
+  email,
+  firstName,
+  lastName,
+  proFilter,
+  userTypeFilter,
+}: NavState) => {
   const entries: ReadonlyArray<readonly [string, string | undefined]> = [
     [SEARCH_PARAMS.EMAIL, email.trim() || undefined],
     [SEARCH_PARAMS.FIRST_NAME, firstName.trim() || undefined],
     [SEARCH_PARAMS.LAST_NAME, lastName.trim() || undefined],
-    [SEARCH_PARAMS.IS_PRO, PRO_FILTER_TO_PARAM[proFilter]],
+    [SEARCH_PARAMS.PRO_STATUS, filterParam(proFilter)],
+    [SEARCH_PARAMS.USER_TYPE, filterParam(userTypeFilter)],
   ]
   const params = new URLSearchParams()
   for (const [k, v] of entries) if (v !== undefined) params.set(k, v)
@@ -44,8 +54,11 @@ const buildUsersUrl = ({ email, firstName, lastName, proFilter }: NavState) => {
   return `${USERS_PATH}${qs ? `?${qs}` : ''}`
 }
 
-const proFilterFromParam = (value: string | null): ProFilter =>
-  value === 'true' ? 'pro' : value === 'false' ? 'not_pro' : 'all'
+const proFilterFromParam = (value: string | null): ProStatusOption =>
+  parseProStatusParam(value) ?? ALL
+
+const userTypeFilterFromParam = (value: string | null): UserTypeOption =>
+  parseUserTypeParam(value) ?? ALL
 
 interface FormData {
   email: string
@@ -64,8 +77,11 @@ export const useUserSearch = () => {
       : SEARCH_TAB.EMAIL
 
   const [activeTab, setActiveTab] = useState<Tab>(initialTab)
-  const [proFilter, setProFilter] = useState<ProFilter>(() =>
-    proFilterFromParam(searchParams.get(SEARCH_PARAMS.IS_PRO))
+  const [proFilter, setProFilter] = useState<ProStatusOption>(() =>
+    proFilterFromParam(searchParams.get(SEARCH_PARAMS.PRO_STATUS))
+  )
+  const [userTypeFilter, setUserTypeFilter] = useState<UserTypeOption>(() =>
+    userTypeFilterFromParam(searchParams.get(SEARCH_PARAMS.USER_TYPE))
   )
 
   const { register, handleSubmit, watch, reset, setValue } = useForm<FormData>({
@@ -96,7 +112,10 @@ export const useUserSearch = () => {
       lastName: lastNameParam ?? '',
     })
 
-    setProFilter(proFilterFromParam(searchParams.get(SEARCH_PARAMS.IS_PRO)))
+    setProFilter(proFilterFromParam(searchParams.get(SEARCH_PARAMS.PRO_STATUS)))
+    setUserTypeFilter(
+      userTypeFilterFromParam(searchParams.get(SEARCH_PARAMS.USER_TYPE))
+    )
 
     if (firstNameParam || lastNameParam) {
       setActiveTab(SEARCH_TAB.NAME)
@@ -125,8 +144,16 @@ export const useUserSearch = () => {
       firstName: firstNameValue,
       lastName: lastNameValue,
       proFilter,
+      userTypeFilter,
     })
-  }, [emailValue, firstNameValue, lastNameValue, proFilter, debouncedNavigate])
+  }, [
+    emailValue,
+    firstNameValue,
+    lastNameValue,
+    proFilter,
+    userTypeFilter,
+    debouncedNavigate,
+  ])
 
   const handleTabChange = (tab: string) => {
     setActiveTab(tab as Tab)
@@ -139,11 +166,12 @@ export const useUserSearch = () => {
   }
 
   const onSubmit = (data: FormData) =>
-    router.push(buildUsersUrl({ ...data, proFilter }))
+    router.push(buildUsersUrl({ ...data, proFilter, userTypeFilter }))
 
   const handleClear = () => {
     reset({ email: '', firstName: '', lastName: '' })
-    setProFilter('all')
+    setProFilter(ALL)
+    setUserTypeFilter(ALL)
     router.push(USERS_PATH)
   }
 
@@ -151,7 +179,8 @@ export const useUserSearch = () => {
     emailValue ||
     firstNameValue ||
     lastNameValue ||
-    proFilter !== 'all'
+    proFilter !== ALL ||
+    userTypeFilter !== ALL
   )
 
   return {
@@ -164,5 +193,7 @@ export const useUserSearch = () => {
     showClear,
     proFilter,
     setProFilter,
+    userTypeFilter,
+    setUserTypeFilter,
   }
 }

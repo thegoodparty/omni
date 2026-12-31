@@ -6,7 +6,7 @@ import { Container, Heading, Box, Text } from '@radix-ui/themes'
 import type { PaginationMeta } from '@/shared/gpApi'
 import { UserSearchForm } from '@/components/UserSearchForm'
 import { LoadingSpinner } from '@/components/LoadingSpinner'
-import { searchUsers, getUsersProFlags } from '../actions'
+import { searchUsers } from '../actions'
 import {
   User,
   SEARCH_PARAMS,
@@ -14,6 +14,8 @@ import {
   PerPageOption,
   isPerPageOption,
   SearchParamUpdates,
+  parseProStatusParam,
+  parseUserTypeParam,
 } from '../types'
 import { UserList } from './UserList'
 import { Pagination } from '@/components/Pagination'
@@ -36,9 +38,10 @@ export default function UsersPage() {
 
   const currentPage = parsePageParam(searchParams.get(SEARCH_PARAMS.PAGE))
   const perPage = parsePerPageParam(searchParams.get(SEARCH_PARAMS.PER_PAGE))
-  const isProParam = searchParams.get(SEARCH_PARAMS.IS_PRO)
-  const isPro =
-    isProParam === 'true' ? true : isProParam === 'false' ? false : undefined
+  const proStatus = parseProStatusParam(
+    searchParams.get(SEARCH_PARAMS.PRO_STATUS)
+  )
+  const userType = parseUserTypeParam(searchParams.get(SEARCH_PARAMS.USER_TYPE))
 
   const [isLoading, setIsLoading] = useState(false)
   const [users, setUsers] = useState<User[] | null>(null)
@@ -62,7 +65,8 @@ export default function UsersPage() {
             searchParams.get(SEARCH_PARAMS.LAST_NAME) ?? undefined,
           [SEARCH_PARAMS.PAGE]: currentPage,
           [SEARCH_PARAMS.PER_PAGE]: perPage,
-          [SEARCH_PARAMS.IS_PRO]: isPro,
+          [SEARCH_PARAMS.PRO_STATUS]: proStatus,
+          [SEARCH_PARAMS.USER_TYPE]: userType,
         })
 
         if (cancelled) return
@@ -70,21 +74,6 @@ export default function UsersPage() {
         setUsers(result.data)
         setMeta(result.meta)
         setIsLoading(false)
-
-        const ids = result.data.map((u) => u.id)
-        if (ids.length === 0) return
-
-        try {
-          const flags = await getUsersProFlags(ids)
-          if (cancelled) return
-          setUsers((prev) =>
-            prev
-              ? prev.map((u) => ({ ...u, isPro: flags[u.id] ?? false }))
-              : prev
-          )
-        } catch (flagsErr) {
-          console.error('Failed to load Pro flags:', flagsErr)
-        }
       } catch (err) {
         if (cancelled) return
         setError('Failed to search users. Please try again.')
@@ -98,7 +87,7 @@ export default function UsersPage() {
     return () => {
       cancelled = true
     }
-  }, [searchParams, currentPage, perPage, isPro])
+  }, [searchParams, currentPage, perPage, proStatus, userType])
 
   const updateSearchParams = useCallback(
     (updates: SearchParamUpdates) => {

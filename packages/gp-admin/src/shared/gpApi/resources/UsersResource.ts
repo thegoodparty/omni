@@ -1,6 +1,7 @@
 import type {
   ChangeUserEmailInput,
   ChangeUserEmailOutput,
+  ListUserOutput,
   ListUsersPagination,
   PaginatedList,
   ReadUserOutput,
@@ -12,9 +13,9 @@ export class UsersResource extends BaseResource {
   protected readonly resourceBasePath = '/users'
 
   list = (
-    options?: ListUsersPagination
-  ): Promise<PaginatedList<ReadUserOutput>> =>
-    this.getRequest<PaginatedList<ReadUserOutput>>(
+    options?: Partial<ListUsersPagination>
+  ): Promise<PaginatedList<ListUserOutput>> =>
+    this.getRequest<PaginatedList<ListUserOutput>>(
       this.resourceBasePath,
       options
     )

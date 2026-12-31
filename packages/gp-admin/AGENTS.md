@@ -27,6 +27,10 @@ npm run test:e2e         # playwright test (needs Clerk test-user env vars — s
 
 Prod gp-api accepts only gp-admin's `production` deployment token, so a preview or local build gets a 401/403 on the Production org. `gpAction` tags a 401/403 with the `GP_API_ACCESS_DENIED` digest, and `src/app/dashboard/error.tsx` and `describeActionFailure` turn it into "switch to Development" instead of the crash page. Tokens are only read in server actions and server components; never import the client from a client component.
 
+## Users list filters
+
+The users list (`src/app/dashboard/users/`) filters by Pro status (`pro_status`) and user type (`user_type`), and shows each row's plan and user types. gp-api's M2M `GET /v1/users` does both: it takes `proStatus` and `userType` and returns `plan` and `userTypes` on every row, worked out by the same rules as the filters (`src/users/util/userSegments.util.ts`; values in contracts `users/UserSegments.ts`). Never work either out here. A user has one plan (Team over New Pro over Legacy Pro; Legacy Pro is any active Pro without a paid Pro or Team purchase, comps included) and any number of user types; a campaign with no election date, or an office with no term end or a pending win, gives none.
+
 ## 10DLC widget on the user page
 
 `users/[id]/components/CvPinStatus.tsx` shows the Pro campaign's 10DLC stage and its SMS texting window (`smsCompliance`, `smsCutoffDate`, `generalElectionDate` from the admin compliance-state response). gp-api computes the window (`smsComplianceWindow` in `eligibility.util.ts`); never redo the date math here. A wrong cutoff is fixed by editing the campaign's election date.
