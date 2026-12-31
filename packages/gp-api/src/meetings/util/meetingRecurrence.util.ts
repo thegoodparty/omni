@@ -117,9 +117,10 @@ const boundedMeetingRecurrence = (
     )
   }
   if (rdates.length) {
-    ruleLines.push(
-      `RDATE:${rdates.map((date) => dateStamp(date, time)).join(',')}`,
-    )
+    const stamps = [
+      ...new Set(rdates.map((date) => dateStamp(date, time))),
+    ].sort()
+    ruleLines.push(`RDATE:${stamps.join(',')}`)
   }
   const text = [start, ...ruleLines].join('\n')
 

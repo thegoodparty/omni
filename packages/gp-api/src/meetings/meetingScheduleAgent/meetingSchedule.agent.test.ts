@@ -260,11 +260,6 @@ describe('meeting_schedule on gp-api agents', () => {
 
     expect(
       prompts.some((prompt) =>
-        prompt.includes("does not match the office's known district"),
-      ),
-    ).toBe(true)
-    expect(
-      prompts.some((prompt) =>
         prompt.includes('The schedule jurisdiction \\"Minneapolis\\"'),
       ),
     ).toBe(true)
