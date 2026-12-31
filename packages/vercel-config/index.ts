@@ -121,7 +121,9 @@ new vercel.ProjectDeploymentRetention(
 // as Googlebot are never flagged. A flagged browser sees Vercel's Security
 // Checkpoint page while it solves a JavaScript check, then passes for an hour.
 // The bypass rules keep the clients that cannot run a challenge: our E2E
-// suite, gp-api's live-site check and Forward Email.
+// suite, gp-api's live-site check and Forward Email. The deny rule blocks the
+// Contabo datacenter ASNs that slipped past the managed bot filter and tripped
+// the usage monitor (ENG-12012).
 new vercel.FirewallConfig(
   'candidate-sites',
   {
@@ -175,6 +177,21 @@ new vercel.FirewallConfig(
               conditions: [
                 { type: 'user_agent', op: 'sub', value: 'forward-email' },
               ],
+            },
+          ],
+        },
+        {
+          name: 'Block Contabo datacenter scraper',
+          description:
+            'Contabo Inc. (40021) and Contabo GmbH (51167): 8,090 requests in 20 min on 2026-12-23, one JA4, allowed by managed bot filter (ENG-12012).',
+          active: true,
+          action: { action: 'deny' },
+          conditionGroups: [
+            {
+              conditions: [{ type: 'geo_as_number', op: 'eq', value: '40021' }],
+            },
+            {
+              conditions: [{ type: 'geo_as_number', op: 'eq', value: '51167' }],
             },
           ],
         },
