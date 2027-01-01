@@ -635,26 +635,43 @@ export class OrganizationsService extends createPrismaBase(
       }
     }
 
-    const [position, overrideDistrict] = await Promise.all([
-      org.positionId
-        ? this.electionsService.getPositionById(org.positionId, {
-            includeDistrict: true,
-          })
-        : Promise.resolve(null),
-      org.overrideDistrictId
-        ? this.electionsService.getDistrict(org.overrideDistrictId)
-        : Promise.resolve(null),
+    const { positionId, overrideDistrictId } = org
+    const [positionLookup, districtLookup] = await Promise.all([
+      positionId
+        ? this.lookupElectionRow(
+            org,
+            () =>
+              this.electionsService.getPositionById(positionId, {
+                includeDistrict: true,
+              }),
+            { field: 'positionId', id: positionId },
+          )
+        : { value: null, failed: false },
+      overrideDistrictId
+        ? this.lookupElectionRow(
+            org,
+            () => this.electionsService.getDistrict(overrideDistrictId),
+            { field: 'overrideDistrictId', id: overrideDistrictId },
+          )
+        : { value: null, failed: false },
     ])
+    const position = positionLookup.value
+    const overrideDistrict = districtLookup.value
 
     // Preserve resolvePositionContext's invariant: a stored positionId must
     // resolve to a real election-api position.
-    if (org.positionId && !position) {
+    if (positionId && !positionLookup.failed && !position) {
       throw new InternalServerErrorException(
-        `Stored positionId ${org.positionId} does not exist in election-api`,
+        `Stored positionId ${positionId} does not exist in election-api`,
       )
     }
 
-    const rawDistrict = overrideDistrict ?? position?.district
+    // An override exists because the position's district is the wrong scope
+    // for the org, so a stale override must not fall back to it.
+    const rawDistrict =
+      overrideDistrictId && !overrideDistrict
+        ? null
+        : (overrideDistrict ?? position?.district)
     const district: OrgDistrict | null = rawDistrict
       ? {
           id: rawDistrict.id,
@@ -667,10 +684,10 @@ export class OrganizationsService extends createPrismaBase(
     return {
       district,
       ballotLevel: position?.level ?? null,
-      positionName: org.positionId
+      positionName: positionId
         ? org.customPositionName || position?.name || null
         : (org.customPositionName ?? null),
-      ballotReadyPositionId: org.positionId
+      ballotReadyPositionId: positionId
         ? (position?.brPositionId ?? null)
         : null,
     }

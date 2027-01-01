@@ -392,12 +392,12 @@ null external-sourced leaf under `@ResponseSchema` — keep new/changed leaves
 nullable, and remember `@ResponseSchema` silently no-ops without the
 per-controller `@UseInterceptors(ZodResponseInterceptor)`.
 
-The two lookups behind `makeFriendly` and `resolveServeContext` go through
-`lookupElectionRow`, where a `NotFoundException` means the org points at a row
-that no longer exists, which is a data repair job, not a request or a job to
-fail. The other org reads in this service (`resolveCitySlug`,
-`getDistrictForOrgSlug`, `getDistrictAndBallotLevelForOrgSlug`,
-`getCrmCompanyOrgContextByOrgSlug`, `resolveDistrict`) still take the bare
+The lookups behind `makeFriendly`, `resolveServeContext` and
+`getCrmCompanyOrgContextByOrgSlug` go through `lookupElectionRow`, where a
+`NotFoundException` means the org points at a row that no longer exists, which
+is a data repair job, not a request or a job to fail. The other org reads in
+this service (`resolveCitySlug`, `getDistrictForOrgSlug`,
+`getDistrictAndBallotLevelForOrgSlug`, `resolveDistrict`) still take the bare
 lookup and still throw on a stale row. Swallowing the miss into "no position or
 district resolved" — with a warn carrying the org slug and the stale id — is
 what keeps one dangling `overrideDistrictId` from 404ing the whole list, which
@@ -413,8 +413,13 @@ district is the wrong scope for the org, and the fallback would dispatch for a
 different place with nothing but the warn to show it. That warn is the
 `organization-stale-election-row` alert, not just a log line: a deleted row
 never comes back on its own, so the alert is what says the repair is owed.
-`BadGatewayException` is a different case: still tolerated on the list only
-(`tolerateElectionDbFailure`), still surfaced everywhere else.
+`getCrmCompanyOrgContextByOrgSlug` uses the same tolerant lookups so a stale
+position or override district leaves the CRM company sync able to finish
+instead of dead-lettering the `crmCampaignSync` job (ENG-12027): it warns,
+omits the missing piece, and does not fall back to the position's district when
+an override district is stale. Other election-database errors still propagate
+so the sync retries. `BadGatewayException` is a different case: still tolerated
+on the list only (`tolerateElectionDbFailure`), still surfaced everywhere else.
 
 `applyPatch` writes `positionId` only when the patch sets
 `ballotReadyPositionId`, never from the resolved position, so an unrelated edit
