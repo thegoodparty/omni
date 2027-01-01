@@ -1,6 +1,10 @@
 import { randomUUID } from 'node:crypto'
+import { NotFoundException } from '@nestjs/common'
 import { CrmCampaignsService } from '@/campaigns/services/crmCampaigns.service'
+import { HubspotService } from '@/crm/hubspot.service'
+import { ElectionsService } from '@/elections/services/elections.service'
 import { JobsService } from '@/jobs/jobs.service'
+import { OrganizationsService } from '@/organizations/services/organizations.service'
 import { useTestService } from '@/test-service'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -8,10 +12,13 @@ const service = useTestService({ jobs: true })
 
 const HEADER = 'x-organization-slug'
 
-const seedCampaign = async () => {
+const seedCampaign = async (organization?: {
+  positionId?: string
+  overrideDistrictId?: string
+}) => {
   const slug = `crm-sync-job-${randomUUID()}`
   const org = await service.prisma.organization.create({
-    data: { slug, ownerId: service.user.id },
+    data: { slug, ownerId: service.user.id, ...organization },
   })
   const campaign = await service.prisma.campaign.create({
     data: {
@@ -56,6 +63,7 @@ describe('crmCampaignSync job (ENG-11842)', () => {
     await service.jobs.settle()
 
     expect(trackSpy).toHaveBeenCalledWith(campaign.id)
+    trackSpy.mockRestore()
   })
 
   it('keeps the save fast while the queued sync is slow', async () => {
@@ -88,5 +96,75 @@ describe('crmCampaignSync job (ENG-11842)', () => {
     releaseSync()
     await service.jobs.settle()
     expect(trackSpy).toHaveBeenCalledTimes(1)
+    trackSpy.mockRestore()
   })
+
+  // ENG-12027: a deleted election-database row is a data-repair job, not a
+  // permanent job failure. The resolver warns for the stale-row alert and
+  // omits the missing piece, so the sync completes without a dead letter.
+  it.each([
+    {
+      case: 'override district',
+      organization: {
+        overrideDistrictId: '995a0a33-4322-b7da-e73e-b54e72aaaad2',
+      },
+      staleField: 'overrideDistrictId' as const,
+    },
+    {
+      case: 'position',
+      organization: { positionId: '00000000-0000-4000-8000-000000000001' },
+      staleField: 'positionId' as const,
+    },
+  ])(
+    'completes without a dead letter when the org points at a deleted $case',
+    async ({ organization, staleField }) => {
+      const { org, campaign } = await seedCampaign(organization)
+      const elections = service.app.get(ElectionsService)
+      const staleSpy =
+        staleField === 'overrideDistrictId'
+          ? vi
+              .spyOn(elections, 'getDistrict')
+              .mockRejectedValue(new NotFoundException('District not found'))
+          : vi
+              .spyOn(elections, 'getPositionById')
+              .mockRejectedValue(new NotFoundException('Position not found'))
+      const hubspot = service.app.get(HubspotService)
+      const configuredSpy = vi
+        .spyOn(hubspot, 'isConfigured', 'get')
+        .mockReturnValue(true)
+      const clientSpy = vi.spyOn(hubspot, 'client', 'get').mockReturnValue({
+        crm: {
+          companies: {
+            basicApi: { create: vi.fn().mockResolvedValue(undefined) },
+          },
+        },
+      } as never)
+      const warn = vi.spyOn(
+        service.app.get(OrganizationsService).logger,
+        'warn',
+      )
+
+      try {
+        await service.app
+          .get(JobsService)
+          .send('crmCampaignSync', { campaignId: campaign.id })
+
+        expect(await service.jobs.settle()).toEqual({ deadLetters: [] })
+        expect(warn).toHaveBeenCalledWith(
+          expect.objectContaining({
+            slug: org.slug,
+            [staleField]: expect.any(String),
+          }),
+          expect.stringContaining(
+            'Organization references an election database row',
+          ),
+        )
+      } finally {
+        staleSpy.mockRestore()
+        configuredSpy.mockRestore()
+        clientSpy.mockRestore()
+        warn.mockRestore()
+      }
+    },
+  )
 })

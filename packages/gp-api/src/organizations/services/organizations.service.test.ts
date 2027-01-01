@@ -909,7 +909,92 @@ describe('OrganizationsService', () => {
       })
     })
 
-    it('throws like resolvePositionContext when a stored positionId is missing', async () => {
+    it('omits the district when a stored override district row is gone', async () => {
+      mockFindUnique.mockResolvedValue({
+        slug: 'campaign-326187',
+        positionId: 'gp-pos-id',
+        customPositionName: null,
+        overrideDistrictId: '995a0a33-4322-b7da-e73e-b54e72aaaad2',
+      })
+      mockGetPositionById.mockResolvedValue({
+        id: 'gp-pos-id',
+        name: 'Colorado State House District 23',
+        level: 'CITY',
+        brPositionId: 'br-pos-23',
+        district: positionDistrict,
+      })
+      mockGetDistrict.mockRejectedValue(
+        new NotFoundException('District not found'),
+      )
+
+      const combined =
+        await service.getCrmCompanyOrgContextByOrgSlug('campaign-326187')
+
+      expect(combined).toEqual({
+        district: null,
+        ballotLevel: 'CITY',
+        positionName: 'Colorado State House District 23',
+        ballotReadyPositionId: 'br-pos-23',
+      })
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.objectContaining({
+          slug: 'campaign-326187',
+          overrideDistrictId: '995a0a33-4322-b7da-e73e-b54e72aaaad2',
+        }),
+        expect.stringContaining(
+          'Organization references an election database row',
+        ),
+      )
+    })
+
+    it('omits position fields when a stored positionId row is gone', async () => {
+      mockFindUnique.mockResolvedValue({
+        slug: 'campaign-1',
+        positionId: 'missing-position',
+        customPositionName: null,
+        overrideDistrictId: null,
+      })
+      mockGetPositionById.mockRejectedValue(
+        new NotFoundException('Position not found for id=missing-position'),
+      )
+
+      const combined =
+        await service.getCrmCompanyOrgContextByOrgSlug('campaign-1')
+
+      expect(combined).toEqual({
+        district: null,
+        ballotLevel: null,
+        positionName: null,
+        ballotReadyPositionId: null,
+      })
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.objectContaining({
+          slug: 'campaign-1',
+          positionId: 'missing-position',
+        }),
+        expect.stringContaining(
+          'Organization references an election database row',
+        ),
+      )
+    })
+
+    it('still throws when the election database lookup fails', async () => {
+      mockFindUnique.mockResolvedValue({
+        slug: 'poway',
+        positionId: 'gp-pos-id',
+        customPositionName: null,
+        overrideDistrictId: null,
+      })
+      mockGetPositionById.mockRejectedValue(
+        new Error('election database unreachable'),
+      )
+
+      await expect(
+        service.getCrmCompanyOrgContextByOrgSlug('poway'),
+      ).rejects.toThrow('election database unreachable')
+    })
+
+    it('throws like resolvePositionContext when a stored positionId resolves to null', async () => {
       mockFindUnique.mockResolvedValue({
         slug: 'poway',
         positionId: 'gp-pos-id',
