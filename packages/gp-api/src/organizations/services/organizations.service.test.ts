@@ -994,6 +994,23 @@ describe('OrganizationsService', () => {
       ).rejects.toThrow('election database unreachable')
     })
 
+    it('throws like resolvePositionContext when a stored positionId resolves to null', async () => {
+      mockFindUnique.mockResolvedValue({
+        slug: 'poway',
+        positionId: 'gp-pos-id',
+        customPositionName: null,
+        overrideDistrictId: null,
+      })
+      mockGetPositionById.mockResolvedValue(null)
+
+      await expect(
+        service.getCrmCompanyOrgContextByOrgSlug('poway'),
+      ).rejects.toThrow('does not exist in election-api')
+      await expect(
+        service.resolvePositionContextByOrgSlug('poway'),
+      ).rejects.toThrow('does not exist in election-api')
+    })
+
     it('deduplicates the org row and position fetch into a single lookup each', async () => {
       mockFindUnique.mockResolvedValue({
         slug: 'poway',
