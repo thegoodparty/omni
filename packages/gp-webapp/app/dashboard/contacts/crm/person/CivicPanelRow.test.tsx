@@ -119,25 +119,31 @@ describe('<CivicPanelRow>', () => {
   })
 
   it('shows how they joined and when they were last asked under the toggle', () => {
-    render(
-      <Harness
-        initialPerson={makePerson({
-          civicPanel: 'member',
-          civicPanelActivity: {
-            latestChange: {
-              value: 'member',
-              source: 'sms',
-              at: '2026-10-02T15:00:00.000Z',
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-10-14T12:00:00Z'))
+    try {
+      render(
+        <Harness
+          initialPerson={makePerson({
+            civicPanel: 'member',
+            civicPanelActivity: {
+              latestChange: {
+                value: 'member',
+                source: 'sms',
+                at: '2026-10-02T15:00:00.000Z',
+              },
+              lastReachedAt: '2026-09-30T15:00:00.000Z',
             },
-            lastReachedAt: '2026-09-30T15:00:00.000Z',
-          },
-        })}
-      />,
-    )
+          })}
+        />,
+      )
 
-    expect(
-      screen.getByText('Joined by text on Oct 2 · Last asked Sep 30'),
-    ).toBeInTheDocument()
+      expect(
+        screen.getByText('Joined by text on Oct 2 · Last asked Sep 30'),
+      ).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('reads the by-hand change once the toggle saves', async () => {
