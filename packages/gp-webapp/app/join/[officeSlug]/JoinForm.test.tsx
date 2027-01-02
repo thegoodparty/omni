@@ -40,6 +40,7 @@ const OFFICE = {
   officialName: 'Dana Okafor',
   officeName: 'City Council',
   officialAvatarUrl: null,
+  place: 'Fayetteville',
 }
 
 const fillRequiredFields = async (user: ReturnType<typeof userEvent.setup>) => {
@@ -92,12 +93,51 @@ describe('JoinForm', () => {
     )
   })
 
-  it('names the official in the consent line', () => {
+  it('asks the resident to help make their town better', () => {
     renderForm()
 
     expect(
-      screen.getByText(/I agree to get texts from Dana Okafor/),
+      screen.getByRole('heading', {
+        name: 'Will you help me make Fayetteville better?',
+      }),
     ).toBeVisible()
+    expect(screen.getByText(/About once a month/)).toBeVisible()
+  })
+
+  it('says "our community" when the office names no town', () => {
+    render(
+      <JoinForm
+        officeSlug="eo-abc"
+        office={{ ...OFFICE, place: null }}
+        onSignedIn={onSignedIn}
+      />,
+    )
+
+    expect(
+      screen.getByRole('heading', {
+        name: 'Will you help me make our community better?',
+      }),
+    ).toBeVisible()
+  })
+
+  it('names the official in the consent line, with the Terms and Privacy links', () => {
+    renderForm()
+
+    expect(
+      screen.getByText(/to share my address with Dana Okafor’s office/),
+    ).toBeVisible()
+    expect(
+      screen.getByRole('link', { name: 'Terms of service' }),
+    ).toHaveAttribute('href', '/terms-of-service')
+    expect(screen.getByRole('link', { name: 'Privacy policy' })).toBeVisible()
+    expect(screen.getByText(/Reply STOP to stop/)).toBeVisible()
+  })
+
+  it('offers no way to sign in', () => {
+    renderForm()
+
+    expect(screen.queryByRole('link', { name: /sign in/i })).toBeNull()
+    expect(screen.queryByText(/sign in/i)).toBeNull()
   })
 
   it('says which field is missing and sends nothing', async () => {
@@ -108,9 +148,34 @@ describe('JoinForm', () => {
 
     expect(screen.getByText('Enter your first name.')).toBeVisible()
     expect(screen.getByText('Enter your last name.')).toBeVisible()
-    expect(screen.getByText('Enter a valid email.')).toBeVisible()
+    expect(
+      screen.getByText(
+        'That email doesn’t look right. Use one like name@example.com.',
+      ),
+    ).toBeVisible()
     expect(screen.getByText('Check the box to join.')).toBeVisible()
     expect(create).not.toHaveBeenCalled()
+  })
+
+  it('says under the field when Clerk rejects the email format', async () => {
+    create.mockRejectedValue({
+      errors: [{ code: 'form_param_format_invalid' }],
+    })
+    const user = userEvent.setup()
+    renderForm()
+
+    await fillRequiredFields(user)
+    await user.click(screen.getByTestId('join-submit'))
+
+    expect(
+      screen.getByText(
+        'That email doesn’t look right. Use one like name@example.com.',
+      ),
+    ).toHaveAttribute('id', 'join-email-error')
+    expect(screen.getByLabelText('Email')).toHaveAttribute(
+      'aria-invalid',
+      'true',
+    )
   })
 
   it('moves to its own code screen and joins with the consent version once the code verifies', async () => {
@@ -120,8 +185,11 @@ describe('JoinForm', () => {
     await fillRequiredFields(user)
     await user.click(screen.getByTestId('join-submit'))
     expect(
-      screen.getByRole('heading', { name: 'What code did we email you?' }),
+      screen.getByRole('heading', { name: 'What’s the code we emailed you?' }),
     ).toBeVisible()
+    expect(
+      screen.getByRole('progressbar', { name: 'Progress' }),
+    ).toHaveAttribute('aria-valuetext', 'Step 1 of 4')
     expect(screen.getByText('ada@goodparty.org')).toBeVisible()
     expect(onSignedIn).not.toHaveBeenCalled()
 
@@ -129,9 +197,13 @@ describe('JoinForm', () => {
       status: 'complete',
       createdSessionId: 'sess_1',
     })
+    // The sixth digit checks the code on its own: no Verify press.
     await user.type(screen.getByTestId('join-otp-input'), '123456')
-    await user.click(screen.getByTestId('join-verify-submit'))
 
+    expect(attemptEmailAddressVerification).toHaveBeenCalledOnce()
+    expect(attemptEmailAddressVerification).toHaveBeenCalledWith({
+      code: '123456',
+    })
     expect(setActive).toHaveBeenCalledWith({ session: 'sess_1' })
     expect(onSignedIn).toHaveBeenCalledWith(RESIDENT_CONSENT_VERSION)
   })
@@ -139,9 +211,9 @@ describe('JoinForm', () => {
   it.each([
     [
       'form_code_incorrect',
-      'That code isn’t right. Check the email and try again.',
+      'That code didn’t work. Check it or send a new one.',
     ],
-    ['verification_expired', 'That code has expired. Send a new one.'],
+    ['verification_expired', 'That code expired. Send a new one.'],
   ])('explains a %s code in plain words', async (code, message) => {
     attemptEmailAddressVerification.mockRejectedValue({ errors: [{ code }] })
     const user = userEvent.setup()
@@ -150,9 +222,10 @@ describe('JoinForm', () => {
     await fillRequiredFields(user)
     await user.click(screen.getByTestId('join-submit'))
     await user.type(screen.getByTestId('join-otp-input'), '123456')
-    await user.click(screen.getByTestId('join-verify-submit'))
 
-    expect(await screen.findByText(message)).toBeVisible()
+    expect(await screen.findByTestId('join-code-error')).toHaveTextContent(
+      message,
+    )
     expect(onSignedIn).not.toHaveBeenCalled()
   })
 
@@ -195,6 +268,14 @@ describe('JoinForm', () => {
     expect(screen.getByLabelText('First name')).toHaveValue('Ada')
   })
 
+  it('shows no Back arrow when the page gives it nowhere to go', () => {
+    render(
+      <JoinForm officeSlug="eo-abc" office={OFFICE} onSignedIn={onSignedIn} />,
+    )
+
+    expect(screen.queryByTestId('resident-back')).toBeNull()
+  })
+
   it('hides Back while the sign-up is in flight', async () => {
     let finish: (value: unknown) => void = () => undefined
     create.mockReturnValue(new Promise((resolve) => (finish = resolve)))
@@ -234,7 +315,7 @@ describe('JoinForm', () => {
     expect(onSignedIn).toHaveBeenCalledWith(RESIDENT_CONSENT_VERSION)
   })
 
-  it('offers sign in, pointed at this office, when the email already has an account', async () => {
+  it('says the email is already signed up, with no sign-in link', async () => {
     create.mockRejectedValue({
       errors: [{ code: 'form_identifier_exists', message: 'exists' }],
     })
@@ -244,10 +325,9 @@ describe('JoinForm', () => {
     await fillRequiredFields(user)
     await user.click(screen.getByTestId('join-submit'))
 
-    const signIn = screen.getByRole('link', { name: 'Sign in instead' })
-    expect(signIn).toHaveAttribute(
-      'href',
-      `/login?redirect_url=${encodeURIComponent(BACK)}`,
+    expect(screen.getByTestId('join-error')).toHaveTextContent(
+      'This email is already signed up.',
     )
+    expect(screen.queryByRole('link', { name: /sign in/i })).toBeNull()
   })
 })

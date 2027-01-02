@@ -68,6 +68,7 @@ const office = {
   officeName: 'City Council',
   officialName: 'Dana Okafor',
   officialAvatarUrl: null,
+  place: 'Asheville',
 }
 
 const ANSWERS = {
@@ -210,9 +211,13 @@ describe('ResidentSetupPage', () => {
 
     expect(await renderPage()).toBeNull()
     expect(screen.getByTestId('resident-address-form')).toBeVisible()
+    // The town from the lookup reaches the step's copy.
+    expect(
+      screen.getByText('We’ll use it to make sure you live in Asheville.'),
+    ).toBeVisible()
     expect(screen.getByLabelText('Street address')).toHaveValue('12 Elm St')
-    expect(screen.getByPlaceholderText('Asheville')).toHaveValue('Asheville')
-    expect(screen.getByPlaceholderText('28801')).toHaveValue('28801')
+    expect(screen.getByLabelText('City')).toHaveValue('Asheville')
+    expect(screen.getByLabelText('ZIP')).toHaveValue('28801')
     expect(screen.getByTestId('resident-consent')).not.toBeChecked()
     expect(screen.queryByTestId('resident-match-step')).toBeNull()
   })

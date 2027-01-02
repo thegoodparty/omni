@@ -1,4 +1,5 @@
 import { randomUUID } from 'crypto'
+import { ElectionsService } from '@/elections/services/elections.service'
 import { useTestService } from '@/test-service'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { ManagedCivicPanelStatus } from '../../generated/prisma'
@@ -11,6 +12,20 @@ import type {
 } from '@/peopleDb/databricks/contactUploadMatchSql.util'
 
 const service = useTestService()
+
+// The test service's district stub is in Illinois; these residents live in
+// Michigan, so the address step's state check must see the office there too.
+beforeEach(() => {
+  vi.spyOn(service.app.get(ElectionsService), 'getDistrict').mockImplementation(
+    (id: string) =>
+      Promise.resolve({
+        id,
+        state: 'MI',
+        L2DistrictType: 'City Council',
+        L2DistrictName: 'District 1',
+      }),
+  )
+})
 
 const PERSON_A = '0a0a0a0a-0000-4000-8000-00000000000a'
 const PERSON_B = '0b0b0b0b-0000-4000-8000-00000000000b'
@@ -1315,6 +1330,9 @@ describe('POST /v1/resident-join/match', () => {
     const slug = await asResident()
     await nameCaller('Jane', 'Doe')
     await writeAddress(slug)
+    // The address save shares this budget; start the count from full.
+    const guard = service.app.get(ResidentMatchRateLimitGuard)
+    ;(guard as unknown as { buckets: Map<string, unknown> }).buckets.clear()
     // Every read fails, so the step stays retryable and records nothing: this
     // is the loop the guard exists to bound.
     const read = vi

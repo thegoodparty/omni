@@ -7,6 +7,7 @@ import {
   PanelRepliesUploadedEventSchema,
 } from '@goodparty_org/contracts'
 import { ContactUploadProcessJobService } from '@/contactUploads/services/contactUploadProcessJob.service'
+import { ResidentJoinService } from '@/residentJoin/services/residentJoin.service'
 import { ContactUploadStuckService } from '@/contactUploads/services/contactUploadStuck.service'
 import { WeeklyTasksDigestService } from '@/campaigns/tasks/services/weeklyTasksDigest.service'
 import { WeeklyTasksDigestHandlerService } from '@/campaigns/tasks/services/weeklyTasksDigestHandler.service'
@@ -182,6 +183,19 @@ export const JOBS = {
     // Rows insert with skipDuplicates and only pending rows are matched, so
     // a retry resumes where the last attempt stopped.
     attempts: 6,
+    concurrency: 4,
+  }),
+  // One per resident seat, sent when the resident finishes setup
+  // (src/residentJoin/AGENTS.md).
+  residentWelcomeEmail: defineJob({
+    schema: z.object({
+      civicPanelId: z.string().min(1),
+      userId: z.number().int().positive(),
+    }),
+    worker: (job, { get }) => get(ResidentJoinService).sendWelcomeEmail(job),
+    // The resident has just finished sign-up and is waiting for it.
+    alertAfterWaitingMinutes: 15,
+    attempts: 5,
     concurrency: 4,
   }),
   campaignPlanSendRemindersCampaign: defineJob({

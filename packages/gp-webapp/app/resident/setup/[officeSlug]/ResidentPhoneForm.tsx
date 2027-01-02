@@ -1,9 +1,10 @@
 'use client'
 
-import { type FormEvent, useState } from 'react'
+import { type FormEvent, useEffect, useState } from 'react'
 import { useReverification, useUser } from '@clerk/nextjs'
 import { AsYouType } from 'libphonenumber-js'
 import {
+  Alert,
   Button,
   Input,
   InputOTP,
@@ -14,6 +15,10 @@ import {
 import { clientRequest } from 'gpApi/typed-request'
 import { isValidPhone } from '@shared/inputs/PhoneInput'
 import { nextPhoneDigits } from 'app/sign-up/phoneUtils'
+import ResidentFrame, { type ResidentFrameOffice } from 'app/join/ResidentFrame'
+import { RESIDENT_SETUP_TOTAL_STEPS } from 'app/join/residentSteps'
+import ResidentConsentBox from '../ResidentConsentBox'
+import { RESIDENT_CONSENT_VERSION } from '../consentCopy'
 
 type PendingPhone = {
   id: string
@@ -23,22 +28,38 @@ type PendingPhone = {
   destroy: () => Promise<void>
 }
 
-// Clerk throws a `ClerkAPIResponseError` whose `errors[]` carry
-// `longMessage`/`message`; surface the friendliest available text, and fall
-// back to what this step says when it cannot.
-const messageFrom = (error: unknown, fallback: string): string => {
-  const e = error as {
-    errors?: { longMessage?: string; message?: string }[]
-    longMessage?: string
-    message?: string
+type ClerkError = {
+  errors?: { code?: string }[]
+}
+
+const codeOf = (error: unknown): string | undefined =>
+  (error as ClerkError)?.errors?.[0]?.code
+
+const RESEND_SECONDS = 30
+const PHONE_FORM_ID = 'resident-phone-form'
+const CODE_FORM_ID = 'resident-phone-code-form'
+
+const INVALID_PHONE = 'Enter a 10-digit mobile number, like (555) 555-0100.'
+
+// Clerk's own words read like a system message, so the cases a resident can
+// fix get ours.
+const sendErrorMessage = (error: unknown): string =>
+  codeOf(error) === 'form_param_format_invalid'
+    ? INVALID_PHONE
+    : 'Couldn’t send the code. Check your connection and try again.'
+
+const codeErrorMessage = (error: unknown): string => {
+  switch (codeOf(error)) {
+    case 'form_code_incorrect':
+      return 'That code didn’t work. Check it or send a new one.'
+    case 'verification_expired':
+      return 'That code expired. Send a new one.'
+    case 'verification_failed':
+    case 'too_many_requests':
+      return 'Too many tries. Send a new code and try again.'
+    default:
+      return 'We couldn’t check that code. Try again.'
   }
-  return (
-    e?.errors?.[0]?.longMessage ||
-    e?.errors?.[0]?.message ||
-    e?.longMessage ||
-    e?.message ||
-    fallback
-  )
 }
 
 // The phone step a resident owes before the address. The number is verified by
@@ -48,19 +69,27 @@ const messageFrom = (error: unknown, fallback: string): string => {
 // the number is never sent to gp-api, because a typed number is not evidence of
 // anything and this step exists to get evidence.
 //
+// A resident who came in through Google gave no consent on the join form, so
+// this step asks for it, and stamps it on their seat once the number is
+// verified.
+//
 // The page decides where to start, so a resident who verified a number for
 // another office never sees this step at all.
 export default function ResidentPhoneForm({
   officeSlug,
+  office,
+  step,
+  needsConsent,
   onVerified,
 }: {
   officeSlug: string
-  // Carried by the step's props like the address step's, but the caption
-  // approved for this step names no office.
-  officeName: string
-  onVerified: () => void
+  office: ResidentFrameOffice
+  step: number
+  needsConsent: boolean
+  onVerified: (consentGiven: boolean) => void
 }): React.JSX.Element {
   const { user } = useUser()
+  const officialName = office.officialName ?? 'your elected official'
 
   const [phone, setPhone] = useState('')
   const [code, setCode] = useState('')
@@ -69,9 +98,24 @@ export default function ResidentPhoneForm({
   const [verifying, setVerifying] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [sendFailed, setSendFailed] = useState(false)
+  const [inUse, setInUse] = useState(false)
+  const [agreed, setAgreed] = useState(false)
+  const [consentError, setConsentError] = useState<string | undefined>()
+  const [resendIn, setResendIn] = useState(0)
 
   const phoneReady = isValidPhone(phone)
   const formatted = new AsYouType('US').input(phone)
+
+  useEffect(() => {
+    window.scrollTo(0, 0)
+  }, [verifying])
+
+  useEffect(() => {
+    if (resendIn <= 0) return
+    const timer = setTimeout(() => setResendIn((s) => s - 1), 1000)
+    return () => clearTimeout(timer)
+  }, [resendIn])
 
   // Adding a phone number and setting it primary are Clerk sensitive actions:
   // Clerk answers them with a reverification error when the resident's last
@@ -95,10 +139,15 @@ export default function ResidentPhoneForm({
     await user?.update({ primaryPhoneNumberId: id })
   })
 
-  const handleSend = async (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault()
-    if (submitting || !user || !phoneReady) return
-    setError(null)
+  const send = async () => {
+    if (submitting || !user) return
+    const badPhone = !phoneReady
+    const noConsent = needsConsent && !agreed
+    setError(badPhone ? INVALID_PHONE : null)
+    setConsentError(noConsent ? 'Check the box to join.' : undefined)
+    if (badPhone || noConsent) return
+    setSendFailed(false)
+    setInUse(false)
     setSubmitting(true)
     try {
       const digits = phone.replace(/\D/g, '')
@@ -107,19 +156,37 @@ export default function ResidentPhoneForm({
       const created = await sendCode(e164)
       if (!created) return
       setPendingPhone(created as PendingPhone)
+      setCode('')
+      setResendIn(RESEND_SECONDS)
       setVerifying(true)
     } catch (err) {
-      setError(
-        messageFrom(err, 'We could not send that code. Please try again.'),
-      )
+      if (codeOf(err) === 'form_identifier_exists') setInUse(true)
+      else if (codeOf(err) === 'form_param_format_invalid')
+        setError(sendErrorMessage(err))
+      else setSendFailed(true)
     } finally {
       setSubmitting(false)
     }
   }
 
-  const handleVerify = async (e: FormEvent<HTMLFormElement>) => {
+  const handleSend = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
-    if (submitting || !user || !pendingPhone || code.length !== 6) return
+    void send()
+  }
+
+  const handleResend = async () => {
+    if (submitting || resendIn > 0 || !pendingPhone) return
+    setError(null)
+    try {
+      await pendingPhone.prepareVerification()
+      setResendIn(RESEND_SECONDS)
+    } catch {
+      setError('We couldn’t send a new code. Try again.')
+    }
+  }
+
+  const verify = async (value: string) => {
+    if (submitting || !user || !pendingPhone || value.length !== 6) return
     setError(null)
     setSubmitting(true)
     // A retry after either half failed must not re-run the half that already
@@ -128,38 +195,41 @@ export default function ResidentPhoneForm({
     let verified = verifiedId
     if (verified === null) {
       try {
-        const attempt = await pendingPhone.attemptVerification({ code })
+        const attempt = await pendingPhone.attemptVerification({ code: value })
         verified = attempt.id
         setVerifiedId(attempt.id)
       } catch (err) {
-        setError(
-          messageFrom(err, 'We could not verify that code. Please try again.'),
-        )
+        setError(codeErrorMessage(err))
         setSubmitting(false)
         return
       }
     }
     try {
       await setPrimaryPhone(verified)
-    } catch (err) {
-      setError(
-        messageFrom(err, 'We could not save your number. Please try again.'),
-      )
-      setSubmitting(false)
-      return
-    }
-    try {
       await clientRequest('POST /v1/resident-join/phone', { officeSlug })
+      // The join stamps consent on a seat that has none, and leaves one
+      // that has it alone, so a retry here is harmless.
+      if (needsConsent) {
+        await clientRequest('POST /v1/resident-join', {
+          officeSlug,
+          consentVersion: RESIDENT_CONSENT_VERSION,
+        })
+      }
     } catch {
-      setError('We could not save your number. Please try again.')
+      setError('We couldn’t save your number. Try again.')
       setSubmitting(false)
       return
     }
     setSubmitting(false)
-    onVerified()
+    onVerified(needsConsent)
   }
 
-  const handleBack = async () => {
+  const handleVerify = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    void verify(code)
+  }
+
+  const changeNumber = async () => {
     setError(null)
     if (pendingPhone && verifiedId === null) {
       try {
@@ -175,54 +245,18 @@ export default function ResidentPhoneForm({
     setVerifying(false)
   }
 
-  return (
-    <div className="flex flex-col gap-6">
-      <div className="flex flex-col gap-3">
-        <h1
-          data-setup-step-title
-          tabIndex={-1}
-          className="text-[32px] leading-[44px] font-bold text-base-foreground outline-none font-outfit"
-        >
-          Where can we reach you?
-        </h1>
-        <p className="text-sm leading-5 text-muted-foreground">
-          We text you only about this office. Reply STOP to opt out.
-        </p>
-      </div>
-
-      {verifying ? (
-        <form
-          onSubmit={handleVerify}
-          className="flex flex-col gap-4"
-          data-testid="resident-phone-code-form"
-        >
-          <p className="text-sm leading-5 text-muted-foreground">
-            Enter the 6-digit code we sent to{' '}
-            <span className="font-medium">{formatted}</span>.
-          </p>
-
-          <InputOTP
-            maxLength={6}
-            value={code}
-            onChange={setCode}
-            containerClassName="justify-center"
-            data-testid="resident-phone-otp-input"
-          >
-            <InputOTPGroup className="gap-2">
-              {[0, 1, 2, 3, 4, 5].map((i) => (
-                <InputOTPSlot key={i} index={i} />
-              ))}
-            </InputOTPGroup>
-          </InputOTP>
-
-          {error && (
-            <p role="alert" className="text-sm text-destructive">
-              {error}
-            </p>
-          )}
-
+  if (verifying) {
+    return (
+      <ResidentFrame
+        office={office}
+        header="slim"
+        step={{ current: step, total: RESIDENT_SETUP_TOTAL_STEPS }}
+        onBack={submitting ? undefined : () => void changeNumber()}
+        actions={
           <Button
             type="submit"
+            form={CODE_FORM_ID}
+            size="large"
             className="w-full"
             loading={submitting}
             disabled={code.length !== 6}
@@ -230,56 +264,199 @@ export default function ResidentPhoneForm({
           >
             Verify
           </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            disabled={submitting}
-            onClick={() => void handleBack()}
-            data-testid="resident-phone-back"
-          >
-            Back
-          </Button>
-        </form>
-      ) : (
+        }
+      >
         <form
-          onSubmit={handleSend}
-          className="flex flex-col gap-4"
-          data-testid="resident-phone-form"
+          id={CODE_FORM_ID}
+          onSubmit={handleVerify}
+          className="flex flex-col gap-6"
+          data-testid="resident-phone-code-form"
         >
-          <div className="flex w-full flex-col gap-1.5">
-            <Label htmlFor="resident-phone">Phone number</Label>
-            <Input
-              id="resident-phone"
-              name="phone"
-              type="tel"
-              autoComplete="tel"
-              placeholder="(555) 123-4567"
-              value={formatted}
-              onChange={(e) => {
-                setPhone(nextPhoneDigits(phone, e.target.value))
-                setError(null)
-              }}
-              aria-invalid={phone.length > 0 && !phoneReady}
-            />
+          <div className="flex flex-col gap-2">
+            <h1
+              data-setup-step-title
+              tabIndex={-1}
+              className="text-2xl font-semibold text-foreground outline-none"
+            >
+              What&rsquo;s the code we texted you?
+            </h1>
+            <p className="text-sm text-muted-foreground">
+              We sent a 6-digit code to{' '}
+              <span className="font-medium text-foreground">{formatted}</span>.
+            </p>
           </div>
 
+          <div className="flex flex-col gap-2">
+            <InputOTP
+              maxLength={6}
+              value={code}
+              onChange={(value) => {
+                setCode(value)
+                setError(null)
+                // The sixth digit checks the code: nobody has to find Verify.
+                if (value.length === 6) void verify(value)
+              }}
+              containerClassName="justify-center"
+              aria-invalid={error ? true : undefined}
+              data-testid="resident-phone-otp-input"
+            >
+              <InputOTPGroup className="gap-2">
+                {[0, 1, 2, 3, 4, 5].map((i) => (
+                  <InputOTPSlot key={i} index={i} />
+                ))}
+              </InputOTPGroup>
+            </InputOTP>
+            {error && (
+              <p role="alert" className="text-center text-sm text-destructive">
+                {error}
+              </p>
+            )}
+          </div>
+
+          <div className="flex items-center justify-between gap-4">
+            {resendIn > 0 ? (
+              <p className="text-sm text-muted-foreground">
+                Resend code in 0:{String(resendIn).padStart(2, '0')}
+              </p>
+            ) : (
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => void handleResend()}
+                data-testid="resident-phone-resend"
+              >
+                Resend code
+              </Button>
+            )}
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={submitting}
+              onClick={() => void changeNumber()}
+              data-testid="resident-phone-back"
+            >
+              Change number
+            </Button>
+          </div>
+        </form>
+      </ResidentFrame>
+    )
+  }
+
+  return (
+    <ResidentFrame
+      office={office}
+      header="slim"
+      step={{ current: step, total: RESIDENT_SETUP_TOTAL_STEPS }}
+      actions={
+        <Button
+          type="submit"
+          form={PHONE_FORM_ID}
+          size="large"
+          className="w-full"
+          loading={submitting}
+          data-testid="resident-phone-send"
+        >
+          Send code
+        </Button>
+      }
+    >
+      <form
+        id={PHONE_FORM_ID}
+        onSubmit={handleSend}
+        noValidate
+        className="flex flex-col gap-6"
+        data-testid="resident-phone-form"
+      >
+        <div className="flex flex-col gap-2">
+          <h1
+            data-setup-step-title
+            tabIndex={-1}
+            className="text-2xl font-semibold text-foreground outline-none"
+          >
+            What&rsquo;s your mobile number?
+          </h1>
+          <p className="text-sm text-muted-foreground">
+            {user?.primaryEmailAddress && needsConsent
+              ? `Signed in as ${user.primaryEmailAddress.emailAddress}. `
+              : ''}
+            We&rsquo;ll text you a code to make sure it&rsquo;s yours.
+          </p>
+        </div>
+
+        <div className="flex w-full flex-col gap-1.5">
+          <Label htmlFor="resident-phone">Mobile phone</Label>
+          <Input
+            id="resident-phone"
+            name="phone"
+            type="tel"
+            autoComplete="tel"
+            placeholder="(555) 555-0100"
+            value={formatted}
+            onChange={(e) => {
+              setPhone(nextPhoneDigits(phone, e.target.value))
+              setError(null)
+              setInUse(false)
+            }}
+            aria-invalid={error === INVALID_PHONE || inUse}
+            aria-describedby={
+              error || inUse ? 'resident-phone-error' : undefined
+            }
+          />
           {error && (
-            <p role="alert" className="text-sm text-destructive">
+            <p
+              id="resident-phone-error"
+              role="alert"
+              className="text-sm text-destructive"
+            >
               {error}
             </p>
           )}
+          {inUse && (
+            <p
+              id="resident-phone-error"
+              role="alert"
+              className="text-sm text-destructive"
+              data-testid="resident-phone-in-use"
+            >
+              This number is already signed up. Try a different number.
+            </p>
+          )}
+        </div>
 
-          <Button
-            type="submit"
-            className="w-full"
-            loading={submitting}
-            disabled={!phoneReady}
-            data-testid="resident-phone-send"
-          >
-            Send code
-          </Button>
-        </form>
-      )}
-    </div>
+        {needsConsent && (
+          <ResidentConsentBox
+            id="resident-phone-consent"
+            officialName={officialName}
+            checked={agreed}
+            onCheckedChange={(checked) => {
+              setAgreed(checked)
+              setConsentError(undefined)
+            }}
+            error={consentError}
+          />
+        )}
+
+        {sendFailed && (
+          <Alert variant="destructive" data-testid="resident-phone-send-failed">
+            <div className="flex flex-col gap-2">
+              <span>
+                We couldn&rsquo;t send the code. Check your connection and try
+                again.
+              </span>
+              <Button
+                type="button"
+                variant="alertOutline"
+                size="small"
+                disabled={submitting}
+                onClick={() => void send()}
+              >
+                Try again
+              </Button>
+            </div>
+          </Alert>
+        )}
+      </form>
+    </ResidentFrame>
   )
 }
