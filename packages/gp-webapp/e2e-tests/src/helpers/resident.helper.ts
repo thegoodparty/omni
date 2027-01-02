@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { AxiosInstance } from 'axios'
+import { addYears, format } from 'date-fns'
 import { expect, type APIRequestContext, type Page } from '@playwright/test'
 import {
   clerkThrottle,
@@ -88,8 +89,8 @@ export type SeedPanelOptions = {
 export const seedPanelOfficial = async ({
   page,
   race = DEFAULT_TEST_RACE,
-  termStartDate = '2023-01-01',
-  termEndDate = '2027-01-01',
+  termStartDate = format(addYears(new Date(), -1), 'yyyy-MM-dd'),
+  termEndDate = format(addYears(new Date(), 1), 'yyyy-MM-dd'),
 }: SeedPanelOptions): Promise<PanelOfficial> => {
   // Before auth and navigation: the first SSR render already has it.
   await setFlagOverrides(page, { [RESIDENT_SIGN_UP_FLAG]: 'on' })
