@@ -410,6 +410,7 @@ describe('OutreachServeSmsPurchaseHandlerService', () => {
           status: OutreachStatus.pending,
           billableTextCount: 250,
           stripeCheckoutSessionId: SESSION_ID,
+          pollReviewStartedAt: expect.any(Date),
         },
       })
       expect(jobs.sendMany).not.toHaveBeenCalled()

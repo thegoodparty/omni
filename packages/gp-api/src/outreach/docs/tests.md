@@ -272,7 +272,8 @@ services and `S3Service.getFileBytesWithContentType`;
   and a fresher one kept, a row resumed while its job ran kept, and one
   row's delete failure dead-lettering its own job without blocking
   another's. `tests/outreachPollReviewOverdue.test.ts` runs
-  `pollReviewOverdue` and counts its alert lines.
+  `pollReviewOverdue` and counts its alert lines, including the New Year
+  holiday boundary and a clock measured from payment time.
 
 Serve SMS and the delivery layer are covered by colocated suites rather than
 the HTTP harness, except the controller: `outreachServeSms.controller.test.ts`

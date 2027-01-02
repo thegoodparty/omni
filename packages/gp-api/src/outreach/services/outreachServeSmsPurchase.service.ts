@@ -221,6 +221,9 @@ export class OutreachServeSmsPurchaseHandlerService
       ...(sessionId.startsWith('cs_')
         ? { stripeCheckoutSessionId: sessionId }
         : {}),
+      ...(row.outreachType === OutreachType.poll
+        ? { pollReviewStartedAt: new Date() }
+        : {}),
     }
     const claimWhere = {
       id: outreachId,
