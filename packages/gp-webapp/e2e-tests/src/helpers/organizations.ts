@@ -1,5 +1,6 @@
 import { type Page, expect } from '@playwright/test'
 import type { AxiosInstance } from 'axios'
+import { addYears, format } from 'date-fns'
 import {
   authenticateTestUser,
   type AuthenticatedUser,
@@ -84,10 +85,11 @@ export const setupElectedOfficeUser = async (
   // office (pinned to the campaign org by the client's default header), then
   // the won flag. Driving the page and its two calendar dialogs cost ~10s a
   // test across ~45 tests.
+  const today = new Date()
   await withGatewayRetry('POST /v1/elected-office', () =>
     client.post('/v1/elected-office', {
-      termStartDate: '2023-01-01',
-      termEndDate: '2027-01-01',
+      termStartDate: format(addYears(today, -1), 'yyyy-MM-dd'),
+      termEndDate: format(addYears(today, 1), 'yyyy-MM-dd'),
       onboardingCompletedAt: new Date().toISOString(),
     }),
   )
@@ -200,10 +202,11 @@ export const setupReelectionEligibleUser = async (
   // A winner who already finished Serve onboarding, made with the calls
   // setupElectedOfficeUser uses: a dated, finished office linked to the
   // campaign, then the won flag. Lands on the Chief of Staff in that office.
+  const today = new Date()
   await withGatewayRetry('POST /v1/elected-office', () =>
     client.post('/v1/elected-office', {
-      termStartDate: '2023-01-01',
-      termEndDate: '2027-01-01',
+      termStartDate: format(addYears(today, -1), 'yyyy-MM-dd'),
+      termEndDate: format(addYears(today, 1), 'yyyy-MM-dd'),
       onboardingCompletedAt: new Date().toISOString(),
     }),
   )

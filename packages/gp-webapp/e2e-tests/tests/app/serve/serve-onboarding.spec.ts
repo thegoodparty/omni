@@ -1,3 +1,4 @@
+import { addYears, format } from 'date-fns'
 import { expect, type Page, test } from 'src/fixtures/test'
 import { blockSlowScripts } from 'src/helpers/navigation.helper'
 import {
@@ -162,8 +163,17 @@ async function completeTermDatesStep(page: Page): Promise<void> {
     page.getByRole('heading', { level: 1, name: /when does your term run/i }),
   ).toBeVisible()
 
-  await pickTermDate(page, 'term-start-date', '2023-01-01')
-  await pickTermDate(page, 'term-end-date', '2027-01-01')
+  const today = new Date()
+  await pickTermDate(
+    page,
+    'term-start-date',
+    format(addYears(today, -1), 'yyyy-MM-dd'),
+  )
+  await pickTermDate(
+    page,
+    'term-end-date',
+    format(addYears(today, 1), 'yyyy-MM-dd'),
+  )
 
   await clickContinue(page)
 }
