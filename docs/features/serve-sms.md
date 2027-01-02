@@ -573,8 +573,10 @@ is a compare-and-set on `approvedAt IS NULL AND deniedAt IS NULL`, so of two
 approvals exactly one enqueues and the other gets a 409; if the enqueue fails,
 the claim is reverted by its own timestamp and the poll can be approved again.
 Deny is terminal and refunds nothing. A staff edit recomposes the text and
-stamps `adminEditedAt`. A poll still unreviewed two business days after it was
-created logs a line the `serve-poll-review-overdue` alert pages on.
+stamps `adminEditedAt`. The overdue clock starts when payment moves the poll to
+`pending` and counts two full business days in Eastern time, skipping weekends
+and US federal holidays. A poll still unreviewed past that deadline logs a line
+the `serve-poll-review-overdue` alert pages on.
 
 The consumer refuses a poll with no `approvedAt` (error log, ack, no send). An
 approved poll's first send (`sendSeq` 1) delivers a `sample` audience of

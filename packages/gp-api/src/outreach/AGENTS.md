@@ -441,9 +441,9 @@ Money invariants:
   would read as an unpaid draft.
 
 A paid `poll` row is held instead: the claim stops at `pending` ("In review"),
-enqueues nothing, and the claim winner alone posts a "New poll awaiting review"
-notice (`SlackChannel.botTevynApi`) and the `Polls - Poll Submitted For Review`
-event. The staff approval (`outreachPollAdmin.controller.ts`) is what sends
+stamps `pollReviewStartedAt` for the Eastern business-day SLA, enqueues
+nothing, and the claim winner alone posts a "New poll awaiting review" notice
+(`SlackChannel.botTevynApi`) and the `Polls - Poll Submitted For Review` event. The staff approval (`outreachPollAdmin.controller.ts`) is what sends
 it. The `outreachTextSend` job maps an approved poll to a `sample` audience (sample poll)
 or the saved filter (list poll), and refuses one with no `approvedAt`. For
 `sendSeq` above 1 it reads the expansion (`resolveDelivery`, completed

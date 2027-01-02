@@ -197,6 +197,9 @@ model Outreach {
   // pre-console rows and non-SMS channels never carry them.
   approvedAt                        DateTime?                          @map("approved_at")
   approvedBy                        String?                            @map("approved_by")
+  // When payment claimed a `poll` row and moved it to `pending` review. The
+  // overdue check measures Serve's two-business-day review SLA from here.
+  pollReviewStartedAt               DateTime?                          @map("poll_review_started_at")
   deniedAt                          DateTime?                          @map("denied_at")
   deniedBy                          String?                            @map("denied_by")
   deniedReason                      String?                            @map("denied_reason")
